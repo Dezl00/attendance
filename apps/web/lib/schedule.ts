@@ -1,0 +1,36 @@
+export type Locale = "ar" | "en";
+
+export const messages = {
+  ar: {
+    today: "اليوم", hello: "أهلا", calendar: "التقويم", week: "جدول الأسبوع", menu: "التنقل الرئيسي", skip: "انتقل إلى المحتوى",
+    workday: "يوم عمل", rest: "عطلة أسبوعية", schedule: "ساعات الدوام", starts: "بداية الدوام", ends: "نهاية الدوام",
+    break: "الاستراحة", breakValue: "ساعة ضمن الدوام", zone: "توقيت الرياض", next: "الشهر التالي",
+    previous: "الشهر السابق", jump: "العودة إلى اليوم", allWeek: "عرض الأسبوع", nextDay: "يوم العمل التالي",
+    days: "أيام الأسبوع", hours: "6:00 AM – 3:00 PM", six: "6:00 AM", three: "3:00 PM", duration: "9 ساعات",
+    loadError: "تعذّر تحميل هذا القسم", retry: "إعادة المحاولة", language: "English",
+  },
+  en: {
+    today: "Today", hello: "Hello", calendar: "Calendar", week: "Weekly schedule", menu: "Main navigation", skip: "Skip to content",
+    workday: "Working day", rest: "Weekly day off", schedule: "Working hours", starts: "Start time", ends: "End time",
+    break: "Break", breakValue: "1 hour included", zone: "Riyadh time", next: "Next month",
+    previous: "Previous month", jump: "Back to today", allWeek: "View week", nextDay: "Next working day",
+    days: "Days of the week", hours: "6:00 AM – 3:00 PM", six: "6:00 AM", three: "3:00 PM", duration: "9 hours",
+    loadError: "This section could not load", retry: "Try again", language: "العربية",
+  },
+};
+
+export function riyadhDay(now = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+}
+
+export function dateOf(day: string) { return new Date(day + "T00:00:00Z"); }
+export function iso(date: Date) { return date.toISOString().slice(0, 10); }
+export function addDays(date: Date, days: number) { return new Date(date.getTime() + days * 86400000); }
+export function isFriday(date: Date) { return date.getUTCDay() === 5; }
+export function format(date: Date, locale: Locale, options: Intl.DateTimeFormatOptions) {
+  return date.toLocaleDateString(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", { ...options, timeZone: "UTC" });
+}
+export function weekOf(date: Date) {
+  const start = addDays(date, -((date.getUTCDay() + 1) % 7));
+  return Array.from({length: 7}, (_, i) => addDays(start, i));
+}

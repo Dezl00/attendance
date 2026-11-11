@@ -1,0 +1,99 @@
+"use client";
+
+import { useEffect,useState,type FormEvent } from "react";
+import { CalendarDays,CalendarRange,CloudUpload,FilePenLine,LayoutDashboard,LogOut,Settings2,UserCircle } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { api,useData,localDateTime,type Row } from "../lib/client";
+import { useSession,type Profile } from "./session";
+import { useWorkspace } from "./workspace";
+import { Pane } from "./app-shell";
+import { Empty,Heading,MenuLink,Notice,Retry,Skeleton,stamp } from "./common";
+import { format,dateOf } from "../lib/schedule";
+
+export function More(){
+  const {tr}=useWorkspace(),{user}=useSession();
+  return <Pane id="/more"><Heading title={tr("more")}/><section className="card menu-list">
+    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],["/sync","sync",CloudUpload],["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
+      ...(user.role!=="employee"?[["/admin","dashboard",LayoutDashboard]]:[])].map(([href,key,Icon])=><MenuLink key={String(href)} href={String(href)} icon={<Icon size={19}/>}>{tr(String(key))}</MenuLink>)}
+  </section></Pane>;
+}
+export function Account(){
+  const {user,updateUser,online}=useSession(),{tr,locale}=useWorkspace();
+  const devices=useData<Row>(user.change_required?null:"me/devices");
+  const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+  async function preferences(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();setBusy(true);setError("");setNotice("");
+    try{const data=Object.fromEntries(new FormData(e.currentTarget));await api("preferences","PATCH",data);updateUser({...user,...data} as Profile);setNotice("saved");}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  async function password(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();setBusy(true);setError("");setNotice("");const form=e.currentTarget;
+    try{await api("me/password","POST",Object.fromEntries(new FormData(form)));updateUser({...user,change_required:false});form.reset();setNotice("saved");}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  async function logout(){
+    setBusy(true);setError("");
+    try{const s=window.attendanceStore,queue=await s.queue(user.id);
+      if(queue.some(q=>q.state==="waiting")){setError("queued_logout");return;}
+      await api("auth/logout","POST");await s.clear(user.id);location.replace("/login");
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <Pane id="/account"><Heading title={tr("account")}/><Notice code={error}/><Notice code={notice} good/>
+    {user.change_required&&<Notice code="change_password"/>}
+    <section className="card"><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
+      <dl><div><dt>{tr("employee_no")}</dt><dd>{user.employee_no}</dd></div><div><dt>{tr("phone")}</dt><dd><bdi>{user.phone}</bdi></dd></div></dl></section>
+    {!user.change_required&&<section className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
+      <div className="form-grid"><label>{tr("language")}<select name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></select></label>
+      <label>{tr("theme")}<select name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</select></label></div>
+      <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>}
+    <section className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
+      <label>{tr("old")}<input name="old" type="password" autoComplete="current-password" required maxLength={128}/></label>
+      <label>{tr("new_password")}<input name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/></label></div>
+      <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>
+    {!user.change_required&&<section className="card"><h2>{tr("devices")}</h2>
+      {devices.error?<Retry code={devices.error} onRetry={devices.reload}/>:!devices.data?<Skeleton variant="profile"/>:
+      <>{devices.data.devices.map((d:Row)=><details key={d.id} open={!d.unbound_at}><summary>{d.label}</summary><dl>{["platform","version","linked_at","last_seen","ip"].map(k=><div key={k}><dt>{tr(k)}</dt><dd>{k.endsWith("_at")||k==="last_seen"?stamp(d[k],locale,true):d[k]||"—"}</dd></div>)}</dl></details>)}
+        <h3>{tr("sessions")}</h3>{devices.data.sessions.map((s:Row)=><div className="week-row" key={s.id}><div><strong>{stamp(s.created_at,locale,true)}</strong><small>{tr("expires_at")} {stamp(s.expires_at,locale,true)}</small></div><span className={"badge "+(s.active?"positive":"")}>{tr(s.active?"active":"closed")}</span></div>)}</>}
+      </section>}
+    <button disabled={busy||!online} onClick={logout}><LogOut size={17}/>{tr("logout")}</button>
+  </Pane>;
+}
+export function Corrections(){
+  const {tr,today,locale}=useWorkspace(),search=useSearchParams(),{online}=useSession(),result=useData<Row[]>("corrections");
+  const [error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
+  async function submit(e:FormEvent<HTMLFormElement>){
+    e.preventDefault();setBusy(true);setError("");setNotice("");
+    const form=e.currentTarget,f=Object.fromEntries(new FormData(form)) as Record<string,string>;
+    try{
+      await api("corrections","POST",{work_day:f.work_day,requested_in:localDateTime(f.requested_in),requested_out:localDateTime(f.requested_out),reason:f.reason});
+      setNotice("saved");form.reset();result.reload();
+    }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  return <Pane id="/corrections"><Heading title={tr("corrections")}/><section className="card"><form className="form" onSubmit={submit}>
+    <div className="form-grid"><label>{tr("work_day")}<input name="work_day" type="date" required defaultValue={search.get("day")??today} max={today}/></label>
+      <label>{tr("requested_in")}<input name="requested_in" type="datetime-local"/></label><label>{tr("requested_out")}<input name="requested_out" type="datetime-local"/></label></div>
+      <label>{tr("reason")}<textarea name="reason" required maxLength={800}/></label><small>{locale==="ar"?"تُدخل الأوقات بتوقيت الرياض.":"Enter times in Riyadh time."}</small>
+      <Notice code={error}/><Notice code={notice} good/><div><button className="primary" disabled={busy||!online}>{tr(busy?"loading":"send")}</button></div></form></section>
+    {result.error?<Retry code={result.error} onRetry={result.reload}/>:!result.data?<Skeleton/>:!result.data.length?<Empty/>:result.data.map(r=><article className="card" key={r.id}>
+      <div className="section-title"><h2>{format(dateOf(r.work_day),locale,{day:"numeric",month:"long",year:"numeric"})}</h2><span className={"badge "+(r.status==="approved"?"positive":r.status==="rejected"?"negative":"warn")}>{tr(r.status)}</span></div>
+      <p>{r.reason}</p><dl><div><dt>{tr("requested_in")}</dt><dd>{stamp(r.requested_in,locale,true)}</dd></div><div><dt>{tr("requested_out")}</dt><dd>{stamp(r.requested_out,locale,true)}</dd></div></dl>
+      {r.response&&<p>{tr("response")} · {r.response}</p>}</article>)}</Pane>;
+}
+export function SyncQueue(){
+  const {user,online,syncVersion,refresh}=useSession(),{tr,locale}=useWorkspace();
+  const [queue,setQueue]=useState<Row[]>(),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  const remote=useData<Row[]>("events");
+  useEffect(()=>{let active=true;if(window.attendanceStore)void window.attendanceStore.queue(user.id).then(q=>{if(active)setQueue(q);}).catch(()=>setError("error"));
+    return()=>{active=false;};},[user.id,syncVersion]);
+  async function sync(){
+    setBusy(true);setError("");
+    try{const me=await api("me");if(me.id!==user.id)throw Error("login_required");await window.attendanceStore.flush(user.id);remote.reload();}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);refresh();}
+  }
+  const records=new Map<string,Row>();for(const r of remote.data??[])records.set(r.id,r);for(const q of queue??[])if(!records.has(q.id))records.set(q.id,{...q,status:q.state});
+  return <Pane id="/sync"><Heading title={tr("sync")} action={<button onClick={sync} disabled={busy||!online}><CloudUpload size={17}/>{tr(busy?"syncing":"sync_now")}</button>}/>
+    <Notice code={error}/>{!queue?<Skeleton/>:records.size===0?<Empty/>:[...records.values()].map(r=><article className="card" key={r.id}>
+      <div className="section-title"><h2>{tr(r.kind)}</h2><span className={"badge "+(r.status==="approved"?"positive":r.status==="rejected"?"negative":"warn")}>{tr(r.status)}</span></div>
+      <p>{stamp(r.client_at,locale,true)}</p>{r.project&&<p className="muted">{r.project}</p>}{r.reason&&<Notice code={r.reason}/>}
+      {r.review_note&&<p>{r.review_note}</p>}</article>)}</Pane>;
+}

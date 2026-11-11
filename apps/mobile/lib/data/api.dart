@@ -1,0 +1,66 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+
+typedef Json = Map<String, dynamic>;
+
+List<Json> asRows(dynamic value) => (value as List).cast<Json>();
+DateTime riyadh([DateTime? instant]) => (instant ?? DateTime.now()).toUtc().add(const Duration(hours: 3));
+String dayKey(DateTime day) => day.toIso8601String().substring(0, 10);
+
+class Failure implements Exception {
+  const Failure(this.code, [this.status = 0]);
+  final String code;
+  final int status;
+}
+
+class Api {
+  Api(this.origin, {HttpClient? transport}) : transport = transport ?? HttpClient() {
+    this.transport.connectionTimeout = const Duration(seconds: 10);
+  }
+  final String origin;
+  final HttpClient transport;
+  String? token;
+  String? installation;
+  VoidCallback? expired;
+
+  Uri endpoint(String path, Map<String, String>? query) {
+    final base = Uri.tryParse(origin);
+    if (base == null || !base.hasAuthority || base.userInfo.isNotEmpty ||
+        (base.scheme != 'https' && (kReleaseMode || base.scheme != 'http'))) {
+      throw const Failure('api_configuration');
+    }
+    return base.replace(path: '/api/v1/$path', queryParameters: query);
+  }
+
+  Future<Uint8List> request(String path, {String method = 'GET', Json? body, Map<String, String>? query}) async {
+    final suppliedToken = token;
+    HttpClientRequest? opened;
+    try {
+      final request = await transport.openUrl(method, endpoint(path, query)).timeout(const Duration(seconds: 12));
+      opened = request;
+      request.followRedirects = false;
+      if (installation != null) request.headers.set('x-installation', installation!);
+      if (suppliedToken != null) request.headers.set('authorization', 'Bearer $suppliedToken');
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.add(utf8.encode(jsonEncode(body)));
+      }
+      final response = await request.close().timeout(const Duration(seconds: 45));
+      final bytes = await consolidateHttpClientResponseBytes(response).timeout(const Duration(seconds: 60));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        String code = 'service_unavailable';
+        try { code = (jsonDecode(utf8.decode(bytes)) as Json)['error'] as String? ?? code; } on FormatException { /* Server or proxy returned HTML. */ }
+        if (response.statusCode == 401 && code == 'login_required' && token == suppliedToken) expired?.call();
+        throw Failure(code, response.statusCode);
+      }
+      return bytes;
+    } on TimeoutException { opened?.abort(); throw const Failure('offline'); }
+      on SocketException { throw const Failure('offline'); }
+      on HttpException { throw const Failure('offline'); }
+      on HandshakeException { throw const Failure('tls'); }
+  }
+  Future<dynamic> json(String path, {String method = 'GET', Json? body, Map<String,String>? query}) async =>
+    jsonDecode(utf8.decode(await request(path, method: method, body: body, query: query)));
+}

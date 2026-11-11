@@ -1,0 +1,199 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:uuid/uuid.dart';
+import 'api.dart';
+import 'local_store.dart';
+
+class Session extends ChangeNotifier with WidgetsBindingObserver {
+  Session(this.api, this.local, {FlutterSecureStorage? secure}) : secure = secure ?? const FlutterSecureStorage();
+  final Api api;
+  final LocalStore local;
+  final FlutterSecureStorage secure;
+  Json? user;
+  Json? today;
+  List<Json> projects = [];
+  List<Json> history = [];
+  List<Json> queue = [];
+  bool ready = false;
+  bool online = true;
+  bool syncing = false;
+  Object? error;
+  String locale = 'ar';
+  ThemeMode theme = ThemeMode.system;
+  int revision = 0;
+  StreamSubscription<List<ConnectivityResult>>? _connection;
+  Timer? _retry;
+  Future<void>? _syncTask;
+  Future<void>? _refreshTask;
+
+  String? get owner => user?['id'] as String?;
+  bool get admin => user != null && user!['role'] != 'employee';
+  bool get mustChange => user?['change_required'] == true;
+  String get _key => 'beyond:${api.origin}';
+
+  Future<void> initialize() async {
+    try {
+      final saved = await secure.read(key:_key);
+      if (saved != null) {
+        final data = jsonDecode(saved) as Json;
+        api.token = data['token']; api.installation = data['installation']; user = data['user'];
+        _applyPreferences();
+      }
+      if (owner != null) await _loadLocal();
+      api.expired = () { unawaited(_expire()); };
+      WidgetsBinding.instance.addObserver(this);
+      _connection = Connectivity().onConnectivityChanged.listen((links) {
+        if (links.contains(ConnectivityResult.none)) { online = false; notifyListeners(); }
+        else { unawaited(resume()); }
+      });
+      _retry = Timer.periodic(const Duration(seconds:45), (_) => unawaited(resume()));
+    } catch (e) { error = e; }
+    ready = true;
+    notifyListeners();
+    unawaited(resume());
+  }
+
+  Future<void> _persist() => secure.write(key:_key,value:jsonEncode({'token':api.token,'installation':api.installation,'user':user}));
+  void _applyPreferences() {
+    locale = user?['locale'] ?? 'ar';
+    theme = switch(user?['theme']) { 'dark' => ThemeMode.dark, 'light' => ThemeMode.light, _ => ThemeMode.system };
+  }
+  Future<void> _loadLocal() async {
+    final id = owner!;
+    today = await local.read(id,'today');
+    projects = ((await local.read(id,'projects')) as List?)?.cast<Json>() ?? [];
+    history = ((await local.read(id,'history')) as List?)?.cast<Json>() ?? [];
+    queue = await local.receipts(id);
+  }
+  Future<void> login(String phone,String password) async {
+    final data = await api.json('auth/mobile',method:'POST',body:{
+      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0',
+    }) as Json;
+    api.token = data['token']; api.installation = data['installation']; user = data['user'];
+    _applyPreferences();
+    await _persist();
+    await _loadLocal();
+    error = null; online = true; notifyListeners();
+    unawaited(resume());
+  }
+  Future<void> _expire() async {
+    api.token = null;
+    user = null; today = null; projects = []; history = []; queue = [];
+    await _persist();
+    notifyListeners();
+  }
+  Future<void> logout() async {
+    // The installation credential survives sign-out for the same approved installation.
+    await api.json('auth/logout',method:'POST',body:{});
+    if (owner != null) await local.clearCache(owner!);
+    await _expire();
+  }
+  Future<void> password(String old,String password) async {
+    final result = await api.json('me/password',method:'POST',body:{'old':old,'password':password}) as Json;
+    api.token = result['token']; user = {...user!,'change_required':false};
+    await _persist(); notifyListeners(); unawaited(resume());
+  }
+  Future<void> preferences(String language,String appearance) async {
+    await api.json('preferences',method:'PATCH',body:{'locale':language,'theme':appearance});
+    user = {...user!,'locale':language,'theme':appearance}; _applyPreferences();
+    await _persist(); notifyListeners();
+  }
+
+  Future<void> refresh() => _refreshTask ??= _refresh().whenComplete(() => _refreshTask = null);
+  Future<void> _refresh() async {
+    final id = owner;
+    if (id == null || api.token == null || mustChange) return;
+    try {
+      final profile = await api.json('me') as Json;
+      final results = await Future.wait([api.json('attendance/today'),api.json('projects'),api.json('attendance/history')]);
+      if (owner != id) return;
+      user = profile; _applyPreferences();
+      today = results[0] as Json; projects = asRows(results[1]); history = asRows(results[2]);
+      await Future.wait([local.save(id,'today',today),local.save(id,'projects',projects),local.save(id,'history',history),_persist()]);
+      online = true; error = null; revision++;
+    } catch (e) { error = e; if (e is Failure && e.code == 'offline') online = false; }
+    notifyListeners();
+  }
+  Future<void> resume() async {
+    await refresh();
+    if (online) await sync();
+  }
+  Future<void> sync() => _syncTask ??= _sync().whenComplete(() => _syncTask = null);
+  Future<void> _sync() async {
+    final id = owner;
+    if (id == null || api.token == null || mustChange) return;
+    syncing = true; notifyListeners();
+    var submitted = false;
+    try {
+      for (final event in await local.pending(id)) {
+        if (owner != id || api.token == null) break;
+        try {
+          final result = await api.json('attendance/events',method:'POST',body:{...event,'offline':true}) as Json;
+          await local.acknowledge(id,event,result); submitted = true; online = true;
+        } on Failure catch (e) {
+          if (e.code == 'event_conflict' || e.code == 'invalid_fields') {
+            await local.acknowledge(id,event,{'status':'rejected','reason':e.code});
+            continue;
+          }
+          rethrow;
+        }
+      }
+    } catch (e) { error = e; if (e is Failure && e.code == 'offline') online = false; }
+    finally {
+      if (owner == id) queue = await local.receipts(id);
+      syncing = false; notifyListeners();
+    }
+    if (submitted) await refresh();
+  }
+
+  Future<Position> locate() async {
+    if (!await Geolocator.isLocationServiceEnabled()) throw const Failure('location_disabled');
+    var permission = await Geolocator.checkPermission();
+    if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
+    if (permission == LocationPermission.deniedForever) throw const Failure('location_permanent');
+    if (permission == LocationPermission.denied) throw const Failure('location_denied');
+    try {
+      return await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,timeLimit:Duration(seconds:20)));
+    } on TimeoutException { throw const Failure('location_timeout'); }
+  }
+  Future<Json> attend(String kind) async {
+    final id = owner!;
+    final position = await locate();
+    if (owner != id) throw const Failure('login_required');
+    final evidence = <String,dynamic>{'id':const Uuid().v4(),'kind':kind,'client_at':DateTime.now().toUtc().toIso8601String(),
+      'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'offline':!online};
+    // Persist before delivery. A lost response is safely retried using this same event ID.
+    await local.enqueue(id,evidence);
+    Json? result;
+    try {
+      if (online) {
+        result = await api.json('attendance/events',method:'POST',body:evidence) as Json;
+        await local.acknowledge(id,evidence,result);
+        await refresh();
+      }
+    } on Failure catch(e) {
+      if (e.code != 'offline' && e.status < 500 && e.status != 401) {
+        await local.acknowledge(id,evidence,{'status':'rejected','reason':e.code});
+        rethrow;
+      }
+      if (e.code == 'offline') online = false;
+    } finally {
+      if (owner == id) queue = await local.receipts(id);
+      notifyListeners();
+    }
+    return result ?? {'status':'pending'};
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) unawaited(resume()); }
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this); _retry?.cancel(); _connection?.cancel();
+    api.transport.close(); super.dispose();
+  }
+}

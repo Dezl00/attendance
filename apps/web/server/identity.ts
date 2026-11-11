@@ -1,0 +1,101 @@
+import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { audit, digest, one, Problem, requireThat, store, type DB } from "./db";
+
+const derive = promisify(scrypt);
+const dummy = "0".repeat(32) + "." + "0".repeat(128);
+export const safeFields = "id,employee_no,name,phone,employee_type,role,active,change_required,locale,theme,created_at,last_login";
+export const secret = () => randomBytes(32).toString("base64url");
+export const passwordInput = z.string().min(10).max(128);
+export const phoneInput = z.string().trim().max(34).transform(v => {
+  let phone = v.replace(/[٠-٩]/g,c => String(c.charCodeAt(0)-1632)).replace(/[\s()-]/g,"").replace(/^00/,"+");
+  // Canonicalize the common Saudi formats entered without an E.164 plus sign.
+  if (/^9665\d{8}$/.test(phone)) phone = "+" + phone;
+  if (/^5\d{8}$/.test(phone)) phone = "+966" + phone;
+  if (/^05\d{8}$/.test(phone)) phone = "+966" + phone.slice(1);
+  return phone;
+}).pipe(z.string().regex(/^\+[1-9]\d{7,14}$/));
+export async function hashPassword(pass: string) {
+  const salt = randomBytes(16).toString("hex");
+  return salt + "." + ((await derive(pass,salt,64)) as Buffer).toString("hex");
+}
+async function matches(pass: string, encoded: string) {
+  const [salt,hash] = encoded.split(".");
+  return timingSafeEqual((await derive(pass,salt,64)) as Buffer, Buffer.from(hash,"hex"));
+}
+
+export interface Auth { id:string; device:string; session:string; role:"employee"|"admin"|"owner"; change_required:boolean; locale:"ar"|"en" }
+export const isAdmin = (a: Auth) => a.role !== "employee";
+export function admin(a: Auth) { requireThat(isAdmin(a),403,"forbidden"); }
+export async function protectTarget(db: DB, a: Auth, id: string) {
+  admin(a);
+  const u = await one(db,"SELECT id,role FROM users WHERE id=$1 FOR UPDATE",[id]);
+  requireThat(u,404,"not_found");
+  requireThat(u.role !== "owner" || a.id === id,403,"owner_protected");
+  return u;
+}
+const cookie = (r: Request, name: string) => r.headers.get("cookie")?.split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1);
+export const deviceKey = (r: Request, mobile: boolean) => mobile ? r.headers.get("x-installation") : cookie(r,"ba-device");
+const ipOf = (r: Request) => process.env.TRUST_PROXY === "1" ? (r.headers.get("x-real-ip") ?? r.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim().slice(0,70) : "";
+export async function authenticate(tx: DB, req: Request, write = false): Promise<Auth> {
+  const mobile = req.headers.has("authorization");
+  const token = mobile ? req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1] : cookie(req,"ba-session");
+  const key = deviceKey(req,mobile);
+  requireThat(token && key && key.length===43,401,"login_required");
+  const row = await one(tx,`SELECT u.id,u.role,u.change_required,u.locale,d.id AS device,s.id AS session
+    FROM users u JOIN sessions s ON s.user_id=u.id JOIN devices d ON d.id=s.device_id
+    WHERE s.token_hash=$1 AND d.key_hash=$2 AND d.unbound_at IS NULL AND s.revoked_at IS NULL
+    AND s.expires_at>now() AND u.active ${write ? "FOR UPDATE OF u,s,d" : ""}`,[digest(token),digest(key)]);
+  requireThat(row,401,"login_required");
+  await tx.query("UPDATE devices SET last_seen=now() WHERE id=$1 AND (last_seen IS NULL OR last_seen < now()-interval '5 minutes')",[row.device]);
+  return row as Auth;
+}
+export const loginSchema = z.object({phone:phoneInput,password:z.string().min(1).max(128),label:z.string().trim().max(120).optional(),version:z.string().max(40).optional()});
+export async function login(req: Request, input: z.infer<typeof loginSchema>, mobile: boolean) {
+  const db = await store();
+  const ip = ipOf(req);
+  const rateKeys = ["phone:"+digest(input.phone), ...(ip ? ["ip:"+digest(ip)] : [])];
+  for (const key of rateKeys) {
+    const limit = await one(db,`INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
+      attempts=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN 1 ELSE login_limits.attempts+1 END,
+      since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END RETURNING attempts`,[key]);
+    requireThat(limit.attempts <= (key.startsWith("ip:") ? 120 : 12),429,"rate_limited");
+  }
+  const user = await one(db,"SELECT id,password_hash,active FROM users WHERE phone=$1",[input.phone]);
+  if (!(await matches(input.password,user?.password_hash ?? dummy)) || !user?.active) {
+    await audit(db,null,"login_failed",user?.id,{ip}); throw new Problem(401,"invalid_login");
+  }
+  const result = await db.transaction(async tx => {
+    const u = await one(tx,"SELECT * FROM users WHERE id=$1 FOR UPDATE",[user.id]);
+    requireThat(u.active && u.password_hash === user.password_hash,401,"invalid_login");
+    const existing = await one(tx,"SELECT id,key_hash FROM devices WHERE user_id=$1 AND unbound_at IS NULL",[u.id]);
+    let key = deviceKey(req,mobile);
+    if (existing && (!key || existing.key_hash !== digest(key))) {
+      await audit(tx,u.id,"device_blocked",u.id,{ip}); return null;
+    }
+    if (!key || !/^[\w-]{43}$/.test(key)) key = secret();
+    const d = existing ?? await one(tx,`INSERT INTO devices(user_id,key_hash,label,platform,version,last_seen,ip)
+      VALUES($1,$2,$3,$4,$5,now(),$6) RETURNING id`,[u.id,digest(key),input.label || req.headers.get("user-agent")?.slice(0,120) || "Client",mobile?"mobile":"web",input.version ?? "",ip]);
+    if (!existing) await audit(tx,u.id,"device_enrolled",d.id);
+    const token = secret();
+    await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[u.id]);
+    await tx.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '12 hours')",[u.id,d.id,digest(token)]);
+    await tx.query("UPDATE devices SET last_seen=now(),ip=$2 WHERE id=$1",[d.id,ip]);
+    await tx.query("UPDATE users SET last_login=now() WHERE id=$1",[u.id]);
+    await tx.query("DELETE FROM login_limits WHERE key=$1",[rateKeys[0]]);
+    await audit(tx,u.id,"login",d.id);
+    return {token,installation:key,user:await one(tx,"SELECT "+safeFields+" FROM users WHERE id=$1",[u.id])};
+  });
+  requireThat(result,403,"device_blocked");
+  return result;
+}
+export async function changePassword(db:DB, a:Auth, old:string, password:string) {
+  const u=await one(db,"SELECT password_hash FROM users WHERE id=$1 FOR UPDATE",[a.id]);
+  requireThat(await matches(old,u.password_hash),403,"invalid_login");
+  const token=secret();
+  await db.query("UPDATE users SET password_hash=$2,change_required=false WHERE id=$1",[a.id,await hashPassword(password)]);
+  await db.query("UPDATE sessions SET token_hash=$2 WHERE id=$1",[a.session,digest(token)]);
+  await audit(db,a.id,"password_changed",a.id);
+  return token;
+}

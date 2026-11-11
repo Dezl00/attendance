@@ -1,0 +1,52 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { Pool } from "pg";
+import { PGlite } from "@electric-sql/pglite";
+
+export interface DB {
+  query<T extends Record<string, any> = Record<string, any>>(sql: string, values?: any[]): Promise<{ rows: T[] }>;
+}
+interface Store extends DB { transaction<T>(work: (tx: DB) => Promise<T>): Promise<T>; close(): Promise<void> }
+
+async function connect(): Promise<Store> {
+  if (process.env.DATABASE_URL) {
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
+    return {
+      query: (q, v) => pool.query(q, v),
+      async transaction(work) {
+        const c = await pool.connect();
+        try { await c.query("BEGIN"); const result = await work(c); await c.query("COMMIT"); return result; }
+        catch (e) { await c.query("ROLLBACK"); throw e; } finally { c.release(); }
+      },
+      close: () => pool.end(),
+    };
+  }
+  if (!process.env.LOCAL_DATABASE_DIR) throw new Error("Set DATABASE_URL or an explicit LOCAL_DATABASE_DIR for single-process development.");
+  const db = new PGlite(process.env.LOCAL_DATABASE_DIR);
+  await db.waitReady;
+  return { query: (q, v) => db.query(q, v), transaction: work => db.transaction(tx => work(tx)), close: () => db.close() };
+}
+const shared = globalThis as typeof globalThis & { attendanceStore?: Promise<Store> };
+export function store() { return shared.attendanceStore ??= connect().catch(e => { delete shared.attendanceStore; throw e; }); }
+export async function migrate() {
+  const sql = await readFile(path.join(process.cwd(), "database/001_initial.sql"), "utf8");
+  const db = await store();
+  await db.transaction(async tx => {
+    await tx.query("CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, checksum text NOT NULL)");
+    await tx.query("LOCK TABLE schema_migrations IN EXCLUSIVE MODE");
+    const previous = (await tx.query("SELECT checksum FROM schema_migrations WHERE version=1")).rows[0];
+    const checksum = digest(sql.replaceAll("\r\n","\n"));
+    if (previous) { if (previous.checksum !== checksum) throw new Error("Migration 1 checksum mismatch"); return; }
+    // Split only at statement boundaries, preserving the PL/pgSQL function body.
+    for (const statement of sql.match(/(?:\$\$[\s\S]*?\$\$|[^;$]|\$(?!\$))+;/g) ?? []) await tx.query(statement);
+    await tx.query("INSERT INTO schema_migrations VALUES(1,$1)",[checksum]);
+  });
+}
+export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+export async function audit(db: DB, actor: string | null, action: string, subject?: string, detail: unknown = {}) {
+  await db.query("INSERT INTO audit(actor,action,subject,detail) VALUES($1,$2,$3,$4::jsonb)",[actor,action,subject ?? null,JSON.stringify(detail)]);
+}
+export class Problem extends Error { constructor(public status: number, public code: string) { super(code); } }
+export function requireThat(test: unknown, status: number, code: string): asserts test { if (!test) throw new Problem(status,code); }
+export const one = async (db: DB, q: string, v: unknown[] = []) => (await db.query(q,v)).rows[0];

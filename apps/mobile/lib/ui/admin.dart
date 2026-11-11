@@ -1,0 +1,120 @@
+import 'package:flutter/material.dart';
+import '../data/api.dart';
+import '../data/session.dart';
+import '../i18n.dart';
+import 'account.dart';
+import 'common.dart';
+import 'reports.dart';
+
+class Admin extends StatelessWidget {
+  const Admin({super.key,required this.session});
+  final Session session;
+  @override Widget build(BuildContext context)=>Pane(onRefresh:session.refresh,children:[
+    Text(t(context,'Administration'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:20),
+    _Dashboard(session:session),
+    Panel(children:[
+      _go(context,'Employees',Icons.people_outline,Directory(session:session)),
+      _go(context,'Projects',Icons.apartment_outlined,Projects(session:session)),
+      _go(context,'Attendance',Icons.fact_check_outlined,Reports(session:session)),
+      _go(context,'Pending reviews',Icons.rule_folder_outlined,Reviews(session:session)),
+      _go(context,'Reports',Icons.description_outlined,Reports(session:session)),
+      _go(context,'Devices and sessions',Icons.devices_other_outlined,Directory(session:session)),
+      _go(context,'Audit log',Icons.history_outlined,AuditLog(session:session)),
+      _go(context,'Settings',Icons.settings_outlined,PolicyEditor(session:session)),
+    ])
+  ]);
+  Widget _go(BuildContext c,String label,IconData icon,Widget screen)=>ListTile(contentPadding:EdgeInsets.zero,leading:Icon(icon),title:Text(t(c,label)),trailing:const Icon(Icons.chevron_right),onTap:()=>showPage(c,label,screen));
+}
+
+class _Dashboard extends StatefulWidget{const _Dashboard({required this.session});final Session session;@override State<_Dashboard> createState()=>_DashboardState();}
+class _DashboardState extends State<_Dashboard>{
+  Json? data; Object? error;
+  @override void initState(){super.initState();load();}
+  Future<void> load()async{try{final v=await widget.session.api.json('dashboard') as Json;if(mounted)setState((){data=v;error=null;});}catch(e){if(mounted)setState(()=>error=e);}}
+  @override Widget build(BuildContext c){
+    if(data==null&&error==null)return const Skeleton(rows:2);
+    if(error!=null)return Hint(error!,retry:load);
+    final s=data!['stats'] as Json;
+    final stats=<String>['employees','active','checked_in','completed','open','absent','pending',if(s['late']!=null)'late'];
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Wrap(spacing:12,runSpacing:12,children:[for(final key in stats)SizedBox(width:145,child:Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(t(c,key=='checked_in'?'Check in':key=='completed'?'Completed':key=='pending'?'Pending reviews':key=='open'?'Open records':key=='late'?'Late minutes':key),maxLines:2,overflow:TextOverflow.ellipsis),
+        const SizedBox(height:6),Text('${s[key]??0}',style:Theme.of(c).textTheme.headlineSmall),
+      ]))))]),
+      const SizedBox(height:16),Panel(children:[Text(t(c,'Projects'),style:Theme.of(c).textTheme.titleMedium),for(final row in (data!['projects'] as List).cast<Json>())detail(c,row['name'].toString(),row['count'])])
+    ]);
+  }
+}
+
+class Directory extends StatelessWidget{
+  const Directory({super.key,required this.session});final Session session;
+  @override Widget build(BuildContext c)=>Column(children:[
+    Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(c,'Add employee',PersonEditor(session:session,reload:(){})),child:Text(t(c,'Add employee')))),
+    Expanded(child:RemoteList(api:session.api,path:'employees',builder:(c,row,reload)=>Panel(children:[
+      ListTile(contentPadding:EdgeInsets.zero,title:Text(row['name']),subtitle:Text('${row['employee_no']} · ${row['phone']}'),trailing:Status(row['active']==true?'active':'inactive'),
+        onTap:()=>showPage(c,'Employee details',PersonEditor(session:session,person:row,reload:reload))),
+    ])))
+  ]);
+}
+
+class PersonEditor extends StatefulWidget{
+  const PersonEditor({super.key,required this.session,this.person,required this.reload});final Session session;final Json? person;final VoidCallback reload;
+  @override State<PersonEditor> createState()=>_PersonEditorState();
+}
+class _PersonEditorState extends State<PersonEditor>{
+  final form=GlobalKey<FormState>();
+  late final name=TextEditingController(text:widget.person?['name']??''),number=TextEditingController(text:widget.person?['employee_no']??''),phone=TextEditingController(text:widget.person?['phone']??''),password=TextEditingController();
+  late String type=(widget.person?['employee_type'] as String?)??'worker',role=widget.person?['role']=='owner'?'admin':(widget.person?['role'] as String?)??'employee';late bool active=widget.person?['active']==true;
+  @override void dispose(){name.dispose();number.dispose();phone.dispose();password.dispose();super.dispose();}
+  @override Widget build(BuildContext c)=>Pane(children:[Form(key:form,child:Panel(children:[
+    field(c,name,'Name'),field(c,number,'Employee ID'),field(c,phone,'Mobile number',keyboard:TextInputType.phone),
+    DropdownButtonFormField<String>(initialValue:type,decoration:InputDecoration(labelText:t(c,'Employee type')),items:const ['worker','supervisor','engineer','administrative'].map((x)=>DropdownMenuItem<String>(value:x,child:Text(x))).toList(),onChanged:(x)=>setState(()=>type=x!)),
+    DropdownButtonFormField<String>(initialValue:role,decoration:InputDecoration(labelText:t(c,'Role')),items:const ['employee','admin'].map((x)=>DropdownMenuItem<String>(value:x,child:Text(x))).toList(),onChanged:widget.person?['role']=='owner'?null:(x)=>setState(()=>role=x!)),
+    SwitchListTile(contentPadding:EdgeInsets.zero,value:active,title:Text(t(c,'Active')),onChanged:widget.person?['role']=='owner'?null:(x)=>setState(()=>active=x)),
+    field(c,password,'New password',secret:true,required:widget.person==null),
+    Submit(label:'Save',action:()async{if(!form.currentState!.validate())return;final body=<String,dynamic>{'name':name.text.trim(),'employee_no':number.text.trim(),'phone':phone.text.trim(),'employee_type':type,'role':role,'active':active};if(password.text.isNotEmpty)body['password']=password.text;await widget.session.api.json(widget.person==null?'employees':'employees/${widget.person!['id']}',method:widget.person==null?'POST':'PATCH',body:body);widget.reload();if(c.mounted)Navigator.pop(c);}),
+    if(widget.person!=null)TextButton(onPressed:()=>showPage(c,'Devices and sessions',Devices(session:widget.session,employee:widget.person!['id'])),child:Text(t(c,'Devices and sessions'))),
+  ]))]);
+}
+
+class Projects extends StatelessWidget{
+  const Projects({super.key,required this.session});final Session session;
+  @override Widget build(BuildContext c)=>Column(children:[
+    Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(c,'Add project',ProjectEditor(session:session,reload:(){})),child:Text(t(c,'Add project')))),
+    Expanded(child:RemoteList(api:session.api,path:'projects?all=1',builder:(c,row,reload)=>Panel(children:[
+      ListTile(contentPadding:EdgeInsets.zero,title:Text(row['name']),subtitle:Text('${row['code']} · ${row['region']}'),trailing:Status(row['active']==true?'active':'inactive'),onTap:()=>showPage(c,'Projects',ProjectEditor(session:session,project:row,reload:reload)))
+    ])))
+  ]);
+}
+class ProjectEditor extends StatefulWidget{const ProjectEditor({super.key,required this.session,this.project,required this.reload});final Session session;final Json? project;final VoidCallback reload;@override State<ProjectEditor> createState()=>_ProjectEditorState();}
+class _ProjectEditorState extends State<ProjectEditor>{
+  final form=GlobalKey<FormState>();late final name=TextEditingController(text:widget.project?['name']??''),code=TextEditingController(text:widget.project?['code']??''),region=TextEditingController(text:widget.project?['region']??''),address=TextEditingController(text:widget.project?['address']??''),description=TextEditingController(text:widget.project?['description']??''),latitude=TextEditingController(text:'${widget.project?['latitude']??''}'),longitude=TextEditingController(text:'${widget.project?['longitude']??''}'),radius=TextEditingController(text:'${widget.project?['radius']??100}');late bool active=widget.project?['active']??true;
+  @override void dispose(){for(final x in [name,code,region,address,description,latitude,longitude,radius])x.dispose();super.dispose();}
+  @override Widget build(BuildContext c)=>Pane(children:[Form(key:form,child:Panel(children:[
+    field(c,name,'Name'),field(c,code,'Code'),field(c,region,'Region'),field(c,address,'Address',required:false),field(c,description,'Description',required:false,lines:3),field(c,latitude,'Latitude',keyboard:TextInputType.number),field(c,longitude,'Longitude',keyboard:TextInputType.number),field(c,radius,'Radius (m)',keyboard:TextInputType.number),
+    SwitchListTile(contentPadding:EdgeInsets.zero,value:active,title:Text(t(c,'Active')),onChanged:(x)=>setState(()=>active=x)),
+    Submit(label:'Save',action:()async{if(!form.currentState!.validate())return;final lat=double.tryParse(latitude.text),lon=double.tryParse(longitude.text),r=int.tryParse(radius.text);if(lat==null||lon==null||r==null){notify(c,t(c,'Numbers are invalid'));return;}await widget.session.api.json(widget.project==null?'projects':'projects/${widget.project!['id']}',method:widget.project==null?'POST':'PATCH',body:{'name':name.text.trim(),'code':code.text.trim(),'region':region.text.trim(),'address':address.text.trim(),'description':description.text.trim(),'latitude':lat,'longitude':lon,'radius':r,'active':active});widget.reload();if(c.mounted)Navigator.pop(c);})
+  ]))]);
+}
+
+class Reviews extends StatelessWidget{
+  const Reviews({super.key,required this.session});final Session session;
+  @override Widget build(BuildContext c)=>RemoteList(api:session.api,path:'events?review=1',builder:(c,row,reload)=>Panel(children:[
+    Text('${t(c,row['kind'])} · ${row['name']}',style:Theme.of(c).textTheme.titleMedium),Status(row['status']),detail(c,'Location accuracy',row['accuracy']),detail(c,'Reason',row['reason']),
+    if(row['status']=='review')Wrap(spacing:10,children:[for(final approve in [true,false])Submit(label:approve?'Approve':'Reject',action:()async{final reason=await reviewReason(c,approve?'Approve':'Reject');if(reason==null)return;await session.api.json('events/${row['id']}/review',method:'POST',body:{'approve':approve,'reason':reason});reload();await session.refresh();})])
+  ]));
+}
+class AuditLog extends StatelessWidget{const AuditLog({super.key,required this.session});final Session session;@override Widget build(BuildContext c)=>RemoteList(api:session.api,path:'audit',builder:(c,row,reload)=>Panel(children:[Text(row['action'],style:Theme.of(c).textTheme.titleMedium),detail(c,'Date',stamp(row['created_at'])),detail(c,'Name',row['name']),detail(c,'Status',row['subject'])]));}
+class PolicyEditor extends StatefulWidget{const PolicyEditor({super.key,required this.session});final Session session;@override State<PolicyEditor> createState()=>_PolicyEditorState();}
+class _PolicyEditorState extends State<PolicyEditor>{
+  Json? policy;Object? error;final reason=TextEditingController();
+  @override void initState(){super.initState();load();}@override void dispose(){reason.dispose();super.dispose();}
+  Future<void> load()async{try{final p=await widget.session.api.json('policy') as Json;if(mounted)setState((){policy=p;error=null;});}catch(e){if(mounted)setState(()=>error=e);}}
+  @override Widget build(BuildContext c){if(policy==null&&error==null)return const Skeleton();if(error!=null)return Hint(error!,retry:load);final p=policy!;return Pane(children:[Form(child:Panel(children:[
+    for(final item in [('late_enabled','Enable lateness'),('grace_enabled','Enable grace period'),('warnings','Warnings'),('deductions','Deductions')])SwitchListTile(contentPadding:EdgeInsets.zero,value:p[item.$1] as bool,title:Text(t(c,item.$2)),onChanged:(x)=>setState(()=>p[item.$1]=x)),
+    TextFormField(initialValue:'${p['grace_minutes']}',keyboardType:TextInputType.number,decoration:InputDecoration(labelText:t(c,'Grace period (minutes)')),onChanged:(x)=>p['grace_minutes']=int.tryParse(x)??p['grace_minutes']),
+    TextFormField(initialValue:'${p['max_accuracy']}',keyboardType:TextInputType.number,decoration:InputDecoration(labelText:t(c,'GPS accuracy (m)')),onChanged:(x)=>p['max_accuracy']=int.tryParse(x)??p['max_accuracy']),
+    DropdownButtonFormField<String>(initialValue:p['overtime'] as String,decoration:InputDecoration(labelText:t(c,'Overtime')),items:const ['record','automatic','approval'].map((x)=>DropdownMenuItem<String>(value:x,child:Text(x))).toList(),onChanged:(x)=>p['overtime']=x),
+    field(c,reason,'Reason'),Submit(label:'Save',action:()async{await widget.session.api.json('policy',method:'PATCH',body:{...p,'reason':reason.text.trim()});await load();if(c.mounted)notify(c,t(c,'Updated'));})
+  ]))]);}
+}

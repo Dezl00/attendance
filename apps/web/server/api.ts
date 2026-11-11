@@ -1,0 +1,177 @@
+import { z } from "zod";
+import { audit, one, Problem, requireThat, store, type DB } from "./db";
+import { admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, type Auth } from "./identity";
+import { currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEvent, submitEvent } from "./attendance";
+import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
+import { reportFilter, reporting } from "./reports";
+import { riyadhDay } from "../lib/schedule";
+
+const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+function sessionCookie(res:Response,req:Request,name:string,val:string,age:number) {
+  const secure=new URL(process.env.PUBLIC_ORIGIN??req.url).protocol==="https:" || (process.env.NODE_ENV==="production" && !process.env.LOCAL_DATABASE_DIR);
+  res.headers.append("Set-Cookie",name+"="+val+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+age+(secure?"; Secure":""));
+}
+const review=z.object({approve:z.boolean(),reason:z.string().trim().min(1).max(800)});
+const idCheck=(s:string|undefined)=>z.uuid().parse(s);
+const listing=(u:URL)=>{const page=z.coerce.number().int().min(1).max(100000).parse(u.searchParams.get("page")??1);return (page-1)*80;};
+async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Response> {
+  const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH";
+  const ok=(v:unknown={ok:true})=>json(v);
+  if(route==="me" && get) return ok(await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]));
+  if(route==="auth/logout" && post) {
+    await db.query("UPDATE sessions SET revoked_at=now() WHERE id=$1",[a.session]);await audit(db,a.id,"logout",a.session);
+    const res=ok();sessionCookie(res,req,"ba-session","",0);return res;
+  }
+  if(route==="me/password" && post) {
+    const v=z.object({old:z.string().max(128),password:passwordInput}).parse(body);
+    const token=await changePassword(db,a,v.old,v.password);
+    const mobile=req.headers.has("authorization"),res=ok(mobile?{token}:{ok:true});
+    if(!mobile)sessionCookie(res,req,"ba-session",token,43200);return res;
+  }
+  requireThat(!a.change_required,403,"change_password");
+  if(route==="preferences" && patch) {
+    const v=prefs.parse(body);await db.query("UPDATE users SET locale=$2,theme=$3 WHERE id=$1",[a.id,v.locale,v.theme]);return ok(v);
+  }
+  if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
+  if(route==="dashboard" && get)return ok(await dashboard(db,a));
+  if(section==="projects" && !action) {
+    if(get && !id) {
+      const all=isAdmin(a) && url.searchParams.get("all")==="1";
+      return ok((await db.query("SELECT * FROM projects "+(all?"":"WHERE active")+" ORDER BY name,id")).rows);
+    }
+    if((post&&!id)||(patch&&id)) return ok(await saveProject(db,a,body,id?idCheck(id):undefined));
+  }
+  if(section==="employees") {
+    admin(a);
+    if(!id && get) {
+      const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
+      return ok((await db.query(`SELECT ${safeFields} FROM users WHERE (name ILIKE $1 OR phone ILIKE $1 OR employee_no ILIKE $1)
+        AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY employee_no LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
+    }
+    if((post&&!id)||(patch&&id&&!action)) return ok(await savePerson(db,a,body,id?idCheck(id):undefined));
+    if(id && !action && get){const u=await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
+    if(action==="devices" && get)return ok(await devices(db,a,idCheck(id)));
+    if(["revoke","unbind"].includes(action) && post) {
+      await protectTarget(db,a,idCheck(id));
+      await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
+      if(action==="unbind")await db.query("UPDATE devices SET unbound_at=now() WHERE user_id=$1 AND unbound_at IS NULL",[id]);
+      await audit(db,a.id,"device_"+action,id);return ok();
+    }
+  }
+  if(route==="attendance/today" && get) {
+    const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,r.net_minutes,
+      CASE WHEN (SELECT late_enabled FROM policies ORDER BY id DESC LIMIT 1) THEN r.late_minutes ELSE NULL END late_minutes
+      FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
+      WHERE r.user_id=$1 AND (r.work_day=$2 OR r.out_at IS NULL) ORDER BY (r.out_at IS NULL) DESC,r.work_day DESC LIMIT 1`,[a.id,riyadhDay()]);
+    return ok({record:rec??null,day:riyadhDay(),max_accuracy:(await currentPolicy(db)).max_accuracy});
+  }
+  if(route==="attendance/events" && post) {
+    requireThat(!body?.user_id || body.user_id===a.id,403,"forbidden");
+    requireThat(!body?.device_id || body.device_id===a.device,403,"device_blocked");
+    return ok(await submitEvent(db,a,eventInput.parse(body)));
+  }
+  if(route==="attendance/history" && get) {
+    const target=url.searchParams.get("employee")??a.id;
+    if(target!==a.id)admin(a);
+    const p=await currentPolicy(db);
+    const result=await db.query(`SELECT r.id,r.work_day::text,r.in_at,r.out_at,r.net_minutes,r.actual_minutes,r.overtime_minutes,r.corrected,
+      CASE WHEN $2::boolean THEN r.late_minutes ELSE NULL END late_minutes,
+      pi.name in_project,po.name out_project FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
+      WHERE user_id=$1 ORDER BY work_day DESC LIMIT 80 OFFSET $3`,[idCheck(target),p.late_enabled,listing(url)]);
+    return ok(result.rows);
+  }
+  if(route==="events" && get) {
+    const all=url.searchParams.get("review")==="1";if(all)admin(a);
+    return ok((await db.query(`SELECT e.id,u.name,e.kind,e.status,e.reason,e.client_at,e.received_at,e.offline,e.accuracy,p.name project,e.distance,
+      e.review_note FROM events e JOIN users u ON u.id=e.user_id LEFT JOIN projects p ON p.id=e.project_id
+      WHERE ${all?"e.status='review'":"u.id=$1"} ORDER BY e.received_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
+  }
+  if(section==="events" && action==="review" && post){const r=review.parse(body);await reviewEvent(db,a,idCheck(id),r.approve,r.reason);return ok();}
+  if(route==="corrections" && post) {
+    const c=correctionInput.parse(body); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)admin(a);
+    const row=await one(db,"INSERT INTO corrections(user_id,work_day,requested_in,requested_out,reason) VALUES($1,$2,$3,$4,$5) RETURNING id,status",[target,c.work_day,c.requested_in??null,c.requested_out??null,c.reason]);
+    await audit(db,a.id,"correction_requested",row.id);return ok(row);
+  }
+  if(route==="corrections" && get) {
+    const all=isAdmin(a)&&url.searchParams.get("all")==="1";
+    return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.work_day::text,c.requested_in,c.requested_out,c.reason,c.status,c.response FROM corrections c
+      JOIN users u ON u.id=c.user_id ${all?"":"WHERE u.id=$1"} ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
+  }
+  if(section==="corrections" && action==="review" && post){const r=review.parse(body);await reviewCorrection(db,a,idCheck(id),r.approve,r.reason);return ok();}
+  if(route==="policy") {
+    admin(a);if(get)return ok(await currentPolicy(db));
+    if(patch){const p=policy.parse(body),keys=Object.keys(p);await db.query("LOCK TABLE policies IN EXCLUSIVE MODE");
+      const previous=await currentPolicy(db),row=await one(db,"INSERT INTO policies("+keys.join(",")+",actor) VALUES("+keys.map((_,i)=>"$"+(i+1)).join(",")+",$"+(keys.length+1)+") RETURNING *",[...Object.values(p),a.id]);
+      await audit(db,a.id,"policy_changed",String(row.id),{previous,current:row});return ok(row);}
+  }
+  if(route==="policy/history" && get){admin(a);return ok((await db.query("SELECT * FROM policies ORDER BY id DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);}
+  if(route==="exceptions") {
+    admin(a);
+    if(get)return ok((await db.query("SELECT x.*,u.name FROM exceptions x JOIN users u ON u.id=x.user_id ORDER BY work_day DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);
+    if(post){const x=exceptionInput.parse(body);requireThat(x.kind!=="friday_work"||new Date(x.work_day+"T12:00Z").getUTCDay()===5,422,"invalid_time");
+      await db.query("INSERT INTO exceptions(user_id,work_day,kind,reason,actor) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,work_day) DO UPDATE SET kind=excluded.kind,reason=excluded.reason,actor=excluded.actor",[x.user_id,x.work_day,x.kind,x.reason,a.id]);await audit(db,a.id,"exception_set",x.user_id,x);return ok();}
+  }
+  if(section==="adjustments") {
+    const p=await currentPolicy(db);
+    if(!id && get)return ok((await db.query(`SELECT j.*,u.name FROM adjustments j JOIN users u ON u.id=j.user_id WHERE
+      ($1::boolean OR j.user_id=$2) AND ($3::boolean OR j.kind='overtime') ORDER BY j.created_at DESC LIMIT 80 OFFSET $4`,[isAdmin(a),a.id,p.late_enabled,listing(url)])).rows);
+    admin(a);
+    if(!id && post){const j=adjustmentInput.parse(body);requireThat(j.kind==="overtime"?p.overtime!=="record":p.late_enabled && (j.kind==="warning"?p.warnings:p.deductions),409,"policy_disabled");
+      const rec=await one(db,"SELECT user_id FROM attendance WHERE id=$1",[j.record_id]);requireThat(rec,404,"not_found");
+      const saved=await one(db,"INSERT INTO adjustments(user_id,record_id,kind,amount,reason,status,actor) VALUES($1,$2,$3,$4,$5,'review',$6) RETURNING id",[rec.user_id,j.record_id,j.kind,j.amount,j.reason,a.id]);
+      await audit(db,a.id,"adjustment_requested",saved.id,j);return ok(saved);}
+    if(action==="review"&&post){const r=review.parse(body);const j=await one(db,"SELECT kind,status FROM adjustments WHERE id=$1 FOR UPDATE",[idCheck(id)]);
+      requireThat(j?.status==="review",409,"already_reviewed");requireThat(!r.approve || (j.kind==="overtime"?p.overtime!=="record":p.late_enabled && (j.kind==="warning"?p.warnings:p.deductions)),409,"policy_disabled");
+      await db.query("UPDATE adjustments SET status=$2,reviewer=$3 WHERE id=$1",[id,r.approve?"approved":"rejected",a.id]);await audit(db,a.id,"adjustment_reviewed",id,r);return ok();}
+  }
+  if(route==="audit" && get){admin(a);return ok((await db.query("SELECT a.id,a.action,a.subject,a.detail,a.created_at,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE ($1='' OR a.subject=$1 OR a.actor::text=$1) ORDER BY a.id DESC LIMIT 80 OFFSET $2",[url.searchParams.get("employee")??"",listing(url)])).rows);}
+  if(route==="reports" && get) {
+    const f=reportFilter(url.searchParams),doc=await reporting(db,a,f);
+    if(f.format==="json")return ok({...doc,total:doc.rows.length,rows:doc.rows.slice((f.page-1)*80,f.page*80)});
+    const {renderReportFile}=await import("./report-files");const bytes=await renderReportFile(doc,f.format);
+    await audit(db,a.id,"report_export",f.type,{format:f.format,from:f.from,to:f.to});
+    return new Response(new Uint8Array(bytes),{headers:{"Cache-Control":"no-store","Content-Type":f.format==="pdf"?"application/pdf":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition":'attachment; filename="Beyond-Attendance-'+f.type+"-"+f.from+"."+f.format+'"'}});
+  }
+  throw new Problem(404,"not_found");
+}
+
+export async function dispatch(req:Request,parts:string[]) {
+  try {
+    requireThat(parts.length<=3,404,"not_found");
+    const read=req.method==="GET";
+    let body:unknown={};
+    if(!read) {
+      const origin=req.headers.get("origin");
+      if(origin) {
+        const configured=new URL(process.env.PUBLIC_ORIGIN??req.url).origin;
+        // Local/LAN previews may be opened through a machine IP while PUBLIC_ORIGIN
+        // remains loopback. Production still accepts only its configured origin.
+        const requestOrigin=new URL(req.url).origin;
+        const host=req.headers.get("x-forwarded-host") ?? req.headers.get("host");
+        const protocol=req.headers.get("x-forwarded-proto") ?? new URL(req.url).protocol.replace(":","");
+        const browserOrigin=host ? protocol+"://"+host : requestOrigin;
+        requireThat(origin===configured || (!!process.env.LOCAL_DATABASE_DIR && origin===browserOrigin),403,"origin_denied");
+      }
+      requireThat(req.headers.get("content-type")?.split(";")[0]==="application/json",415,"json_required");
+      requireThat(Number(req.headers.get("content-length")??0)<=65536,413,"invalid_fields");
+      const raw=await req.text();requireThat(raw.length<=65536,413,"invalid_fields");
+      try {body=JSON.parse(raw);} catch {throw new Problem(400,"invalid_fields");}
+    }
+    const path=parts.join("/");
+    if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
+      const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
+      const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;
+    }
+    return await (await store()).transaction(async db=>data(db,await authenticate(db,req,!read),req,parts,body));
+  } catch(err) {
+    if(err instanceof Problem)return json({error:err.code},err.status);
+    if(err instanceof z.ZodError)return json({error:"invalid_fields",fields:err.issues.map(i=>i.path.join("."))},422);
+    const code=(err as {code?:string}).code;
+    if(code==="23505")return json({error:"duplicate"},409);
+    if(code==="23503" || code==="23514")return json({error:"invalid_fields"},422);
+    console.error("[attendance-api]",err instanceof Error?err.name:"Error",code??"unexpected");
+    if(process.env.LOCAL_DATABASE_DIR)console.error((err as Error).message);
+    return json({error:"service_unavailable"},503);
+  }
+}

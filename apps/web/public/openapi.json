@@ -1,0 +1,30 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Beyond Attendance API",
+    "version": "1.0.0",
+    "description": "Shared API for the Beyond Attendance web and mobile clients."
+  },
+  "servers": [{"url": "/api/v1"}],
+  "paths": {
+    "/auth/login": {"post": {"summary": "Create a web session", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Login"}}}}, "responses": {"200": {"description": "Session cookie created"}, "401": {"$ref": "#/components/responses/Error"}}}},
+    "/auth/mobile": {"post": {"summary": "Create a mobile session", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Login"}}}}, "responses": {"200": {"description": "Bearer session and installation credential"}}}},
+    "/me": {"get": {"summary": "Current profile", "security": [{"session": []}], "responses": {"200": {"description": "Profile"}}}},
+    "/projects": {"get": {"summary": "Active projects", "security": [{"session": []}], "responses": {"200": {"description": "Project list"}}, "post": {"summary": "Create project", "security": [{"session": []}], "responses": {"200": {"description": "Project"}, "403": {"$ref": "#/components/responses/Error"}}}}},
+    "/attendance/today": {"get": {"summary": "Current attendance status", "security": [{"session": []}], "responses": {"200": {"description": "Current record and GPS policy"}}}},
+    "/attendance/events": {"post": {"summary": "Submit attendance evidence", "security": [{"session": []}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AttendanceEvent"}}}}, "responses": {"200": {"description": "Approved, rejected, or review status"}, "409": {"$ref": "#/components/responses/Error"}, "422": {"$ref": "#/components/responses/Error"}}}},
+    "/attendance/history": {"get": {"summary": "Attendance history", "security": [{"session": []}], "responses": {"200": {"description": "History list"}}}},
+    "/corrections": {"get": {"summary": "Correction requests", "security": [{"session": []}], "responses": {"200": {"description": "Request list"}}, "post": {"summary": "Request a correction", "security": [{"session": []}], "responses": {"200": {"description": "Created request"}}}},
+    "/reports": {"get": {"summary": "Preview or download report", "security": [{"session": []}], "parameters": [{"name": "from", "in": "query", "schema": {"type": "string", "format": "date"}}, {"name": "to", "in": "query", "schema": {"type": "string", "format": "date"}}, {"name": "type", "in": "query", "schema": {"type": "string"}}, {"name": "format", "in": "query", "schema": {"type": "string", "enum": ["json", "pdf", "xlsx"]}}], "responses": {"200": {"description": "Report content"}}}},
+    "/dashboard": {"get": {"summary": "Administrative dashboard", "security": [{"session": []}], "responses": {"200": {"description": "Administrative metrics"}, "403": {"$ref": "#/components/responses/Error"}}}}
+  },
+  "components": {
+    "securitySchemes": {"session": {"type": "http", "scheme": "bearer", "description": "Mobile clients send a bearer session plus X-Installation. Web clients use HttpOnly cookies."}},
+    "responses": {"Error": {"description": "Machine-readable error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}},
+    "schemas": {
+      "Login": {"type": "object", "required": ["phone", "password"], "properties": {"phone": {"type": "string", "example": "+966512345678"}, "password": {"type": "string", "minLength": 1}, "label": {"type": "string"}, "version": {"type": "string"}}},
+      "AttendanceEvent": {"type": "object", "required": ["id", "kind", "client_at", "latitude", "longitude", "accuracy"], "properties": {"id": {"type": "string", "format": "uuid"}, "kind": {"type": "string", "enum": ["in", "out"]}, "client_at": {"type": "string", "format": "date-time"}, "latitude": {"type": "number"}, "longitude": {"type": "number"}, "accuracy": {"type": "number"}, "offline": {"type": "boolean"}}},
+      "Error": {"type": "object", "required": ["error"], "properties": {"error": {"type": "string"}}}
+    }
+  }
+}}
