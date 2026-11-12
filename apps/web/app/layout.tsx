@@ -6,6 +6,7 @@ import { BrandSplash } from "../components/brand-splash";
 import { RegisterWorker } from "../components/register-worker";
 import { riyadhDay } from "../lib/schedule";
 import "./globals.css";
+import "./workspace-design.css";
 
 export const metadata:Metadata={title:"Beyond Attendance",applicationName:"Beyond Attendance",manifest:"/manifest.webmanifest",
   icons:{icon:"/icon.svg",apple:"/apple-touch-icon.png"},robots:{index:false,follow:false},appleWebApp:{capable:true,title:"Beyond Attendance"}};

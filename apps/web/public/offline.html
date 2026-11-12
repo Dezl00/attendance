@@ -34,7 +34,7 @@
         <div class="panel-heading"><h2 id="name"></h2><time id="today"></time></div>
         <p class="muted" data-copy="reviewNote">سيُحفظ الموقع ووقت الجهاز محليًا، ثم يُرسل الطلب للمراجعة عند عودة الاتصال.</p>
         <dl class="summary">
-          <div><dt data-copy="schedule">ساعات الدوام</dt><dd><bdi>06:00 – 15:00</bdi></dd></div>
+          <div><dt data-copy="schedule">ساعات الدوام</dt><dd><bdi>6:00 AM – 3:00 PM</bdi></dd></div>
           <div><dt data-copy="lastRecord">آخر حالة محفوظة</dt><dd id="last-record"></dd></div>
         </dl>
         <p id="cache-date" class="muted"></p>
@@ -44,6 +44,11 @@
         </div>
         <p id="location" class="muted" role="status"></p>
       </section>
+      <dl class="saved-metrics">
+        <div><dt data-copy="in">حضور</dt><dd id="saved-in" dir="ltr">—</dd></div>
+        <div><dt data-copy="out">انصراف</dt><dd id="saved-out" dir="ltr">—</dd></div>
+        <div><dt data-copy="worked">ساعات العمل الفعلية</dt><dd id="saved-hours" dir="ltr">—</dd></div>
+      </dl>
       <section class="panel">
         <div class="panel-heading"><h2 data-copy="queue">طلبات المزامنة</h2><button class="text-button" id="sync" type="button" data-copy="sync">مزامنة</button></div>
         <p id="queue-empty" class="muted" data-copy="empty">لا توجد طلبات محفوظة لهذا الحساب.</p>

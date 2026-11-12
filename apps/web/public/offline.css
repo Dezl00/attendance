@@ -85,3 +85,11 @@ dt { font-size: 14px; }
   .actions button { padding-inline: 9px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.topbar { background: var(--surface); }
+body { background: var(--muted-surface); }
+.panel { border-radius: 18px; }
+.panel-heading { border-bottom: 1px solid var(--border); padding-bottom: 14px; }
+.actions .primary { background: #2650a0; border-color: #2650a0; }
+.saved-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.saved-metrics > div { padding: clamp(8px,2vw,20px); border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.saved-metrics dd { width: fit-content; font-variant-numeric: tabular-nums; font-size: clamp(14px,3vw,27px); }

@@ -18,12 +18,12 @@ function ScheduleCard(){
 }
 export function Today(){
   const {tr}=useWorkspace(),{user}=useSession();
-  return <Pane id="/"><div className="home-grid"><AttendanceAction/><ScheduleCard/></div>
+  return <Pane id="/"><AttendanceAction/><div className="home-grid home-details"><ScheduleCard/>
     <section className="card"><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <div className="menu-list"><MenuLink href="/history" icon={<FileClock size={19}/>}>{tr("history")}</MenuLink>
       <MenuLink href="/calendar" icon={<CalendarDays size={19}/>}>{tr("calendar")}</MenuLink>
       <MenuLink href="/reports" icon={<Clock3 size={19}/>}>{tr("reports")}</MenuLink></div></section>
-  </Pane>;
+  </div></Pane>;
 }
 export function Week(){
   const {tr,t,today,locale}=useWorkspace();

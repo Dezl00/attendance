@@ -6,6 +6,7 @@ import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
 import { Notice,Skeleton } from "./common";
 import { riyadhDay } from "../lib/schedule";
+import { WorkMetrics, RiyadhClock, useClock } from "./work-clock";
 
 export function AttendanceAction(){
   const {user,device,online,syncVersion,refresh}=useSession(),{tr,today}=useWorkspace();
@@ -23,6 +24,12 @@ export function AttendanceAction(){
   const pending=queue.filter(e=>(e.state==="waiting"||e.state==="review") && riyadhDay(new Date(e.client_at))===today);
   const last=pending.at(-1),done=!!record?.out_at || last?.kind==="out";
   const kind=record?.in_at||last?.kind==="in"?"out":"in";
+  const now = useClock();
+  useEffect(() => {
+    if (!completion) return;
+    const timer = window.setTimeout(() => setCompletion(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [completion]);
   async function register(){
     if(busy||done||!state)return;setBusy(true);setResult("");setError("");setCompletion(null);
     try {
@@ -34,21 +41,33 @@ export function AttendanceAction(){
         try{
           const res=await api("attendance/events","POST",event);
           await storage.update({...event,state:res.status,reason:res.reason,project_id:res.project_id,distance:res.distance});
-          if(res.status==="rejected")setError(res.reason);else {setResult(res.status);if(res.status==="approved"){setCompletion(kind);window.setTimeout(()=>setCompletion(current=>current===kind?null:current),1600);}}
+          if(res.status==="rejected")setError(res.reason);else {setResult(res.status);if(res.status==="approved")setCompletion(kind);}
         }catch(e){if(e instanceof TypeError)setResult("waiting");else throw e;}
       }else setResult("waiting");
     }catch(e){setError((e as Error).message);}
     finally{refresh();setBusy(false);}
   }
   if(!state && !field.error)return <Skeleton variant="card"/>;
-  return <section className="card attendance-card">
-    <Notice code={error||field.error}/><Notice code={result} good/>
-    <div className="mobile-attendance-control">
-      <button className={"primary action-button mobile-attendance-button"+(busy?" is-registering":"")+(completion?" is-complete":"")} disabled={busy||!state||done} onClick={register} aria-live="polite">
-        <svg className="attendance-ring" viewBox="0 0 100 100" aria-hidden="true"><circle className="attendance-ring-track" cx="50" cy="50" r="46"/><circle className="attendance-ring-progress" cx="50" cy="50" r="46"/></svg>
-        <span className="attendance-button-content">{completion?<Check className="attendance-check" size={44}/>:busy?<span className="button-spinner" aria-hidden="true"/>:kind==="in"?<LogIn size={31}/>:<LogOut size={31}/>}<span>{tr(done?(last?"review":"done"):kind)}</span></span>
-      </button>
-      {completion&&<p className="mobile-attendance-caption">{tr(completion==="in"?"attendance_registered":"departure_registered")}</p>}
+  const label = completion ? (completion === "in" ? "attendance_registered" : "departure_registered")
+    : busy ? "loading" : done ? (last ? "review" : "done") : kind;
+  const confirmed = Boolean(completion || (record?.out_at && !last));
+  return <section className="shift-module" aria-label={tr("attendance")}>
+    <div className="shift-panel">
+      <RiyadhClock now={now}/>
+      <div className="shift-dial" data-phase={completion ? "success" : busy ? "working" : "idle"}>
+        <svg viewBox="0 0 120 120" className="shift-ring" aria-hidden="true">
+          <circle cx="60" cy="60" r="55" className="dial-ticks"/>
+          <circle cx="60" cy="60" r="50" className="dial-track"/>
+          <circle cx="60" cy="60" r="50" className="dial-progress" pathLength="100"/>
+        </svg>
+        <button type="button" className="shift-trigger" disabled={busy || !!completion || !state || done} onClick={register}>
+          {confirmed ? <Check className="shift-check"/> : kind === "in" ? <LogIn/> : <LogOut/>}
+          <span>{tr(label)}</span>
+        </button>
+      </div>
     </div>
+    <WorkMetrics start={record?.in_at} end={record?.out_at} now={now}/>
+    <div role="status" className="shift-feedback">{completion && tr(label)}</div>
+    <Notice code={error || field.error}/><Notice code={result !== "approved" ? result : ""} good/>
   </section>;
 }

@@ -4,6 +4,7 @@
   const store = window.attendanceStore;
   const $ = id => document.getElementById(id);
   const copy = {
+    worked: ["ساعات العمل الفعلية", "Actual hours worked"],
     field: ["الحضور الميداني", "Field attendance"],
     offline: ["الوضع دون اتصال", "Offline attendance"],
     online: ["متصل", "Online"],
@@ -65,7 +66,21 @@
   const day = date => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(date);
   const activeIdentity = value => value && typeof value.id === "string" && Number.isFinite(value.expires) && value.expires > Date.now();
   const matching = (a, b) => activeIdentity(a) && a.id === b.id && a.device === b.device;
-  const number = value => new Intl.NumberFormat(locale).format(Math.round(value));
+  const number = value => new Intl.NumberFormat(locale, {numberingSystem:"latn"}).format(Math.round(value));
+
+  function renderMetrics() {
+    if (!activeIdentity(identity)) return;
+    const record = field?.record;
+    const current = record && (!record.out_at || day(new Date()) === record.work_day) ? record : null;
+    const clock = new Intl.DateTimeFormat(locale, {timeZone:"Asia/Riyadh", numberingSystem:"latn", hour:"numeric", minute:"2-digit", hourCycle:"h12"});
+    $("saved-in").textContent = current?.in_at ? clock.format(new Date(current.in_at)) : "—";
+    $("saved-out").textContent = current?.out_at ? clock.format(new Date(current.out_at)) : "—";
+    const end = current?.out_at ? Date.parse(current.out_at) : Date.now();
+    const seconds = Math.max(0, Math.floor((end - Date.parse(current?.in_at)) / 1000));
+    $("saved-hours").textContent = Number.isFinite(seconds)
+      ? [Math.floor(seconds/3600), Math.floor(seconds/60)%60, seconds%60].map(n=>String(n).padStart(2,"0")).join(":")
+      : "—";
+  }
 
   function notify(key, error = false) {
     message = key;
@@ -99,6 +114,7 @@
     $("language").textContent = locale === "ar" ? "English" : "العربية";
     $("connection").textContent = t(navigator.onLine ? "online" : "disconnected");
     $("account").hidden = !activeIdentity(identity);
+    renderMetrics();
     $("name").textContent = identity?.name || "";
     $("today").textContent = new Intl.DateTimeFormat(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", {
       weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Riyadh",
@@ -115,7 +131,7 @@
       const title = document.createElement("strong");
       title.textContent = t(event.kind);
       const timestamp = document.createElement("p");
-      timestamp.textContent = new Date(event.client_at).toLocaleString(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", { timeZone: "Asia/Riyadh" });
+      timestamp.textContent = new Date(event.client_at).toLocaleString(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", { timeZone: "Asia/Riyadh", hourCycle:"h12" });
       detail.append(title, timestamp);
       const state = document.createElement("span");
       state.className = "status " + (["approved", "rejected"].includes(event.state) ? event.state : "");
@@ -240,4 +256,5 @@
     if (identity && !activeIdentity(identity)) { notify("expired"); render(); }
   }, 60000);
   void restore();
+  window.setInterval(() => { if (!document.hidden && field?.record?.in_at && !field.record.out_at) renderMetrics(); }, 1000);
 })();
