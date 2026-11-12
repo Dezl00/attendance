@@ -1,0 +1,53 @@
+import 'dart:io';
+import 'package:beyond_attendance/data/api.dart';
+import 'package:beyond_attendance/data/local_store.dart';
+import 'package:beyond_attendance/data/session.dart';
+import 'package:beyond_attendance/main.dart';
+import 'package:beyond_attendance/ui/shift.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  for (final width in [360.0, 1024.0]) {
+    testWidgets('pending shift keeps capture times and stops elapsed time at checkout on $width', (tester) async {
+      sqfliteFfiInit();
+      final fixture = (await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('attendance-shift-');
+        final store = await LocalStore.open(factory: databaseFactoryFfi, path: '${dir.path}/test.db');
+        return (dir, store);
+      }))!;
+      final (dir, store) = fixture;
+      final session = Session(Api(apiOrigin), store);
+      final day = riyadh();
+      final start = DateTime.utc(day.year, day.month, day.day, 6);
+      session.today = {'record': null};
+      // Persisted receipts may be presented in either order after restoration.
+      session.queue = [
+        {'kind': 'in', 'status': 'pending', 'client_at': start.toIso8601String()},
+        {'kind': 'out', 'status': 'pending', 'client_at': start.add(const Duration(minutes: 90)).toIso8601String()},
+      ];
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      try {
+        await tester.pumpWidget(MaterialApp(theme: appTheme(false, 'en'),
+          home: Scaffold(body: SingleChildScrollView(child: ShiftCard(session: session)))));
+        expect(find.text('9:00 AM'), findsOneWidget);
+        expect(find.text('10:30 AM'), findsOneWidget);
+        expect(find.text('01:30:00'), findsOneWidget);
+        expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
+        await tester.pump(const Duration(seconds: 5));
+        expect(find.text('01:30:00'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        session.dispose();
+        await tester.runAsync(() async {
+          await store.db.close();
+          await dir.delete(recursive: true);
+        });
+        await tester.binding.setSurfaceSize(null);
+      }
+    });
+  }
+}

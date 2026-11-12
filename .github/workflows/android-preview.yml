@@ -1,4 +1,4 @@
-name: Android preview APK
+name: Mobile preview builds
 on: workflow_dispatch
 permissions:
   contents: read
@@ -27,4 +27,26 @@ jobs:
         with:
           name: beyond-attendance-android-preview
           path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Flutter
+        run: |
+          git clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter pub get --enforce-lockfile
+      - name: Verify unsigned iOS release
+        run: flutter build ios --release --no-codesign --no-pub
+      - name: Package unsigned app for signing
+        run: ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/ios/iphoneos/Beyond-Attendance-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beyond-attendance-ios-unsigned
+          path: apps/mobile/build/ios/iphoneos/Beyond-Attendance-unsigned.zip
           if-no-files-found: error

@@ -64,10 +64,19 @@ class _ShiftCardState extends State<ShiftCard> {
     final day = dayKey(riyadh());
     final cached = session.today?['record'] as Json?;
     final record = cached?['work_day'] == day || cached?['out_at'] == null ? cached : null;
-    final start = DateTime.tryParse(record?['in_at'] ?? '');
-    final end = DateTime.tryParse(record?['out_at'] ?? '');
-    final pending = session.queue.where((r) => ['pending','review'].contains(r['status']) &&
-      dayKey(riyadh(DateTime.parse(r['client_at']))) == day).firstOrNull;
+    final recordedStart = DateTime.tryParse(record?['in_at'] ?? '');
+    final outstanding = session.queue.where((r) {
+      final captured = DateTime.tryParse(r['client_at'] ?? '');
+      return ['pending','review'].contains(r['status']) && captured != null &&
+        (dayKey(riyadh(captured)) == day || (recordedStart != null &&
+          record?['out_at'] == null && !captured.isBefore(recordedStart)));
+    }).toList()..sort((a,b) => DateTime.parse(b['client_at']).compareTo(DateTime.parse(a['client_at'])));
+    final pending = outstanding.firstOrNull;
+    final localIn = outstanding.where((r) => r['kind'] == 'in').firstOrNull;
+    final start = recordedStart ?? DateTime.tryParse(localIn?['client_at'] ?? '');
+    final localOut = outstanding.where((r) => r['kind'] == 'out' &&
+      (start == null || !DateTime.parse(r['client_at']).isBefore(start))).firstOrNull;
+    final end = DateTime.tryParse(record?['out_at'] ?? localOut?['client_at'] ?? '');
     final done = end != null || pending?['kind'] == 'out';
     final kind = start != null || pending?['kind'] == 'in' ? 'out' : 'in';
     final elapsed = start == null ? null : (end ?? DateTime.now()).difference(start);

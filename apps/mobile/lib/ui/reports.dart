@@ -4,6 +4,7 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
+import 'admin_records.dart';
 
 class Reports extends StatefulWidget {
   const Reports({super.key,required this.session});
@@ -14,12 +15,13 @@ class _ReportsState extends State<Reports> {
   String type='monthly';
   DateTime from=DateTime(riyadh().year,riyadh().month,1),to=riyadh();
   Json? report; Object? error; bool loading=false; int page=1;
-  final employee=TextEditingController(),region=TextEditingController(),project=TextEditingController();
+  final region=TextEditingController();
+  Json? employee,project;
   String employeeType='';
-  @override void dispose(){employee.dispose();region.dispose();project.dispose();super.dispose();}
+  @override void dispose(){region.dispose();super.dispose();}
   Map<String,String> get filters=>{'type':type,'from':dayKey(from),'to':dayKey(to),'locale':widget.session.locale,
-    if(employee.text.isNotEmpty)'employee':employee.text.trim(),if(region.text.isNotEmpty)'region':region.text.trim(),
-    if(project.text.isNotEmpty)'project':project.text.trim(),if(employeeType.isNotEmpty)'employee_type':employeeType};
+    if(employee!=null)'employee':employee!['id'],if(region.text.isNotEmpty)'region':region.text.trim(),
+    if(project!=null)'project':project!['id'],if(employeeType.isNotEmpty)'employee_type':employeeType};
   Future<void> preview({int target=1}) async {
     setState(()=>loading=true);
     try {
@@ -49,8 +51,12 @@ class _ReportsState extends State<Reports> {
           onTap:()async{final range=await showDateRangePicker(context:context,firstDate:DateTime(2020),lastDate:riyadh(),initialDateRange:DateTimeRange(start:from,end:to));
             if(range!=null)setState((){from=range.start;to=range.end;report=null;});}),
         if(widget.session.admin)...[
-          field(context,employee,'Employee ID',required:false),
-          field(context,project,'Project ID',required:false),
+          ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Employee')),subtitle:Text(employee?['name']??t(context,'All')),
+            trailing:employee==null?const Icon(Icons.chevron_right):IconButton(tooltip:t(context,'All'),icon:const Icon(Icons.close),onPressed:()=>setState(()=>employee=null)),
+            onTap:()async{final chosen=await pickRow(context,widget.session,'employees','Employees',(r)=>"${r['employee_no']} · ${r['name']}");if(chosen!=null&&mounted)setState(()=>employee=chosen);}),
+          ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Projects')),subtitle:Text(project?['name']??t(context,'All')),
+            trailing:project==null?const Icon(Icons.chevron_right):IconButton(tooltip:t(context,'All'),icon:const Icon(Icons.close),onPressed:()=>setState(()=>project=null)),
+            onTap:()async{final chosen=await pickRow(context,widget.session,'projects?all=1','Projects',(r)=>"${r['code']} · ${r['name']}");if(chosen!=null&&mounted)setState(()=>project=chosen);}),
           field(context,region,'Region',required:false),
           DropdownButtonFormField(initialValue:employeeType,decoration:InputDecoration(labelText:t(context,'Employee type')),items:[
             DropdownMenuItem(value:'',child:Text(t(context,'All'))),
