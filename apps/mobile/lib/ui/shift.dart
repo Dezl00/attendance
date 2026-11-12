@@ -78,12 +78,13 @@ class _ShiftCardState extends State<ShiftCard> {
       (start == null || !DateTime.parse(r['client_at']).isBefore(start))).firstOrNull;
     final end = DateTime.tryParse(record?['out_at'] ?? localOut?['client_at'] ?? '');
     final done = end != null || pending?['kind'] == 'out';
+    final provisional = done && record?['out_at'] == null;
     final kind = start != null || pending?['kind'] == 'in' ? 'out' : 'in';
     final elapsed = start == null ? null : (end ?? DateTime.now()).difference(start);
     final total = elapsed == null ? null : elapsed.isNegative ? Duration.zero : elapsed;
     final hours = total == null ? '—' : [total.inHours,total.inMinutes%60,total.inSeconds%60]
         .map((v)=>v.toString().padLeft(2,'0')).join(':');
-    final label = success ?? (done ? 'Completed' : kind == 'in' ? 'Check in' : 'Check out');
+    final label = success ?? (done ? provisional ? (localOut?['status'] ?? 'pending') : 'Completed' : kind == 'in' ? 'Check in' : 'Check out');
     return Column(children: [
       Container(width: double.infinity, padding: const EdgeInsets.all(20),
         decoration: BoxDecoration(color: const Color(0xff173858),borderRadius: BorderRadius.circular(22)),
@@ -102,7 +103,7 @@ class _ShiftCardState extends State<ShiftCard> {
                 disabledForegroundColor:Colors.white,disabledBackgroundColor:const Color(0xff294c66)),
               child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
                 AnimatedSwitcher(duration:const Duration(milliseconds:220),
-                  child:Icon(success!=null || end!=null ? Icons.check_rounded : kind=='in' ? Icons.login : Icons.logout,
+                  child:Icon(success!=null || (end!=null && !provisional) ? Icons.check_rounded : provisional ? Icons.cloud_upload_outlined : kind=='in' ? Icons.login : Icons.logout,
                     key:ValueKey(label),size:32)),
                 Text(t(context,label),textAlign:TextAlign.center),
               ])),

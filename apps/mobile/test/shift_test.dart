@@ -35,6 +35,8 @@ void main() {
         expect(find.text('9:00 AM'), findsOneWidget);
         expect(find.text('10:30 AM'), findsOneWidget);
         expect(find.text('01:30:00'), findsOneWidget);
+        expect(find.text('Completed'), findsNothing);
+        expect(find.byIcon(Icons.cloud_upload_outlined), findsOneWidget);
         expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
         await tester.pump(const Duration(seconds: 5));
         expect(find.text('01:30:00'), findsOneWidget);
