@@ -58,7 +58,7 @@ class _BrandSplashState extends State<BrandSplash> {
           duration: const Duration(milliseconds: 180),
           curve: Curves.easeOut,
           onEnd: () { if (_leaving) setState(() => _finished = true); },
-          child: const ColoredBox(color: Colors.white, child: Center(child: _SplashMark())),
+          child: ColoredBox(color: Theme.of(context).colorScheme.surface, child: const Center(child: _SplashMark())),
         ),
     ]);
   }

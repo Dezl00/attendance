@@ -5,6 +5,7 @@ import '../i18n.dart';
 import 'account.dart';
 import 'common.dart';
 import 'reports.dart';
+import 'employee.dart';
 
 class Admin extends StatelessWidget {
   const Admin({super.key,required this.session});
@@ -17,6 +18,7 @@ class Admin extends StatelessWidget {
       _go(context,'Projects',Icons.apartment_outlined,Projects(session:session)),
       _go(context,'Attendance',Icons.fact_check_outlined,Reports(session:session)),
       _go(context,'Pending reviews',Icons.rule_folder_outlined,Reviews(session:session)),
+      _go(context,'Corrections',Icons.edit_calendar_outlined,Corrections(session:session,all:true)),
       _go(context,'Reports',Icons.description_outlined,Reports(session:session)),
       _go(context,'Devices and sessions',Icons.devices_other_outlined,Directory(session:session)),
       _go(context,'Audit log',Icons.history_outlined,AuditLog(session:session)),
@@ -64,7 +66,7 @@ class PersonEditor extends StatefulWidget{
 class _PersonEditorState extends State<PersonEditor>{
   final form=GlobalKey<FormState>();
   late final name=TextEditingController(text:widget.person?['name']??''),number=TextEditingController(text:widget.person?['employee_no']??''),phone=TextEditingController(text:widget.person?['phone']??''),password=TextEditingController();
-  late String type=(widget.person?['employee_type'] as String?)??'worker',role=widget.person?['role']=='owner'?'admin':(widget.person?['role'] as String?)??'employee';late bool active=widget.person?['active']==true;
+  late String type=(widget.person?['employee_type'] as String?)??'worker',role=widget.person?['role']=='owner'?'admin':(widget.person?['role'] as String?)??'employee';late bool active=widget.person?['active'] as bool? ?? true;
   @override void dispose(){name.dispose();number.dispose();phone.dispose();password.dispose();super.dispose();}
   @override Widget build(BuildContext c)=>Pane(children:[Form(key:form,child:Panel(children:[
     field(c,name,'Name'),field(c,number,'Employee ID'),field(c,phone,'Mobile number',keyboard:TextInputType.phone),

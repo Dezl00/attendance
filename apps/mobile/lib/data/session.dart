@@ -30,6 +30,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _retry;
   Future<void>? _syncTask;
   Future<void>? _refreshTask;
+  bool _capturing = false;
 
   String? get owner => user?['id'] as String?;
   bool get admin => user != null && user!['role'] != 'employee';
@@ -88,6 +89,9 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
   Future<void> logout() async {
+    if (_capturing || syncing || (owner != null && (await local.pending(owner!)).isNotEmpty)) {
+      throw const Failure('queue_before_logout');
+    }
     // The installation credential survives sign-out for the same approved installation.
     await api.json('auth/logout',method:'POST',body:{});
     if (owner != null) await local.clearCache(owner!);
@@ -112,6 +116,16 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       final profile = await api.json('me') as Json;
       final results = await Future.wait([api.json('attendance/today'),api.json('projects'),api.json('attendance/history')]);
       if (owner != id) return;
+      if (queue.any((row) => row['status'] == 'review')) {
+        final remote = asRows(await api.json('events'));
+        if (owner != id) return;
+        final outstanding = queue.where((row) => row['status'] == 'review').map((row) => row['id']).toSet();
+        for (final event in remote.where((row) => outstanding.contains(row['id']) && row['status'] != 'review')) {
+          await local.acknowledge(id,event,event);
+        }
+        queue = await local.receipts(id);
+        if (owner != id) return;
+      }
       user = profile; _applyPreferences();
       today = results[0] as Json; projects = asRows(results[1]); history = asRows(results[2]);
       await Future.wait([local.save(id,'today',today),local.save(id,'projects',projects),local.save(id,'history',history),_persist()]);
@@ -123,7 +137,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await refresh();
     if (online) await sync();
   }
-  Future<void> sync() => _syncTask ??= _sync().whenComplete(() => _syncTask = null);
+  Future<void> sync() => _capturing ? Future.value() : _syncTask ??= _sync().whenComplete(() => _syncTask = null);
   Future<void> _sync() async {
     final id = owner;
     if (id == null || api.token == null || mustChange) return;
@@ -162,16 +176,39 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     } on TimeoutException { throw const Failure('location_timeout'); }
   }
   Future<Json> attend(String kind) async {
+    if (_capturing) throw const Failure('capture_busy');
+    _capturing = true;
+    try {
+      await _syncTask;
+      return await _capture(kind);
+    } finally {
+      _capturing = false;
+    }
+  }
+  Future<Json> _capture(String kind) async {
     final id = owner!;
     final position = await locate();
     if (owner != id) throw const Failure('login_required');
+    final backlog = (await local.pending(id)).isNotEmpty;
+    final awaitingReview = queue.any((row) => row['status']=='review' && row['kind']=='in' &&
+      dayKey(riyadh(DateTime.parse(row['client_at'])))==dayKey(riyadh()));
+    final offline = !online || backlog || (kind=='out' && awaitingReview);
+    if (offline) {
+      final limit = today?['max_accuracy'] as num?;
+      if (limit == null || projects.isEmpty) throw const Failure('missing_field_cache');
+      if (position.accuracy <= 0 || position.accuracy > limit) throw const Failure('poor_accuracy');
+      if (!projects.any((p) => p['active'] != false && Geolocator.distanceBetween(position.latitude, position.longitude,
+          (p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()) <= (p['radius'] as num))) {
+        throw const Failure('outside_project');
+      }
+    }
     final evidence = <String,dynamic>{'id':const Uuid().v4(),'kind':kind,'client_at':DateTime.now().toUtc().toIso8601String(),
-      'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'offline':!online};
+      'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'offline':offline};
     // Persist before delivery. A lost response is safely retried using this same event ID.
     await local.enqueue(id,evidence);
     Json? result;
     try {
-      if (online) {
+      if (online && !backlog) {
         result = await api.json('attendance/events',method:'POST',body:evidence) as Json;
         await local.acknowledge(id,evidence,result);
         await refresh();

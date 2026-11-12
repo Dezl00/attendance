@@ -4,40 +4,16 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
+import 'shift.dart';
 
 class Home extends StatelessWidget {
   const Home({super.key,required this.session});
   final Session session;
   @override Widget build(BuildContext context) {
     final s=session;
-    final record=s.today?['record'] as Json?;
-    final pending=s.queue.where((q)=>q['status']=='pending'||q['status']=='review').toList();
-    final open=record!=null && record['out_at']==null;
-    final kind=pending.isNotEmpty?pending.first['kind']=='in'?'out':'in':open?'out':'in';
-    final completed=record?['work_day']==dayKey(riyadh()) && record?['out_at']!=null;
     return Pane(onRefresh:s.resume,children:[
-      Text(s.user?['name']??'',style:Theme.of(context).textTheme.headlineSmall),
-      const SizedBox(height:4),Text('${t(context,s.user?['employee_type']??'employee')} · ${dayKey(riyadh())}'),
-      const SizedBox(height:24),
-      Panel(children:[
-        Text(t(context,'Working hours'),style:Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height:10),const Text('6:00 AM – 3:00 PM',textDirection:TextDirection.ltr,style:TextStyle(fontSize:28,fontWeight:FontWeight.w600)),
-        Text(t(context,'Riyadh time')),const SizedBox(height:20),
-        if(record!=null)...[
-          detail(context,'Check in',stamp(record['in_at'])),detail(context,'Check-in project',record['in_project']),
-          if(record['out_at']!=null)...[detail(context,'Check out',stamp(record['out_at'])),detail(context,'Check-out project',record['out_project']),detail(context,'Net minutes',record['net_minutes'])],
-          if(record['late_minutes']!=null && record['late_minutes']>0)detail(context,'Late minutes',record['late_minutes']),
-        ],
-        if(pending.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(vertical:10),child:Status(pending.first['status'])),
-        if(completed)Text(t(context,'Completed'),style:const TextStyle(color:Color(0xff23834d)))
-        else Submit(label:kind=='in'?'Check in':'Check out',icon:Icons.fingerprint,action:()async{
-          final result=await s.attend(kind);
-          if(context.mounted) {
-            notify(context,result['status']=='rejected'?issue(context,Failure(result['reason']??'service_unavailable')):t(context,result['status']));
-          }
-        }),
-        const SizedBox(height:10),Text(t(context,'An eligible project is required.')),
-      ]),
+      ShiftCard(session:s),
+      Panel(children:[Text(t(context,'Working hours')),const Text('6:00 AM – 3:00 PM',textDirection:TextDirection.ltr)]),
       if(s.error!=null)Hint(s.error!,retry:s.resume),
       if(s.error is Failure && (s.error as Failure).code.startsWith('location'))TextButton(onPressed:Geolocator.openAppSettings,child:Text(t(context,'Open device settings'))),
       Panel(children:[

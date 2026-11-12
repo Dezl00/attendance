@@ -26,7 +26,7 @@ class _StartupState extends State<Startup> {
   Future<void> initialize() async {
     try {
       final local=await LocalStore.open();
-      final value=Session(Api(const String.fromEnvironment('API_ORIGIN')),local);
+      final value=Session(Api(apiOrigin),local);
       if(!mounted)return;
       setState(()=>session=value);
       await value.initialize();
@@ -92,10 +92,19 @@ class _AppShellState extends State<AppShell> {
     final titles=['Today','History','Reports','Account',if(s.admin)'Administration'];
     final icons=[Icons.fingerprint,Icons.calendar_month_outlined,Icons.description_outlined,Icons.person_outline,if(s.admin)Icons.admin_panel_settings_outlined];
     final pages=<Widget>[Home(session:s),History(session:s),Reports(session:s),Account(session:s),if(s.admin)Admin(session:s)];
+    if (selected >= pages.length) selected = 0;
     final wide=MediaQuery.sizeOf(context).width>=760;
     void select(int index){setState((){selected=index;visited.add(index);});}
     return Scaffold(
-      appBar:AppBar(title:const Row(children:[BeyondLogo(width:82),SizedBox(width:16),Expanded(child:Text('Beyond Attendance',style:TextStyle(fontSize:18)))])),
+      appBar:AppBar(title:Row(children:[
+        IconButton(icon:const Icon(Icons.account_circle_outlined),tooltip:t(context,'Account'),onPressed:()=>select(3)),
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(t(context,'Hello'),style:Theme.of(context).textTheme.titleMedium),
+          Text((s.user?['name'] as String? ?? '').trim().split(RegExp(r'\s+')).first,
+            style:Theme.of(context).textTheme.bodySmall,overflow:TextOverflow.ellipsis),
+        ])),
+        Text(dayKey(riyadh()),textDirection:TextDirection.ltr,style:Theme.of(context).textTheme.bodyMedium),
+      ])),
       body:SafeArea(bottom:false,child:Column(children:[
         if(!s.online)Material(color:Theme.of(context).colorScheme.surfaceContainerHighest,child:ListTile(dense:true,
           leading:const Icon(Icons.cloud_off_outlined),title:Text(t(context,'Offline')),

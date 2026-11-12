@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 typedef Json = Map<String, dynamic>;
+const apiOrigin = String.fromEnvironment('API_ORIGIN', defaultValue: 'https://be-gro.vercel.app');
 
 List<Json> asRows(dynamic value) => (value as List).cast<Json>();
 DateTime riyadh([DateTime? instant]) => (instant ?? DateTime.now()).toUtc().add(const Duration(hours: 3));
@@ -31,7 +32,8 @@ class Api {
         (base.scheme != 'https' && (kReleaseMode || base.scheme != 'http'))) {
       throw const Failure('api_configuration');
     }
-    return base.replace(path: '/api/v1/$path', queryParameters: query);
+    final route = Uri.parse(path);
+    return base.replace(path: '/api/v1/${route.path}', queryParameters: {...route.queryParameters, ...?query});
   }
 
   Future<Uint8List> request(String path, {String method = 'GET', Json? body, Map<String, String>? query}) async {

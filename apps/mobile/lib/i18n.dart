@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'data/api.dart';
 
 const arabic = <String,String>{
+  'Hello':'أهلاً','Actual hours worked':'ساعات العمل الفعلية','AM':'ص','PM':'م',
+  'Check-in recorded':'تم تسجيل الحضور','Check-out recorded':'تم تسجيل الانصراف',
   'Today':'اليوم','History':'السجل','Reports':'التقارير','Account':'الحساب','Administration':'الإدارة','Sign in':'تسجيل الدخول',
   'Mobile number':'رقم الجوال','Password':'كلمة المرور','New password':'كلمة المرور الجديدة','Current password':'كلمة المرور الحالية',
   'Change password':'تغيير كلمة المرور','Choose a new password to continue.':'اختر كلمة مرور جديدة للمتابعة.','Save':'حفظ','Cancel':'إلغاء',
@@ -48,6 +50,9 @@ const labels = {'worker':'Worker','supervisor':'Supervisor','engineer':'Engineer
 'daily':'Daily','weekly':'Weekly','monthly':'Monthly','attendance':'Custom','matrix':'Attendance matrix','corrections':'Corrections history','late_history':'Historical lateness','region':'Regional report',
 'employee_type':'Employee type report','project':'Project report','missing_checkout':'Missing check-outs','anomalies':'Anomalies','hours':'Working hours report'};
 const failures = <String,List<String>>{
+  'missing_field_cache':['Open attendance online to load projects first.','افتح الحضور أثناء الاتصال لتحميل المشاريع أولًا.'],
+  'queue_before_logout':['Sync your attendance before signing out.','زامن طلبات الحضور قبل تسجيل الخروج.'],
+  'capture_busy':['Wait for the current attendance request.','انتظر اكتمال طلب الحضور الحالي.'],
   'offline':['Connection unavailable. Your pending events remain on this installation.','الاتصال غير متاح. الأحداث المعلقة محفوظة على هذا التثبيت.'],
   'tls':['The server certificate could not be verified.','تعذّر التحقق من شهادة الخادم.'],'login_required':['Your session expired. Sign in again.','انتهت الجلسة. سجّل الدخول مجددًا.'],
   'invalid_login':['Check your phone number and password.','تحقق من رقم الجوال وكلمة المرور.'],'device_blocked':['Ask an administrator to approve this installation.','اطلب من المسؤول اعتماد هذا التثبيت.'],

@@ -64,9 +64,9 @@ class _SubmitState extends State<Submit> {
       try { await widget.action(); } catch(e) { if(context.mounted) notify(context,issue(context,e)); }
       finally { if(mounted)setState(()=>busy=false); }
     },
-    child:Row(mainAxisSize:MainAxisSize.min,children:[
+    child:busy ? SizedBox.square(dimension:20,child:CircularProgressIndicator(strokeWidth:2,semanticsLabel:t(context,'Synchronizing'))) : Row(mainAxisSize:MainAxisSize.min,children:[
       if(widget.icon!=null) ...[Icon(widget.icon,size:20),const SizedBox(width:8)],
-      Text(t(context,busy?'Synchronizing':widget.label)),
+      Text(t(context,widget.label)),
     ]),
   );
 }
