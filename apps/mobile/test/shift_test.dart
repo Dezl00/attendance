@@ -10,7 +10,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  for (final width in [360.0, 1024.0]) {
+  for (final width in [320.0, 1024.0]) {
     testWidgets('pending shift keeps capture times and stops elapsed time at checkout on $width', (tester) async {
       sqfliteFfiInit();
       final fixture = (await tester.runAsync(() async {

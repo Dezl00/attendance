@@ -90,8 +90,9 @@ class _ShiftCardState extends State<ShiftCard> {
         decoration: BoxDecoration(color: const Color(0xff173858),borderRadius: BorderRadius.circular(22)),
         child: Column(children: [
           Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
-            Text(t(context,'Riyadh time'),style:const TextStyle(color:Colors.white70)),
-            Text(clock(DateTime.now()),textDirection:TextDirection.ltr,style:const TextStyle(color:Colors.white,fontSize:22)),
+            Expanded(child:Text(t(context,'Riyadh time'),style:const TextStyle(color:Colors.white70))),
+            const SizedBox(width:12),
+            Flexible(child:FittedBox(fit:BoxFit.scaleDown,child:Text(clock(DateTime.now()),textDirection:TextDirection.ltr,style:const TextStyle(color:Colors.white,fontSize:22)))),
           ]),
           const SizedBox(height:12),
           SizedBox.square(dimension:164,child:Stack(alignment:Alignment.center,children:[
