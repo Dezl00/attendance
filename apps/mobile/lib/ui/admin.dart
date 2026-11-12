@@ -6,6 +6,7 @@ import 'account.dart';
 import 'common.dart';
 import 'reports.dart';
 import 'employee.dart';
+import 'admin_records.dart';
 
 class Admin extends StatelessWidget {
   const Admin({super.key,required this.session});
@@ -15,10 +16,22 @@ class Admin extends StatelessWidget {
     _Dashboard(session:session),
     Panel(children:[
       _go(context,'Employees',Icons.people_outline,Directory(session:session)),
+      _go(context,'Administrators',Icons.admin_panel_settings_outlined,Directory(session:session,administrators:true)),
       _go(context,'Projects',Icons.apartment_outlined,Projects(session:session)),
-      _go(context,'Attendance',Icons.fact_check_outlined,Reports(session:session)),
+      ListTile(leading:const Icon(Icons.fact_check_outlined),title:Text(t(context,'Attendance')),onTap:()async{
+        final person=await pickRow(context,session,'employees','Employees',(row)=>"${row['employee_no']} · ${row['name']}");
+        if(person==null||!context.mounted)return;
+        await showPage(context,'Attendance',RemoteList(api:session.api,path:'attendance/history',query:{'employee':person['id']},
+          builder:(c,row,_)=>Panel(children:[Text(row['work_day']),detail(c,'Check in',stamp(row['in_at'])),
+            detail(c,'Check out',stamp(row['out_at'])),detail(c,'Check-in project',row['in_project']),detail(c,'Net minutes',row['net_minutes'])])));
+      }),
       _go(context,'Pending reviews',Icons.rule_folder_outlined,Reviews(session:session)),
       _go(context,'Corrections',Icons.edit_calendar_outlined,Corrections(session:session,all:true)),
+      _go(context,'Exceptions',Icons.event_available_outlined,AdminRecords(session:session,exceptions:true)),
+      _go(context,'Adjustments',Icons.receipt_long_outlined,AdminRecords(session:session,exceptions:false)),
+      _go(context,'Policy history',Icons.history,RemoteList(api:session.api,path:'policy/history',builder:(c,row,_)=>Panel(children:[
+        Text(stamp(row['effective_at'])),detail(c,'Reason',row['reason']),detail(c,'GPS accuracy (m)',row['max_accuracy']),
+      ]))),
       _go(context,'Reports',Icons.description_outlined,Reports(session:session)),
       _go(context,'Devices and sessions',Icons.devices_other_outlined,Directory(session:session)),
       _go(context,'Audit log',Icons.history_outlined,AuditLog(session:session)),
@@ -48,11 +61,16 @@ class _DashboardState extends State<_Dashboard>{
   }
 }
 
-class Directory extends StatelessWidget{
-  const Directory({super.key,required this.session});final Session session;
+class Directory extends StatefulWidget{
+  const Directory({super.key,required this.session,this.administrators=false});final Session session;final bool administrators;
+  @override State<Directory> createState()=>_DirectoryState();
+}
+class _DirectoryState extends State<Directory>{
+  int revision=0;
+  Session get session=>widget.session;
   @override Widget build(BuildContext c)=>Column(children:[
-    Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(c,'Add employee',PersonEditor(session:session,reload:(){})),child:Text(t(c,'Add employee')))),
-    Expanded(child:RemoteList(api:session.api,path:'employees',builder:(c,row,reload)=>Panel(children:[
+    Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(c,'Add employee',PersonEditor(session:session,adminRole:widget.administrators,reload:(){if(mounted)setState(()=>revision++);})),child:Text(t(c,'Add employee')))),
+    Expanded(child:RemoteList(key:ValueKey(revision),api:session.api,path:'employees',query:{if(widget.administrators)'role':'admin'},builder:(c,row,reload)=>Panel(children:[
       ListTile(contentPadding:EdgeInsets.zero,title:Text(row['name']),subtitle:Text('${row['employee_no']} · ${row['phone']}'),trailing:Status(row['active']==true?'active':'inactive'),
         onTap:()=>showPage(c,'Employee details',PersonEditor(session:session,person:row,reload:reload))),
     ])))
@@ -60,13 +78,13 @@ class Directory extends StatelessWidget{
 }
 
 class PersonEditor extends StatefulWidget{
-  const PersonEditor({super.key,required this.session,this.person,required this.reload});final Session session;final Json? person;final VoidCallback reload;
+  const PersonEditor({super.key,required this.session,this.person,this.adminRole=false,required this.reload});final Session session;final Json? person;final bool adminRole;final VoidCallback reload;
   @override State<PersonEditor> createState()=>_PersonEditorState();
 }
 class _PersonEditorState extends State<PersonEditor>{
   final form=GlobalKey<FormState>();
   late final name=TextEditingController(text:widget.person?['name']??''),number=TextEditingController(text:widget.person?['employee_no']??''),phone=TextEditingController(text:widget.person?['phone']??''),password=TextEditingController();
-  late String type=(widget.person?['employee_type'] as String?)??'worker',role=widget.person?['role']=='owner'?'admin':(widget.person?['role'] as String?)??'employee';late bool active=widget.person?['active'] as bool? ?? true;
+  late String type=(widget.person?['employee_type'] as String?)??'worker',role=widget.person?['role']=='owner'?'admin':(widget.person?['role'] as String?)??(widget.adminRole?'admin':'employee');late bool active=widget.person?['active'] as bool? ?? true;
   @override void dispose(){name.dispose();number.dispose();phone.dispose();password.dispose();super.dispose();}
   @override Widget build(BuildContext c)=>Pane(children:[Form(key:form,child:Panel(children:[
     field(c,name,'Name'),field(c,number,'Employee ID'),field(c,phone,'Mobile number',keyboard:TextInputType.phone),
@@ -79,11 +97,16 @@ class _PersonEditorState extends State<PersonEditor>{
   ]))]);
 }
 
-class Projects extends StatelessWidget{
+class Projects extends StatefulWidget{
   const Projects({super.key,required this.session});final Session session;
+  @override State<Projects> createState()=>_ProjectsState();
+}
+class _ProjectsState extends State<Projects>{
+  int revision=0;
+  Session get session=>widget.session;
   @override Widget build(BuildContext c)=>Column(children:[
-    Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(c,'Add project',ProjectEditor(session:session,reload:(){})),child:Text(t(c,'Add project')))),
-    Expanded(child:RemoteList(api:session.api,path:'projects?all=1',builder:(c,row,reload)=>Panel(children:[
+    Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(c,'Add project',ProjectEditor(session:session,reload:(){if(mounted)setState(()=>revision++);})),child:Text(t(c,'Add project')))),
+    Expanded(child:RemoteList(key:ValueKey(revision),api:session.api,path:'projects?all=1',builder:(c,row,reload)=>Panel(children:[
       ListTile(contentPadding:EdgeInsets.zero,title:Text(row['name']),subtitle:Text('${row['code']} · ${row['region']}'),trailing:Status(row['active']==true?'active':'inactive'),onTap:()=>showPage(c,'Projects',ProjectEditor(session:session,project:row,reload:reload)))
     ])))
   ]);

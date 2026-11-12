@@ -2,8 +2,11 @@ import 'package:flutter/widgets.dart';
 import 'data/api.dart';
 
 const arabic = <String,String>{
+  'Administrators':'المسؤولون','Weekly schedule':'جدول الأسبوع',
   'Hello':'أهلاً','Actual hours worked':'ساعات العمل الفعلية','AM':'ص','PM':'م',
   'Check-in recorded':'تم تسجيل الحضور','Check-out recorded':'تم تسجيل الانصراف',
+  'Exceptions':'الاستثناءات والإجازات','Adjustments':'التسويات','Add exception':'إضافة استثناء','Add adjustment':'إضافة تسوية','Amount':'القيمة',
+  'Leave':'إجازة','Friday work':'عمل الجمعة','Deduction':'خصم','Warning':'إنذار',
   'Today':'اليوم','History':'السجل','Reports':'التقارير','Account':'الحساب','Administration':'الإدارة','Sign in':'تسجيل الدخول',
   'Mobile number':'رقم الجوال','Password':'كلمة المرور','New password':'كلمة المرور الجديدة','Current password':'كلمة المرور الحالية',
   'Change password':'تغيير كلمة المرور','Choose a new password to continue.':'اختر كلمة مرور جديدة للمتابعة.','Save':'حفظ','Cancel':'إلغاء',
@@ -45,6 +48,7 @@ const arabic = <String,String>{
   'Date of submission':'تاريخ الإرسال','Download report':'تنزيل التقرير','Policy history':'تاريخ السياسة','Employee details':'تفاصيل الموظف',
 };
 const labels = {'worker':'Worker','supervisor':'Supervisor','engineer':'Engineer','administrative':'Administrative','admin':'Administrator',
+  'leave':'Leave','friday_work':'Friday work','deduction':'Deduction','warning':'Warning','overtime':'Overtime',
 'employee':'Employee','owner':'Owner','system':'System','light':'Light','dark':'Dark','review':'Sent for review','approved':'Approved','rejected':'Rejected',
 'pending':'Waiting for synchronization','in':'Check in','out':'Check out','active':'Active','inactive':'Inactive','automatic':'Automatic','approval':'Approval required','record':'Record only',
 'daily':'Daily','weekly':'Weekly','monthly':'Monthly','attendance':'Custom','matrix':'Attendance matrix','corrections':'Corrections history','late_history':'Historical lateness','region':'Regional report',

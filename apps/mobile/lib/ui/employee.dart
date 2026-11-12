@@ -17,6 +17,16 @@ class Home extends StatelessWidget {
       if(s.error!=null)Hint(s.error!,retry:s.resume),
       if(s.error is Failure && (s.error as Failure).code.startsWith('location'))TextButton(onPressed:Geolocator.openAppSettings,child:Text(t(context,'Open device settings'))),
       Panel(children:[
+        ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.date_range_outlined),title:Text(t(context,'Weekly schedule')),
+          onTap:(){
+            final today=riyadh();
+            final start=today.subtract(Duration(days:(today.weekday+1)%7));
+            final ar=Localizations.localeOf(context).languageCode=='ar';
+            final weekdays=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+            showPage(context,'Weekly schedule',Pane(children:[for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
+              ListTile(title:Text(weekdays[day.weekday-1]),subtitle:Text(dayKey(day)),
+                trailing:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):'6:00 AM – 3:00 PM'))]));
+          }),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.sync),title:Text(t(context,'Queue and synchronization')),
           trailing:Text('${s.queue.where((q)=>q['status']=='pending').length}'),onTap:()=>showPage(context,'Queue and synchronization',QueuePage(session:s))),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.edit_calendar_outlined),title:Text(t(context,'Corrections')),
