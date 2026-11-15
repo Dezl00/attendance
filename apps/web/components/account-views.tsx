@@ -70,7 +70,7 @@ export function Corrections(){
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <Pane id="/corrections"><Heading title={tr("corrections")}/><section className="card"><form className="form" onSubmit={submit}>
-    <div className="form-grid"><label>{tr("work_day")}<input name="work_day" type="date" required defaultValue={search.get("day")??today} max={today}/></label>
+    <div className="form-grid"><label>{tr("work_day")}<input lang="en" dir="ltr" name="work_day" type="date" required defaultValue={search.get("day")??today} max={today}/></label>
       <label>{tr("requested_in")}<input name="requested_in" type="datetime-local"/></label><label>{tr("requested_out")}<input name="requested_out" type="datetime-local"/></label></div>
       <label>{tr("reason")}<textarea name="reason" required maxLength={800}/></label><small>{locale==="ar"?"تُدخل الأوقات بتوقيت الرياض.":"Enter times in Riyadh time."}</small>
       <Notice code={error}/><Notice code={notice} good/><div><button className="primary" disabled={busy||!online}>{tr(busy?"loading":"send")}</button></div></form></section>

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect,useState } from "react";
-import { LogIn,LogOut,Check } from "lucide-react";
+import { Fingerprint,Check } from "lucide-react";
 import { api,useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
@@ -61,7 +61,7 @@ export function AttendanceAction(){
           <circle cx="60" cy="60" r="50" className="dial-progress" pathLength="100"/>
         </svg>
         <button type="button" className="shift-trigger" disabled={busy || !!completion || !state || done} onClick={register}>
-          {confirmed ? <Check className="shift-check"/> : kind === "in" ? <LogIn/> : <LogOut/>}
+          {confirmed ? <Check className="shift-check"/> : <Fingerprint className="attendance-fingerprint"/>}
           <span>{tr(label)}</span>
         </button>
       </div>

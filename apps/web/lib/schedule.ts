@@ -19,8 +19,12 @@ export const messages = {
   },
 };
 
+export function latinDigits(value:string) {
+  return value.replace(/[٠-٩۰-۹]/g,digit=>String.fromCharCode(digit.charCodeAt(0)>=0x06f0?digit.charCodeAt(0)-0x06f0+0x30:digit.charCodeAt(0)-0x0660+0x30));
+}
+
 export function riyadhDay(now = new Date()) {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  return latinDigits(new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).format(now));
 }
 
 export function dateOf(day: string) { return new Date(day + "T00:00:00Z"); }
@@ -28,7 +32,7 @@ export function iso(date: Date) { return date.toISOString().slice(0, 10); }
 export function addDays(date: Date, days: number) { return new Date(date.getTime() + days * 86400000); }
 export function isFriday(date: Date) { return date.getUTCDay() === 5; }
 export function format(date: Date, locale: Locale, options: Intl.DateTimeFormatOptions) {
-  return date.toLocaleDateString(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", { ...options, timeZone: "UTC" });
+  return latinDigits(date.toLocaleDateString(locale === "ar" ? "ar-SA-u-ca-gregory-nu-latn" : "en-GB", { ...options, timeZone: "UTC" }));
 }
 export function weekOf(date: Date) {
   const start = addDays(date, -((date.getUTCDay() + 1) % 7));

@@ -85,40 +85,41 @@ class _ShiftCardState extends State<ShiftCard> {
     final hours = total == null ? '—' : [total.inHours,total.inMinutes%60,total.inSeconds%60]
         .map((v)=>v.toString().padLeft(2,'0')).join(':');
     final label = success ?? (done ? provisional ? (localOut?['status'] ?? 'pending') : 'Completed' : kind == 'in' ? 'Check in' : 'Check out');
+    final colors=Theme.of(context).colorScheme;
     return Column(children: [
       Container(width: double.infinity, padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary,borderRadius: BorderRadius.circular(22)),
+        decoration: BoxDecoration(color: colors.surface,border:Border.all(color:Theme.of(context).dividerColor),borderRadius: BorderRadius.circular(22)),
         child: Column(children: [
           Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
-            Expanded(child:Text(t(context,'Riyadh time'),style:const TextStyle(color:Colors.white70))),
+            Expanded(child:Text(t(context,'Riyadh time'),style:TextStyle(color:colors.onSurfaceVariant))),
             const SizedBox(width:12),
-            Flexible(child:FittedBox(fit:BoxFit.scaleDown,child:Text(clock(DateTime.now()),textDirection:TextDirection.ltr,style:const TextStyle(color:Colors.white,fontSize:22)))),
+            Flexible(child:FittedBox(fit:BoxFit.scaleDown,child:Text(clock(DateTime.now()),textDirection:TextDirection.ltr,style:TextStyle(color:colors.onSurface,fontSize:22)))),
           ]),
           const SizedBox(height:12),
           SizedBox.square(dimension:164,child:Stack(alignment:Alignment.center,children:[
             Positioned.fill(child:CircularProgressIndicator(value:busy ? null : success != null ? 1 : 0,
-              backgroundColor:const Color(0xff385d79),color:const Color(0xff8ae3e9),strokeWidth:3)),
+              backgroundColor:Theme.of(context).dividerColor,color:const Color(0xff4d91dc),strokeWidth:3)),
             FilledButton(onPressed:busy || success!=null || done || session.today==null ? null : ()=>register(kind),
               style:FilledButton.styleFrom(fixedSize:const Size.square(146),shape:const CircleBorder(),
-                backgroundColor:const Color(0xff9de3f2),foregroundColor:const Color(0xff123651),
-                disabledForegroundColor:Colors.white,disabledBackgroundColor:const Color(0xff294c66)),
+                backgroundColor:done?const Color(0xff25875e):const Color(0xff2650a0),foregroundColor:Colors.white,
+                disabledForegroundColor:Colors.white,disabledBackgroundColor:done?const Color(0xff25875e):const Color(0xff7695b7)),
               child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
                 AnimatedSwitcher(duration:const Duration(milliseconds:220),
-                  child:Icon(success!=null || (end!=null && !provisional) ? Icons.check_rounded : provisional ? Icons.cloud_upload_outlined : kind=='in' ? Icons.login : Icons.logout,
+                  child:Icon(success!=null || (end!=null && !provisional) ? Icons.check_rounded : provisional ? Icons.cloud_upload_outlined : Icons.fingerprint,
                     key:ValueKey(label),size:32)),
                 Text(t(context,label),textAlign:TextAlign.center),
               ])),
           ])),
-          if(pending!=null) Padding(padding:const EdgeInsets.only(top:12),child:Text(t(context,pending['status']),style:const TextStyle(color:Colors.white))),
+          if(pending!=null) Padding(padding:const EdgeInsets.only(top:12),child:Text(t(context,pending['status']),style:TextStyle(color:colors.onSurfaceVariant))),
+          const SizedBox(height:12),
         ])),
       const SizedBox(height:10),
       Row(children:[
-        for(final metric in [('Check in',clock(start)),('Check out',clock(end)),('Actual hours worked',hours)])
-          Expanded(child:Container(margin:const EdgeInsets.symmetric(horizontal:2),padding:const EdgeInsets.symmetric(vertical:12,horizontal:5),
-            decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,
-              border:Border.all(color:Theme.of(context).dividerColor),borderRadius:BorderRadius.circular(12)),
+        for(final metric in [('Check in',clock(start),Icons.login,const Color(0xff2c9b70)),('Check out',clock(end),Icons.logout,const Color(0xff438bd0)),('Actual hours worked',hours,Icons.timer_outlined,const Color(0xffd19b28))])
+          Expanded(child:Container(margin:const EdgeInsets.symmetric(horizontal:3),padding:const EdgeInsets.symmetric(vertical:16,horizontal:5),
+            decoration:BoxDecoration(color:metric.$4.withValues(alpha:Theme.of(context).brightness==Brightness.dark ? .16 : .10),borderRadius:BorderRadius.circular(15)),
             child:Column(children:[
-              Text(t(context,metric.$1),textAlign:TextAlign.center,style:Theme.of(context).textTheme.labelSmall),
+              Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(metric.$3,size:15,color:metric.$4),const SizedBox(width:4),Flexible(child:Text(t(context,metric.$1),textAlign:TextAlign.center,style:Theme.of(context).textTheme.labelSmall))]),
               const SizedBox(height:6),FittedBox(fit:BoxFit.scaleDown,child:Text(metric.$2,textDirection:TextDirection.ltr)),
             ]))),
       ]),

@@ -97,7 +97,8 @@ class _AppShellState extends State<AppShell> {
     void select(int index){setState((){selected=index;visited.add(index);});}
     return Scaffold(
       appBar:AppBar(title:Row(children:[
-        IconButton(iconSize:40,style:IconButton.styleFrom(backgroundColor:Theme.of(context).colorScheme.primaryContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(20))),icon:const Icon(Icons.person_outline_rounded),tooltip:t(context,'Account'),onPressed:()=>select(3)),
+        IconButton(iconSize:34,style:IconButton.styleFrom(backgroundColor:Theme.of(context).colorScheme.tertiaryContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(17))),icon:Icon(Icons.person_outline_rounded,color:Theme.of(context).colorScheme.tertiary),tooltip:t(context,'Account'),onPressed:()=>select(3)),
+        const SizedBox(width:12),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(t(context,'Hello'),style:Theme.of(context).textTheme.titleMedium),
           Text((s.user?['name'] as String? ?? '').trim().split(RegExp(r'\s+')).first,
@@ -132,12 +133,17 @@ class _LoginState extends State<Login> {
   final form=GlobalKey<FormState>(),phone=TextEditingController(),password=TextEditingController();
   bool visible=false;
   @override void dispose(){phone.dispose();password.dispose();super.dispose();}
+  Widget _languageControl()=>IconButton(tooltip:widget.session.locale=='ar'?'English':'العربية',
+    onPressed:()=>widget.session.loginPreferences(language:widget.session.locale=='ar'?'en':'ar'),icon:const Icon(Icons.language));
+  Widget _themeControl(BuildContext context)=>IconButton(tooltip:t(context,widget.session.theme==ThemeMode.dark?'Light':'Dark'),
+    onPressed:()=>widget.session.loginPreferences(appearance:widget.session.theme==ThemeMode.dark?ThemeMode.light:ThemeMode.dark),
+    icon:Icon(widget.session.theme==ThemeMode.dark?Icons.light_mode_outlined:Icons.dark_mode_outlined));
   @override Widget build(BuildContext context)=>Scaffold(body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:440),
     child:SingleChildScrollView(padding:const EdgeInsets.symmetric(horizontal:16,vertical:28),child:AutofillGroup(child:Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Directionality(textDirection:TextDirection.rtl,child:Row(children:[
-        Expanded(child:Align(alignment:Alignment.centerRight,child:const BeyondLogo(width:112))),
-        TextButton.icon(onPressed:()=>widget.session.loginPreferences(language:widget.session.locale=='ar'?'en':'ar'),icon:const Icon(Icons.language),label:Text(widget.session.locale=='ar'?'English':'العربية')),
-        IconButton(tooltip:t(context,widget.session.theme==ThemeMode.dark?'Light':'Dark'),onPressed:()=>widget.session.loginPreferences(appearance:widget.session.theme==ThemeMode.dark?ThemeMode.light:ThemeMode.dark),icon:Icon(widget.session.theme==ThemeMode.dark?Icons.light_mode_outlined:Icons.dark_mode_outlined)),
+      SizedBox(height:56,child:Stack(alignment:Alignment.center,children:[
+        const BeyondLogo(width:112),
+        Positioned(left:0,child:widget.session.locale=='ar'?_languageControl():_themeControl(context)),
+        Positioned(right:0,child:widget.session.locale=='ar'?_themeControl(context):_languageControl()),
       ])),
       const SizedBox(height:32),Text(t(context,'Sign in'),style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:16),
       TextFormField(controller:phone,keyboardType:TextInputType.phone,textDirection:TextDirection.ltr,autofillHints:const[AutofillHints.telephoneNumber],

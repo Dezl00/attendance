@@ -13,8 +13,8 @@ function PolicyForm({initial,onSaved}:{initial:Row;onSaved:()=>void}) {
     await api("policy","PATCH",payload);onSaved();
   }}><div className="admin-fields">
     {["late_enabled","grace_enabled","warnings","deductions"].map(key=><label key={key} className="admin-checkbox"><input type="checkbox" checked={value[key]} disabled={key!=="late_enabled"&&!value.late_enabled} onChange={e=>set(key,e.target.checked)}/>{t(key)}</label>)}
-    <Field label={t("grace_minutes")}><input type="number" min={0} max={540} required disabled={!value.late_enabled||!value.grace_enabled} value={value.grace_minutes} onChange={e=>set("grace_minutes",Number(e.target.value))}/></Field>
-    <Field label={t("max_accuracy")}><input type="number" min={1} max={1000} required value={value.max_accuracy} onChange={e=>set("max_accuracy",Number(e.target.value))}/></Field>
+    <Field label={t("grace_minutes")}><input lang="en" type="number" min={0} max={540} required disabled={!value.late_enabled||!value.grace_enabled} value={value.grace_minutes} onChange={e=>set("grace_minutes",Number(e.target.value))}/></Field>
+    <Field label={t("max_accuracy")}><input lang="en" type="number" min={1} max={1000} required value={value.max_accuracy} onChange={e=>set("max_accuracy",Number(e.target.value))}/></Field>
     <Field label={t("overtime")}><Choices values={["record","automatic","approval"]} value={value.overtime} onChange={v=>set("overtime",v)}/></Field></div>
     <Field label={t("reason")}><textarea value={value.reason} required maxLength={160} onChange={e=>set("reason",e.target.value)}/></Field></ActionForm>;
 }
@@ -38,7 +38,7 @@ export function ExceptionsPage() {
   return <AdminPage title={t("exceptions")}><section className="admin-card"><h2>{t("add")}</h2><ActionForm onSave={async()=>{
     await api("exceptions","POST",{user_id:employee,work_day:day,kind,reason});setReason("");query.reload();
   }}><EmployeePicker value={employee} onChange={setEmployee} required/>
-    <div className="admin-fields"><Field label={t("work_day")}><input type="date" required value={day} onChange={e=>setDay(e.target.value)}/></Field>
+    <div className="admin-fields"><Field label={t("work_day")}><input lang="en" dir="ltr" type="date" required value={day} onChange={e=>setDay(e.target.value)}/></Field>
       <Field label={t("kind")}><Choices values={["leave","friday_work"]} value={kind} onChange={setKind}/></Field></div>
     <Field label={t("reason")}><textarea value={reason} maxLength={160} required onChange={e=>setReason(e.target.value)}/></Field>
   </ActionForm></section><QueryState query={query}><Grid headers={["name","work_day","kind","reason"].map(t)} rows={(query.data??[]).map(x=>[

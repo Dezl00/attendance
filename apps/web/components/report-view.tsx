@@ -58,8 +58,8 @@ function ReportScreen({initial,admin,attendance}:{initial:string;admin:boolean;a
   return <AdminPage title={t(attendance?"attendance":"reports")}>
     <form className="admin-card admin-form" onSubmit={apply}><div className="admin-fields">
       <Field label={t("report_type")}><Choices value={draft.type} values={admin?reportKinds:["daily","weekly","monthly","attendance","hours","matrix"]} onChange={changeKind}/></Field>
-      <Field label={t("from")}><input type="date" required value={draft.from} max={draft.to} onChange={e=>set("from",e.target.value)}/></Field>
-      <Field label={t("to")}><input type="date" required value={draft.to} min={draft.from} onChange={e=>set("to",e.target.value)}/></Field>
+      <Field label={t("from")}><input lang="en" dir="ltr" type="date" required value={draft.from} max={draft.to} onChange={e=>set("from",e.target.value)}/></Field>
+      <Field label={t("to")}><input lang="en" dir="ltr" type="date" required value={draft.to} min={draft.from} onChange={e=>set("to",e.target.value)}/></Field>
     </div>
     {admin&&<details open={activeQuery||undefined}><summary>{t("field_filters")}</summary><div className="admin-form">
       <EmployeePicker value={draft.employee??""} onChange={id=>set("employee",id)}/>

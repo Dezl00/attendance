@@ -67,7 +67,7 @@ function AttendanceHistory({employee}:{employee:string}) {
 function CorrectAttendance({employee}:{employee:string}) {
   const t=useLabels(),{today}=useWorkspace(),[day,setDay]=useState(today),[inTime,setIn]=useState(""),[outTime,setOut]=useState(""),[reason,setReason]=useState("");
   return <ActionForm button="correction_submit" onSave={async()=>{await api("corrections","POST",{user_id:employee,work_day:day,requested_in:localDateTime(inTime),requested_out:localDateTime(outTime),reason});setReason("");}}>
-    <div className="admin-fields"><Field label={t("work_day")}><input type="date" max={today} value={day} required onChange={e=>setDay(e.target.value)}/></Field>
+    <div className="admin-fields"><Field label={t("work_day")}><input lang="en" dir="ltr" type="date" max={today} value={day} required onChange={e=>setDay(e.target.value)}/></Field>
       <Field label={t("requested_in")}><input type="datetime-local" required value={inTime} onChange={e=>setIn(e.target.value)}/></Field>
       <Field label={t("requested_out")}><input type="datetime-local" min={inTime} value={outTime} onChange={e=>setOut(e.target.value)}/></Field></div>
       <Field label={t("reason")}><textarea required minLength={3} maxLength={800} value={reason} onChange={e=>setReason(e.target.value)}/></Field></ActionForm>;

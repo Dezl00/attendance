@@ -51,7 +51,7 @@ function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void
     {matches.map(p=><button type="button" key={p.place_id} onClick={()=>{changePoint(Number(p.lat),Number(p.lon));setMatches([]);}}>{p.display_name}</button>)}
     <p>{t("map_hint")}</p><ProjectMap latitude={value.latitude} longitude={value.longitude} radius={value.radius} onChange={changePoint}/>
     <Field label={`${t("radius")} · ${value.radius} m`}><input type="range" min="1" max={Math.max(2000,Number(value.radius)||1)} step="1" value={value.radius||1} onChange={e=>set("radius",Number(e.target.value))}/><small dir="rtl">قطر الدائرة: <b dir="ltr">{Number(value.radius)*2}</b> متر</small></Field>
-    <div className="admin-fields">{["latitude","longitude","radius"].map(key=><Field key={key} label={t(key)}><input type="number" dir="ltr" required
+    <div className="admin-fields">{["latitude","longitude","radius"].map(key=><Field key={key} label={t(key)}><input lang="en" type="number" dir="ltr" required
       min={key==="latitude"?-90:key==="longitude"?-180:1} max={key==="latitude"?90:key==="longitude"?180:100000} step={key==="radius"?1:"any"} value={value[key]}
       onChange={e=>set(key,e.target.value===""?"":Number(e.target.value))}/></Field>)}</div>
     <div><button type="button" onClick={locate}>{t("retry_gps")}</button>{gpsError&&<Notice message={gpsError}/>}</div>

@@ -29,12 +29,12 @@ export function WorkMetrics({start, end, now}: {start?: string; end?: string; no
       .map(value => String(value).padStart(2, "0")).join(":")
     : "—";
   const metrics = [
-    {label: tr("in_at"), value: stamp(start, locale), Icon: LogIn},
-    {label: tr("out_at"), value: stamp(end, locale), Icon: LogOut},
-    {label: tr("worked_hours"), value: duration, Icon: Timer},
+    {tone:"arrival",label: tr("in_at"), value: stamp(start, locale), Icon: LogIn},
+    {tone:"departure",label: tr("out_at"), value: stamp(end, locale), Icon: LogOut},
+    {tone:"hours",label: tr("worked_hours"), value: duration, Icon: Timer},
   ];
-  return <dl className="work-metrics">{metrics.map(({label, value, Icon}) =>
-    <div key={label}><dt><Icon size={17} aria-hidden="true"/>{label}</dt>
+  return <dl className="work-metrics">{metrics.map(({tone,label, value, Icon}) =>
+    <div key={label} data-tone={tone}><dt><Icon size={17} aria-hidden="true"/>{label}</dt>
       <dd dir="ltr">{value}</dd></div>
   )}</dl>;
 }

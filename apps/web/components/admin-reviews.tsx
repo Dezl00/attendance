@@ -43,7 +43,7 @@ export function AdjustmentsPage() {
     <div className="admin-fields"><Field label={t("record_id")}><select required value={record} onChange={e=>setRecord(e.target.value)}><option value="">{t("select")}</option>
       {record&&!records.data?.some(r=>r.id===record)&&<option value={record}>{record}</option>}{(records.data??[]).map(r=><option key={r.id} value={r.id}>{r.work_day} · {r.in_project}</option>)}</select></Field>
       <Field label={t("kind")}><Choices values={["warning","deduction","overtime"]} value={kind} onChange={setKind}/></Field>
-      {kind!=="warning"&&<Field label={t(kind==="deduction"?"price":"overtime_minutes")}><input type="number" min={0} max={10000000} step={kind==="deduction"?"0.01":"1"} required value={amount} onChange={e=>setAmount(Number(e.target.value))}/></Field>}</div>
+      {kind!=="warning"&&<Field label={t(kind==="deduction"?"price":"overtime_minutes")}><input lang="en" type="number" min={0} max={10000000} step={kind==="deduction"?"0.01":"1"} required value={amount} onChange={e=>setAmount(Number(e.target.value))}/></Field>}</div>
     {employee&&<Pager page={historyPage} setPage={setHistoryPage} more={records.data?.length===80}/>}
     {!allowed&&<p role="status">{t("policy_disabled")}</p>}
     <Field label={t("reason")}><textarea value={reason} required maxLength={160} onChange={e=>setReason(e.target.value)}/></Field>

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
+import { latinDigits } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
 import { Pane } from "./app-shell";
@@ -48,9 +49,9 @@ export function formatStamp(value:unknown, locale:string) {
   if (!value) return "—";
   const date=new Date(String(value));
   if (!Number.isFinite(+date)) return String(value);
-  return new Intl.DateTimeFormat(locale==="ar"?"ar-SA-u-ca-gregory-nu-latn":"en-GB", {
+  return latinDigits(new Intl.DateTimeFormat(locale==="ar"?"ar-SA-u-ca-gregory-nu-latn":"en-GB", {
     timeZone:"Asia/Riyadh", dateStyle:"medium", timeStyle:"short", hourCycle:"h12",
-  }).format(date);
+  }).format(date));
 }
 export const adminSections = [
   ["","dashboard"],["employees","employees"],["projects","projects"],["attendance","attendance"],["reports","reports"],["reviews","reviews"],

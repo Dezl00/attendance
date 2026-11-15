@@ -1,5 +1,5 @@
 /* Shared surfaces use the two blues from the Beyond mark. */
-.login-controls{display:flex;align-items:center;gap:8px}.login-layout>.topbar{background:var(--surface);direction:rtl}
+.login-controls{display:contents}.login-layout>.topbar{position:relative;justify-content:center;background:var(--surface)}.login-layout>.topbar>.brand{position:absolute;inset-inline-start:50%;transform:translateX(50%)}html[dir=ltr] .login-layout>.topbar>.brand{transform:translateX(-50%)}.login-controls>.language-toggle,.login-controls>.theme-toggle{position:absolute;top:50%;width:44px;min-height:44px;padding:8px;transform:translateY(-50%);border-radius:50%}.login-controls>.language-toggle{inset-inline-end:24px}.login-controls>.theme-toggle{inset-inline-start:24px}
 .history-days{display:flex;gap:8px;overflow-x:auto;padding:14px 0;scroll-snap-type:x proximity}.history-days button{display:grid;flex:0 0 62px;gap:5px;border-radius:20px;scroll-snap-align:center}.history-days strong{font-size:23px}.history-days button[aria-selected=true]{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-text)}
 .content:has(>.account-profile){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.content:has(>.account-profile)>.page-heading,.account-profile{grid-column:1/-1}.account-profile .profile-mark{display:grid;place-items:center;width:76px;height:76px;border-radius:26px;background:var(--brand-soft);color:var(--brand-text);font-size:32px;margin-bottom:18px}
 @media(max-width:760px){.content:has(>.account-profile){display:block}.shell .navigation{margin:0 12px 8px;border:1px solid var(--border);border-radius:26px;padding:6px;gap:4px}.shell .navigation>a{border-radius:20px}.shell .navigation>a[aria-current=page]{background:var(--brand-soft)}}
@@ -138,3 +138,60 @@ html[data-theme=dark] {
   .work-metrics dd { white-space: nowrap; }
   .shift-module { margin-block-end: 14px; }
 }
+
+/* Attendance history: full weekday labels and equal, soft capsule tabs. */
+.history-days { gap: 9px; padding: 14px 2px 18px; scrollbar-width: none; scroll-padding-inline: 40%; }
+.history-days::-webkit-scrollbar { display: none; }
+.history-days button { flex: 0 0 92px; width: 92px; min-height: 70px; height: 70px; padding: 7px 8px; gap: 2px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); transition: background .16s ease, color .16s ease, border-color .16s ease; }
+.history-days button small { max-width: 100%; overflow: visible; white-space: nowrap; text-overflow: clip; font-size: 11px; line-height: 1.25; }
+.history-days button strong { font-size: 19px; line-height: 1.2; font-weight: 600; }
+.history-days button[aria-selected=true] { background: #2650a0; border-color: #2650a0; color: #fff; }
+.history-days button[aria-selected=true] small,.history-days button[aria-selected=true] strong { color: #fff; }
+
+/* Always-visible check-in and check-out stages. */
+.timeline-card { padding-block: 22px; }
+.timeline-summary,.timeline-entry-head,.timeline-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.timeline-summary { padding-block-end: 17px; border-block-end: 1px solid var(--border); }
+.timeline-summary strong { font-weight: 600; }
+.attendance-timeline { padding-block-start: 18px; }
+.timeline-step { display: flex; gap: 13px; min-height: 76px; }
+.timeline-rail { position: relative; display: flex; flex-direction: column; align-items: center; width: 28px; flex: none; }
+.timeline-marker { z-index: 1; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--muted); background: var(--soft); }
+.timeline-marker.is-complete { color: #23875f; background: color-mix(in srgb,#31a977 16%,var(--surface)); }
+.timeline-connector { position: absolute; top: 28px; bottom: -4px; width: 2px; background: var(--border); }
+.timeline-entry { min-width: 0; flex: 1; padding-block-end: 18px; }
+.timeline-entry-head strong { font-size: 14px; font-weight: 600; }
+.timeline-entry-head time { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeline-project { display: flex; align-items: center; gap: 6px; margin-block-start: 5px; color: var(--muted); font-size: 12px; }
+.timeline-project svg { flex: none; color: var(--brand-text); }
+.timeline-footer { margin-block-start: 2px; padding-block-start: 13px; border-block-start: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+
+/* Flat blue attendance action and lightly tinted work metric cards. */
+.shift-panel { min-height: 216px; padding: clamp(20px,3.5vw,38px); border: 1px solid var(--border); border-radius: 22px; color: var(--text); background: var(--surface); }
+.shift-panel::before,.shift-panel::after { display: none; }
+.shift-clock span { color: var(--muted); }
+.shift-trigger,.shift-trigger:hover { border: 0; border-radius: 18px; background: #2650a0; color: #fff; transition: background .16s ease,transform .16s ease; }
+.shift-trigger:hover:enabled { background: #1d4388; }
+.shift-trigger:focus-visible { outline-color: #73a5e9; outline-offset: 4px; }
+.shift-trigger:disabled { border: 0; opacity: 1; background: #7794b7; color: #fff; }
+.shift-dial[data-phase=success] .shift-trigger,.shift-dial[data-phase=success] .shift-trigger:disabled { background: #27875f; color: #fff; }
+.attendance-fingerprint { width: 30px; height: 30px; stroke-width: 1.9; }
+.shift-ring .dial-ticks { stroke: var(--border); }
+.shift-ring .dial-track { stroke: color-mix(in srgb,#2650a0 18%,var(--surface)); }
+.shift-ring .dial-progress { stroke: #4d91dc; }
+.shift-dial[data-phase=success] .dial-progress { stroke: #35aa76; }
+.work-metrics { gap: 10px; margin-block-start: 14px; }
+.work-metrics > div { min-height: 88px; padding: 16px clamp(10px,1.8vw,20px); border: 0; border-radius: 16px; }
+.work-metrics > div[data-tone=arrival] { background: color-mix(in srgb,#35a779 12%,var(--surface)); }
+.work-metrics > div[data-tone=departure] { background: color-mix(in srgb,#4b91d5 12%,var(--surface)); }
+.work-metrics > div[data-tone=hours] { background: color-mix(in srgb,#e2b23f 15%,var(--surface)); }
+.work-metrics > div[data-tone=arrival] dt svg { color: #23875f; }
+.work-metrics > div[data-tone=departure] dt svg { color: #347dbd; }
+.work-metrics > div[data-tone=hours] dt svg { color: #a97916; }
+
+/* A softer, smaller profile mark with more room around the greeting. */
+.shell .avatar { width: 44px; height: 44px; border: 0; border-radius: 15px; background: color-mix(in srgb,#5fc7a9 18%,var(--surface)); color: #25886f; font-size: 20px; }
+.header-profile { gap: 14px; }
+html[data-theme=dark] .shell .avatar { background: color-mix(in srgb,#55c3a4 22%,var(--surface)); color: #83dfc4; }
+@media(prefers-color-scheme:dark){html[data-theme=system] .shell .avatar{background:color-mix(in srgb,#55c3a4 22%,var(--surface));color:#83dfc4}}
+@media(max-width:640px){.shift-panel{padding:18px 18px 26px}.shift-dial{margin-block-end:10px}.work-metrics>div{min-height:82px;padding:13px 6px}.timeline-entry-head{align-items:flex-start}.timeline-entry-head strong{font-size:13px}.timeline-entry-head time{font-size:13px}.history-days button{flex-basis:88px;width:88px}}

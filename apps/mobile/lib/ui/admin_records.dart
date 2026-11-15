@@ -81,7 +81,7 @@ class _RecordEditorState extends State<RecordEditor> {
   Widget build(BuildContext c)=>Pane(children:[Form(key:form,child:Panel(children:[
     ListTile(title:Text(t(c,'Employee')),subtitle:Text(employee?['name']??'—'),onTap:chooseEmployee),
     if(widget.exceptions) ListTile(title:Text(t(c,'Date')),subtitle:Text(dayKey(date)),onTap:()async{
-      final next=await showDatePicker(context:c,initialDate:date,firstDate:DateTime(2020),lastDate:DateTime(riyadh().year+3));
+      final next=await showLatinDatePicker(c,initialDate:date,firstDate:DateTime(2020),lastDate:DateTime(riyadh().year+3));
       if(next!=null && mounted)setState(()=>date=next);
     }) else ListTile(title:Text(t(c,'Attendance')),subtitle:Text(record?['work_day']??'—'),onTap:employee==null?null:chooseRecord),
     DropdownButtonFormField(initialValue:kind,decoration:InputDecoration(labelText:t(c,'Type')),

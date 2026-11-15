@@ -73,15 +73,36 @@ class _HistoryState extends State<History> {
       if(mounted)setState((){extra.addAll(rows);page++;more=rows.length==80;});
     }catch(e){if(mounted)notify(context,issue(context,e));}finally{if(mounted)setState(()=>fetching=false);}
   }
-  Widget card(Json record)=>Panel(children:[
-    ListTile(contentPadding:EdgeInsets.zero,title:Text(record['work_day']),subtitle:Text(record['out_at']==null?t(context,'Open'):t(context,'Completed')),
-      trailing:const Icon(Icons.chevron_right),onTap:()=>showPage(context,'Attendance details',Pane(children:[Panel(children:[
-        detail(context,'Date',record['work_day']),detail(context,'Check in',stamp(record['in_at'])),detail(context,'Check out',stamp(record['out_at'])),
-        detail(context,'Check-in project',record['in_project']),detail(context,'Check-out project',record['out_project']),detail(context,'Net minutes',record['net_minutes']),
-        if(record['late_minutes']!=null)detail(context,'Late minutes',record['late_minutes']),
-        TextButton(onPressed:()=>showPage(context,'Request correction',CorrectionForm(session:widget.session,day:record['work_day'])),child:Text(t(context,'Request correction'))),
-      ])]))),
-  ]);
+  String time(dynamic value){
+    final date=value==null?null:DateTime.tryParse(value.toString());if(date==null)return '—';
+    final d=riyadh(date),hour=d.hour%12==0?12:d.hour%12;
+    return latinDigits('$hour:${d.minute.toString().padLeft(2,'0')} ${t(context,d.hour<12?'AM':'PM')}');
+  }
+  Widget stage(String label,dynamic instant,dynamic project,{bool last=false}){
+    final complete=instant!=null,theme=Theme.of(context),positive=const Color(0xff2e9c70);
+    return IntrinsicHeight(child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+      SizedBox(width:34,child:Column(children:[
+        Container(width:28,height:28,decoration:BoxDecoration(color:complete?positive.withValues(alpha:.12):theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(14)),
+          child:Icon(complete?Icons.check_rounded:Icons.access_time_rounded,size:16,color:complete?positive:theme.colorScheme.onSurfaceVariant)),
+        if(!last)Expanded(child:Container(width:2,color:theme.dividerColor)),
+      ])),
+      Expanded(child:Padding(padding:const EdgeInsetsDirectional.only(start:10,bottom:16),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Expanded(child:Text(t(context,label),style:theme.textTheme.titleSmall)),Text(time(instant),textDirection:TextDirection.ltr,style:theme.textTheme.titleSmall)]),
+        const SizedBox(height:5),Row(children:[Icon(Icons.location_on_outlined,size:15,color:theme.colorScheme.primary),const SizedBox(width:5),Expanded(child:Text(project?.toString()??'—',style:theme.textTheme.bodySmall,maxLines:1,overflow:TextOverflow.ellipsis))]),
+      ]))),
+    ]));
+  }
+  Widget card(Json record){
+    final theme=Theme.of(context);
+    return Panel(children:[
+      Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Expanded(child:Text(latinDigits(record['work_day'].toString()),style:theme.textTheme.titleMedium)),Status(record['out_at']==null?'Open':'Completed')]),
+      const SizedBox(height:18),stage('Check in',record['in_at'],record['in_project']),
+      stage('Check out',record['out_at'],record['out_project'],last:true),
+      if(record['net_minutes']!=null)Padding(padding:const EdgeInsets.only(top:4),child:detail(context,'Net minutes',record['net_minutes'])),
+      if(record['late_minutes']!=null)detail(context,'Late minutes',record['late_minutes']),
+      Align(alignment:AlignmentDirectional.centerEnd,child:TextButton(onPressed:()=>showPage(context,'Request correction',CorrectionForm(session:widget.session,day:record['work_day'])),child:Text(t(context,'Request correction')))),
+    ]);
+  }
   @override Widget build(BuildContext context) {
     final rows=[...widget.session.history,...extra];
     final shown=calendar?rows.where((r)=>r['work_day']==dayKey(selected)):rows;
@@ -91,14 +112,20 @@ class _HistoryState extends State<History> {
       if(calendar)...[
         Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month-1,1)),icon:const Icon(Icons.chevron_left)),
-          Text(MaterialLocalizations.of(context).formatMonthYear(selected),style:Theme.of(context).textTheme.titleMedium),
+          Text(latinDigits(MaterialLocalizations.of(context).formatMonthYear(selected)),style:Theme.of(context).textTheme.titleMedium),
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month+1,1)),icon:const Icon(Icons.chevron_right)),
         ]),
-        SizedBox(height:76,child:ListView.separated(controller:ScrollController(initialScrollOffset:(selected.day-1)*70.0),scrollDirection:Axis.horizontal,itemCount:DateTime(selected.year,selected.month+1,0).day,separatorBuilder:(_,__)=>const SizedBox(width:8),itemBuilder:(c,i){
+        SizedBox(height:82,child:ListView.separated(controller:ScrollController(initialScrollOffset:(selected.day-1)*102.0),scrollDirection:Axis.horizontal,itemCount:DateTime(selected.year,selected.month+1,0).day,separatorBuilder:(_,__)=>const SizedBox(width:8),itemBuilder:(c,i){
           final day=DateTime(selected.year,selected.month,i+1);
           final ar=Localizations.localeOf(c).languageCode=='ar';
-          final names=ar?['اثن','ثلا','أرب','خمي','جمع','سبت','أحد']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-          return ChoiceChip(selected:selected.day==i+1,onSelected:(_)=>setState(()=>selected=day),selectedColor:Theme.of(c).colorScheme.primary, label:Column(mainAxisSize:MainAxisSize.min,children:[Text(names[day.weekday-1]),Text('${i+1}',style:TextStyle(fontSize:20,color:selected.day==i+1?Theme.of(c).colorScheme.onPrimary:null))]));
+          final names=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+          final active=selected.day==i+1,blue=Theme.of(c).brightness==Brightness.dark?const Color(0xff2650a0):Theme.of(c).colorScheme.primary;
+          return SizedBox(width:94,height:70,child:Material(color:active?blue:Theme.of(c).colorScheme.surface,borderRadius:BorderRadius.circular(999),child:InkWell(borderRadius:BorderRadius.circular(999),onTap:()=>setState(()=>selected=day),child:Container(
+            decoration:BoxDecoration(borderRadius:BorderRadius.circular(999),border:Border.all(color:active?blue:Theme.of(c).dividerColor)),
+            padding:const EdgeInsets.symmetric(horizontal:5,vertical:8),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
+              FittedBox(fit:BoxFit.scaleDown,child:Text(names[day.weekday-1],maxLines:1,softWrap:false,style:TextStyle(fontSize:11,color:active?Colors.white:Theme.of(c).colorScheme.onSurfaceVariant))),
+              Text(latinDigits('${i+1}'),style:TextStyle(fontSize:19,fontWeight:FontWeight.w600,color:active?Colors.white:Theme.of(c).colorScheme.onSurface)),
+            ]))));
         })),
       ],
       const SizedBox(height:16),
@@ -145,11 +172,11 @@ class _CorrectionFormState extends State<CorrectionForm> {
   String? timestamp(TimeOfDay? time)=>time==null?null:'${dayKey(date)}T${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}:00+03:00';
   @override Widget build(BuildContext context)=>Pane(children:[Form(key:form,child:Panel(children:[
     ListTile(title:Text(t(context,'Date')),subtitle:Text(dayKey(date)),trailing:const Icon(Icons.calendar_month),onTap:()async{
-      final day=await showDatePicker(context:context,initialDate:date,firstDate:DateTime(2020),lastDate:riyadh());if(day!=null)setState(()=>date=day);
+      final day=await showLatinDatePicker(context,initialDate:date,firstDate:DateTime(2020),lastDate:riyadh());if(day!=null)setState(()=>date=day);
     }),
     for(final checkIn in [true,false])ListTile(title:Text(t(context,checkIn?'New check-in time':'New check-out time')),
-      subtitle:Text((checkIn?start:end)?.format(context)??'—'),trailing:const Icon(Icons.access_time),onTap:()async{
-        final time=await showTimePicker(context:context,initialTime:TimeOfDay(hour:checkIn?6:15,minute:0));
+      subtitle:Text(latinDigits((checkIn?start:end)?.format(context)??'—')),trailing:const Icon(Icons.access_time),onTap:()async{
+        final time=await showLatinTimePicker(context,initialTime:TimeOfDay(hour:checkIn?6:15,minute:0));
         if(time!=null)setState((){if(checkIn)start=time;else end=time;});
       }),
     const SizedBox(height:16),field(context,reason,'Reason',lines:3),

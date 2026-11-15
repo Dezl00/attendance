@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ChevronLeft, FileSearch, RefreshCw } from "lucide-react";
 import { useWorkspace } from "./workspace";
 import type { ReactNode } from "react";
+import { latinDigits } from "../lib/schedule";
 
 export function Logo({showName=true}:{showName?:boolean}){return <div className="brand"><img className="logo logo-light" src="/logo.svg" alt="Beyond" width="93" height="31"/><img className="logo logo-dark" src="/logo-dark.svg" alt="Beyond" width="93" height="31"/>{showName&&<span lang="en" dir="ltr">Beyond Attendance</span>}</div>;}
 export function Heading({title,sub,action}:{title:string;sub?:string;action?:ReactNode}){return <header className="page-heading"><div><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>{action}</header>;}
@@ -17,5 +18,5 @@ export function stamp(value:unknown,locale:string,date=false) {
   if(!value)return "—";
   const options:Intl.DateTimeFormatOptions={timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h12"};
   if(date)Object.assign(options,{year:"numeric",month:"short",day:"numeric"});
-  return new Intl.DateTimeFormat(locale==="ar"?"ar-SA-u-ca-gregory-nu-latn":"en-GB",options).format(new Date(String(value)));
+  return latinDigits(new Intl.DateTimeFormat(locale==="ar"?"ar-SA-u-ca-gregory-nu-latn":"en-GB",options).format(new Date(String(value))));
 }

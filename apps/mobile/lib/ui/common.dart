@@ -2,6 +2,87 @@ import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../i18n.dart';
 
+String latinDigits(String value)=>String.fromCharCodes(value.runes.map((rune){
+  if(rune>=0x0660&&rune<=0x0669)return rune-0x0660+0x30;
+  if(rune>=0x06f0&&rune<=0x06f9)return rune-0x06f0+0x30;
+  return rune;
+}));
+
+Future<DateTime?> showLatinDatePicker(BuildContext context,{required DateTime initialDate,required DateTime firstDate,required DateTime lastDate})=>
+  showDialog<DateTime>(context:context,builder:(_)=>_LatinCalendarPicker(initialDate:initialDate,firstDate:firstDate,lastDate:lastDate));
+
+Future<DateTimeRange?> showLatinDateRangePicker(BuildContext context,{required DateTimeRange initialDateRange,required DateTime firstDate,required DateTime lastDate})=>
+  showDialog<DateTimeRange>(context:context,builder:(_)=>_LatinCalendarPicker(initialDate:initialDateRange.start,initialEnd:initialDateRange.end,range:true,firstDate:firstDate,lastDate:lastDate));
+
+Future<TimeOfDay?> showLatinTimePicker(BuildContext context,{required TimeOfDay initialTime})=>
+  showDialog<TimeOfDay>(context:context,builder:(_)=>_LatinTimePicker(initialTime:initialTime));
+
+class _LatinCalendarPicker extends StatefulWidget {
+  const _LatinCalendarPicker({required this.initialDate,required this.firstDate,required this.lastDate,this.initialEnd,this.range=false});
+  final DateTime initialDate,firstDate,lastDate;
+  final DateTime? initialEnd;
+  final bool range;
+  @override State<_LatinCalendarPicker> createState()=>_LatinCalendarPickerState();
+}
+class _LatinCalendarPickerState extends State<_LatinCalendarPicker> {
+  late DateTime month=DateTime(widget.initialDate.year,widget.initialDate.month);
+  late DateTime start=widget.initialDate;
+  DateTime? end;
+  @override void initState(){super.initState();end=widget.initialEnd;}
+  @override Widget build(BuildContext context){
+    final ar=Localizations.localeOf(context).languageCode=='ar';
+    final weekdays=ar?['أحد','اثن','ثلا','أرب','خمي','جمع','سبت']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    final days=DateTime(month.year,month.month+1,0).day,offset=DateTime(month.year,month.month,1).weekday%7;
+    final previous=DateTime(month.year,month.month-1,1),next=DateTime(month.year,month.month+1,1);
+    final canPrevious=!DateTime(previous.year,previous.month+1,0).isBefore(widget.firstDate),canNext=!next.isAfter(widget.lastDate);
+    final title=latinDigits(MaterialLocalizations.of(context).formatMonthYear(month));
+    return Dialog(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Row(children:[IconButton(onPressed:canPrevious?()=>setState(()=>month=previous):null,icon:const Icon(Icons.chevron_left)),Expanded(child:Text(title,textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium)),IconButton(onPressed:canNext?()=>setState(()=>month=next):null,icon:const Icon(Icons.chevron_right))]),
+      const SizedBox(height:8),
+      Row(children:[for(final weekday in weekdays)Expanded(child:Center(child:Text(weekday,style:Theme.of(context).textTheme.labelSmall))))]),
+      const SizedBox(height:8),
+      GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),itemCount:offset+days,gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:7,childAspectRatio:1.12),itemBuilder:(context,index){
+        if(index<offset)return const SizedBox.shrink();
+        final date=DateTime(month.year,month.month,index-offset+1),disabled=date.isBefore(widget.firstDate)||date.isAfter(widget.lastDate);
+        final selected=date==start||date==end,inside=widget.range&&end!=null&&!date.isBefore(start)&&!date.isAfter(end!);
+        final color=selected?Theme.of(context).colorScheme.primary:inside?Theme.of(context).colorScheme.primary.withValues(alpha:.12):Colors.transparent;
+        final textColor=selected?Colors.white:disabled?Theme.of(context).disabledColor:Theme.of(context).colorScheme.onSurface;
+        return Padding(padding:const EdgeInsets.all(2),child:Material(color:color,borderRadius:BorderRadius.circular(20),child:InkWell(onTap:disabled?null:()=>setState((){
+          if(!widget.range){start=date;}else if(end!=null||date.isBefore(start)){start=date;end=null;}else{end=date;}
+        }),borderRadius:BorderRadius.circular(20),child:Center(child:Text(latinDigits('${date.day}'),style:TextStyle(color:textColor,fontWeight:selected?FontWeight.w600:null))))));
+      }),
+      if(widget.range)Padding(padding:const EdgeInsets.only(top:8),child:Text('${latinDigits(dayKey(start))} — ${latinDigits(dayKey(end??start))}',textDirection:TextDirection.ltr)),
+      const SizedBox(height:12),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(t(context,'Cancel'))),const SizedBox(width:8),FilledButton(onPressed:widget.range&&end==null?null:(){if(widget.range){Navigator.pop<DateTimeRange>(context,DateTimeRange(start:start,end:end??start));}else{Navigator.pop<DateTime>(context,start);}},child:Text(t(context,'Confirm')))]),
+    ])));
+  }
+}
+
+class _LatinTimePicker extends StatefulWidget {
+  const _LatinTimePicker({required this.initialTime});
+  final TimeOfDay initialTime;
+  @override State<_LatinTimePicker> createState()=>_LatinTimePickerState();
+}
+class _LatinTimePickerState extends State<_LatinTimePicker> {
+  late int hour=widget.initialTime.hour%12==0?12:widget.initialTime.hour%12;
+  late int minute=widget.initialTime.minute;
+  late bool pm=widget.initialTime.hour>=12;
+  @override Widget build(BuildContext context){
+    final ar=Localizations.localeOf(context).languageCode=='ar';
+    final minuteText=minute.toString().padLeft(2,'0');
+    return Dialog(child:SizedBox(width:340,child:Padding(padding:const EdgeInsets.all(22),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Text(ar?'اختر الوقت':'Choose a time',style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:18),
+      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+        DropdownButton<int>(value:hour,items:[for(var value=1;value<=12;value++)DropdownMenuItem(value:value,child:Text(latinDigits('$value')))],onChanged:(value)=>setState(()=>hour=value??hour)),
+        const Padding(padding:EdgeInsets.symmetric(horizontal:8),child:Text(':',style:TextStyle(fontSize:22))),
+        DropdownButton<int>(value:minute,items:[for(var value=0;value<60;value++)DropdownMenuItem(value:value,child:Text(latinDigits(value.toString().padLeft(2,'0'))))],onChanged:(value)=>setState(()=>minute=value??minute)),
+      ]),
+      const SizedBox(height:8),SegmentedButton<bool>(segments:[ButtonSegment(value:false,label:Text(t(context,'AM'))),ButtonSegment(value:true,label:Text(t(context,'PM')))],selected:{pm},onSelectionChanged:(values)=>setState(()=>pm=values.first)),
+      const SizedBox(height:8),Text(latinDigits('$hour:$minuteText ${t(context,pm?'PM':'AM')}'),textDirection:TextDirection.ltr,style:Theme.of(context).textTheme.titleMedium),
+      const SizedBox(height:18),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(t(context,'Cancel'))),const SizedBox(width:8),FilledButton(onPressed:()=>Navigator.pop(context,TimeOfDay(hour:pm?hour%12+12:hour%12,minute:minute)),child:Text(t(context,'Confirm')))]),
+    ]))));
+  }
+}
+
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
   reverseTransitionDuration:const Duration(milliseconds:160),
@@ -81,11 +162,11 @@ Widget detail(BuildContext context,String label,dynamic value) => Padding(paddin
 String stamp(dynamic value) {
   if(value==null)return '—';
   final date=DateTime.tryParse(value.toString());
-  if(date==null)return value.toString();
+  if(date==null)return latinDigits(value.toString());
   final d=riyadh(date);
   final hour=d.hour%12==0?12:d.hour%12;
   final period=d.hour<12?'ص':'م';
-  return '${dayKey(d)}  $hour:${d.minute.toString().padLeft(2,'0')} $period';
+  return latinDigits('${dayKey(d)}  $hour:${d.minute.toString().padLeft(2,'0')} $period');
 }
 class Status extends StatelessWidget {
   const Status(this.status,{super.key});
