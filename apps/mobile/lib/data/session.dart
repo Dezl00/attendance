@@ -8,12 +8,14 @@ import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'local_store.dart';
+import 'push_notifications.dart';
 
 class Session extends ChangeNotifier with WidgetsBindingObserver {
   Session(this.api, this.local, {FlutterSecureStorage? secure}) : secure = secure ?? const FlutterSecureStorage();
   final Api api;
   final LocalStore local;
   final FlutterSecureStorage secure;
+  final PushNotifications pushNotifications = PushNotifications();
   Json? user;
   Json? today;
   List<Json> projects = [];
@@ -60,6 +62,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     } catch (e) { error = e; }
     ready = true;
     notifyListeners();
+    if (owner != null) unawaited(_registerPush());
     unawaited(resume());
   }
 
@@ -77,14 +80,19 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0',
+      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+3',
     }) as Json;
     api.token = data['token']; api.installation = data['installation']; user = data['user'];
     _applyPreferences();
     await _persist();
     await _loadLocal();
     error = null; online = true; notifyListeners();
+    unawaited(_registerPush());
     unawaited(resume());
+  }
+  Future<void> _registerPush() async {
+    if (owner == null || api.token == null || mustChange || !online) return;
+    await pushNotifications.register((token) => api.json('push/token',method:'POST',body:{'token':token,'platform':'android'}));
   }
   Future<void> _expire() async {
     api.token = null;
@@ -97,6 +105,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       throw const Failure('queue_before_logout');
     }
     // The installation credential survives sign-out for the same approved installation.
+    final pushToken=pushNotifications.registeredToken;
+    if(pushToken!=null)try{await api.json('push/token',method:'DELETE',body:{'token':pushToken});}catch(_){/* Sign-out must still work if push cleanup is unavailable. */}
     await api.json('auth/logout',method:'POST',body:{});
     if (owner != null) await local.clearCache(owner!);
     await _expire();
@@ -242,6 +252,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this); _retry?.cancel(); _connection?.cancel();
+    unawaited(pushNotifications.dispose());
     api.transport.close(); super.dispose();
   }
 }

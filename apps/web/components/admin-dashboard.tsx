@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { AdminPage, Choices, QueryState, useLabels } from "./admin-ui";
+import { NotificationComposer } from "./admin-notifications";
 
 export function Dashboard() {
   const t=useLabels(),{today}=useWorkspace(),query=useData<{stats:Row;types:Row[];projects:Row[];trend:Row[]}>("dashboard");
@@ -17,6 +18,6 @@ export function Dashboard() {
       <details><summary>{t("view_details")}</summary><ul className="admin-list">{trend.map(r=><li key={r.day}><bdi>{r.day}</bdi><strong>{r.count}</strong></li>)}</ul></details>
     </section><div className="admin-columns">{[["project_summary",data.projects],["employee_count",data.types]].map(([id,rows])=>{
       const list=rows as Row[];return <section className="admin-card" key={String(id)}><h2>{t(String(id))}</h2>{list.length?<ul className="admin-list">{list.map(r=><li key={r.name??r.employee_type}><span>{r.name??t(r.employee_type)}</span><strong>{r.count}</strong></li>)}</ul>:<p>{t("empty")}</p>}</section>;
-    })}</div><nav className="admin-links" aria-label={t("links")}><Link href="/admin/reviews">{t("reviews")}</Link><Link href="/admin/reports?type=missing_checkout">{t("missing_checkout")}</Link></nav>
+    })}</div><NotificationComposer/><nav className="admin-links" aria-label={t("links")}><Link href="/admin/reviews">{t("reviews")}</Link><Link href="/admin/reports?type=missing_checkout">{t("missing_checkout")}</Link></nav>
   </>}</QueryState></AdminPage>;
 }

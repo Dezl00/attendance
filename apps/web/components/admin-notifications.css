@@ -1,0 +1,1 @@
+.notification-form{display:grid;gap:.8rem}.notification-form textarea{font:inherit;resize:vertical}.notification-image-preview{display:block;max-width:min(100%,320px);max-height:180px;object-fit:cover;border:1px solid var(--border);border-radius:.5rem}.notification-composer>div:first-child p{margin:.25rem 0 0;color:var(--muted);font-size:.9rem}

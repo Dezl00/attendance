@@ -5,6 +5,7 @@ import 'brand_splash.dart';
 import 'data/api.dart';
 import 'data/local_store.dart';
 import 'data/session.dart';
+import 'data/push_notifications.dart';
 import 'i18n.dart';
 import 'ui/common.dart';
 import 'ui/employee.dart';
@@ -73,6 +74,7 @@ class AttendanceApp extends StatelessWidget {
   final Session session;
   @override Widget build(BuildContext context) => ListenableBuilder(listenable:session,builder:(_,__) => MaterialApp(
     debugShowCheckedModeBanner:false,title:'Beyond Attendance',locale:Locale(session.locale),
+    scaffoldMessengerKey:pushMessengerKey,
     supportedLocales:const[Locale('ar'),Locale('en')],localizationsDelegates:GlobalMaterialLocalizations.delegates,
     theme:appTheme(false,session.locale),darkTheme:appTheme(true,session.locale),themeMode:session.theme,
     home:BrandSplash(ready:session.ready,child:session.user==null?Login(session:session):session.mustChange?

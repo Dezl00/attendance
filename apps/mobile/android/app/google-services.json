@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "234556358522",
+    "project_id": "beyond-91cad",
+    "storage_bucket": "beyond-91cad.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:234556358522:android:db895689ab092af925e0c3",
+        "android_client_info": {
+          "package_name": "com.beyondtrack.attendance"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyBQBT4q_zKcCf1H2bkV8CXXdpJMvNohIVw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

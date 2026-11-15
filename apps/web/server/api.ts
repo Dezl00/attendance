@@ -5,6 +5,7 @@ import { currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEve
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
 import { riyadhDay } from "../lib/schedule";
+import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement } from "./notifications";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 function sessionCookie(res:Response,req:Request,name:string,val:string,age:number) {
@@ -15,7 +16,7 @@ const review=z.object({approve:z.boolean(),reason:z.string().trim().min(1).max(8
 const idCheck=(s:string|undefined)=>z.uuid().parse(s);
 const listing=(u:URL)=>{const page=z.coerce.number().int().min(1).max(100000).parse(u.searchParams.get("page")??1);return (page-1)*80;};
 async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Response> {
-  const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH";
+  const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH",del=req.method==="DELETE";
   const ok=(v:unknown={ok:true})=>json(v);
   if(route==="me" && get) return ok(await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]));
   if(route==="auth/logout" && post) {
@@ -34,6 +35,18 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
+  if(route==="push/token"&&post){
+    const v=z.object({token:z.string().min(40).max(4096),platform:z.enum(["android","web"])}).parse(body);
+    await registerPushToken(db,a.id,v.token,v.platform);return ok();
+  }
+  if(route==="push/token"&&del){
+    const v=z.object({token:z.string().min(40).max(4096)}).parse(body);await removePushToken(db,a.id,v.token);return ok();
+  }
+  if(route==="notifications/send"&&post){
+    admin(a);
+    const v=z.object({title:z.string().trim().min(1).max(120),body:z.string().trim().min(1).max(1000),imageUrl:z.union([z.url().max(2048),z.literal("")]).optional().refine(value=>!value||value.startsWith("https://"))}).parse(body);
+    return ok(await sendAnnouncement(db,a.id,{title:v.title,body:v.body,imageUrl:v.imageUrl||null}));
+  }
   if(section==="projects" && !action) {
     if(get && !id) {
       const all=isAdmin(a) && url.searchParams.get("all")==="1";
@@ -162,6 +175,7 @@ export async function dispatch(req:Request,parts:string[]) {
       try {body=JSON.parse(raw);} catch {throw new Problem(400,"invalid_fields");}
     }
     const path=parts.join("/");
+    if(path==="push/token"||path==="notifications/send")await ensureNotificationSchema();
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
       const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;

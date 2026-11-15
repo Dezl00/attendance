@@ -12,7 +12,7 @@ on:
           - release
           - patch
       release_version:
-        description: Required for patch, for example 1.0.0+2
+        description: Required for patch, for example 1.0.0+3
         type: string
         required: false
       track:

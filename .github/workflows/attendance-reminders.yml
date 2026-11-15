@@ -1,0 +1,39 @@
+name: Attendance reminders
+
+on:
+  schedule:
+    - cron: "10 6 * * *"
+      timezone: Asia/Riyadh
+    - cron: "5 15 * * *"
+      timezone: Asia/Riyadh
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Reminder to send now
+        required: true
+        type: choice
+        options: [in, out]
+
+permissions: {}
+
+jobs:
+  send-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send the matching reminder
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          MANUAL_KIND: ${{ inputs.kind }}
+        run: |
+          test -n "$CRON_SECRET"
+          if [ "$EVENT_SCHEDULE" = "10 6 * * *" ]; then KIND=in
+          elif [ "$EVENT_SCHEDULE" = "5 15 * * *" ]; then KIND=out
+          else KIND="$MANUAL_KIND"
+          fi
+          test "$KIND" = in -o "$KIND" = out
+          curl --fail --silent --show-error --max-time 60 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Content-Type: application/json" \
+            -d "{\"kind\":\"$KIND\"}" \
+            https://be-gro.vercel.app/api/cron/reminders

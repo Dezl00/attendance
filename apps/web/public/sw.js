@@ -8,6 +8,33 @@ const FILES = [
   "/offline-fonts/arabic.woff2", "/offline-fonts/latin.woff2",
 ];
 
+try {
+  importScripts("https://www.gstatic.com/firebasejs/13.3.0/firebase-app-compat.js");
+  importScripts("https://www.gstatic.com/firebasejs/13.3.0/firebase-messaging-compat.js", "/firebase-config.js");
+  if (self.__BEYOND_FIREBASE?.projectId) {
+    firebase.initializeApp(self.__BEYOND_FIREBASE);
+    firebase.messaging().onBackgroundMessage(payload => {
+      const notification = payload.notification || payload.data || {};
+      const title = notification.title || "Beyond Attendance";
+      self.registration.showNotification(title, {
+        body: notification.body || "",
+        icon: notification.icon || "/pwa-192.png",
+        image: notification.image,
+        data: { link: payload.fcmOptions?.link || payload.data?.link || "/" },
+      });
+    });
+  }
+} catch { /* Firebase web messaging remains disabled until its public web config is set. */ }
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  const target = new URL(event.notification.data?.link || "/", self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(clients => {
+    for (const client of clients) if (client.url.startsWith(self.location.origin)) return client.focus();
+    return self.clients.openWindow(target);
+  }));
+});
+
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE);

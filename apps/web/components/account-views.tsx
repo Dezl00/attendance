@@ -35,6 +35,8 @@ export function Account(){
     setBusy(true);setError("");
     try{const s=window.attendanceStore,queue=await s.queue(user.id);
       if(queue.some(q=>q.state==="waiting")){setError("queued_logout");return;}
+      const pushToken=localStorage.getItem("beyond-push-token");
+      if(pushToken){try{await api("push/token","DELETE",{token:pushToken});}catch{/* Sign-out must still work if push cleanup is unavailable. */}localStorage.removeItem("beyond-push-token");}
       await api("auth/logout","POST");await s.clear(user.id);location.replace("/login");
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }

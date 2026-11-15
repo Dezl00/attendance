@@ -1,0 +1,3 @@
+<resources>
+    <string name="default_notification_channel_id">attendance_alerts</string>
+</resources>
