@@ -82,7 +82,7 @@ jobs:
 
       - name: Publish Shorebird patch
         if: ${{ inputs.operation == 'patch' }}
-        run: shorebird patch android --release-version="${{ inputs.release_version }}" --track="${{ inputs.track }}"
+        run: shorebird patch android --release-version="${{ inputs.release_version }}" --track="${{ inputs.track }}" --allow-asset-diffs
 
       - name: Upload installable APK
         if: ${{ inputs.operation == 'release' }}
