@@ -26,7 +26,7 @@ class Home extends StatelessWidget {
             final ar=Localizations.localeOf(context).languageCode=='ar';
             final weekdays=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
             showPage(context,'Weekly schedule',Pane(children:[for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
-              ListTile(title:Text(weekdays[day.weekday-1]),subtitle:Text(dayKey(day)),
+              ListTile(title:Text(weekdays[day.weekday-1]),subtitle:Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr),
                 trailing:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):'6:00 ${t(context,"AM")} – 3:00 ${t(context,"PM")}'))]));
           }),
         if(s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.sync),title:Text(t(context,'Queue and synchronization')),
@@ -171,7 +171,7 @@ class _CorrectionFormState extends State<CorrectionForm> {
   @override void dispose(){reason.dispose();super.dispose();}
   String? timestamp(TimeOfDay? time)=>time==null?null:'${dayKey(date)}T${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}:00+03:00';
   @override Widget build(BuildContext context)=>Pane(children:[Form(key:form,child:Panel(children:[
-    ListTile(title:Text(t(context,'Date')),subtitle:Text(dayKey(date)),trailing:const Icon(Icons.calendar_month),onTap:()async{
+    ListTile(title:Text(t(context,'Date')),subtitle:Text(latinDigits(dayKey(date)),textDirection:TextDirection.ltr),trailing:const Icon(Icons.calendar_month),onTap:()async{
       final day=await showLatinDatePicker(context,initialDate:date,firstDate:DateTime(2020),lastDate:riyadh());if(day!=null)setState(()=>date=day);
     }),
     for(final checkIn in [true,false])ListTile(title:Text(t(context,checkIn?'New check-in time':'New check-out time')),

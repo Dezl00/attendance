@@ -47,7 +47,7 @@ class _ReportsState extends State<Reports> {
         DropdownButtonFormField<String>(initialValue:type,isExpanded:true,decoration:InputDecoration(labelText:t(context,'Type')),items:[
           for(final value in types)DropdownMenuItem(value:value,child:Text(t(context,value))),
         ],onChanged:(value){setState((){type=value!;report=null;if(value=='daily')from=to; if(value=='weekly')from=to.subtract(const Duration(days:6));if(value=='monthly'||value=='matrix')from=DateTime(to.year,to.month,1);});}),
-        ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Date range')),subtitle:Text('${dayKey(from)} — ${dayKey(to)}'),trailing:const Icon(Icons.calendar_month),
+        ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Date range')),subtitle:Text('${latinDigits(dayKey(from))} — ${latinDigits(dayKey(to))}',textDirection:TextDirection.ltr),trailing:const Icon(Icons.calendar_month),
           onTap:()async{final range=await showLatinDateRangePicker(context,firstDate:DateTime(2020),lastDate:riyadh(),initialDateRange:DateTimeRange(start:from,end:to));
             if(range!=null)setState((){from=range.start;to=range.end;report=null;});}),
         if(widget.session.admin)...[

@@ -39,7 +39,7 @@ export function Calendar(){
   const {user}=useSession();
   const result=useData("reports?type=matrix&from="+iso(first)+"&to="+iso(last)+"&employee="+user.id+"&locale="+locale);
   const start=addDays(first,-((first.getUTCDay()+1)%7)),days=Array.from({length:42},(_,i)=>addDays(start,i));
-  const dayStatus=(day:Date)=>result.data?.rows?.[0]?.[day.getUTCDate()+1]??"";
+  const dayStatus=(day:Date)=>latinDigits(String(result.data?.rows?.[0]?.[day.getUTCDate()+1]??""));
   function changeMonth(delta:number){setSelectedDay(iso(new Date(Date.UTC(year,month+delta,1))));}
   return <Pane id="/calendar"><Heading title={tr("calendar")} action={<button onClick={()=>setSelectedDay(today)}>{t.jump}</button>}/>
     <section className="card calendar-card"><header className="calendar-controls"><button className="icon-button" aria-label={t.previous} onClick={()=>changeMonth(-1)}><ChevronRight/></button>
@@ -70,7 +70,7 @@ export function History(){
           <div className="timeline-rail"><span className={"timeline-marker "+(step.time?"is-complete":"")}>{step.time?<Check size={15}/>:<Clock3 size={14}/>}</span>{index===0&&<span className="timeline-connector"/>}</div>
           <div className="timeline-entry"><div className="timeline-entry-head"><strong>{step.label}</strong><time dir="ltr">{stamp(step.time,locale)}</time></div><span className="timeline-project"><MapPin size={14}/>{step.project||"—"}</span></div>
         </div>)}</div>
-        <footer className="timeline-footer"><span>{tr("net_minutes")}: <bdi>{r.net_minutes??"—"}</bdi></span><Link className="quiet-link" href={"/corrections?day="+r.work_day} scroll={false}>{tr("corrections")}</Link></footer>
+        <footer className="timeline-footer"><span>{tr("net_minutes")}: <bdi>{latinDigits(String(r.net_minutes??"—"))}</bdi></span><Link className="quiet-link" href={"/corrections?day="+r.work_day} scroll={false}>{tr("corrections")}</Link></footer>
       </article>)}</div>}
     <div className="pagination"><button disabled={page===1} onClick={()=>setPage(page-1)}>{tr("previous")}</button><span>{page}</span><button disabled={!result.data||result.data.length<80} onClick={()=>setPage(page+1)}>{tr("next")}</button></div></Pane>;
 }
