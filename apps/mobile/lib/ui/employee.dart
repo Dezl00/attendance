@@ -125,7 +125,7 @@ class _HistoryState extends State<History> {
             padding:const EdgeInsets.symmetric(horizontal:5,vertical:8),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
               FittedBox(fit:BoxFit.scaleDown,child:Text(names[day.weekday-1],maxLines:1,softWrap:false,style:TextStyle(fontSize:11,color:active?Colors.white:Theme.of(c).colorScheme.onSurfaceVariant))),
               Text(latinDigits('${i+1}'),style:TextStyle(fontSize:19,fontWeight:FontWeight.w600,color:active?Colors.white:Theme.of(c).colorScheme.onSurface)),
-            ]))));
+            ])))));
         })),
       ],
       const SizedBox(height:16),

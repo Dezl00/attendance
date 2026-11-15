@@ -75,7 +75,7 @@ class _ReportsState extends State<Reports> {
         if((report!['rows'] as List).isEmpty)Text(t(context,'No records'))
         else SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
           columns:[for(final c in report!['columns'])DataColumn(label:Text(c))],
-          rows:[for(final row in report!['rows'])DataRow(cells:[for(final cell in row)DataCell(Text(cell?.toString()??'—'))])],
+          rows:[for(final row in report!['rows'])DataRow(cells:[for(final cell in row)DataCell(Text(latinDigits(cell?.toString()??'—')))])],
         )),
         Row(mainAxisAlignment:MainAxisAlignment.end,children:[
           TextButton(onPressed:page>1&&!loading?()=>preview(target:page-1):null,child:Text(t(context,'Previous'))),

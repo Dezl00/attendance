@@ -39,7 +39,7 @@ class _LatinCalendarPickerState extends State<_LatinCalendarPicker> {
     return Dialog(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[
       Row(children:[IconButton(onPressed:canPrevious?()=>setState(()=>month=previous):null,icon:const Icon(Icons.chevron_left)),Expanded(child:Text(title,textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium)),IconButton(onPressed:canNext?()=>setState(()=>month=next):null,icon:const Icon(Icons.chevron_right))]),
       const SizedBox(height:8),
-      Row(children:[for(final weekday in weekdays)Expanded(child:Center(child:Text(weekday,style:Theme.of(context).textTheme.labelSmall))))]),
+      Row(children:[for(final weekday in weekdays)Expanded(child:Center(child:Text(weekday,style:Theme.of(context).textTheme.labelSmall)))]),
       const SizedBox(height:8),
       GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),itemCount:offset+days,gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:7,childAspectRatio:1.12),itemBuilder:(context,index){
         if(index<offset)return const SizedBox.shrink();

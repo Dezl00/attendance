@@ -122,7 +122,7 @@ export function Pager({page,setPage,more}:{page:number;setPage:(n:number)=>void;
 export function Grid({headers,rows}:{headers:string[];rows:ReactNode[][]}) {
   const t=useLabels();
   if(!rows.length)return <div className="admin-empty">{t("empty")}</div>;
-  return <div className="admin-table-scroll"><table className="admin-table"><thead><tr>{headers.map((h,i)=><th scope="col" key={i}>{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} data-title={headers[j]}>{cell??"—"}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="admin-table-scroll"><table className="admin-table"><thead><tr>{headers.map((h,i)=><th scope="col" key={i}>{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} data-title={headers[j]}>{typeof cell==="string"?latinDigits(cell):typeof cell==="number"?latinDigits(String(cell)):cell??"—"}</td>)}</tr>)}</tbody></table></div>;
 }
 export function AuditList({employee=""}:{employee?:string}) {
   const t=useLabels(),{locale}=useWorkspace(),[page,setPage]=useState(1);
