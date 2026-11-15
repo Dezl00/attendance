@@ -133,15 +133,13 @@ class _LoginState extends State<Login> {
   bool visible=false;
   @override void dispose(){phone.dispose();password.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>Scaffold(body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:440),
-    child:SingleChildScrollView(padding:const EdgeInsets.all(28),child:AutofillGroup(child:Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      const Center(child:BeyondLogo(width:132)),const SizedBox(height:24),
-      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+    child:SingleChildScrollView(padding:const EdgeInsets.symmetric(horizontal:16,vertical:28),child:AutofillGroup(child:Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Directionality(textDirection:TextDirection.rtl,child:Row(children:[
+        Expanded(child:Align(alignment:Alignment.centerRight,child:const BeyondLogo(width:112))),
         TextButton.icon(onPressed:()=>widget.session.loginPreferences(language:widget.session.locale=='ar'?'en':'ar'),icon:const Icon(Icons.language),label:Text(widget.session.locale=='ar'?'English':'العربية')),
         IconButton(tooltip:t(context,widget.session.theme==ThemeMode.dark?'Light':'Dark'),onPressed:()=>widget.session.loginPreferences(appearance:widget.session.theme==ThemeMode.dark?ThemeMode.light:ThemeMode.dark),icon:Icon(widget.session.theme==ThemeMode.dark?Icons.light_mode_outlined:Icons.dark_mode_outlined)),
-      ]),
-      const SizedBox(height:8),
-      const Text('Beyond Attendance',textAlign:TextAlign.center,style:TextStyle(fontSize:25,fontWeight:FontWeight.w600)),
-      const SizedBox(height:24),Text(t(context,'Sign in'),style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:16),
+      ])),
+      const SizedBox(height:32),Text(t(context,'Sign in'),style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:16),
       TextFormField(controller:phone,keyboardType:TextInputType.phone,textDirection:TextDirection.ltr,autofillHints:const[AutofillHints.telephoneNumber],
         decoration:InputDecoration(labelText:t(context,'Mobile number')),validator:(v)=>v==null||v.trim().isEmpty?t(context,'Required'):null),
       const SizedBox(height:16),
@@ -150,7 +148,6 @@ class _LoginState extends State<Login> {
           onPressed:()=>setState(()=>visible=!visible),icon:Icon(visible?Icons.visibility_off_outlined:Icons.visibility_outlined))),
         validator:(v)=>v==null||v.isEmpty?t(context,'Required'):null),
       const SizedBox(height:24),Submit(label:'Sign in',action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}),
-      const SizedBox(height:16),Text(t(context,'An installation is linked on your first sign-in.'),textAlign:TextAlign.center),
       if(widget.session.error!=null) Hint(widget.session.error!),
     ]))))))));
 }

@@ -4,7 +4,7 @@ import { ChevronLeft, FileSearch, RefreshCw } from "lucide-react";
 import { useWorkspace } from "./workspace";
 import type { ReactNode } from "react";
 
-export function Logo(){return <div className="brand"><img className="logo logo-light" src="/logo.svg" alt="Beyond" width="93" height="31"/><img className="logo logo-dark" src="/logo-dark.svg" alt="Beyond" width="93" height="31"/><span lang="en" dir="ltr">Beyond Attendance</span></div>;}
+export function Logo({showName=true}:{showName?:boolean}){return <div className="brand"><img className="logo logo-light" src="/logo.svg" alt="Beyond" width="93" height="31"/><img className="logo logo-dark" src="/logo-dark.svg" alt="Beyond" width="93" height="31"/>{showName&&<span lang="en" dir="ltr">Beyond Attendance</span>}</div>;}
 export function Heading({title,sub,action}:{title:string;sub?:string;action?:ReactNode}){return <header className="page-heading"><div><h1>{title}</h1>{sub&&<p>{sub}</p>}</div>{action}</header>;}
 export function Skeleton({variant="list"}:{variant?:"list"|"card"|"form"|"chart"|"table"|"profile"|"detail"}){
   return <div className={"skeleton sk-"+variant} aria-busy="true" aria-live="polite">{Array.from({length:variant==="card"?2:4},(_,i)=><span key={i}/>)}</div>;
