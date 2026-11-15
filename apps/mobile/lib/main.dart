@@ -30,6 +30,7 @@ class _StartupState extends State<Startup> {
       final value=Session(Api(apiOrigin),local);
       if(!mounted)return;
       setState(()=>session=value);
+      await value.pushNotifications.requestFirstRunPermissions();
       await value.initialize();
     }catch(e){if(mounted)setState(()=>error=e);}
   }

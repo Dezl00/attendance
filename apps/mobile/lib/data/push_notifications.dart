@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
 final pushMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
@@ -12,6 +13,25 @@ class PushNotifications {
   StreamSubscription<RemoteMessage>? _foreground;
   String? _registeredToken;
   bool _ready = false;
+
+  Future<void> requestFirstRunPermissions() async {
+    if (!Platform.isAndroid) return;
+    try {
+      if (await Geolocator.checkPermission() == LocationPermission.denied) {
+        await Geolocator.requestPermission();
+      }
+    } catch (_) {}
+    try {
+      if (!_ready) {
+        await Firebase.initializeApp();
+        _ready = true;
+      }
+      final settings = await FirebaseMessaging.instance.getNotificationSettings();
+      if (settings.authorizationStatus == AuthorizationStatus.notDetermined) {
+        await FirebaseMessaging.instance.requestPermission(alert:true,badge:true,sound:true);
+      }
+    } catch (_) {}
+  }
 
   String? get registeredToken => _registeredToken;
 
