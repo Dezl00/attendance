@@ -2,6 +2,8 @@
 
 All routes are under /api/v1. Browser clients use secure ba-session and ba-device cookies. Mobile clients use an Authorization bearer token plus X-Installation. The machine-readable OpenAPI 3.1 contract is public/openapi.json.
 
+Owners and administrators may use multiple approved devices concurrently, including browser and native clients. A new login replaces only the session on the same device. Employees retain one approved device and one active session. Logout affects the current session; password changes revoke other sessions. Demoting an administrator to employee revokes sessions and clears device approvals before the next employee enrollment. Apply database migrations with `scripts/setup.ts` before deploying authentication changes.
+
 | Group | Routes | Access |
 | --- | --- | --- |
 | Authentication | POST /auth/login, POST /auth/mobile, POST /auth/logout | Public or authenticated |

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Pool } from "pg";
 import { PGlite } from "@electric-sql/pglite";
@@ -30,17 +30,23 @@ async function connect(): Promise<Store> {
 const shared = globalThis as typeof globalThis & { attendanceStore?: Promise<Store> };
 export function store() { return shared.attendanceStore ??= connect().catch(e => { delete shared.attendanceStore; throw e; }); }
 export async function migrate() {
-  const sql = await readFile(path.join(process.cwd(), "database/001_initial.sql"), "utf8");
+  const directory = path.join(process.cwd(), "database");
+  const files = (await readdir(directory)).filter(name => /^\d+_.+\.sql$/.test(name)).sort();
+  const migrations = await Promise.all(files.map(async name => ({
+    version:Number(name.split("_")[0]),sql:await readFile(path.join(directory,name),"utf8"),
+  })));
   const db = await store();
   await db.transaction(async tx => {
     await tx.query("CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, checksum text NOT NULL)");
     await tx.query("LOCK TABLE schema_migrations IN EXCLUSIVE MODE");
-    const previous = (await tx.query("SELECT checksum FROM schema_migrations WHERE version=1")).rows[0];
-    const checksum = digest(sql.replaceAll("\r\n","\n"));
-    if (previous) { if (previous.checksum !== checksum) throw new Error("Migration 1 checksum mismatch"); return; }
-    // Split only at statement boundaries, preserving the PL/pgSQL function body.
-    for (const statement of sql.match(/(?:\$\$[\s\S]*?\$\$|[^;$]|\$(?!\$))+;/g) ?? []) await tx.query(statement);
-    await tx.query("INSERT INTO schema_migrations VALUES(1,$1)",[checksum]);
+    for (const {version,sql} of migrations) {
+      const previous = (await tx.query("SELECT checksum FROM schema_migrations WHERE version=$1",[version])).rows[0];
+      const checksum = digest(sql.replaceAll("\r\n","\n"));
+      if (previous) { if (previous.checksum !== checksum) throw new Error(`Migration ${version} checksum mismatch`); continue; }
+      // Split only at statement boundaries, preserving the PL/pgSQL function body.
+      for (const statement of sql.match(/(?:\$\$[\s\S]*?\$\$|[^;$]|\$(?!\$))+;/g) ?? []) await tx.query(statement);
+      await tx.query("INSERT INTO schema_migrations VALUES($1,$2)",[version,checksum]);
+    }
   });
 }
 export const digest = (value: string) => createHash("sha256").update(value).digest("hex");
