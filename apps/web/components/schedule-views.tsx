@@ -7,6 +7,7 @@ import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
 import { Pane } from "./app-shell";
 import { AttendanceAction } from "./attendance-action";
+import { ProjectProximity } from "./project-proximity";
 import { Empty,Heading,MenuLink,Retry,Skeleton,stamp } from "./common";
 import { addDays,dateOf,format,iso,isFriday,weekOf } from "../lib/schedule";
 import { useData,type Row } from "../lib/client";
@@ -18,7 +19,7 @@ function ScheduleCard(){
 }
 export function Today(){
   const {tr}=useWorkspace(),{user}=useSession();
-  return <Pane id="/"><AttendanceAction/><div className="home-grid home-details"><ScheduleCard/>
+  return <Pane id="/"><AttendanceAction/><ProjectProximity/><div className="home-grid home-details"><ScheduleCard/>
     <section className="card"><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <div className="menu-list"><MenuLink href="/history" icon={<FileClock size={19}/>}>{tr("history")}</MenuLink>
       <MenuLink href="/calendar" icon={<CalendarDays size={19}/>}>{tr("calendar")}</MenuLink>
@@ -50,13 +51,16 @@ export function Calendar(){
     {result.error&&<Retry code={result.error} onRetry={result.reload}/>}</section></Pane>;
 }
 export function History(){
-  const {tr,locale}=useWorkspace(),{user,online}=useSession(),[page,setPage]=useState(1);
-  const result=useData<Row[]>(online?"attendance/history?page="+page:null);
+  const {tr,locale,today}=useWorkspace(),{user,online}=useSession(),[page,setPage]=useState(1),[selected,setSelected]=useState(today),[all,setAll]=useState(false);
+  const day=dateOf(selected),first=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),1)),last=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,0));
+  const result=useData<Row[]>(online?`attendance/history?page=${page}&from=${iso(first)}&to=${iso(last)}`:null);
   const [cached,setCached]=useState<Row[]>();
   // Keep only a small recent history snapshot for the same account.
-  const rows=result.data??cached;
+  const rows=(result.data??cached)?.filter(r=>all?r.work_day>=iso(first)&&r.work_day<=iso(last):r.work_day===selected);
   ReactUseHistoryCache(user.id,result.data,setCached);
   return <Pane id="/history"><Heading title={tr("history")} action={<Link className="button" href="/calendar" scroll={false}><CalendarDays size={17}/>{tr("calendar")}</Link>}/>
+    <section className="card"><header className="calendar-controls"><button aria-label={tr("previous")} onClick={()=>{setSelected(iso(new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()-1,1))));setPage(1);}}><ChevronRight/></button><h2>{format(first,locale,{month:"long",year:"numeric"})}</h2><button aria-label={tr("next")} onClick={()=>{setSelected(iso(new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,1))));setPage(1);}}><ChevronLeft/></button></header>
+    <div className="history-days" role="tablist">{Array.from({length:last.getUTCDate()},(_,i)=>addDays(first,i)).map(d=><button role="tab" aria-selected={!all&&iso(d)===selected} key={iso(d)} onClick={()=>{setSelected(iso(d));setAll(false);}}><small>{format(d,locale,{weekday:"short"})}</small><strong>{d.getUTCDate()}</strong></button>)}</div><button onClick={()=>setAll(!all)}>{all?(locale==="ar"?"عرض اليوم":"Show day"):(locale==="ar"?"عرض الشهر كاملًا":"Show month")}</button></section>
     {result.error?<Retry code={result.error} onRetry={result.reload}/>:!rows?<Skeleton/>:!rows.length?<Empty/>:
       <div className="record-list">{rows.map(r=><details className="card record" key={r.id}><summary><div><strong>{format(dateOf(r.work_day),locale,{weekday:"short",day:"numeric",month:"long"})}</strong>
         <small>{r.in_project}</small></div><div><span className={"badge "+(r.late_minutes?"warn":r.out_at?"positive":"")}>{tr(r.late_minutes?"late":r.out_at?"completed":"open")}</span>

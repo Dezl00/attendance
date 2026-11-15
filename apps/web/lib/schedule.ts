@@ -6,7 +6,7 @@ export const messages = {
     workday: "يوم عمل", rest: "عطلة أسبوعية", schedule: "ساعات الدوام", starts: "بداية الدوام", ends: "نهاية الدوام",
     break: "الاستراحة", breakValue: "ساعة ضمن الدوام", zone: "توقيت الرياض", next: "الشهر التالي",
     previous: "الشهر السابق", jump: "العودة إلى اليوم", allWeek: "عرض الأسبوع", nextDay: "يوم العمل التالي",
-    days: "أيام الأسبوع", hours: "6:00 AM – 3:00 PM", six: "6:00 AM", three: "3:00 PM", duration: "9 ساعات",
+    days: "أيام الأسبوع", hours: "6:00 ص – 3:00 م", six: "6:00 ص", three: "3:00 م", duration: "9 ساعات",
     loadError: "تعذّر تحميل هذا القسم", retry: "إعادة المحاولة", language: "English",
   },
   en: {

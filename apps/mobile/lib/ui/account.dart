@@ -13,6 +13,8 @@ class Account extends StatelessWidget {
     return Pane(children:[
       Text(t(context,'Account'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:20),
       Panel(children:[
+        Center(child:Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primaryContainer,borderRadius:BorderRadius.circular(28)),child:Icon(Icons.person_outline_rounded,size:48,color:Theme.of(context).colorScheme.primary))),
+        const SizedBox(height:18),
         Text(user['name'],style:Theme.of(context).textTheme.titleLarge),
         detail(context,'Employee ID',user['employee_no']),detail(context,'Mobile number',user['phone']),
         detail(context,'Employee type',t(context,user['employee_type'])),detail(context,'Role',t(context,user['role'])),

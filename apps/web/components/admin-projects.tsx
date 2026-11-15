@@ -15,7 +15,7 @@ function ProjectMap({latitude,longitude,radius,onChange}:{latitude:number;longit
     import("leaflet").then(L=>{
       if(disposed||!node.current)return;
       const current=L.map(node.current,{attributionControl:true}).setView([latitude,longitude],15);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(current);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,referrerPolicy:"strict-origin-when-cross-origin",attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on("tileerror",()=>setFault("error")).addTo(current);
       circle.current=L.circle([latitude,longitude],{radius,color:"#1777de",weight:1,fillColor:"#1777de",fillOpacity:.1}).addTo(current);
       point.current=L.circleMarker([latitude,longitude],{radius:5,color:"#175da6",weight:2,fillColor:"#1777de",fillOpacity:1}).addTo(current);
       current.on("click",event=>callback.current(Number(event.latlng.lat.toFixed(6)),Number(event.latlng.lng.toFixed(6))));
@@ -31,7 +31,13 @@ function ProjectMap({latitude,longitude,radius,onChange}:{latitude:number;longit
 }
 function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void;onCancel:()=>void}) {
   const t=useLabels(),[value,setValue]=useState<Row>(project??{name:"",code:"",region:"",latitude:24.7136,longitude:46.6753,radius:100,active:true,address:"",description:""});
-  const [gpsError,setGpsError]=useState("");
+  const [gpsError,setGpsError]=useState(""),[place,setPlace]=useState(""),[matches,setMatches]=useState<Row[]>([]),[searching,setSearching]=useState(false);
+  async function searchPlace(){
+    if(searching||place.trim().length<3)return;
+    setSearching(true);setGpsError("");
+    try{const response=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q="+encodeURIComponent(place.trim()),{referrerPolicy:"strict-origin-when-cross-origin"});if(!response.ok)throw Error("error");setMatches(await response.json());}
+    catch{setGpsError("error");}finally{setSearching(false);}
+  }
   const set=(key:string,v:unknown)=>setValue(prev=>({...prev,[key]:v}));
   const changePoint=useCallback((latitude:number,longitude:number)=>setValue(prev=>({...prev,latitude,longitude})),[]);
   async function locate() {setGpsError("");try{const point=await window.attendanceStore.locate();changePoint(point.latitude,point.longitude);}catch(err){setGpsError(err instanceof Error?err.message:"gps_unavailable");}}
@@ -40,7 +46,11 @@ function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void
     await api("projects"+(project?"/"+project.id:""),project?"PATCH":"POST",body);onSaved();
   }} after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
     <div className="admin-fields">{["name","code","region","address"].map(key=><Field key={key} label={t(key)}><input required={key!=="address"} maxLength={key==="address"?300:160} value={value[key]} onChange={e=>set(key,e.target.value)}/></Field>)}</div>
+    <Field label={t("search")}><input type="search" value={place} onChange={e=>setPlace(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void searchPlace();}}}/></Field>
+    <button type="button" disabled={searching||place.trim().length<3} onClick={searchPlace}>{t("search")}</button>
+    {matches.map(p=><button type="button" key={p.place_id} onClick={()=>{changePoint(Number(p.lat),Number(p.lon));setMatches([]);}}>{p.display_name}</button>)}
     <p>{t("map_hint")}</p><ProjectMap latitude={value.latitude} longitude={value.longitude} radius={value.radius} onChange={changePoint}/>
+    <Field label={`${t("radius")} · ${value.radius} m`}><input type="range" min="1" max={Math.max(2000,Number(value.radius)||1)} step="1" value={value.radius||1} onChange={e=>set("radius",Number(e.target.value))}/><small dir="rtl">قطر الدائرة: <b dir="ltr">{Number(value.radius)*2}</b> متر</small></Field>
     <div className="admin-fields">{["latitude","longitude","radius"].map(key=><Field key={key} label={t(key)}><input type="number" dir="ltr" required
       min={key==="latitude"?-90:key==="longitude"?-180:1} max={key==="latitude"?90:key==="longitude"?180:100000} step={key==="radius"?1:"any"} value={value[key]}
       onChange={e=>set(key,e.target.value===""?"":Number(e.target.value))}/></Field>)}</div>

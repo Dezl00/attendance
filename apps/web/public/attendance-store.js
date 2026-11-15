@@ -33,8 +33,12 @@
   }
   async function locate() {
     if(!navigator.geolocation)throw Error("gps_unavailable");
-    return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(p=>resolve({latitude:p.coords.latitude,longitude:p.coords.longitude,accuracy:p.coords.accuracy}),
-      e=>reject(Error(e.code===1?"gps_denied":"gps_unavailable")),{enableHighAccuracy:true,maximumAge:0,timeout:20000}));
+    return new Promise((resolve,reject)=>{
+      let best,watch,timer,finished=false;
+      const finish=(error)=>{if(finished)return;finished=true;clearTimeout(timer);if(watch!==undefined)navigator.geolocation.clearWatch(watch);if(error)reject(error);else if(best)resolve(best);else reject(Error("gps_unavailable"));};
+      timer=setTimeout(()=>finish(),20000);
+      watch=navigator.geolocation.watchPosition(p=>{const c=p.coords;if(!best||c.accuracy<best.accuracy)best={latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy};if(c.accuracy<=15)finish();},e=>{if(e.code===1)finish(Error("gps_denied"));},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+    });
   }
   window.attendanceStore={cache,put,queue,update,flush,clear,locate};
 })();

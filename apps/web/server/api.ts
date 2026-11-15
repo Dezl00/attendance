@@ -77,7 +77,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const result=await db.query(`SELECT r.id,r.work_day::text,r.in_at,r.out_at,r.net_minutes,r.actual_minutes,r.overtime_minutes,r.corrected,
       CASE WHEN $2::boolean THEN r.late_minutes ELSE NULL END late_minutes,
       pi.name in_project,po.name out_project FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
-      WHERE user_id=$1 ORDER BY work_day DESC LIMIT 80 OFFSET $3`,[idCheck(target),p.late_enabled,listing(url)]);
+        WHERE user_id=$1 AND ($4::date IS NULL OR work_day>=$4::date) AND ($5::date IS NULL OR work_day<=$5::date)
+        ORDER BY work_day DESC LIMIT 80 OFFSET $3`,[idCheck(target),p.late_enabled,listing(url),
+          url.searchParams.has("from")?z.iso.date().parse(url.searchParams.get("from")):null,
+          url.searchParams.has("to")?z.iso.date().parse(url.searchParams.get("to")):null]);
     return ok(result.rows);
   }
   if(route==="events" && get) {

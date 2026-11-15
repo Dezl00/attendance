@@ -1,6 +1,9 @@
 /* Shared surfaces use the two blues from the Beyond mark. */
+.history-days{display:flex;gap:8px;overflow-x:auto;padding:14px 0;scroll-snap-type:x proximity}.history-days button{display:grid;flex:0 0 62px;gap:5px;border-radius:20px;scroll-snap-align:center}.history-days strong{font-size:23px}.history-days button[aria-selected=true]{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-text)}
+.content:has(>.account-profile){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.content:has(>.account-profile)>.page-heading,.account-profile{grid-column:1/-1}.account-profile .profile-mark{display:grid;place-items:center;width:76px;height:76px;border-radius:26px;background:var(--brand-soft);color:var(--brand-text);font-size:32px;margin-bottom:18px}
+@media(max-width:760px){.content:has(>.account-profile){display:block}.shell .navigation{margin:0 12px 8px;border:1px solid var(--border);border-radius:26px;padding:6px;gap:4px}.shell .navigation>a{border-radius:20px}.shell .navigation>a[aria-current=page]{background:var(--brand-soft)}}
 html:root {
-  --bg: #f2f5f8;
+  --bg: #fff;
   --surface: #fff;
   --soft: #f4f7fa;
   --border: #d9e2ea;
@@ -13,21 +16,21 @@ html:root {
   --canvas-line: #b7c9da;
 }
 html[data-theme=dark] {
-  --bg: #0c151f; --surface: #131f2b; --soft: #192836; --border: #2b3d4e;
+  --bg: #000; --surface: #080808; --soft: #111; --border: #242424;
   --text: #ecf3f9; --muted: #afc2d3; --brand: #92bafd; --brand-soft: #20374d;
   --brand-text: #a4ceff; --accent-ink: #102231; --canvas-line: #405970;
 }
 @media (prefers-color-scheme: dark) {
   html[data-theme=system] {
-    --bg: #0c151f; --surface: #131f2b; --soft: #192836; --border: #2b3d4e;
+    --bg: #000; --surface: #080808; --soft: #111; --border: #242424;
     --text: #ecf3f9; --muted: #afc2d3; --brand: #92bafd; --brand-soft: #20374d;
     --brand-text: #a4ceff; --accent-ink: #102231; --canvas-line: #405970;
   }
 }
 .shell > .topbar { border-bottom-color: var(--border); }
 .shell .avatar {
-  background: #233f66; color: white; border: 0; width: 42px; height: 42px;
-  border-radius: 14px 14px 5px 14px; font-size: 19px;
+  background: #233f66; color: white; border: 0; width: 50px; height: 50px;
+  border-radius: 19px; font-size: 22px;
 }
 .header-date strong, .header-greeting strong { font-size: 16px; }
 .shell .navigation { gap: 7px; }

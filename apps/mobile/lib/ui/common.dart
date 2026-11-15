@@ -84,7 +84,7 @@ String stamp(dynamic value) {
   if(date==null)return value.toString();
   final d=riyadh(date);
   final hour=d.hour%12==0?12:d.hour%12;
-  final period=d.hour<12?'AM':'PM';
+  final period=d.hour<12?'ص':'م';
   return '${dayKey(d)}  $hour:${d.minute.toString().padLeft(2,'0')} $period';
 }
 class Status extends StatelessWidget {

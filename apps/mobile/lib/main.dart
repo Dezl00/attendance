@@ -44,7 +44,7 @@ class _StartupState extends State<Startup> {
   }
 }
 ThemeData appTheme(bool dark,String locale) {
-  final surface=dark?const Color(0xff121212):Colors.white;
+  final surface=dark?const Color(0xff080808):Colors.white;
   final border=dark?const Color(0xff292929):const Color(0xffe7eaee);
   final colors=ColorScheme.fromSeed(seedColor:const Color(0xff1777de),brightness:dark?Brightness.dark:Brightness.light).copyWith(
     primary:dark?const Color(0xff79b6f7):const Color(0xff1777de),surface:surface,
@@ -52,7 +52,7 @@ ThemeData appTheme(bool dark,String locale) {
     error:dark?const Color(0xffff8686):const Color(0xffb52c2c),
   );
   return ThemeData(useMaterial3:true,colorScheme:colors,fontFamily:locale=='ar'?'IBM Plex Sans Arabic':'IBM Plex Sans',
-    scaffoldBackgroundColor:dark?const Color(0xff090909):const Color(0xfff8f9fb),dividerColor:border,
+    scaffoldBackgroundColor:dark?Colors.black:Colors.white,dividerColor:border,
     appBarTheme:AppBarTheme(backgroundColor:surface,elevation:0,scrolledUnderElevation:0,centerTitle:false),
     navigationBarTheme:NavigationBarThemeData(backgroundColor:surface,elevation:0,
       indicatorColor:dark?const Color(0xff192c41):const Color(0xffedf5fe),height:72),
@@ -97,7 +97,7 @@ class _AppShellState extends State<AppShell> {
     void select(int index){setState((){selected=index;visited.add(index);});}
     return Scaffold(
       appBar:AppBar(title:Row(children:[
-        IconButton(icon:const Icon(Icons.account_circle_outlined),tooltip:t(context,'Account'),onPressed:()=>select(3)),
+        IconButton(iconSize:40,style:IconButton.styleFrom(backgroundColor:Theme.of(context).colorScheme.primaryContainer,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(20))),icon:const Icon(Icons.person_outline_rounded),tooltip:t(context,'Account'),onPressed:()=>select(3)),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(t(context,'Hello'),style:Theme.of(context).textTheme.titleMedium),
           Text((s.user?['name'] as String? ?? '').trim().split(RegExp(r'\s+')).first,
@@ -117,9 +117,9 @@ class _AppShellState extends State<AppShell> {
           ])),
         ])),
       ])),
-      bottomNavigationBar:wide?null:NavigationBar(selectedIndex:selected,onDestinationSelected:select,destinations:[
+      bottomNavigationBar:wide?null:SafeArea(child:Container(margin:const EdgeInsets.fromLTRB(14,4,14,8),clipBehavior:Clip.antiAlias,decoration:BoxDecoration(borderRadius:BorderRadius.circular(28),border:Border.all(color:Theme.of(context).dividerColor)),child:NavigationBar(selectedIndex:selected,onDestinationSelected:select,destinations:[
         for(var i=0;i<titles.length;i++)NavigationDestination(icon:Icon(icons[i]),label:t(context,titles[i])),
-      ]),
+      ]))),
     );
   }
 }

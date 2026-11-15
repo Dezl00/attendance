@@ -13,7 +13,7 @@ import { format,dateOf } from "../lib/schedule";
 export function More(){
   const {tr}=useWorkspace(),{user}=useSession();
   return <Pane id="/more"><Heading title={tr("more")}/><section className="card menu-list">
-    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],["/sync","sync",CloudUpload],["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
+    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role!=="employee"?[["/sync","sync",CloudUpload]]:[]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
       ...(user.role!=="employee"?[["/admin","dashboard",LayoutDashboard]]:[])].map(([href,key,Icon])=><MenuLink key={String(href)} href={String(href)} icon={<Icon size={19}/>}>{tr(String(key))}</MenuLink>)}
   </section></Pane>;
 }
@@ -40,7 +40,7 @@ export function Account(){
   }
   return <Pane id="/account"><Heading title={tr("account")}/><Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
-    <section className="card"><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
+    <section className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <dl><div><dt>{tr("employee_no")}</dt><dd>{user.employee_no}</dd></div><div><dt>{tr("phone")}</dt><dd><bdi>{user.phone}</bdi></dd></div></dl></section>
     {!user.change_required&&<section className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
       <div className="form-grid"><label>{tr("language")}<select name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></select></label>
