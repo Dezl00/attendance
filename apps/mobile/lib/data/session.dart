@@ -36,10 +36,14 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   bool get admin => user != null && user!['role'] != 'employee';
   bool get mustChange => user?['change_required'] == true;
   String get _key => 'beyond:${api.origin}';
+  static const _guestLocaleKey = 'beyond:guest-locale';
+  static const _guestThemeKey = 'beyond:guest-theme';
 
   Future<void> initialize() async {
     try {
       final saved = await secure.read(key:_key);
+      locale = await secure.read(key:_guestLocaleKey) ?? locale;
+      theme = switch(await secure.read(key:_guestThemeKey)) {'dark'=>ThemeMode.dark,'light'=>ThemeMode.light,_=>theme};
       if (saved != null) {
         final data = jsonDecode(saved) as Json;
         api.token = data['token']; api.installation = data['installation']; user = data['user'];
@@ -106,6 +110,13 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await api.json('preferences',method:'PATCH',body:{'locale':language,'theme':appearance});
     user = {...user!,'locale':language,'theme':appearance}; _applyPreferences();
     await _persist(); notifyListeners();
+  }
+  Future<void> loginPreferences({String? language,ThemeMode? appearance}) async {
+    if(language!=null)locale=language;
+    if(appearance!=null)theme=appearance;
+    await secure.write(key:_guestLocaleKey,value:locale);
+    await secure.write(key:_guestThemeKey,value:switch(theme){ThemeMode.dark=>'dark',ThemeMode.light=>'light',_=>'system'});
+    notifyListeners();
   }
 
   Future<void> refresh() => _refreshTask ??= _refresh().whenComplete(() => _refreshTask = null);

@@ -135,6 +135,11 @@ class _LoginState extends State<Login> {
   @override Widget build(BuildContext context)=>Scaffold(body:SafeArea(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:440),
     child:SingleChildScrollView(padding:const EdgeInsets.all(28),child:AutofillGroup(child:Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       const Center(child:BeyondLogo(width:132)),const SizedBox(height:24),
+      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+        TextButton.icon(onPressed:()=>widget.session.loginPreferences(language:widget.session.locale=='ar'?'en':'ar'),icon:const Icon(Icons.language),label:Text(widget.session.locale=='ar'?'English':'العربية')),
+        IconButton(tooltip:t(context,widget.session.theme==ThemeMode.dark?'Light':'Dark'),onPressed:()=>widget.session.loginPreferences(appearance:widget.session.theme==ThemeMode.dark?ThemeMode.light:ThemeMode.dark),icon:Icon(widget.session.theme==ThemeMode.dark?Icons.light_mode_outlined:Icons.dark_mode_outlined)),
+      ]),
+      const SizedBox(height:8),
       const Text('Beyond Attendance',textAlign:TextAlign.center,style:TextStyle(fontSize:25,fontWeight:FontWeight.w600)),
       const SizedBox(height:24),Text(t(context,'Sign in'),style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:16),
       TextFormField(controller:phone,keyboardType:TextInputType.phone,textDirection:TextDirection.ltr,autofillHints:const[AutofillHints.telephoneNumber],

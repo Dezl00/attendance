@@ -6,11 +6,13 @@ import { translate } from "../lib/ui-text";
 
 function useWorkspaceState(initialLocale: Locale, initialDay: string) {
   const [locale, setLocale] = useState(initialLocale);
+  const [dark,setDark] = useState(false);
   const [today, setToday] = useState(initialDay);
   const [selectedDay, setSelectedDay] = useState(initialDay);
   const scrollPositions = useRef(new Map<string, number>());
 
   useEffect(() => {
+    setDark(document.documentElement.dataset.theme==="dark");
     function refreshDate() { setToday(riyadhDay()); }
     refreshDate();
     const timer = window.setInterval(refreshDate, 60000);
@@ -26,7 +28,13 @@ function useWorkspaceState(initialLocale: Locale, initialDay: string) {
   }
 
   const switchLocale = () => applyLocale(locale === "ar" ? "en" : "ar");
-  return { locale, t: messages[locale], tr:(key:string)=>translate(key,locale), applyLocale, switchLocale, today, selectedDay, setSelectedDay, scrollPositions };
+  function switchTheme(){
+    const current=document.documentElement.dataset.theme??"system",next=current==="dark"?"light":"dark";
+    document.documentElement.dataset.theme=next;
+    document.cookie="ba-theme="+next+"; Path=/; Max-Age=31536000; SameSite=Lax";
+    setDark(next==="dark");
+  }
+  return { locale, t: messages[locale], tr:(key:string)=>translate(key,locale), applyLocale, switchLocale, switchTheme,dark,today, selectedDay, setSelectedDay, scrollPositions };
 }
 
 const Workspace = createContext<ReturnType<typeof useWorkspaceState> | null>(null);

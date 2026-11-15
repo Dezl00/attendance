@@ -65,7 +65,7 @@ class History extends StatefulWidget {
   @override State<History> createState()=>_HistoryState();
 }
 class _HistoryState extends State<History> {
-  bool calendar=true; DateTime selected=riyadh(); int page=1; bool more=true; bool fetching=false; final extra=<Json>[];
+  bool calendar=true; late DateTime selected=riyadh(); int page=1; bool more=true; bool fetching=false; final extra=<Json>[];
   Future<void> loadMore() async {
     setState(()=>fetching=true);
     try {
@@ -94,11 +94,11 @@ class _HistoryState extends State<History> {
           Text(MaterialLocalizations.of(context).formatMonthYear(selected),style:Theme.of(context).textTheme.titleMedium),
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month+1,1)),icon:const Icon(Icons.chevron_right)),
         ]),
-        SizedBox(height:76,child:ListView.separated(scrollDirection:Axis.horizontal,itemCount:DateTime(selected.year,selected.month+1,0).day,separatorBuilder:(_,__)=>const SizedBox(width:8),itemBuilder:(c,i){
+        SizedBox(height:76,child:ListView.separated(controller:ScrollController(initialScrollOffset:(selected.day-1)*70.0),scrollDirection:Axis.horizontal,itemCount:DateTime(selected.year,selected.month+1,0).day,separatorBuilder:(_,__)=>const SizedBox(width:8),itemBuilder:(c,i){
           final day=DateTime(selected.year,selected.month,i+1);
           final ar=Localizations.localeOf(c).languageCode=='ar';
           final names=ar?['اثن','ثلا','أرب','خمي','جمع','سبت','أحد']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
-          return ChoiceChip(selected:selected.day==i+1,onSelected:(_)=>setState(()=>selected=day),label:Column(mainAxisSize:MainAxisSize.min,children:[Text(names[day.weekday-1]),Text('${i+1}',style:const TextStyle(fontSize:20))]));
+          return ChoiceChip(selected:selected.day==i+1,onSelected:(_)=>setState(()=>selected=day),selectedColor:Theme.of(c).colorScheme.primary, label:Column(mainAxisSize:MainAxisSize.min,children:[Text(names[day.weekday-1]),Text('${i+1}',style:TextStyle(fontSize:20,color:selected.day==i+1?Theme.of(c).colorScheme.onPrimary:null))]));
         })),
       ],
       const SizedBox(height:16),

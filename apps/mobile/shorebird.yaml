@@ -1,0 +1,5 @@
+# Shorebird Code Push app configuration for Beyond Attendance.
+# App IDs are public identifiers; keep this file committed with the app.
+app_id: 51323f21-e24b-482c-ae6f-7744bcde85b5
+auto_update: true
+patch_verification: strict

@@ -11,3 +11,5 @@ build/
 !.env.example
 local.properties
 apps/web/scripts/*-preview-*.ts
+apps/mobile/android/key.properties
+apps/mobile/android/*.jks

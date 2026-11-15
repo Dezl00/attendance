@@ -1,20 +1,20 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { Eye, EyeOff, Globe2, LogIn, Smartphone } from "lucide-react";
+import { Eye, EyeOff, Globe2, LogIn, Moon, Smartphone, Sun } from "lucide-react";
 import { api } from "../lib/client";
 import { Logo, Notice } from "./common";
 import { useWorkspace } from "./workspace";
 
 export function LoginForm(){
-  const {tr,t,switchLocale}=useWorkspace();const [busy,setBusy]=useState(false),[error,setError]=useState(""),[visible,show]=useState(false);
+  const {tr,t,switchLocale,switchTheme,dark}=useWorkspace();const [busy,setBusy]=useState(false),[error,setError]=useState(""),[visible,show]=useState(false);
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();if(busy)return;setBusy(true);setError("");
     const form=new FormData(e.currentTarget);
     try{const {user}=await api("auth/login","POST",Object.fromEntries(form));location.replace(user.change_required?"/account":user.role==="employee"?"/":"/admin");}
     catch(err){setError(err instanceof TypeError?"service_unavailable":(err as Error).message);setBusy(false);}
   }
-  return <main className="login-layout"><header className="topbar"><Logo/><button onClick={switchLocale}><Globe2 size={16}/>{t.language}</button></header>
+  return <main className="login-layout"><header className="topbar"><Logo/><div className="login-controls"><button onClick={switchLocale}><Globe2 size={16}/>{t.language}</button><button aria-label={dark?"Light mode":"Dark mode"} onClick={switchTheme}>{dark?<Sun size={17}/>:<Moon size={17}/>}</button></div></header>
     <section className="login-card"><h1>{tr("login")}</h1><p className="muted">{tr("attendance")}</p>
       <form onSubmit={submit} className="form">
         <label>{tr("phone")}<input name="phone" type="tel" dir="ltr" autoComplete="username" placeholder="+966 5…" required maxLength={34}/></label>

@@ -87,7 +87,7 @@ class _ShiftCardState extends State<ShiftCard> {
     final label = success ?? (done ? provisional ? (localOut?['status'] ?? 'pending') : 'Completed' : kind == 'in' ? 'Check in' : 'Check out');
     return Column(children: [
       Container(width: double.infinity, padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(color: const Color(0xff173858),borderRadius: BorderRadius.circular(22)),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.primary,borderRadius: BorderRadius.circular(22)),
         child: Column(children: [
           Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
             Expanded(child:Text(t(context,'Riyadh time'),style:const TextStyle(color:Colors.white70))),
