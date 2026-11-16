@@ -123,7 +123,7 @@ test("one database serves native and browser workflows with audited decisions",a
     const employeeHeaders={authorization:"Bearer "+employee.token,"x-installation":employee.installation};
     await expect(request("me","GET",undefined,employeeHeaders));
   });
-  await t.test("push registration accepts FIDs; reminders retry failed devices without duplicating successful deliveries",async()=>{
+  await t.test("push registration accepts FIDs; reminders retry failed devices without duplicating successful deliveries",async pushTest=>{
     const fid="c"+"a".repeat(21),legacy="legacy:"+"a".repeat(60);
     await expect(request("push/token","POST",{token:fid,platform:"android"},browser));
     await expect(request("push/token","POST",{token:"short",platform:"android"},browser),422);
@@ -150,7 +150,7 @@ test("one database serves native and browser workflows with audited decisions",a
     try{
       const manual=await expect(request("notifications/send","POST",{title:"Test",body:"Test",imageUrl:"https://example.com/image.png"},browser));
       assert.equal(manual.recipients,1);assert.equal(manual.failed,1);
-      await t.test("leave requests validate proof, notify administrators, and send private decisions to employees",async()=>{
+      await pushTest.test("leave requests validate proof, notify administrators, and send private decisions to employees",async()=>{
         const employeeToken="employee:"+"b".repeat(60);
         await expect(request("push/token","POST",{token:employeeToken,platform:"android"},newDevice));
         const leaveInput={kind:"ordinary",start_day:"2026-12-01",end_day:"2026-12-02",reason:"Family appointment"};
