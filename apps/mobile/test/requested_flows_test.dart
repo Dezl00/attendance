@@ -37,38 +37,41 @@ void main(){
   setUp((){api=FlowApi();session=Session(api,LocalStore(UnusedDatabase()));});
   tearDown((){session.dispose();api.transport.close(force:true);});
   Widget app(Widget child)=>MaterialApp(theme:appTheme(false,'en'),home:Scaffold(body:child));
+  Future<void> render(WidgetTester tester,Widget child)async{
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(360,800);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(app(child));
+  }
 
   testWidgets('login has separate equal-height buttons and disables unsaved quick login',(tester)async{
-    await tester.binding.setSurfaceSize(const Size(360,800));
-    await tester.pumpWidget(app(Login(session:session)));
+    await render(tester,Login(session:session));
     final fingerprint=find.widgetWithIcon(FilledButton,Icons.fingerprint);
     final signIn=find.widgetWithText(FilledButton,'Sign in');
     final quickRect=tester.getRect(fingerprint),loginRect=tester.getRect(signIn);
-    expect(quickRect.width,quickRect.height);
-    expect(quickRect.height,loginRect.height);
+    expect(quickRect.width,closeTo(quickRect.height,.01));
+    expect(quickRect.height,closeTo(loginRect.height,.01));
     expect(quickRect.left-loginRect.right,greaterThanOrEqualTo(8));
     expect(tester.widget<FilledButton>(fingerprint).onPressed,isNull);
     expect(tester.takeException(),isNull);
-    await tester.binding.setSurfaceSize(null);
   });
 
   for(final role in ['admin','owner']){
     testWidgets('$role opens dashboard without employee attendance or history tabs',(tester)async{
       session.user={'id':role,'role':role,'name':'Manager'};
-      await tester.binding.setSurfaceSize(const Size(360,800));
-      await tester.pumpWidget(app(AppShell(session:session)));
+      await render(tester,AppShell(session:session));
       await tester.pumpAndSettle();
       expect(find.byType(ShiftCard),findsNothing);
       final navigation=tester.widget<NavigationBar>(find.byType(NavigationBar));
       expect(navigation.destinations.map((item)=>(item as NavigationDestination).label),['Administration','Account']);
       expect(find.text('Attendance trend'),findsOneWidget);
       expect(tester.takeException(),isNull);
-      await tester.binding.setSurfaceSize(null);
     });
   }
 
   testWidgets('notification dropdown contains manual and automatic notifications with view all',(tester)async{
-    await tester.pumpWidget(app(NotificationMenu(session:session)));
+    await render(tester,NotificationMenu(session:session));
     await tester.tap(find.byIcon(Icons.notifications_none_rounded));
     await tester.pumpAndSettle();
     expect(find.text('Manual announcement'),findsOneWidget);
@@ -82,7 +85,7 @@ void main(){
   testWidgets('password login prompt can be skipped and offered again on the next login',(tester)async{
     session.user={'id':'admin','role':'admin','name':'Manager'};
     session.quickPromptPending=true;
-    await tester.pumpWidget(app(AppShell(session:session)));
+    await render(tester,AppShell(session:session));
     await tester.pumpAndSettle();
     expect(find.text('Activate later'),findsOneWidget);
     await tester.tap(find.text('Activate later'));
@@ -97,7 +100,7 @@ void main(){
   });
 
   testWidgets('ordinary leave appears immediately after sending and sick leave requires proof',(tester)async{
-    await tester.pumpWidget(app(LeaveRequestPage(session:session)));
+    await render(tester,LeaveRequestPage(session:session));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField),'Medical appointment');
     await tester.tap(find.text('Submit leave request'));
@@ -120,7 +123,7 @@ void main(){
 
   testWidgets('leave decisions wait for confirmation',(tester)async{
     api.leaves.add({'id':'request','kind':'ordinary','start_day':'2026-11-17','end_day':'2026-11-18','name':'Employee','reason':'Appointment','status':'review'});
-    await tester.pumpWidget(app(LeaveReviewsPage(session:session)));
+    await render(tester,LeaveReviewsPage(session:session));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();

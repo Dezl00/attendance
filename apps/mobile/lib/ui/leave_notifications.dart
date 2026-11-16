@@ -59,7 +59,7 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
   @override Widget build(BuildContext context)=>Pane(children:[
     Text(t(context,'Request leave'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:14),
     Form(key:form,child:Panel(children:[
-      DropdownButtonFormField<String>(initialValue:kind,decoration:InputDecoration(labelText:t(context,'Leave type')),items:[
+      DropdownButtonFormField<String>(initialValue:kind,isExpanded:true,decoration:InputDecoration(labelText:t(context,'Leave type')),items:[
         DropdownMenuItem(value:'ordinary',child:Text(t(context,'Ordinary leave'))),DropdownMenuItem(value:'sick',child:Text(t(context,'Sick leave'))),
       ],onChanged:(value)=>setState(()=>kind=value??'ordinary')),
       const SizedBox(height:10),
@@ -71,7 +71,7 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
     ])),
     Text(t(context,'My leave requests'),style:Theme.of(context).textTheme.titleLarge),
     SizedBox(height:420,child:RemoteList(key:ValueKey(revision),api:widget.session.api,path:'leaves',builder:(c,row,_)=>Panel(children:[
-      Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text(t(c,row['kind']=='sick'?'Sick leave':'Ordinary leave'),style:Theme.of(c).textTheme.titleMedium),Status(row['status'])]),
+      Wrap(spacing:12,runSpacing:8,crossAxisAlignment:WrapCrossAlignment.center,children:[Text(t(c,row['kind']=='sick'?'Sick leave':'Ordinary leave'),style:Theme.of(c).textTheme.titleMedium),Status(row['status'])]),
       detail(c,'Date range','${row['start_day']} — ${row['end_day']}'),Text(row['reason']),if(row['response']!=null)detail(c,'Response',row['response']),
     ]))),
   ]);

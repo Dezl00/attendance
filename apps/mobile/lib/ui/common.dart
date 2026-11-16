@@ -93,11 +93,11 @@ Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Naviga
 class Panel extends StatelessWidget {
   const Panel({super.key, required this.children});
   final List<Widget> children;
-  @override Widget build(BuildContext context) => Container(
-    margin:const EdgeInsets.only(bottom:16),padding:const EdgeInsets.all(20),
-    decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,borderRadius:BorderRadius.circular(12),
-      border:Border.all(color:Theme.of(context).dividerColor)),
-    child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children));
+  @override Widget build(BuildContext context) => Padding(
+    padding:const EdgeInsets.only(bottom:16),
+    child:Material(color:Theme.of(context).colorScheme.surface,
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12),side:BorderSide(color:Theme.of(context).dividerColor)),
+      child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))));
 }
 class Pane extends StatelessWidget {
   const Pane({super.key, required this.children, this.onRefresh});
@@ -173,7 +173,7 @@ class _SubmitState extends State<Submit> {
     },
     child:busy ? SizedBox.square(dimension:20,child:CircularProgressIndicator(strokeWidth:2,semanticsLabel:t(context,'Synchronizing'))) : Row(mainAxisSize:MainAxisSize.min,children:[
       if(widget.icon!=null) ...[Icon(widget.icon,size:20),const SizedBox(width:8)],
-      Text(t(context,widget.label)),
+      Flexible(child:Text(t(context,widget.label),textAlign:TextAlign.center)),
     ]),
   );
 }
