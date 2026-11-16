@@ -14,9 +14,11 @@ try {
   if (self.__BEYOND_FIREBASE?.projectId) {
     firebase.initializeApp(self.__BEYOND_FIREBASE);
     firebase.messaging().onBackgroundMessage(payload => {
+      // FCM already displays notification payloads when the app is in the background.
+      if (payload.notification) return;
       const notification = payload.notification || payload.data || {};
       const title = notification.title || "Beyond Attendance";
-      self.registration.showNotification(title, {
+      return self.registration.showNotification(title, {
         body: notification.body || "",
         icon: notification.icon || "/pwa-192.png",
         image: notification.image,

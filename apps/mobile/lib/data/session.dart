@@ -80,7 +80,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+3',
+      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+5',
     }) as Json;
     api.token = data['token']; api.installation = data['installation']; user = data['user'];
     _applyPreferences();
@@ -92,9 +92,14 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> _registerPush() async {
     if (owner == null || api.token == null || mustChange || !online) return;
-    await pushNotifications.register((token) => api.json('push/token',method:'POST',body:{'token':token,'platform':'android'}));
+    final id = owner;
+    await pushNotifications.register(id!, (token) async {
+      if (owner != id || api.token == null || mustChange) throw const Failure('login_required');
+      await api.json('push/token',method:'POST',body:{'token':token,'platform':'android'});
+    });
   }
   Future<void> _expire() async {
+    pushNotifications.clearSession();
     api.token = null;
     user = null; today = null; projects = []; history = []; queue = [];
     await _persist();
@@ -156,7 +161,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> resume() async {
     await refresh();
-    if (online) await sync();
+    if (online) { unawaited(_registerPush()); await sync(); }
   }
   Future<void> sync() => _capturing ? Future.value() : _syncTask ??= _sync().whenComplete(() => _syncTask = null);
   Future<void> _sync() async {

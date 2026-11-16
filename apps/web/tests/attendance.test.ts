@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomBytes,randomUUID } from "node:crypto";
+import { randomBytes,randomUUID,generateKeyPairSync } from "node:crypto";
 import { dispatch } from "../server/api";
 import { audit,migrate,one,store } from "../server/db";
 import { hashPassword } from "../server/identity";
 import { distance,hours,lateness } from "../server/attendance";
 import { riyadhDay } from "../lib/schedule";
+import { sendAttendanceReminders } from "../server/notifications";
 
 test("Riyadh schedule, geofence, grace and overtime remain independent",()=>{
   const day="2026-11-11",at=(time:string)=>new Date(day+"T"+time+":00+03:00");
@@ -121,6 +122,46 @@ test("one database serves native and browser workflows with audited decisions",a
     await assert.rejects(db.query("INSERT INTO devices(user_id,key_hash,label,platform) VALUES($1,$2,'Denied','web')",[manager.id,randomBytes(32).toString("hex")]),/Employee already has an approved device/);
     const employeeHeaders={authorization:"Bearer "+employee.token,"x-installation":employee.installation};
     await expect(request("me","GET",undefined,employeeHeaders));
+  });
+  await t.test("push registration accepts FIDs; reminders retry failed devices without duplicating successful deliveries",async()=>{
+    const fid="c"+"a".repeat(21),legacy="legacy:"+"a".repeat(60);
+    await expect(request("push/token","POST",{token:fid,platform:"android"},browser));
+    await expect(request("push/token","POST",{token:"short",platform:"android"},browser),422);
+    await expect(request("push/token","POST",{token:fid,platform:"web"},browser),422);
+    await expect(request("push/token","DELETE",{token:fid},browser));
+    assert.equal((await one(db,"SELECT count(*)::int count FROM push_tokens WHERE token=$1",[fid])).count,0);
+    await expect(request("push/token","POST",{token:fid,platform:"android"},browser));
+    await expect(request("push/token","POST",{token:legacy,platform:"android"},browser));
+    const originalFetch=globalThis.fetch,originalAccount=process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    const {privateKey}=generateKeyPairSync("rsa",{modulusLength:2048});
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON=JSON.stringify({project_id:"test",client_email:"test@example.com",private_key:privateKey.export({type:"pkcs8",format:"pem"})});
+    const sent:string[]=[];let failLegacy=true;
+    globalThis.fetch=async(input,init)=>{
+      const url=String(input);
+      if(url==="https://oauth2.googleapis.com/token")return Response.json({access_token:"test",expires_in:3600});
+      assert.ok(url.startsWith("https://fcm.googleapis.com/"));
+      const message=JSON.parse(String(init?.body)).message;
+      assert.equal(message.android.notification.channel_id,"attendance_alerts");
+      const target=message.fid??message.token;sent.push(target);
+      if(target===fid)assert.equal(message.fid,fid);
+      if(target===legacy&&failLegacy)return Response.json({error:{status:"UNAVAILABLE"}},{status:503});
+      return Response.json({name:"accepted"});
+    };
+    try{
+      const manual=await expect(request("notifications/send","POST",{title:"Test",body:"Test",imageUrl:"https://example.com/image.png"},browser));
+      assert.equal(manual.recipients,1);assert.equal(manual.failed,1);
+      sent.length=0;
+      const time=new Date("2026-11-16T03:15:00Z");
+      const first=await sendAttendanceReminders(db,"in",time);assert.equal(first.sent,1);assert.equal(first.failed,1);
+      failLegacy=false;
+      const retry=await sendAttendanceReminders(db,"in",time);assert.equal(retry.sent,1);
+      assert.equal(sent.filter(x=>x===fid).length,1);assert.equal(sent.filter(x=>x===legacy).length,2);
+      const again=await sendAttendanceReminders(db,"in",time);assert.equal(again.sent,0);
+      const out=await sendAttendanceReminders(db,"out",new Date("2026-11-16T12:10:00Z"));assert.equal(out.sent,2);
+      assert.equal((await sendAttendanceReminders(db,"in",new Date("2026-11-16T10:00:00Z"))).skipped,"outside_window");
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      assert.equal((await request("notifications/send","POST",{title:"Test",body:"Test"},browser)).data.error,"push_not_configured");
+    }finally{globalThis.fetch=originalFetch;if(originalAccount===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;else process.env.FIREBASE_SERVICE_ACCOUNT_JSON=originalAccount;}
   });
   await audit(db,owner.id,"verified");await assert.rejects(db.query("DELETE FROM audit WHERE action='verified'"));
 });

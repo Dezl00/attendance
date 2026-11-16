@@ -13,6 +13,29 @@ class PushNotifications {
   StreamSubscription<RemoteMessage>? _foreground;
   String? _registeredToken;
   bool _ready = false;
+  Future<void>? _registerTask;
+  Future<void> Function(String)? _saveToken;
+  String? _owner;
+  String? _savedToken;
+
+  Future<void> _save(String token) async {
+    _registeredToken = token;
+    final save = _saveToken, owner = _owner;
+    if (save == null || token == _savedToken) return;
+    try {
+      await save(token);
+      if (_owner == owner) _savedToken = token;
+    } catch (_) {
+      // Leave unsaved so the next session resume retries registration.
+      debugPrint('Push registration could not be saved; will retry.');
+    }
+  }
+
+  void clearSession() {
+    _owner = null;
+    _saveToken = null;
+    _savedToken = null;
+  }
 
   Future<void> requestFirstRunPermissions() async {
     if (!Platform.isAndroid) return;
@@ -35,16 +58,24 @@ class PushNotifications {
 
   String? get registeredToken => _registeredToken;
 
-  Future<void> register(Future<void> Function(String token) saveToken) async {
+  Future<void> register(String owner, Future<void> Function(String token) saveToken) {
+    if (_owner != owner) _savedToken = null;
+    _owner = owner;
+    _saveToken = saveToken;
+    return _registerTask ??= _register().whenComplete(() => _registerTask = null);
+  }
+
+  Future<void> _register() async {
     if (!Platform.isAndroid) return;
     try {
       if (!_ready) {
         await Firebase.initializeApp();
         _ready = true;
+      }
+      if (_refresh == null) {
         _refresh = FirebaseMessaging.instance.onRegistered.listen((token) {
-          _registeredToken = token;
-          unawaited(saveToken(token).catchError((_) {}));
-        });
+          unawaited(_save(token));
+        }, onError: (Object _) { debugPrint('Push registration failed; will retry.'); });
         _foreground = FirebaseMessaging.onMessage.listen((message) {
           final title = message.notification?.title,
               body = message.notification?.body;
@@ -72,13 +103,15 @@ class PushNotifications {
       if (settings.authorizationStatus != AuthorizationStatus.authorized &&
           settings.authorizationStatus != AuthorizationStatus.provisional)
         return;
-      await FirebaseMessaging.instance.register();
+      if (_registeredToken != null) await _save(_registeredToken!);
+      if (_savedToken == null) await FirebaseMessaging.instance.register();
     } catch (_) {
       // Push setup must never block login or attendance.
     }
   }
 
   Future<void> dispose() async {
+    clearSession();
     await _refresh?.cancel();
     await _foreground?.cancel();
   }

@@ -9,8 +9,13 @@ export function NotificationComposer(){
   const [title,setTitle]=useState(""),[body,setBody]=useState(""),[imageUrl,setImageUrl]=useState(""),[sending,setSending]=useState(false),[notice,setNotice]=useState("");
   async function submit(event:FormEvent){
     event.preventDefault();if(sending)return;setSending(true);setNotice("");
-    try{const result=await api<{recipients:number}>("notifications/send","POST",{title,body,imageUrl});setNotice(ar?`تم إرسال الإشعار إلى ${result.recipients} جهاز`:`Notification sent to ${result.recipients} devices`);setTitle("");setBody("");setImageUrl("");}
-    catch{setNotice(ar?"تعذر إرسال الإشعار. تحقق من إعداد خدمة الإشعارات.":"Could not send the notification. Check notification service setup.");}
+    try{
+      const result=await api<{recipients:number;failed:number}>("notifications/send","POST",{title,body,imageUrl});
+      if(result.failed){setNotice(ar?`قبلت خدمة الإشعارات الإرسال إلى ${result.recipients} جهاز، وفشل ${result.failed}. إعادة إرسال الرسالة قد تكررها للأجهزة الناجحة.`:`Accepted for ${result.recipients} devices; ${result.failed} failed. Sending again may duplicate successful messages.`);}
+      else if(result.recipients){setNotice(ar?`قبلت خدمة الإشعارات الإرسال إلى ${result.recipients} جهاز`:`Notification service accepted delivery to ${result.recipients} devices`);setTitle("");setBody("");setImageUrl("");}
+      else setNotice(ar?"لا توجد أجهزة مسجلة وصالحة للإرسال. افتح التطبيق وفعّل الإشعارات ثم أعد المحاولة.":"No valid registered devices. Open the app and enable notifications, then retry.");
+    }
+    catch(e){setNotice(e instanceof Error&&e.message==="push_not_configured"?(ar?"إعداد خدمة إرسال الإشعارات غير مكتمل. راجع إعدادات Firebase على الخادم.":"Notification sending is not configured. Check server Firebase settings."):(ar?"تعذر إرسال الإشعار. تحقق من إعداد خدمة الإشعارات.":"Could not send the notification. Check notification service setup."));}
     finally{setSending(false);}
   }
   return <section className="admin-card notification-composer"><div><h2>{ar?"إشعار للمستخدمين":"User notification"}</h2><p>{ar?"إرسال تنبيه فوري إلى الأجهزة المفعّلة.":"Send an instant alert to opted-in devices."}</p></div>

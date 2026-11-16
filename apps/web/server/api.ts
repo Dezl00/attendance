@@ -5,7 +5,7 @@ import { currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEve
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
 import { riyadhDay } from "../lib/schedule";
-import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement } from "./notifications";
+import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, pushRegistration, pushIdentifier } from "./notifications";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 function sessionCookie(res:Response,req:Request,name:string,val:string,age:number) {
@@ -36,11 +36,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
   if(route==="push/token"&&post){
-    const v=z.object({token:z.string().min(40).max(4096),platform:z.enum(["android","web"])}).parse(body);
+    const v=pushRegistration.parse(body);
     await registerPushToken(db,a.id,v.token,v.platform);return ok();
   }
   if(route==="push/token"&&del){
-    const v=z.object({token:z.string().min(40).max(4096)}).parse(body);await removePushToken(db,a.id,v.token);return ok();
+    const v=z.object({token:pushIdentifier}).parse(body);await removePushToken(db,a.id,v.token);return ok();
   }
   if(route==="notifications/send"&&post){
     admin(a);

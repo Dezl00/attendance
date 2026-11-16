@@ -1,6 +1,6 @@
 # Push notifications
 
-Push delivery uses Firebase Cloud Messaging. Android and web clients register their FCM installation token with the Beyond Attendance API after the user grants notification permission. The administrator composer accepts an HTTPS image URL so it does not require a separate image-hosting account.
+Push delivery uses Firebase Cloud Messaging. Android registers a 22-character Firebase Installation ID (FID); web registers a legacy FCM token. The API accepts both formats and selects the matching FCM target field. Android retries failed registration on session resume, reconnect and after the required password change. The administrator composer accepts an HTTPS image URL.
 
 ## Deployment settings
 
@@ -15,6 +15,12 @@ Add these environment variables to the Vercel `web` project:
 - `FIREBASE_SERVICE_ACCOUNT_JSON` (the entire private service-account JSON; server only)
 - `CRON_SECRET` (a random secret shared with the GitHub Actions secret of the same name)
 
-Add `CRON_SECRET` to GitHub under **Settings → Secrets and variables → Actions**. Scheduled GitHub Actions call the Vercel reminder endpoint at 6:10 AM and 3:05 PM Riyadh time. GitHub schedules are free but can start late during high load, so delivery is not guaranteed to the exact minute.
+Add the same `CRON_SECRET` to GitHub under **Settings → Secrets and variables → Actions**. If rotating it, update both services together. Scheduled GitHub Actions retry the Vercel reminder endpoint every 15 minutes for one hour after 6:10 AM and 3:05 PM Riyadh time. Delivery claims are per user, device, day and reminder kind. Successful devices are skipped on retry; failed devices remain eligible. Abandoned claims expire after five minutes. A crash after FCM accepts delivery but before the database records success can still cause a duplicate on recovery.
 
-The API applies migration `003_notifications.sql` on the first push-token or reminder request. FCM errors are returned as a service-unavailable response; missing Firebase deployment settings must be added before notifications can be sent.
+The API applies migrations, including `004_reminder_deliveries.sql`, on the first push-token or reminder request. Manual sends report accepted, failed and expired-device counts; acceptance by FCM is not proof that the device displayed a notification. Missing sender settings return `push_not_configured`. Reminder delivery failures return HTTP 503 with counts so the scheduler exposes the failure.
+
+For web, register a Firebase Web App and copy its SDK configuration into the public environment variables. Generate the VAPID public key under Firebase Project Settings → Cloud Messaging → Web Push certificates. Do not use an Android app ID as the web app ID. Redeploy Vercel after setting the environment.
+
+Android 1.0.0+5 includes native manifest and notification-channel changes and requires a full APK update. Opening the updated app online with notification permission granted registers the device. A Dart-only patch cannot apply these native changes.
+
+Verify registration produces a row in `push_tokens`, then check manual delivery on a real device. Exercise both reminder windows and confirm successful devices are not resent. Friday and approved leave exclusions still apply. Manual workflow dispatch also respects the reminder window; outside it, the endpoint returns `outside_window` without sending.
