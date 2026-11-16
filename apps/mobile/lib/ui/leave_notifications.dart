@@ -102,8 +102,8 @@ class LeaveCard extends StatelessWidget {
         Text(t(context,title),style:theme.textTheme.bodySmall?.copyWith(color:colors.onSurfaceVariant)),const SizedBox(height:2),value,
       ])),
     ]);
-    final type=detailBlock(Icons.work_outline,'Leave type',Text(t(context,row['kind']=='sick'?'Sick leave':'Ordinary leave'),style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)));
-    final dates=detailBlock(Icons.calendar_today_outlined,'Date range',Wrap(spacing:5,crossAxisAlignment:WrapCrossAlignment.center,children:[
+    final type=detailBlock(Icons.event_note_outlined,'Leave type',Text(t(context,row['kind']=='sick'?'Sick leave':'Ordinary leave'),style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)));
+    final dates=detailBlock(Icons.date_range_outlined,'Date range',Wrap(spacing:5,crossAxisAlignment:WrapCrossAlignment.center,children:[
       Text(latinDigits(row['start_day']?.toString()??'—'),textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)),
       Text(t(context,'To')),Text(latinDigits(row['end_day']?.toString()??'—'),textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)),
     ]));
