@@ -16,7 +16,7 @@ class Home extends StatelessWidget {
     return Pane(onRefresh:s.resume,children:[
       ShiftCard(session:s),
       if(!s.admin)Padding(padding:const EdgeInsets.only(bottom:16),child:FilledButton.tonalIcon(
-        onPressed:()=>showPage(context,'Request leave',LeaveRequestPage(session:s)),icon:const Icon(Icons.event_note_outlined),label:Text(t(context,'Request leave')))),
+        onPressed:()=>showPage(context,'Leave requests',LeaveRequestPage(session:s)),icon:const Icon(Icons.event_note_outlined),label:Text(t(context,'Request leave')))),
       ProjectProximity(session:s),
       Panel(children:[Text(t(context,'Working hours')),Text('6:00 ${t(context,"AM")} – 3:00 ${t(context,"PM")}',textDirection:TextDirection.ltr)]),
       if(s.error!=null)Hint(s.error!,retry:s.resume),

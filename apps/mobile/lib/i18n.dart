@@ -7,6 +7,7 @@ const arabic = <String,String>{
   'Quick sign-in':'الدخول السريع','Use device security to sign in':'الدخول ببصمة الجهاز أو رمز القفل',
   'Attendance trend':'اتجاه الحضور','absent':'غياب اليوم','active':'حساب نشط','employees':'الموظفون','completed':'مكتمل',
   'Notifications':'الإشعارات','Request leave':'طلب إجازة','Leave requests':'طلبات الإجازات','Leave type':'نوع الإجازة',
+  'All':'الكل','Pending':'قيد المراجعة','New leave request':'طلب إجازة جديد',
   'Ordinary leave':'إجازة عادية','Sick leave':'إجازة مرضية','Attach medical proof':'إرفاق إثبات الإجازة المرضية',
   'Medical proof is required':'يرجى إرفاق إثبات الإجازة المرضية','Attachment too large':'حجم المرفق أكبر من المسموح (3 ميجابايت)',
   'Choose a valid date range':'اختر فترة إجازة صحيحة','From':'من','To':'إلى','My leave requests':'طلباتي السابقة',

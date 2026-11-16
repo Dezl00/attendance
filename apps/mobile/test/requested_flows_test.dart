@@ -102,11 +102,15 @@ void main(){
   testWidgets('ordinary leave appears immediately after sending and sick leave requires proof',(tester)async{
     await render(tester,LeaveRequestPage(session:session));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('New leave request'));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField),'Medical appointment');
     await tester.tap(find.text('Submit leave request'));
     await tester.pumpAndSettle();
     expect(api.leaves.length,1);
     expect(find.text('Medical appointment'),findsOneWidget);
+    await tester.tap(find.text('New leave request'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sick leave').last);

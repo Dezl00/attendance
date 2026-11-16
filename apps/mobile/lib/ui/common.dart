@@ -212,33 +212,120 @@ Future<String?> reviewReason(BuildContext context,String title) async {
   controller.dispose();return result;
 }
 class RemoteList extends StatefulWidget {
-  const RemoteList({super.key,required this.api,required this.path,required this.builder,this.query=const {},this.paginate=true});
+  const RemoteList({
+    super.key,
+    required this.api,
+    required this.path,
+    required this.builder,
+    this.query = const {},
+    this.paginate = true,
+    this.header = const [],
+    this.statusFilter = false,
+  });
   final Api api;
   final String path;
-  final Map<String,String> query;
-  final Widget Function(BuildContext,Json,VoidCallback) builder;
+  final Map<String, String> query;
+  final Widget Function(BuildContext, Json, VoidCallback) builder;
   final bool paginate;
-  @override State<RemoteList> createState()=>_RemoteListState();
+  final List<Widget> header;
+  final bool statusFilter;
+  @override
+  State<RemoteList> createState() => _RemoteListState();
 }
+
 class _RemoteListState extends State<RemoteList> {
-  List<Json>? rows; Object? error; bool loading=false; int page=1; bool more=true;
-  @override void initState(){super.initState();load();}
-  Future<void> load({bool append=false}) async {
-    if(loading)return;setState(()=>loading=true);
-    try {
-      final result=asRows(await widget.api.json(widget.path,query:{...widget.query,'page':'${append?page+1:1}'}));
-      if(!mounted)return;
-      setState((){rows=append?[...rows!,...result]:result;page=append?page+1:1;more=result.length==80;error=null;});
-    } catch(e){if(mounted)setState(()=>error=e);}
-    finally{if(mounted)setState(()=>loading=false);}
+  List<Json>? rows;
+  Object? error;
+  bool loading = false;
+  int page = 1;
+  bool more = true;
+  String selectedStatus = 'all';
+  @override
+  void initState() {
+    super.initState();
+    load();
   }
-  @override Widget build(BuildContext context) {
-    if(rows==null&&error==null)return const Skeleton();
-    return Pane(onRefresh:load,children:[
-      if(error!=null)Hint(error!,retry:load),
-      if(rows?.isEmpty==true)Text(t(context,'No records')),
-      for(final row in rows??<Json>[])widget.builder(context,row,load),
-      if(widget.paginate&&more&&rows!=null) TextButton(onPressed:loading?null:()=>load(append:true),child:Text(t(context,'Load more'))),
-    ]);
+
+  Future<void> load({bool append = false}) async {
+    if (loading) return;
+    setState(() => loading = true);
+    try {
+      final result = asRows(
+        await widget.api.json(
+          widget.path,
+          query: {...widget.query, 'page': '${append ? page + 1 : 1}'},
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        rows = append ? [...rows!, ...result] : result;
+        page = append ? page + 1 : 1;
+        more = result.length == 80;
+        error = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (rows == null && error == null) return const Skeleton();
+    final Iterable<Json> shown = widget.statusFilter
+        ? (rows ?? <Json>[]).where(
+            (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
+          )
+        : (rows ?? <Json>[]);
+    return Pane(
+      onRefresh: load,
+      children: [
+        ...widget.header,
+        if (widget.statusFilter)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final status in const [
+                    'all',
+                    'review',
+                    'approved',
+                    'rejected',
+                  ])
+                    Padding(
+                      padding: const EdgeInsetsDirectional.only(end: 8),
+                      child: ChoiceChip(
+                        label: Text(
+                          t(
+                            context,
+                            status == 'all'
+                                ? 'All'
+                                : status == 'review'
+                                ? 'Pending'
+                                : status,
+                          ),
+                        ),
+                        selected: selectedStatus == status,
+                        onSelected: (_) =>
+                            setState(() => selectedStatus = status),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        if (error != null) Hint(error!, retry: load),
+        if (shown.isEmpty) Text(t(context, 'No records')),
+        for (final row in shown) widget.builder(context, row, load),
+        if (widget.paginate && more && rows != null)
+          TextButton(
+            onPressed: loading ? null : () => load(append: true),
+            child: Text(t(context, 'Load more')),
+          ),
+      ],
+    );
   }
 }
