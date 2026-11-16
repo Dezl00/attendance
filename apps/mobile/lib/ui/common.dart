@@ -298,6 +298,7 @@ class _RemoteListState extends State<RemoteList> {
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 8),
                       child: ChoiceChip(
+                        showCheckmark: false,
                         label: Text(
                           t(
                             context,

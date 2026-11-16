@@ -18,7 +18,7 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
   late DateTime start=DateUtils.dateOnly(riyadh()),end=start;
   PlatformFile? attachment;
   Uint8List? attachmentBytes;
-  bool busy=false;
+  bool busy=false,formOpen=false;
   int revision=0;
   @override void dispose(){reason.dispose();super.dispose();}
   Future<void> pickAttachment()async{
@@ -46,7 +46,7 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
         if(file!=null&&bytes!=null)'attachment_data':'data:${_mime(file.name)};base64,${base64Encode(bytes)}',
       });
       if(!mounted)return;
-      reason.clear();setState((){attachment=null;attachmentBytes=null;revision++;});
+      reason.clear();setState((){attachment=null;attachmentBytes=null;formOpen=false;revision++;});
       notify(context,t(context,'Leave request sent'),error:false);
     }catch(e){if(mounted)notify(context,issue(context,e));}
     finally{if(mounted)setState(()=>busy=false);}
@@ -60,6 +60,8 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
     key:ValueKey(revision),api:widget.session.api,path:'leaves',statusFilter:true,
     header:[Panel(children:[ExpansionTile(
       title:Text(t(context,'New leave request'),style:Theme.of(context).textTheme.titleMedium),
+      trailing:Text(formOpen?'−':'+',style:Theme.of(context).textTheme.titleLarge),
+      onExpansionChanged:(open)=>setState(()=>formOpen=open),
       tilePadding:EdgeInsets.zero,childrenPadding:const EdgeInsets.only(top:12),
       children:[Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         DropdownButtonFormField<String>(initialValue:kind,isExpanded:true,decoration:InputDecoration(labelText:t(context,'Leave type')),items:[
