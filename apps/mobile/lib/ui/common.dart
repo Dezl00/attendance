@@ -141,7 +141,7 @@ void notify(BuildContext context,String text,{bool error=true}) {
       padding:const EdgeInsets.only(top:10),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:400),
         child:Material(color:Colors.transparent,child:Semantics(liveRegion:true,child:Container(
           decoration:BoxDecoration(color:error?const Color(0xf5ffe1e4):const Color(0xf5e8f4ff),
-            borderRadius:BorderRadius.circular(16),border:Border.all(color:foreground.withValues(alpha:.22))),
+            borderRadius:BorderRadius.circular(16)),
           padding:const EdgeInsets.symmetric(horizontal:16,vertical:12),
           child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(error?Icons.error_outline:Icons.info_outline,color:foreground,size:20),
             const SizedBox(width:8),Flexible(child:Text(text,style:TextStyle(color:foreground,fontWeight:FontWeight.w600)))]),

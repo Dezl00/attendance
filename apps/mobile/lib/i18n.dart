@@ -3,7 +3,15 @@ import 'data/api.dart';
 
 const arabic = <String,String>{
   'Quick sign-in':'الدخول السريع','Use device security to sign in':'الدخول ببصمة الجهاز أو رمز القفل',
+  'Attendance trend':'اتجاه الحضور','absent':'غياب اليوم','active':'حساب نشط','employees':'الموظفون','completed':'مكتمل',
+  'Notifications':'الإشعارات','Request leave':'طلب إجازة','Leave requests':'طلبات الإجازات','Leave type':'نوع الإجازة',
+  'Ordinary leave':'إجازة عادية','Sick leave':'إجازة مرضية','Attach medical proof':'إرفاق إثبات الإجازة المرضية',
+  'Medical proof is required':'يرجى إرفاق إثبات الإجازة المرضية','Attachment too large':'حجم المرفق أكبر من المسموح (3 ميجابايت)',
+  'Choose a valid date range':'اختر فترة إجازة صحيحة','From':'من','To':'إلى','My leave requests':'طلباتي السابقة',
+  'Leave request sent':'تم إرسال طلب الإجازة','Submit leave request':'إرسال طلب الإجازة','Approve leave request?':'هل تريد الموافقة على طلب الإجازة؟',
+  'Reject leave request?':'هل تريد رفض طلب الإجازة؟','Decision saved':'تم حفظ القرار','Close':'إغلاق','Attachment saved':'تم حفظ المرفق',
   'Enable quick sign-in':'تفعيل الدخول السريع','Confirm password':'تأكيد كلمة المرور',
+  'Activate later':'تفعيل لاحقًا',
   'Administrators':'المسؤولون','Weekly schedule':'جدول الأسبوع',
   'Hello':'أهلاً','Actual hours worked':'ساعات العمل الفعلية','AM':'ص','PM':'م',
   'Check-in recorded':'تم تسجيل الحضور','Check-out recorded':'تم تسجيل الانصراف',

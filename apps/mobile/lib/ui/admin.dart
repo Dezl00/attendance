@@ -7,6 +7,7 @@ import 'common.dart';
 import 'reports.dart';
 import 'employee.dart';
 import 'admin_records.dart';
+import 'leave_notifications.dart';
 
 class Admin extends StatelessWidget {
   const Admin({super.key,required this.session});
@@ -26,6 +27,7 @@ class Admin extends StatelessWidget {
             detail(c,'Check out',stamp(row['out_at'])),detail(c,'Check-in project',row['in_project']),detail(c,'Net minutes',row['net_minutes'])])));
       }),
       _go(context,'Pending reviews',Icons.rule_folder_outlined,Reviews(session:session)),
+      _go(context,'Leave requests',Icons.event_note_outlined,LeaveReviewsPage(session:session)),
       _go(context,'Corrections',Icons.edit_calendar_outlined,Corrections(session:session,all:true)),
       _go(context,'Exceptions',Icons.event_available_outlined,AdminRecords(session:session,exceptions:true)),
       _go(context,'Adjustments',Icons.receipt_long_outlined,AdminRecords(session:session,exceptions:false)),
@@ -51,12 +53,22 @@ class _DashboardState extends State<_Dashboard>{
     if(error!=null)return Hint(error!,retry:load);
     final s=data!['stats'] as Json;
     final stats=<String>['employees','active','checked_in','completed','open','absent','pending',if(s['late']!=null)'late'];
+    final allTrend=(data!['trend'] as List).cast<Json>();
+    final trend=allTrend.skip(allTrend.length>7?allTrend.length-7:0).toList();
+    final peak=trend.map((row)=>(row['count'] as num?)?.toInt()??0).fold<int>(1,(max,count)=>count>max?count:max);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       Wrap(spacing:12,runSpacing:12,children:[for(final key in stats)SizedBox(width:145,child:Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(t(c,key=='checked_in'?'Check in':key=='completed'?'Completed':key=='pending'?'Pending reviews':key=='open'?'Open records':key=='late'?'Late minutes':key),maxLines:2,overflow:TextOverflow.ellipsis),
         const SizedBox(height:6),Text('${s[key]??0}',style:Theme.of(c).textTheme.headlineSmall),
       ]))))]),
-      const SizedBox(height:16),Panel(children:[Text(t(c,'Projects'),style:Theme.of(c).textTheme.titleMedium),for(final row in (data!['projects'] as List).cast<Json>())detail(c,row['name'].toString(),row['count'])])
+      const SizedBox(height:16),Panel(children:[
+        Text(t(c,'Attendance trend'),style:Theme.of(c).textTheme.titleMedium),const SizedBox(height:16),
+        SizedBox(height:112,child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[for(final row in trend)Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:Column(mainAxisAlignment:MainAxisAlignment.end,children:[
+          Expanded(child:Align(alignment:Alignment.bottomCenter,child:FractionallySizedBox(height:((row['count'] as num?)?.toDouble()??0)/peak,child:DecoratedBox(decoration:BoxDecoration(color:Theme.of(c).colorScheme.primary,borderRadius:BorderRadius.circular(5))))),
+          const SizedBox(height:6),Text((row['day'] as String).substring(8),style:Theme.of(c).textTheme.labelSmall),
+        ])))])),
+      ]),
+      Panel(children:[Text(t(c,'Projects'),style:Theme.of(c).textTheme.titleMedium),for(final row in (data!['projects'] as List).cast<Json>())detail(c,row['name'].toString(),row['count'])])
     ]);
   }
 }

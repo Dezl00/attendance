@@ -46,6 +46,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   );
   String? _quickOwner;
   bool quickAvailable=false;
+  bool quickPromptPending=false;
   Future<bool> _hasDeviceSecurity() async {
     if (!Platform.isAndroid) return Platform.isIOS;
     try {
@@ -64,7 +65,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> setQuickLogin(String password) async {
     if (!await _hasDeviceSecurity()) throw const Failure('device_auth');
     final phone = user!['phone'] as String;
-    await login(phone,password);
+    await login(phone,password,offerQuickLogin:false);
     await _verifyAndroidUser();
     try {
       await _quickVault.write(key:_key,value:jsonEncode({'phone':phone,'password':password}));
@@ -88,7 +89,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       if(raw==null) throw const Failure('device_auth');
       saved=jsonDecode(raw) as Json;
     } catch (_) { throw const Failure('device_auth'); }
-    await login(saved['phone'] as String,saved['password'] as String);
+    await login(saved['phone'] as String,saved['password'] as String,offerQuickLogin:false);
   }
   static const _guestLocaleKey = 'beyond:guest-locale';
   static const _guestThemeKey = 'beyond:guest-theme';
@@ -132,7 +133,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     history = ((await local.read(id,'history')) as List?)?.cast<Json>() ?? [];
     queue = await local.receipts(id);
   }
-  Future<void> login(String phone,String password) async {
+  Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
       'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+6',
     }) as Json;
@@ -141,6 +142,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await _persist();
     await _loadLocal();
     if(quickEnabled && _quickOwner!=owner) await disableQuickLogin();
+    quickPromptPending=offerQuickLogin&&quickAvailable&&!quickEnabled;
     error = null; online = true; notifyListeners();
     unawaited(_registerPush());
     unawaited(resume());
@@ -175,6 +177,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     final result = await api.json('me/password',method:'POST',body:{'old':old,'password':password}) as Json;
     api.token = result['token']; user = {...user!,'change_required':false};
     if(quickEnabled) await disableQuickLogin();
+    quickPromptPending=quickAvailable&&!quickEnabled;
     await _persist(); notifyListeners(); unawaited(resume());
   }
   Future<void> preferences(String language,String appearance) async {

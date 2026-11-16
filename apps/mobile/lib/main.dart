@@ -12,6 +12,7 @@ import 'ui/employee.dart';
 import 'ui/reports.dart';
 import 'ui/account.dart';
 import 'ui/admin.dart';
+import 'ui/leave_notifications.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -93,17 +94,42 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   int selected=0;
   final visited=<int>{0};
+  @override void initState(){super.initState();WidgetsBinding.instance.addPostFrameCallback((_)=>_showQuickLoginPrompt());}
+  Future<void> _showQuickLoginPrompt()async{
+    if(!mounted||!widget.session.quickPromptPending)return;
+    widget.session.quickPromptPending=false;
+    await showModalBottomSheet<void>(context:context,isScrollControlled:true,showDragHandle:true,builder:(sheetContext)=>SafeArea(child:Padding(
+      padding:const EdgeInsets.fromLTRB(24,8,24,24),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const Icon(Icons.fingerprint_rounded,size:44,color:Color(0xff102b55)),const SizedBox(height:12),
+        Text(t(sheetContext,'Enable quick sign-in'),style:Theme.of(sheetContext).textTheme.titleLarge),
+        const SizedBox(height:6),Text(t(sheetContext,'Use device security to sign in'),textAlign:TextAlign.center,style:Theme.of(sheetContext).textTheme.bodyMedium),
+        const SizedBox(height:18),FilledButton.icon(onPressed:(){Navigator.pop(sheetContext);_enableQuickLogin();},icon:const Icon(Icons.fingerprint),label:Text(t(sheetContext,'Enable quick sign-in'))),
+        TextButton(onPressed:()=>Navigator.pop(sheetContext),style:TextButton.styleFrom(minimumSize:const Size(48,36),padding:const EdgeInsets.symmetric(horizontal:10),visualDensity:VisualDensity.compact),child:Text(t(sheetContext,'Activate later'),style:Theme.of(sheetContext).textTheme.bodySmall)),
+      ]),
+    )));
+  }
+  Future<void> _enableQuickLogin()async{
+    final password=TextEditingController();
+    final value=await showDialog<String>(context:context,builder:(dialogContext)=>AlertDialog(
+      title:Text(t(dialogContext,'Confirm password')),
+      content:TextField(controller:password,autofocus:true,obscureText:true,decoration:InputDecoration(labelText:t(dialogContext,'Password'))),
+      actions:[TextButton(onPressed:()=>Navigator.pop(dialogContext),child:Text(t(dialogContext,'Cancel'))),FilledButton(onPressed:()=>Navigator.pop(dialogContext,password.text),child:Text(t(dialogContext,'Confirm')))],
+    ));
+    if(value!=null&&value.isNotEmpty&&mounted){try{await widget.session.setQuickLogin(value);}catch(e){if(mounted)notify(context,issue(context,e));}}
+    password.dispose();
+  }
   @override Widget build(BuildContext context) {
     final s=widget.session;
-    final titles=['Today','History','Reports','Account',if(s.admin)'Administration'];
-    final icons=[Icons.fingerprint,Icons.calendar_month_outlined,Icons.description_outlined,Icons.person_outline,if(s.admin)Icons.admin_panel_settings_outlined];
-    final pages=<Widget>[Home(session:s),History(session:s),Reports(session:s),Account(session:s),if(s.admin)Admin(session:s)];
+    final titles=s.admin?['Administration','Account']:['Today','History','Reports','Account'];
+    final icons=s.admin?[Icons.admin_panel_settings_outlined,Icons.person_outline]:[Icons.fingerprint,Icons.calendar_month_outlined,Icons.description_outlined,Icons.person_outline];
+    final pages=<Widget>[if(s.admin)Admin(session:s),if(!s.admin)Home(session:s),if(!s.admin)History(session:s),if(!s.admin)Reports(session:s),Account(session:s)];
+    final accountIndex=s.admin?1:3;
     if (selected >= pages.length) selected = 0;
     final wide=MediaQuery.sizeOf(context).width>=760;
     void select(int index){setState((){selected=index;visited.add(index);});}
     return Scaffold(
       appBar:AppBar(title:Row(children:[
-        DecoratedBox(decoration:BoxDecoration(gradient:accountGradient,borderRadius:BorderRadius.circular(17)),child:IconButton(iconSize:34,icon:const Icon(Icons.person_outline_rounded,color:accountBlue),tooltip:t(context,'Account'),onPressed:()=>select(3))),
+        DecoratedBox(decoration:BoxDecoration(gradient:accountGradient,borderRadius:BorderRadius.circular(17)),child:IconButton(iconSize:34,icon:const Icon(Icons.person_outline_rounded,color:accountBlue),tooltip:t(context,'Account'),onPressed:()=>select(accountIndex))),
         const SizedBox(width:12),
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(t(context,'Hello'),style:Theme.of(context).textTheme.titleMedium),
@@ -111,6 +137,7 @@ class _AppShellState extends State<AppShell> {
             style:Theme.of(context).textTheme.bodySmall,overflow:TextOverflow.ellipsis),
         ])),
         Text(dayKey(riyadh()),textDirection:TextDirection.ltr,style:Theme.of(context).textTheme.bodyMedium),
+        IconButton(tooltip:t(context,'Notifications'),onPressed:()=>showPage(context,'Notifications',NotificationList(session:s)),icon:const Icon(Icons.notifications_none_rounded)),
       ])),
       body:SafeArea(bottom:false,child:Column(children:[
         if(!s.online)Material(color:Theme.of(context).colorScheme.surfaceContainerHighest,child:ListTile(dense:true,
@@ -157,8 +184,9 @@ class _LoginState extends State<Login> {
         validator:(v)=>v==null||v.isEmpty?t(context,'Required'):null),
       const SizedBox(height:24),
       LayoutBuilder(builder:(context,constraints){final side=(constraints.maxWidth*.15).clamp(44.0,72.0).toDouble();return SizedBox(height:side,child:Row(children:[
-        Expanded(flex:85,child:SizedBox.expand(child:Submit(label:'Sign in',radius:const BorderRadiusDirectional.horizontal(start:Radius.circular(9)),action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}))),
-        Expanded(flex:15,child:Tooltip(message:t(context,'Quick sign-in'),child:FilledButton(
+        Expanded(child:SizedBox.expand(child:Submit(label:'Sign in',radius:const BorderRadiusDirectional.horizontal(start:Radius.circular(9)),action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}))),
+        const SizedBox(width:9),
+        SizedBox.square(dimension:side,child:Tooltip(message:t(context,'Quick sign-in'),child:FilledButton(
           onPressed:widget.session.quickEnabled&&widget.session.quickAvailable&&!quickBusy?()async{
             setState(()=>quickBusy=true);
             try{await widget.session.quickLogin();}catch(e){if(context.mounted)notify(context,issue(context,e));}

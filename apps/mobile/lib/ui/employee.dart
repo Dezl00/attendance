@@ -6,6 +6,7 @@ import '../i18n.dart';
 import 'common.dart';
 import 'shift.dart';
 import 'project_proximity.dart';
+import 'leave_notifications.dart';
 
 class Home extends StatelessWidget {
   const Home({super.key,required this.session});
@@ -33,6 +34,8 @@ class Home extends StatelessWidget {
           trailing:Text('${s.queue.where((q)=>q['status']=='pending').length}'),onTap:()=>showPage(context,'Queue and synchronization',QueuePage(session:s))),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.edit_calendar_outlined),title:Text(t(context,'Corrections')),
           onTap:()=>showPage(context,'Corrections',Corrections(session:s))),
+        if(!s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.event_note_outlined),title:Text(t(context,'Request leave')),
+          onTap:()=>showPage(context,'Request leave',LeaveRequestPage(session:s))),
         if(s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.location_on_outlined),title:Text(t(context,'Projects')),
           onTap:()=>showPage(context,'Projects',Pane(children:[for(final p in s.projects)Panel(children:[
             Text(p['name'],style:Theme.of(context).textTheme.titleMedium),detail(context,'Region',p['region']),detail(context,'Radius (m)',p['radius']),
