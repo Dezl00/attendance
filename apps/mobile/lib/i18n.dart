@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'data/api.dart';
 
 const arabic = <String,String>{
+  'View all':'عرض الكل','No notifications':'لا توجد إشعارات','Quick actions':'إجراءات سريعة',
+  'Attendance overview':'ملخص الحضور اليوم','Attendance rate':'نسبة الحضور','Late employees':'المتأخرون',
   'Quick sign-in':'الدخول السريع','Use device security to sign in':'الدخول ببصمة الجهاز أو رمز القفل',
   'Attendance trend':'اتجاه الحضور','absent':'غياب اليوم','active':'حساب نشط','employees':'الموظفون','completed':'مكتمل',
   'Notifications':'الإشعارات','Request leave':'طلب إجازة','Leave requests':'طلبات الإجازات','Leave type':'نوع الإجازة',

@@ -137,7 +137,7 @@ class _AppShellState extends State<AppShell> {
             style:Theme.of(context).textTheme.bodySmall,overflow:TextOverflow.ellipsis),
         ])),
         Text(dayKey(riyadh()),textDirection:TextDirection.ltr,style:Theme.of(context).textTheme.bodyMedium),
-        IconButton(tooltip:t(context,'Notifications'),onPressed:()=>showPage(context,'Notifications',NotificationList(session:s)),icon:const Icon(Icons.notifications_none_rounded)),
+        NotificationMenu(session:s),
       ])),
       body:SafeArea(bottom:false,child:Column(children:[
         if(!s.online)Material(color:Theme.of(context).colorScheme.surfaceContainerHighest,child:ListTile(dense:true,
@@ -184,7 +184,7 @@ class _LoginState extends State<Login> {
         validator:(v)=>v==null||v.isEmpty?t(context,'Required'):null),
       const SizedBox(height:24),
       LayoutBuilder(builder:(context,constraints){final side=(constraints.maxWidth*.15).clamp(44.0,72.0).toDouble();return SizedBox(height:side,child:Row(children:[
-        Expanded(child:SizedBox.expand(child:Submit(label:'Sign in',radius:const BorderRadiusDirectional.horizontal(start:Radius.circular(9)),action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}))),
+        Expanded(child:SizedBox.expand(child:Submit(label:'Sign in',radius:BorderRadius.circular(9),action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}))),
         const SizedBox(width:9),
         SizedBox.square(dimension:side,child:Tooltip(message:t(context,'Quick sign-in'),child:FilledButton(
           onPressed:widget.session.quickEnabled&&widget.session.quickAvailable&&!quickBusy?()async{
@@ -194,7 +194,7 @@ class _LoginState extends State<Login> {
           }:null,
           style:FilledButton.styleFrom(minimumSize:Size.zero,padding:EdgeInsets.zero,backgroundColor:const Color(0xff102b55),foregroundColor:Colors.white,
             disabledBackgroundColor:const Color(0xff102b55).withValues(alpha:.38),disabledForegroundColor:Colors.white.withValues(alpha:.68),
-            shape:const RoundedRectangleBorder(borderRadius:BorderRadiusDirectional.horizontal(start:Radius.zero,end:Radius.circular(9)))),
+            shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(9))),
           child:quickBusy?const SizedBox.square(dimension:19,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):const Icon(Icons.fingerprint,size:22),
         ))),
       ]));}),

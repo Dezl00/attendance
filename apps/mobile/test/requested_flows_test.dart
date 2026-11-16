@@ -1,0 +1,138 @@
+import 'package:beyond_attendance/data/api.dart';
+import 'package:beyond_attendance/data/local_store.dart';
+import 'package:beyond_attendance/data/session.dart';
+import 'package:beyond_attendance/main.dart';
+import 'package:beyond_attendance/ui/leave_notifications.dart';
+import 'package:beyond_attendance/ui/shift.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite/sqflite.dart';
+
+class UnusedDatabase implements Database {
+  @override dynamic noSuchMethod(Invocation invocation)=>super.noSuchMethod(invocation);
+}
+class FlowApi extends Api {
+  FlowApi():super(apiOrigin);
+  final leaves=<Json>[];
+  final decisions=<Json>[];
+  @override Future<dynamic> json(String path,{String method='GET',Json? body,Map<String,String>? query}) async {
+    if(path=='dashboard')return {'stats':{'employees':5,'active':5,'checked_in':3,'completed':2,'open':1,'absent':0,'pending':1},'projects':<Json>[],
+      'trend':[{'day':'2026-11-16','count':3}]};
+    if(path=='notifications')return [
+      {'title':'Manual announcement','body':'Team update','created_at':'2026-11-16T06:00:00Z'},
+      {'title':'Automatic decision','body':'Leave approved','created_at':'2026-11-16T07:00:00Z'},
+    ];
+    if(path.endsWith('/review')){decisions.add(body!);return <String,dynamic>{};}
+    if(path.startsWith('leaves')){
+      if(method=='POST')leaves.add({'id':'request','kind':body!['kind'],'start_day':body['start_day'],'end_day':body['end_day'],'name':'Employee','reason':body['reason'],'status':'review'});
+      return leaves;
+    }
+    return <Json>[];
+  }
+}
+
+void main(){
+  late FlowApi api;
+  late Session session;
+  setUp((){api=FlowApi();session=Session(api,LocalStore(UnusedDatabase()));});
+  tearDown((){session.dispose();api.transport.close(force:true);});
+  Widget app(Widget child)=>MaterialApp(theme:appTheme(false,'en'),home:Scaffold(body:child));
+
+  testWidgets('login has separate equal-height buttons and disables unsaved quick login',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(360,800));
+    await tester.pumpWidget(app(Login(session:session)));
+    final fingerprint=find.widgetWithIcon(FilledButton,Icons.fingerprint);
+    final signIn=find.widgetWithText(FilledButton,'Sign in');
+    final quickRect=tester.getRect(fingerprint),loginRect=tester.getRect(signIn);
+    expect(quickRect.width,quickRect.height);
+    expect(quickRect.height,loginRect.height);
+    expect(quickRect.left-loginRect.right,greaterThanOrEqualTo(8));
+    expect(tester.widget<FilledButton>(fingerprint).onPressed,isNull);
+    expect(tester.takeException(),isNull);
+    await tester.binding.setSurfaceSize(null);
+  });
+
+  for(final role in ['admin','owner']){
+    testWidgets('$role opens dashboard without employee attendance or history tabs',(tester)async{
+      session.user={'id':role,'role':role,'name':'Manager'};
+      await tester.binding.setSurfaceSize(const Size(360,800));
+      await tester.pumpWidget(app(AppShell(session:session)));
+      await tester.pumpAndSettle();
+      expect(find.byType(ShiftCard),findsNothing);
+      final navigation=tester.widget<NavigationBar>(find.byType(NavigationBar));
+      expect(navigation.destinations.map((item)=>(item as NavigationDestination).label),['Administration','Account']);
+      expect(find.text('Attendance trend'),findsOneWidget);
+      expect(tester.takeException(),isNull);
+      await tester.binding.setSurfaceSize(null);
+    });
+  }
+
+  testWidgets('notification dropdown contains manual and automatic notifications with view all',(tester)async{
+    await tester.pumpWidget(app(NotificationMenu(session:session)));
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Manual announcement'),findsOneWidget);
+    expect(find.text('Automatic decision'),findsOneWidget);
+    await tester.tap(find.text('View all'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NotificationList),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('password login prompt can be skipped and offered again on the next login',(tester)async{
+    session.user={'id':'admin','role':'admin','name':'Manager'};
+    session.quickPromptPending=true;
+    await tester.pumpWidget(app(AppShell(session:session)));
+    await tester.pumpAndSettle();
+    expect(find.text('Activate later'),findsOneWidget);
+    await tester.tap(find.text('Activate later'));
+    await tester.pumpAndSettle();
+    expect(session.quickEnabled,isFalse);
+    await tester.pumpWidget(const SizedBox());
+    session.quickPromptPending=true;
+    await tester.pumpWidget(app(AppShell(session:session)));
+    await tester.pumpAndSettle();
+    expect(find.text('Activate later'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('ordinary leave appears immediately after sending and sick leave requires proof',(tester)async{
+    await tester.pumpWidget(app(LeaveRequestPage(session:session)));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField),'Medical appointment');
+    await tester.tap(find.text('Submit leave request'));
+    await tester.pumpAndSettle();
+    expect(api.leaves.length,1);
+    expect(find.text('Medical appointment'),findsOneWidget);
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sick leave').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField),'Sick leave request');
+    await tester.ensureVisible(find.text('Submit leave request'));
+    await tester.tap(find.text('Submit leave request'));
+    await tester.pumpAndSettle();
+    expect(api.leaves.length,1);
+    expect(find.text('Medical proof is required'),findsOneWidget);
+    await tester.pump(const Duration(seconds:3));
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('leave decisions wait for confirmation',(tester)async{
+    api.leaves.add({'id':'request','kind':'ordinary','start_day':'2026-11-17','end_day':'2026-11-18','name':'Employee','reason':'Appointment','status':'review'});
+    await tester.pumpWidget(app(LeaveReviewsPage(session:session)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+    expect(api.decisions,isEmpty);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.decisions,isEmpty);
+    await tester.tap(find.text('Reject'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(api.decisions.single['approve'],isFalse);
+    await tester.pump(const Duration(seconds:3));
+  });
+}

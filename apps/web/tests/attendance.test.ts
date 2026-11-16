@@ -150,6 +150,35 @@ test("one database serves native and browser workflows with audited decisions",a
     try{
       const manual=await expect(request("notifications/send","POST",{title:"Test",body:"Test",imageUrl:"https://example.com/image.png"},browser));
       assert.equal(manual.recipients,1);assert.equal(manual.failed,1);
+      await t.test("leave requests validate proof, notify administrators, and send private decisions to employees",async()=>{
+        const employeeToken="employee:"+"b".repeat(60);
+        await expect(request("push/token","POST",{token:employeeToken,platform:"android"},newDevice));
+        const leaveInput={kind:"ordinary",start_day:"2026-12-01",end_day:"2026-12-02",reason:"Family appointment"};
+        await expect(request("leaves","POST",{...leaveInput,kind:"sick"},newDevice),422);
+        await expect(request("leaves","POST",leaveInput,browser),403);
+        sent.length=0;
+        const ordinary=await expect(request("leaves","POST",leaveInput,newDevice));
+        assert.ok(sent.includes(fid));assert.ok(!sent.includes(employeeToken));
+        assert.ok((await expect(request("leaves?all=1","GET",undefined,browser))).some((row:any)=>row.id===ordinary.id));
+        await expect(request(`leaves/${ordinary.id}/review`,"POST",{approve:true,response:"Approved"},newDevice),403);
+        sent.length=0;
+        await expect(request(`leaves/${ordinary.id}/review`,"POST",{approve:true,response:"Approved"},browser));
+        assert.deepEqual(sent,[employeeToken]);
+        await expect(request(`leaves/${ordinary.id}/review`,"POST",{approve:false,response:"Rejected"},browser),409);
+        const proof="data:application/pdf;base64,"+Buffer.from("%PDF-1.4 test").toString("base64");
+        const sick=await expect(request("leaves","POST",{...leaveInput,kind:"sick",attachment_name:"proof.pdf",attachment_type:"application/pdf",attachment_data:proof},newDevice));
+        assert.equal((await expect(request(`leaves/${sick.id}`,"GET",undefined,browser))).attachment_data,proof);
+        await expect(request(`leaves/${sick.id}`,"GET",undefined,newDevice),403);
+        sent.length=0;
+        await expect(request(`leaves/${sick.id}/review`,"POST",{approve:false,response:"More evidence needed"},browser));
+        assert.deepEqual(sent,[employeeToken]);
+        const employeeNotices=await expect(request("notifications","GET",undefined,newDevice));
+        assert.ok(employeeNotices.some((row:any)=>row.title==="تمت الموافقة على الإجازة"));
+        assert.ok(employeeNotices.some((row:any)=>row.title==="تم رفض طلب الإجازة"));
+        assert.ok(employeeNotices.some((row:any)=>row.title==="Test"));
+        assert.ok(!employeeNotices.some((row:any)=>row.title==="طلب إجازة جديد"));
+        await expect(request("push/token","DELETE",{token:employeeToken},newDevice));
+      });
       sent.length=0;
       const time=new Date("2026-11-16T03:15:00Z");
       const first=await sendAttendanceReminders(db,"in",time);assert.equal(first.sent,1);assert.equal(first.failed,1);

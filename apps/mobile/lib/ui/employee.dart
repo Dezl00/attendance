@@ -15,6 +15,8 @@ class Home extends StatelessWidget {
     final s=session;
     return Pane(onRefresh:s.resume,children:[
       ShiftCard(session:s),
+      if(!s.admin)Padding(padding:const EdgeInsets.only(bottom:16),child:FilledButton.tonalIcon(
+        onPressed:()=>showPage(context,'Request leave',LeaveRequestPage(session:s)),icon:const Icon(Icons.event_note_outlined),label:Text(t(context,'Request leave')))),
       ProjectProximity(session:s),
       Panel(children:[Text(t(context,'Working hours')),Text('6:00 ${t(context,"AM")} – 3:00 ${t(context,"PM")}',textDirection:TextDirection.ltr)]),
       if(s.error!=null)Hint(s.error!,retry:s.resume),
@@ -34,8 +36,6 @@ class Home extends StatelessWidget {
           trailing:Text('${s.queue.where((q)=>q['status']=='pending').length}'),onTap:()=>showPage(context,'Queue and synchronization',QueuePage(session:s))),
         ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.edit_calendar_outlined),title:Text(t(context,'Corrections')),
           onTap:()=>showPage(context,'Corrections',Corrections(session:s))),
-        if(!s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.event_note_outlined),title:Text(t(context,'Request leave')),
-          onTap:()=>showPage(context,'Request leave',LeaveRequestPage(session:s))),
         if(s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.location_on_outlined),title:Text(t(context,'Projects')),
           onTap:()=>showPage(context,'Projects',Pane(children:[for(final p in s.projects)Panel(children:[
             Text(p['name'],style:Theme.of(context).textTheme.titleMedium),detail(context,'Region',p['region']),detail(context,'Radius (m)',p['radius']),

@@ -14,7 +14,14 @@ class Admin extends StatelessWidget {
   final Session session;
   @override Widget build(BuildContext context)=>Pane(onRefresh:session.refresh,children:[
     Text(t(context,'Administration'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:20),
-    _Dashboard(session:session),
+    _Dashboard(key:ValueKey(session.revision),session:session),
+    Text(t(context,'Quick actions'),style:Theme.of(context).textTheme.titleMedium),const SizedBox(height:12),
+    Wrap(spacing:10,runSpacing:10,children:[
+      FilledButton.icon(onPressed:()=>showPage(context,'Leave requests',LeaveReviewsPage(session:session)),icon:const Icon(Icons.event_note_outlined),label:Text(t(context,'Leave requests'))),
+      FilledButton.tonalIcon(onPressed:()=>showPage(context,'Employees',Directory(session:session)),icon:const Icon(Icons.people_outline),label:Text(t(context,'Employees'))),
+      FilledButton.tonalIcon(onPressed:()=>showPage(context,'Projects',Projects(session:session)),icon:const Icon(Icons.apartment_outlined),label:Text(t(context,'Projects'))),
+      FilledButton.tonalIcon(onPressed:()=>showPage(context,'Reports',Reports(session:session)),icon:const Icon(Icons.bar_chart_rounded),label:Text(t(context,'Reports'))),
+    ]),const SizedBox(height:20),
     Panel(children:[
       _go(context,'Employees',Icons.people_outline,Directory(session:session)),
       _go(context,'Administrators',Icons.admin_panel_settings_outlined,Directory(session:session,administrators:true)),
@@ -43,30 +50,46 @@ class Admin extends StatelessWidget {
   Widget _go(BuildContext c,String label,IconData icon,Widget screen)=>ListTile(contentPadding:EdgeInsets.zero,leading:Icon(icon),title:Text(t(c,label)),trailing:const Icon(Icons.chevron_right),onTap:()=>showPage(c,label,screen));
 }
 
-class _Dashboard extends StatefulWidget{const _Dashboard({required this.session});final Session session;@override State<_Dashboard> createState()=>_DashboardState();}
+class _Dashboard extends StatefulWidget{const _Dashboard({super.key,required this.session});final Session session;@override State<_Dashboard> createState()=>_DashboardState();}
 class _DashboardState extends State<_Dashboard>{
   Json? data; Object? error;
   @override void initState(){super.initState();load();}
   Future<void> load()async{try{final v=await widget.session.api.json('dashboard') as Json;if(mounted)setState((){data=v;error=null;});}catch(e){if(mounted)setState(()=>error=e);}}
   @override Widget build(BuildContext c){
-    if(data==null&&error==null)return const Skeleton(rows:2);
+    if(data==null&&error==null)return const SizedBox(height:280,child:Skeleton(rows:2));
     if(error!=null)return Hint(error!,retry:load);
     final s=data!['stats'] as Json;
     final stats=<String>['employees','active','checked_in','completed','open','absent','pending',if(s['late']!=null)'late'];
+    final colors=[const Color(0xff1765ad),const Color(0xff167548),const Color(0xff7054b5),const Color(0xffb86d16)];
     final allTrend=(data!['trend'] as List).cast<Json>();
     final trend=allTrend.skip(allTrend.length>7?allTrend.length-7:0).toList();
     final peak=trend.map((row)=>(row['count'] as num?)?.toInt()??0).fold<int>(1,(max,count)=>count>max?count:max);
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Wrap(spacing:12,runSpacing:12,children:[for(final key in stats)SizedBox(width:145,child:Card(child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text(t(c,key=='checked_in'?'Check in':key=='completed'?'Completed':key=='pending'?'Pending reviews':key=='open'?'Open records':key=='late'?'Late minutes':key),maxLines:2,overflow:TextOverflow.ellipsis),
-        const SizedBox(height:6),Text('${s[key]??0}',style:Theme.of(c).textTheme.headlineSmall),
-      ]))))]),
+      LayoutBuilder(builder:(c,constraints){final columns=constraints.maxWidth>600?4:2;final width=(constraints.maxWidth-12*(columns-1))/columns;
+        return Wrap(spacing:12,runSpacing:12,children:[for(var i=0;i<stats.length;i++)Container(width:width,padding:const EdgeInsets.all(16),
+          decoration:BoxDecoration(color:colors[i%colors.length].withValues(alpha:.09),borderRadius:BorderRadius.circular(16)),
+          child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text(t(c,stats[i]=='checked_in'?'Check in':stats[i]=='completed'?'Completed':stats[i]=='pending'?'Pending reviews':stats[i]=='open'?'Open records':stats[i]=='late'?'Late employees':stats[i]),maxLines:2,overflow:TextOverflow.ellipsis),
+            const SizedBox(height:8),Text('${s[stats[i]]??0}',style:Theme.of(c).textTheme.headlineMedium?.copyWith(color:colors[i%colors.length],fontWeight:FontWeight.w600)),
+          ]))]);
+      }),
       const SizedBox(height:16),Panel(children:[
         Text(t(c,'Attendance trend'),style:Theme.of(c).textTheme.titleMedium),const SizedBox(height:16),
         SizedBox(height:112,child:Row(crossAxisAlignment:CrossAxisAlignment.end,children:[for(final row in trend)Expanded(child:Padding(padding:const EdgeInsets.symmetric(horizontal:3),child:Column(mainAxisAlignment:MainAxisAlignment.end,children:[
-          Expanded(child:Align(alignment:Alignment.bottomCenter,child:FractionallySizedBox(height:((row['count'] as num?)?.toDouble()??0)/peak,child:DecoratedBox(decoration:BoxDecoration(color:Theme.of(c).colorScheme.primary,borderRadius:BorderRadius.circular(5))))),
+          Text('${row['count']??0}',style:Theme.of(c).textTheme.labelSmall),const SizedBox(height:4),
+          Expanded(child:Align(alignment:Alignment.bottomCenter,child:FractionallySizedBox(widthFactor:.65,heightFactor:(((row['count'] as num?)?.toDouble()??0)/peak).clamp(.025,1.0),child:DecoratedBox(decoration:BoxDecoration(color:Theme.of(c).colorScheme.primary,borderRadius:BorderRadius.circular(5)))))),
           const SizedBox(height:6),Text((row['day'] as String).substring(8),style:Theme.of(c).textTheme.labelSmall),
         ])))])),
+      ]),
+      Panel(children:[
+        Text(t(c,'Attendance overview'),style:Theme.of(c).textTheme.titleMedium),const SizedBox(height:16),
+        Row(children:[SizedBox.square(dimension:90,child:Stack(alignment:Alignment.center,children:[
+          SizedBox.expand(child:CircularProgressIndicator(value:((s['checked_in'] as num)/((s['active'] as num)>0?s['active']:1)).clamp(0,1).toDouble(),strokeWidth:9,backgroundColor:Theme.of(c).colorScheme.surfaceContainerHighest,color:const Color(0xff167548))),
+          Text('${((s['checked_in'] as num)/((s['active'] as num)>0?s['active']:1)*100).clamp(0,100).round()}%',style:Theme.of(c).textTheme.titleLarge),
+        ])),const SizedBox(width:24),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(t(c,'Attendance rate'),style:Theme.of(c).textTheme.titleSmall),
+          const SizedBox(height:6),Text('${s['checked_in']} / ${s['active']} ${t(c,'Employees')}'),
+        ]))]),
       ]),
       Panel(children:[Text(t(c,'Projects'),style:Theme.of(c).textTheme.titleMedium),for(final row in (data!['projects'] as List).cast<Json>())detail(c,row['name'].toString(),row['count'])])
     ]);
