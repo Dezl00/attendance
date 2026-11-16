@@ -13,7 +13,7 @@ import { format,dateOf } from "../lib/schedule";
 export function More(){
   const {tr}=useWorkspace(),{user}=useSession();
   return <Pane id="/more"><Heading title={tr("more")}/><section className="card menu-list">
-    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role!=="employee"?[["/sync","sync",CloudUpload]]:[]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
+    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role==="employee"?[["/leave","leave_request",CalendarDays]]:[["/admin/leaves","leave_requests",CalendarDays],["/sync","sync",CloudUpload]]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
       ...(user.role!=="employee"?[["/admin","dashboard",LayoutDashboard]]:[])].map(([href,key,Icon])=><MenuLink key={String(href)} href={String(href)} icon={<Icon size={19}/>}>{tr(String(key))}</MenuLink>)}
   </section></Pane>;
 }

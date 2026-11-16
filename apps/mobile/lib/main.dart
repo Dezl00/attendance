@@ -137,7 +137,7 @@ class Login extends StatefulWidget {
 }
 class _LoginState extends State<Login> {
   final form=GlobalKey<FormState>(),phone=TextEditingController(),password=TextEditingController();
-  bool visible=false;
+  bool visible=false,quickBusy=false;
   @override void dispose(){phone.dispose();password.dispose();super.dispose();}
   Widget _languageControl()=>IconButton(tooltip:widget.session.locale=='ar'?'English':'العربية',
     onPressed:()=>widget.session.loginPreferences(language:widget.session.locale=='ar'?'en':'ar'),icon:const Icon(Icons.language));
@@ -155,8 +155,21 @@ class _LoginState extends State<Login> {
         decoration:InputDecoration(labelText:t(context,'Password'),suffixIcon:IconButton(tooltip:t(context,'Password'),
           onPressed:()=>setState(()=>visible=!visible),icon:Icon(visible?Icons.visibility_off_outlined:Icons.visibility_outlined))),
         validator:(v)=>v==null||v.isEmpty?t(context,'Required'):null),
-      const SizedBox(height:24),Submit(label:'Sign in',action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}),
-      if(widget.session.quickEnabled && widget.session.quickAvailable) Submit(label:'Quick sign-in',icon:Icons.fingerprint,action:widget.session.quickLogin),
+      const SizedBox(height:24),
+      LayoutBuilder(builder:(context,constraints){final side=(constraints.maxWidth*.15).clamp(44.0,72.0).toDouble();return SizedBox(height:side,child:Row(children:[
+        Expanded(flex:85,child:SizedBox.expand(child:Submit(label:'Sign in',radius:const BorderRadiusDirectional.horizontal(start:Radius.circular(9)),action:()async{if(form.currentState!.validate())await widget.session.login(phone.text,password.text);}))),
+        Expanded(flex:15,child:Tooltip(message:t(context,'Quick sign-in'),child:FilledButton(
+          onPressed:widget.session.quickEnabled&&widget.session.quickAvailable&&!quickBusy?()async{
+            setState(()=>quickBusy=true);
+            try{await widget.session.quickLogin();}catch(e){if(context.mounted)notify(context,issue(context,e));}
+            finally{if(mounted)setState(()=>quickBusy=false);}
+          }:null,
+          style:FilledButton.styleFrom(minimumSize:Size.zero,padding:EdgeInsets.zero,backgroundColor:const Color(0xff102b55),foregroundColor:Colors.white,
+            disabledBackgroundColor:const Color(0xff102b55).withValues(alpha:.38),disabledForegroundColor:Colors.white.withValues(alpha:.68),
+            shape:const RoundedRectangleBorder(borderRadius:BorderRadiusDirectional.horizontal(start:Radius.zero,end:Radius.circular(9)))),
+          child:quickBusy?const SizedBox.square(dimension:19,child:CircularProgressIndicator(strokeWidth:2,color:Colors.white)):const Icon(Icons.fingerprint,size:22),
+        ))),
+      ]));}),
       if(widget.session.error!=null) Hint(widget.session.error!),
     ]))))))));
 }

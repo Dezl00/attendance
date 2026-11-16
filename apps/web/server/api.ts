@@ -5,7 +5,7 @@ import { currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEve
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
 import { riyadhDay } from "../lib/schedule";
-import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, pushRegistration, pushIdentifier } from "./notifications";
+import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 function sessionCookie(res:Response,req:Request,name:string,val:string,age:number) {
@@ -35,6 +35,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
+  if(route==="notifications" && get) return ok((await db.query("SELECT id,title,body,image_url,created_at FROM notifications WHERE recipient_id IS NULL OR recipient_id=$1 ORDER BY created_at DESC LIMIT 50",[a.id])).rows);
+  if(route==="leaves" && get){const all=isAdmin(a)&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
+  if(section==="leaves"&&id&&!action&&get){admin(a);const attachment=await one(db,"SELECT attachment_name,attachment_type,attachment_data FROM leave_requests WHERE id=$1",[idCheck(id)]);requireThat(attachment,404,"not_found");return ok(attachment);}
+  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);try{await sendAdminNotification(db,{title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
+  if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
   if(route==="push/token"&&post){
     const v=pushRegistration.parse(body);
     await registerPushToken(db,a.id,v.token,v.platform);return ok();
@@ -170,12 +175,11 @@ export async function dispatch(req:Request,parts:string[]) {
         requireThat(origin===configured || (!!process.env.LOCAL_DATABASE_DIR && origin===browserOrigin),403,"origin_denied");
       }
       requireThat(req.headers.get("content-type")?.split(";")[0]==="application/json",415,"json_required");
-      requireThat(Number(req.headers.get("content-length")??0)<=65536,413,"invalid_fields");
-      const raw=await req.text();requireThat(raw.length<=65536,413,"invalid_fields");
+      const raw=await req.text();requireThat(raw.length<=6_300_000,413,"invalid_fields");
       try {body=JSON.parse(raw);} catch {throw new Problem(400,"invalid_fields");}
     }
     const path=parts.join("/");
-    if(path==="push/token"||path==="notifications/send")await ensureNotificationSchema();
+    if(path==="push/token"||path==="notifications/send"||path==="notifications"||path==="leaves"||parts[0]==="leaves")await ensureNotificationSchema();
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
       const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;

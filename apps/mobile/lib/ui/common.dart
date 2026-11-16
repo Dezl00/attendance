@@ -154,16 +154,18 @@ void notify(BuildContext context,String text,{bool error=true}) {
 }
 
 class Submit extends StatefulWidget {
-  const Submit({super.key,required this.label,required this.action,this.enabled=true,this.icon});
+  const Submit({super.key,required this.label,required this.action,this.enabled=true,this.icon,this.radius});
   final String label;
   final Future<void> Function() action;
   final bool enabled;
   final IconData? icon;
+  final BorderRadiusGeometry? radius;
   @override State<Submit> createState()=>_SubmitState();
 }
 class _SubmitState extends State<Submit> {
   bool busy=false;
   @override Widget build(BuildContext context) => FilledButton(
+    style:widget.radius==null?null:FilledButton.styleFrom(shape:RoundedRectangleBorder(borderRadius:widget.radius!)),
     onPressed:busy||!widget.enabled?null:() async {
       setState(()=>busy=true);
       try { await widget.action(); } catch(e) { if(context.mounted) notify(context,issue(context,e)); }

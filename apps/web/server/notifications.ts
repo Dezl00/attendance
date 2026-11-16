@@ -63,6 +63,16 @@ async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
   }
   return {sent,removed,failed};
 }
+export async function sendUserNotification(db:DB,userId:string,input:PushMessage) {
+  const row=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,NULL,$4) RETURNING id",[input.title,input.body,input.imageUrl||null,userId])).rows[0];
+  const targets=(await db.query("SELECT token,platform FROM push_tokens WHERE user_id=$1",[userId])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
+  if(targets.length)await sendToTargets(db,targets,input);
+  return row.id;
+}
+export async function sendAdminNotification(db:DB,input:PushMessage) {
+  const admins=(await db.query("SELECT id FROM users WHERE active AND role IN ('admin','owner')")).rows;
+  for(const admin of admins)await sendUserNotification(db,String(admin.id),input);
+}
 export async function registerPushToken(db:DB,userId:string,token:string,platform:"android"|"web") {
   await db.query(`INSERT INTO push_tokens(user_id,token,platform) VALUES($1,$2,$3)
     ON CONFLICT(token) DO UPDATE SET user_id=excluded.user_id,platform=excluded.platform,updated_at=now()`,[userId,token,platform]);
@@ -106,6 +116,7 @@ export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date
     try{
       const title=kind==="in"?"تذكير بتسجيل الحضور":"تذكير بتسجيل الانصراف";
       const body=kind==="in"?"لم يُسجّل حضورك بعد. افتح Beyond Attendance وسجّل حضورك.":"لم يُسجّل انصرافك بعد. افتح Beyond Attendance وسجّل انصرافك.";
+      await db.query("INSERT INTO notifications(title,body,created_by,recipient_id) VALUES($1,$2,NULL,$3)",[title,body,row.id]);
       const delivered=await send({token:String(row.token),platform:row.platform},{title,body});
       if(delivered){
         await db.query("UPDATE attendance_reminder_deliveries SET sent_at=now() WHERE user_id=$1 AND work_day=$2 AND kind=$3 AND token=$4",values);
