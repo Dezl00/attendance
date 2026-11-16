@@ -22,12 +22,13 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
   @override void dispose(){reason.dispose();super.dispose();}
   Future<void> pickAttachment()async{
     try{
-      final file=await FilePicker.pickFile(type:FileType.custom,allowedExtensions:const['pdf','jpg','jpeg','png']);
-      if(file==null)return;
-      final knownLength=file.lengthSync();
-      final length=knownLength??await file.length()??0;
+      final result=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const['pdf','jpg','jpeg','png'],withData:true);
+      if(result==null||result.files.isEmpty)return;
+      final file=result.files.first;
+      final length=file.size;
       if(length>3*1024*1024){if(mounted)notify(context,t(context,'Attachment too large'));return;}
-      final bytes=await file.readAsBytes();
+      final bytes=file.bytes;
+      if(bytes==null){if(mounted)notify(context,issue(context,const Failure('invalid_fields')));return;}
       if(mounted)setState((){attachment=file;attachmentBytes=bytes;});
     }catch(e){if(mounted)notify(context,issue(context,e));}
   }
@@ -105,7 +106,7 @@ class LeaveReviewsPage extends StatelessWidget {
       if(mime.startsWith('image/')){
         await showDialog<void>(context:c,builder:(context)=>Dialog(child:Padding(padding:const EdgeInsets.all(12),child:Image.memory(bytes,fit:BoxFit.contain))));
       }else{
-        final path=await FilePicker.saveFile(fileName:file['attachment_name'] as String? ?? 'leave-proof.pdf',bytes:bytes,mimeType:mime);
+        final path=await FilePicker.saveFile(fileName:file['attachment_name'] as String? ?? 'leave-proof.pdf',bytes:bytes);
         if(path!=null&&c.mounted)notify(c,t(c,'Attachment saved'),error:false);
       }
     }catch(e){if(c.mounted)notify(c,issue(c,e));}
