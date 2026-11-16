@@ -115,13 +115,13 @@ class _HistoryState extends State<History> {
           Text(latinDigits(MaterialLocalizations.of(context).formatMonthYear(selected)),style:Theme.of(context).textTheme.titleMedium),
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month+1,1)),icon:const Icon(Icons.chevron_right)),
         ]),
-        SizedBox(height:82,child:ListView.separated(controller:ScrollController(initialScrollOffset:(selected.day-1)*102.0),scrollDirection:Axis.horizontal,itemCount:DateTime(selected.year,selected.month+1,0).day,separatorBuilder:(_,__)=>const SizedBox(width:8),itemBuilder:(c,i){
+        SizedBox(height:82,child:ListView.separated(controller:ScrollController(initialScrollOffset:(selected.day-1)*66.0),scrollDirection:Axis.horizontal,itemCount:DateTime(selected.year,selected.month+1,0).day,separatorBuilder:(_,__)=>const SizedBox(width:8),itemBuilder:(c,i){
           final day=DateTime(selected.year,selected.month,i+1);
           final ar=Localizations.localeOf(c).languageCode=='ar';
           final names=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-          final active=selected.day==i+1,blue=Theme.of(c).brightness==Brightness.dark?const Color(0xff2650a0):Theme.of(c).colorScheme.primary;
-          return SizedBox(width:94,height:70,child:Material(color:active?blue:Theme.of(c).colorScheme.surface,borderRadius:BorderRadius.circular(999),child:InkWell(borderRadius:BorderRadius.circular(999),onTap:()=>setState(()=>selected=day),child:Container(
-            decoration:BoxDecoration(borderRadius:BorderRadius.circular(999),border:Border.all(color:active?blue:Theme.of(c).dividerColor)),
+          final active=selected.day==i+1,blue=Theme.of(c).colorScheme.primary;
+          return SizedBox(width:58,height:82,child:Material(color:active?blue:Theme.of(c).colorScheme.surface,borderRadius:BorderRadius.circular(15),child:InkWell(borderRadius:BorderRadius.circular(15),onTap:()=>setState(()=>selected=day),child:Container(
+            decoration:BoxDecoration(borderRadius:BorderRadius.circular(15),border:Border.all(color:active?blue:Theme.of(c).dividerColor)),
             padding:const EdgeInsets.symmetric(horizontal:5,vertical:8),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
               FittedBox(fit:BoxFit.scaleDown,child:Text(names[day.weekday-1],maxLines:1,softWrap:false,style:TextStyle(fontSize:11,color:active?Colors.white:Theme.of(c).colorScheme.onSurfaceVariant))),
               Text(latinDigits('${i+1}'),style:TextStyle(fontSize:19,fontWeight:FontWeight.w600,color:active?Colors.white:Theme.of(c).colorScheme.onSurface)),
@@ -184,7 +184,7 @@ class _CorrectionFormState extends State<CorrectionForm> {
       if(!form.currentState!.validate())return;
       if(start==null&&end==null){notify(context,t(context,'Choose at least one time'));return;}
       await widget.session.api.json('corrections',method:'POST',body:{'work_day':dayKey(date),'requested_in':timestamp(start),'requested_out':timestamp(end),'reason':reason.text.trim()});
-      if(context.mounted){notify(context,t(context,'Sent for review'));Navigator.pop(context);}
+      if(context.mounted){notify(context,t(context,'Sent for review'),error:false);Navigator.pop(context);}
     }),
   ]))]);
 }

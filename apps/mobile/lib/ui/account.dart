@@ -13,7 +13,7 @@ class Account extends StatelessWidget {
     return Pane(children:[
       Text(t(context,'Account'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:20),
       Panel(children:[
-        Center(child:Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primaryContainer,borderRadius:BorderRadius.circular(28)),child:Icon(Icons.person_outline_rounded,size:48,color:Theme.of(context).colorScheme.primary))),
+        Center(child:Container(padding:const EdgeInsets.all(22),decoration:BoxDecoration(gradient:accountGradient,borderRadius:BorderRadius.circular(28)),child:const Icon(Icons.person_outline_rounded,size:48,color:accountBlue))),
         const SizedBox(height:18),
         Text(user['name'],style:Theme.of(context).textTheme.titleLarge),
         detail(context,'Employee ID',user['employee_no']),detail(context,'Mobile number',user['phone']),
@@ -22,6 +22,20 @@ class Account extends StatelessWidget {
       ]),
       Panel(children:[
         Text(t(context,'Preferences'),style:Theme.of(context).textTheme.titleMedium),const SizedBox(height:16),
+        if(session.quickAvailable || session.quickEnabled) SwitchListTile(contentPadding:EdgeInsets.zero,secondary:const Icon(Icons.fingerprint),
+          title:Text(t(context,'Quick sign-in')),subtitle:Text(t(context,'Use device security to sign in')),
+          value:session.quickEnabled,onChanged:(enabled)async{
+            try {
+              if(!enabled){await session.disableQuickLogin();return;}
+              var password='';
+              final confirmed=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+                title:Text(t(c,'Enable quick sign-in')),content:TextField(obscureText:true,autofocus:true,
+                  onChanged:(value)=>password=value,decoration:InputDecoration(labelText:t(c,'Confirm password'))),
+                actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:Text(t(c,'Cancel'))),
+                  FilledButton(onPressed:()=>Navigator.pop(c,true),child:Text(t(c,'Confirm')))]));
+              if(confirmed==true)await session.setQuickLogin(password);
+            }catch(e){if(context.mounted)notify(context,issue(context,e));}
+          }),
         DropdownButtonFormField(initialValue:session.locale,decoration:InputDecoration(labelText:t(context,'Language')),
           items:const[DropdownMenuItem(value:'ar',child:Text('العربية')),DropdownMenuItem(value:'en',child:Text('English'))],
           onChanged:(value)async{try{await session.preferences(value!,user['theme']);}catch(e){if(context.mounted)notify(context,issue(context,e));}}),

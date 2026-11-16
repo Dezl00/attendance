@@ -5,8 +5,68 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import android.os.Bundle
+import android.app.KeyguardManager
+import android.content.Intent
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    private var pendingAuth: MethodChannel.Result? = null
+    private var cancellation: CancellationSignal? = null
+
+    private fun finishAuth(success: Boolean) {
+        pendingAuth?.success(success)
+        pendingAuth = null
+        cancellation = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun authenticate(title: String, result: MethodChannel.Result) {
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        if (pendingAuth != null || !keyguard.isDeviceSecure) {
+            result.success(false)
+            return
+        }
+        pendingAuth = result
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val prompt = BiometricPrompt.Builder(this).setTitle(title).setDeviceCredentialAllowed(true).build()
+                val signal = CancellationSignal()
+                cancellation = signal
+                prompt.authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult) = finishAuth(true)
+                    override fun onAuthenticationError(code: Int, error: CharSequence) = finishAuth(false)
+                })
+            } else {
+                val intent = keyguard.createConfirmDeviceCredentialIntent(title, null)
+                if (intent == null) finishAuth(false) else startActivityForResult(intent, 7021)
+            }
+        } catch (e: RuntimeException) { finishAuth(false) }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 7021) finishAuth(resultCode == RESULT_OK)
+    }
+
+    override fun onDestroy() {
+        cancellation?.cancel()
+        finishAuth(false)
+        super.onDestroy()
+    }
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/device_security")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "available") {
+                    result.success(getSystemService(KeyguardManager::class.java).isDeviceSecure)
+                } else if (call.method == "authenticate") {
+                    authenticate(call.argument<String>("title") ?: "Quick sign-in", result)
+                } else result.notImplemented()
+            }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

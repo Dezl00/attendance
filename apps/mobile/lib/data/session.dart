@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
@@ -38,12 +39,65 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   bool get admin => user != null && user!['role'] != 'employee';
   bool get mustChange => user?['change_required'] == true;
   String get _key => 'beyond:${api.origin}';
+  final _quickVault = const FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError:false,storageNamespace:'attendance_quick_login'),
+    iOptions: IOSOptions(accountName:'attendance_quick_login',accessibility:KeychainAccessibility.passcode,
+      accessControlFlags:[AccessControlFlag.userPresence]),
+  );
+  String? _quickOwner;
+  bool quickAvailable=false;
+  Future<bool> _hasDeviceSecurity() async {
+    if (!Platform.isAndroid) return Platform.isIOS;
+    try {
+      return await const MethodChannel('beyond/device_security').invokeMethod<bool>('available') ?? false;
+    } on PlatformException { return false; }
+  }
+  bool get quickEnabled => _quickOwner != null;
+  Future<void> _verifyAndroidUser() async {
+    if(!Platform.isAndroid)return;
+    try {
+      final verified=await const MethodChannel('beyond/device_security').invokeMethod<bool>('authenticate',
+        {'title':locale=='ar'?'تأكيد الدخول السريع':'Confirm quick sign-in'});
+      if(verified!=true)throw const Failure('device_auth');
+    } on PlatformException {throw const Failure('device_auth');}
+  }
+  Future<void> setQuickLogin(String password) async {
+    if (!await _hasDeviceSecurity()) throw const Failure('device_auth');
+    final phone = user!['phone'] as String;
+    await login(phone,password);
+    await _verifyAndroidUser();
+    try {
+      await _quickVault.write(key:_key,value:jsonEncode({'phone':phone,'password':password}));
+      await secure.write(key:'$_key:quickOwner',value:owner!);
+      _quickOwner=owner;
+      notifyListeners();
+    } catch (_) { throw const Failure('device_auth'); }
+  }
+  Future<void> disableQuickLogin() async {
+    await _quickVault.delete(key:_key);
+    await secure.delete(key:'$_key:quickOwner');
+    _quickOwner=null;
+    notifyListeners();
+  }
+  Future<void> quickLogin() async {
+    if (!quickEnabled || !await _hasDeviceSecurity()) throw const Failure('device_auth');
+    late final Json saved;
+    await _verifyAndroidUser();
+    try {
+      final raw=await _quickVault.read(key:_key);
+      if(raw==null) throw const Failure('device_auth');
+      saved=jsonDecode(raw) as Json;
+    } catch (_) { throw const Failure('device_auth'); }
+    await login(saved['phone'] as String,saved['password'] as String);
+  }
   static const _guestLocaleKey = 'beyond:guest-locale';
   static const _guestThemeKey = 'beyond:guest-theme';
 
   Future<void> initialize() async {
     try {
       final saved = await secure.read(key:_key);
+      _quickOwner=await secure.read(key:'$_key:quickOwner');
+      quickAvailable=await _hasDeviceSecurity();
       locale = await secure.read(key:_guestLocaleKey) ?? locale;
       theme = switch(await secure.read(key:_guestThemeKey)) {'dark'=>ThemeMode.dark,'light'=>ThemeMode.light,_=>theme};
       if (saved != null) {
@@ -80,12 +134,13 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+5',
+      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+6',
     }) as Json;
     api.token = data['token']; api.installation = data['installation']; user = data['user'];
     _applyPreferences();
     await _persist();
     await _loadLocal();
+    if(quickEnabled && _quickOwner!=owner) await disableQuickLogin();
     error = null; online = true; notifyListeners();
     unawaited(_registerPush());
     unawaited(resume());
@@ -119,6 +174,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> password(String old,String password) async {
     final result = await api.json('me/password',method:'POST',body:{'old':old,'password':password}) as Json;
     api.token = result['token']; user = {...user!,'change_required':false};
+    if(quickEnabled) await disableQuickLogin();
     await _persist(); notifyListeners(); unawaited(resume());
   }
   Future<void> preferences(String language,String appearance) async {

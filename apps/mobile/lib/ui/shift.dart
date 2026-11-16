@@ -42,7 +42,7 @@ class _ShiftCardState extends State<ShiftCard> {
         feedback = Timer(const Duration(milliseconds: 1700), () => setState(() => success = null));
       } else {
         notify(context, result['status'] == 'rejected'
-            ? issue(context, Failure(result['reason'])) : t(context, result['status']));
+            ? issue(context, Failure(result['reason'])) : t(context, result['status']),error:result['status']=='rejected');
       }
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
@@ -117,7 +117,7 @@ class _ShiftCardState extends State<ShiftCard> {
       Row(children:[
         for(final metric in [('Check in',clock(start),Icons.login,const Color(0xff2c9b70)),('Check out',clock(end),Icons.logout,const Color(0xff438bd0)),('Actual hours worked',hours,Icons.timer_outlined,const Color(0xffd19b28))])
           Expanded(child:Container(margin:const EdgeInsets.symmetric(horizontal:3),padding:const EdgeInsets.symmetric(vertical:16,horizontal:5),
-            decoration:BoxDecoration(color:metric.$4.withValues(alpha:Theme.of(context).brightness==Brightness.dark ? .16 : .10),borderRadius:BorderRadius.circular(15)),
+            decoration:BoxDecoration(color:metric.$4.withValues(alpha:.10),borderRadius:BorderRadius.circular(15)),
             child:Column(children:[
               Row(mainAxisAlignment:MainAxisAlignment.center,children:[Icon(metric.$3,size:15,color:metric.$4),const SizedBox(width:4),Flexible(child:Text(t(context,metric.$1),textAlign:TextAlign.center,style:Theme.of(context).textTheme.labelSmall))]),
               const SizedBox(height:6),FittedBox(fit:BoxFit.scaleDown,child:Text(metric.$2,textDirection:TextDirection.ltr)),

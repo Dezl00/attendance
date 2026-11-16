@@ -140,6 +140,6 @@ class _PolicyEditorState extends State<PolicyEditor>{
     TextFormField(initialValue:'${p['grace_minutes']}',keyboardType:TextInputType.number,decoration:InputDecoration(labelText:t(c,'Grace period (minutes)')),onChanged:(x)=>p['grace_minutes']=int.tryParse(x)??p['grace_minutes']),
     TextFormField(initialValue:'${p['max_accuracy']}',keyboardType:TextInputType.number,decoration:InputDecoration(labelText:t(c,'GPS accuracy (m)')),onChanged:(x)=>p['max_accuracy']=int.tryParse(x)??p['max_accuracy']),
     DropdownButtonFormField<String>(initialValue:p['overtime'] as String,decoration:InputDecoration(labelText:t(c,'Overtime')),items:const ['record','automatic','approval'].map((x)=>DropdownMenuItem<String>(value:x,child:Text(x))).toList(),onChanged:(x)=>p['overtime']=x),
-    field(c,reason,'Reason'),Submit(label:'Save',action:()async{await widget.session.api.json('policy',method:'PATCH',body:{...p,'reason':reason.text.trim()});await load();if(c.mounted)notify(c,t(c,'Updated'));})
+    field(c,reason,'Reason'),Submit(label:'Save',action:()async{await widget.session.api.json('policy',method:'PATCH',body:{...p,'reason':reason.text.trim()});await load();if(c.mounted)notify(c,t(c,'Updated'),error:false);})
   ]))]);}
 }

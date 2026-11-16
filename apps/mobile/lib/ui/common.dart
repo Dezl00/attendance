@@ -127,7 +127,31 @@ class Hint extends StatelessWidget {
     if(retry!=null) TextButton(onPressed:retry,child:Text(t(context,'Retry'))),
   ]));
 }
-void notify(BuildContext context,String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(text)));
+const accountGradient=LinearGradient(colors:[Color(0xffe9f4ff),Color(0xffb9dcff)],
+  begin:Alignment.topLeft,end:Alignment.bottomRight);
+const accountBlue=Color(0xff1765ad);
+
+OverlayEntry? _currentNotice;
+void notify(BuildContext context,String text,{bool error=true}) {
+  final overlay=Overlay.of(context,rootOverlay:true);
+  _currentNotice?.remove();
+  final foreground=error?const Color(0xff861b26):accountBlue;
+  final entry=OverlayEntry(builder:(context)=>Positioned(top:0,left:16,right:16,child:SafeArea(
+    child:IgnorePointer(child:Align(alignment:Alignment.topCenter,child:Padding(
+      padding:const EdgeInsets.only(top:10),child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:400),
+        child:Material(color:Colors.transparent,child:Semantics(liveRegion:true,child:Container(
+          decoration:BoxDecoration(color:error?const Color(0xf5ffe1e4):const Color(0xf5e8f4ff),
+            borderRadius:BorderRadius.circular(16),border:Border.all(color:foreground.withValues(alpha:.22))),
+          padding:const EdgeInsets.symmetric(horizontal:16,vertical:12),
+          child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(error?Icons.error_outline:Icons.info_outline,color:foreground,size:20),
+            const SizedBox(width:8),Flexible(child:Text(text,style:TextStyle(color:foreground,fontWeight:FontWeight.w600)))]),
+        ))))))))));
+  _currentNotice=entry;
+  overlay.insert(entry);
+  Future<void>.delayed(const Duration(seconds:3),(){
+    if(_currentNotice==entry){entry.remove();_currentNotice=null;}
+  });
+}
 
 class Submit extends StatefulWidget {
   const Submit({super.key,required this.label,required this.action,this.enabled=true,this.icon});
