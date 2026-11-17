@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
+
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
@@ -8,22 +8,8 @@ import 'shift.dart';
 import 'project_proximity.dart';
 import 'leave_notifications.dart';
 
-class Home extends StatelessWidget {
-  const Home({super.key,required this.session});
-  final Session session;
-  @override Widget build(BuildContext context) {
-    final s=session;
-    return Pane(onRefresh:s.resume,children:[
-      ShiftCard(session:s),
-      if(!s.admin)Padding(padding:const EdgeInsets.only(bottom:16),child:FilledButton.tonalIcon(
-        onPressed:()=>showPage(context,'Leave requests',LeaveRequestPage(session:s)),icon:const Icon(Icons.event_note_outlined),label:Text(t(context,'Request leave')))),
-      ProjectProximity(session:s),
-      Panel(children:[Text(t(context,'Working hours')),Text('6:00 ${t(context,"AM")} – 3:00 ${t(context,"PM")}',textDirection:TextDirection.ltr)]),
-      if(s.error!=null)Hint(s.error!,retry:s.resume),
-      if(s.error is Failure && (s.error as Failure).code.startsWith('location'))TextButton(onPressed:Geolocator.openAppSettings,child:Text(t(context,'Open device settings'))),
-      Panel(children:[
-        ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.date_range_outlined),title:Text(t(context,'Weekly schedule')),
-          onTap:(){
+part 'dashboard_home.part.dart';
+void weekly(BuildContext context){
             final today=riyadh();
             final start=today.subtract(Duration(days:(today.weekday+1)%7));
             final ar=Localizations.localeOf(context).languageCode=='ar';
@@ -31,18 +17,7 @@ class Home extends StatelessWidget {
             showPage(context,'Weekly schedule',Pane(children:[for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
               ListTile(title:Text(weekdays[day.weekday-1]),subtitle:Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr),
                 trailing:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):'6:00 ${t(context,"AM")} – 3:00 ${t(context,"PM")}'))]));
-          }),
-        if(s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.sync),title:Text(t(context,'Queue and synchronization')),
-          trailing:Text('${s.queue.where((q)=>q['status']=='pending').length}'),onTap:()=>showPage(context,'Queue and synchronization',QueuePage(session:s))),
-        ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.edit_calendar_outlined),title:Text(t(context,'Corrections')),
-          onTap:()=>showPage(context,'Corrections',Corrections(session:s))),
-        if(s.admin)ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.location_on_outlined),title:Text(t(context,'Projects')),
-          onTap:()=>showPage(context,'Projects',Pane(children:[for(final p in s.projects)Panel(children:[
-            Text(p['name'],style:Theme.of(context).textTheme.titleMedium),detail(context,'Region',p['region']),detail(context,'Radius (m)',p['radius']),
-          ])]))),
-      ]),
-    ]);
-  }
+
 }
 class QueuePage extends StatelessWidget {
   const QueuePage({super.key,required this.session});

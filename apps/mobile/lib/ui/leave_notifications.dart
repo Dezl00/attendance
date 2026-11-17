@@ -259,12 +259,19 @@ class LeaveReviewsPage extends StatelessWidget {
   }
 }
 
-class NotificationMenu extends StatelessWidget {
+class NotificationMenu extends StatefulWidget {
   const NotificationMenu({super.key,required this.session});
   final Session session;
+  @override State<NotificationMenu> createState()=>_NotificationMenuState();
+}
+class _NotificationMenuState extends State<NotificationMenu>{
+  Session get session=>widget.session;
+  late final Future<bool> hasMessages=session.api.json('notifications').then<bool>((value)=>asRows(value).isNotEmpty,onError:(_)=>false);
+  bool opened=false;
   @override Widget build(BuildContext context)=>IconButton(
-    tooltip:t(context,'Notifications'),icon:const Icon(Icons.notifications_none_rounded),
+    tooltip:t(context,'Notifications'),icon:FutureBuilder<bool>(future:hasMessages,builder:(context,snapshot)=>Badge(isLabelVisible:!opened&&snapshot.data==true,backgroundColor:const Color(0xffff2525),child:const Icon(Icons.notifications_none_rounded,color:Colors.white))),
     onPressed:(){
+      setState(()=>opened=true);
       final request=session.api.json('notifications');
       showDialog<void>(context:context,barrierColor:Colors.black12,builder:(dialogContext)=>SafeArea(
         child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.fromLTRB(12,60,12,12),

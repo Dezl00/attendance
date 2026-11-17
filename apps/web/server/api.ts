@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { audit, one, Problem, requireThat, store, type DB } from "./db";
-import { admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, type Auth } from "./identity";
-import { currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEvent, submitEvent } from "./attendance";
+import { digest, audit, one, Problem, requireThat, store, type DB } from "./db";
+import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, type Auth } from "./identity";
+import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEvent, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
 import { riyadhDay } from "../lib/schedule";
@@ -30,6 +30,16 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(!mobile)sessionCookie(res,req,"ba-session",token,43200);return res;
   }
   requireThat(!a.change_required,403,"change_password");
+  if(route==="me/quick-login" && del){
+    await db.query("UPDATE devices SET quick_hash=NULL,quick_password_version=NULL WHERE id=$1",[a.device]);
+    return ok();
+  }
+  if(route==="me/quick-login" && post){
+    requireThat(req.headers.has("authorization"),403,"forbidden");
+    const credential=secret();
+    await db.query("UPDATE devices SET quick_hash=$2,quick_password_version=(SELECT md5(password_hash) FROM users WHERE id=$3) WHERE id=$1",[a.device,digest(credential),a.id]);
+    return ok({credential});
+  }
   if(route==="preferences" && patch) {
     const v=prefs.parse(body);await db.query("UPDATE users SET locale=$2,theme=$3 WHERE id=$1",[a.id,v.locale,v.theme]);return ok(v);
   }
@@ -111,6 +121,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(["revoke","unbind"].includes(action) && post) {
       await protectTarget(db,a,idCheck(id));
       await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
+      await db.query("UPDATE devices SET quick_hash=NULL,quick_password_version=NULL WHERE user_id=$1",[id]);
       if(action==="unbind")await db.query("UPDATE devices SET unbound_at=now() WHERE user_id=$1 AND unbound_at IS NULL",[id]);
       await audit(db,a.id,"device_"+action,id);return ok();
     }
@@ -120,7 +131,9 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       CASE WHEN (SELECT late_enabled FROM policies ORDER BY id DESC LIMIT 1) THEN r.late_minutes ELSE NULL END late_minutes
       FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
       WHERE r.user_id=$1 AND (r.work_day=$2 OR r.out_at IS NULL) ORDER BY (r.out_at IS NULL) DESC,r.work_day DESC LIMIT 1`,[a.id,riyadhDay()]);
-    return ok({record:rec??null,day:riyadhDay(),max_accuracy:(await currentPolicy(db)).max_accuracy});
+    const day=riyadhDay(), exception=await one(db,"SELECT kind FROM exceptions WHERE user_id=$1 AND work_day=$2",[a.id,day]);
+    const off=exception?.kind==="leave" || (new Date(day).getUTCDay()===5 && exception?.kind!=="friday_work");
+    return ok({scheduled_minutes:off?0:hours(new Date(day+"T06:00:00+03:00"),new Date(day+"T15:00:00+03:00"),day).net,record:rec??null,day,max_accuracy:(await currentPolicy(db)).max_accuracy});
   }
   if(route==="attendance/events" && post) {
     requireThat(!body?.user_id || body.user_id===a.id,403,"forbidden");
@@ -219,6 +232,18 @@ export async function dispatch(req:Request,parts:string[]) {
     }
     const path=parts.join("/");
     if(path==="push/token"||path==="notifications/send"||path==="notifications"||["leaves","complaints","salaries"].includes(parts[0]))await ensureNotificationSchema();
+    if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
+    if(req.method==="POST" && path==="auth/quick"){
+      const {credential}=z.object({credential:z.string().length(43)}).parse(body);
+      return await (await store()).transaction(async db=>{
+        const row=await one(db,"SELECT u.id,u.role,d.id AS device FROM users u JOIN devices d ON d.user_id=u.id WHERE u.active AND d.unbound_at IS NULL AND d.quick_hash=$1 AND d.key_hash=$2 AND md5(u.password_hash)=d.quick_password_version FOR UPDATE OF u,d",[digest(credential),digest(req.headers.get("x-installation")??"")]);
+        requireThat(row,401,"invalid_login"); const token=secret();
+        await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND (device_id=$2 OR $3='employee') AND revoked_at IS NULL",[row.id,row.device,row.role]);
+        await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '12 hours')",[row.id,row.device,digest(token)]);
+        await audit(db,row.id,"login",row.device);
+        return json({token,installation:req.headers.get("x-installation"),user:await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[row.id])});
+      });
+    }
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
       const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;

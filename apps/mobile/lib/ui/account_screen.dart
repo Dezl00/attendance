@@ -22,30 +22,7 @@ class AccountScreen extends StatelessWidget {
         await session.disableQuickLogin();
         return;
       }
-      var password = '';
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(t(c, 'Enable quick sign-in')),
-          content: TextField(
-            obscureText: true,
-            autofocus: true,
-            onChanged: (v) => password = v,
-            decoration: InputDecoration(labelText: t(c, 'Confirm password')),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(c, false),
-              child: Text(t(c, 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(t(c, 'Confirm')),
-            ),
-          ],
-        ),
-      );
-      if (confirmed == true) await session.setQuickLogin(password);
+      await session.setQuickLogin();
     } catch (e) {
       if (context.mounted) notify(context, issue(context, e));
     }
@@ -97,6 +74,7 @@ class AccountScreen extends StatelessWidget {
   void _settings(BuildContext context) => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    constraints:BoxConstraints.tightFor(width:MediaQuery.sizeOf(context).width),
     builder: (c) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
@@ -144,6 +122,7 @@ class AccountScreen extends StatelessWidget {
   void _language(BuildContext context) => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    constraints:BoxConstraints.tightFor(width:MediaQuery.sizeOf(context).width),
     builder: (c) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -166,6 +145,7 @@ class AccountScreen extends StatelessWidget {
   void _appearance(BuildContext context) => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    constraints:BoxConstraints.tightFor(width:MediaQuery.sizeOf(context).width),
     builder: (c) => SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,

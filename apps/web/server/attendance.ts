@@ -5,7 +5,7 @@ import { riyadhDay } from "../lib/schedule";
 
 export const eventInput=z.object({id:z.uuid(),kind:z.enum(["in","out"]),client_at:z.iso.datetime({offset:true}),
   latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),accuracy:z.number().positive().max(100000),
-  offline:z.boolean().default(false)});
+  project_id:z.uuid().optional(),offline:z.boolean().default(false)});
 export const dayInput=z.iso.date();
 type Evidence=z.infer<typeof eventInput>;
 export const currentPolicy = (db:DB) => one(db,"SELECT * FROM policies ORDER BY id DESC LIMIT 1");
@@ -49,7 +49,7 @@ async function applyEvent(db:DB,user:string,id:string,kind:string,at:Date,projec
   }
 }
 export async function submitEvent(db:DB,a:Auth,e:Evidence) {
-  const hash=digest(JSON.stringify([a.id,e.kind,new Date(e.client_at).toISOString(),e.latitude,e.longitude,e.accuracy]));
+  const hash=digest(JSON.stringify([a.id,e.kind,new Date(e.client_at).toISOString(),e.latitude,e.longitude,e.accuracy,...(e.project_id?[e.project_id]:[])]));
   // The API locks the authenticated user before writes. Retries for a user serialize here.
   const existing=await one(db,"SELECT id,user_id,evidence_hash,status,reason,project_id,distance FROM events WHERE id=$1",[e.id]);
   if(existing) {
@@ -59,7 +59,7 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   const now=new Date(), at=e.offline?new Date(e.client_at):now;
   const p=e.offline ? await one(db,"SELECT * FROM policies WHERE effective_at <= $1 ORDER BY id DESC LIMIT 1",[at]) ?? await currentPolicy(db) : await currentPolicy(db);
   const projects=(await db.query<{id:string;name:string;latitude:number;longitude:number;radius:number}>("SELECT id,name,latitude,longitude,radius FROM projects WHERE active ORDER BY id")).rows;
-  const nearest=projects.map(pr=>({...pr,meters:distance(e.latitude,e.longitude,pr.latitude,pr.longitude)}))
+  const nearest=projects.filter(pr=>!e.project_id||pr.id===e.project_id).map(pr=>({...pr,meters:distance(e.latitude,e.longitude,pr.latitude,pr.longitude)}))
     .filter(pr=>pr.meters<=pr.radius).sort((x,y)=>x.meters-y.meters)[0];
   let reason="";
   if(e.accuracy>p.max_accuracy) reason="poor_accuracy";

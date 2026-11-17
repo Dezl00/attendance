@@ -57,14 +57,23 @@ void main(){
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('employee opens attendance and can reach each dashboard section in RTL',(tester)async{
+    session.user={'id':'worker','role':'employee','name':'موظف'};session.today={'scheduled_minutes':480};
+    await render(tester,Directionality(textDirection:TextDirection.rtl,child:AppShell(session:session)));
+    await tester.pumpAndSettle();
+    expect(find.text('8 hours'),findsOneWidget);
+    expect(tester.getCenter(find.text('Weekly schedule')).dx,greaterThan(tester.getCenter(find.text('Request leave')).dx));
+    await tester.tap(find.text('More'));await tester.pumpAndSettle();
+    expect(find.text('History'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
   for(final role in ['admin','owner']){
     testWidgets('$role opens dashboard without employee attendance or history tabs',(tester)async{
       session.user={'id':role,'role':role,'name':'Manager'};
       await render(tester,AppShell(session:session));
       await tester.pumpAndSettle();
       expect(find.byType(ShiftCard),findsNothing);
-      final navigation=tester.widget<NavigationBar>(find.byType(NavigationBar));
-      expect(navigation.destinations.map((item)=>(item as NavigationDestination).label),['Administration','Account']);
+      expect(find.text('Account'),findsOneWidget);expect(find.text('Administration'),findsWidgets);
       expect(find.text('Attendance trend'),findsOneWidget);
       expect(tester.takeException(),isNull);
     });
@@ -78,7 +87,7 @@ void main(){
       await tester.pumpWidget(app(AppShell(session:session)));await tester.pumpAndSettle();
       await tester.tap(find.text('Account').last);await tester.pumpAndSettle();
       expect(find.byType(AppBar),findsNothing);
-      expect(find.text('Mohamed.Alshobaky'),findsOneWidget);
+      expect(find.text('Mohamed.Alshobaky'),findsWidgets);
       expect(find.text('Leave requests'),findsOneWidget);
       expect(find.text('Complaints'),findsOneWidget);
       expect(find.text('Salary'),findsOneWidget);
