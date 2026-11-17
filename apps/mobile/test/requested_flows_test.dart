@@ -63,8 +63,9 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('8 hours'),findsOneWidget);
     expect(tester.getCenter(find.text('Weekly schedule')).dx,greaterThan(tester.getCenter(find.text('Request leave')).dx));
-    await tester.tap(find.text('More'));await tester.pumpAndSettle();
-    expect(find.text('History'),findsOneWidget);
+    expect(find.text('More'),findsNothing);
+    await tester.tap(find.text('History').first);await tester.pumpAndSettle();
+    expect(find.text('No attendance on this day'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
   for(final role in ['admin','owner']){
