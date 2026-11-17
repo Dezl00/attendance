@@ -53,6 +53,18 @@ test("one database serves native and browser workflows with audited decisions",a
   const mobile={"authorization":"Bearer "+native.token,"x-installation":native.installation};
   await expect(request("projects","GET",undefined,mobile),403);
   const changed=await expect(request("me/password","POST",{old:password,password:password+"b"},mobile));mobile.authorization="Bearer "+changed.token;
+  const complaint=await expect(request("complaints","POST",{subject:"Work issue",message:"Please review this issue."},mobile));
+  assert.equal((await expect(request("complaints","GET",undefined,mobile)))[0].id,complaint.id);
+  assert.equal((await expect(request("complaints?all=1","GET",undefined,browser)))[0].id,complaint.id);
+  await expect(request("complaints/"+complaint.id+"/review","POST",{resolve:true,response:"Resolved."},mobile),403);
+  await expect(request("complaints/"+complaint.id+"/review","POST",{resolve:true,response:"Resolved."},browser));
+  assert.equal((await expect(request("complaints","GET",undefined,mobile)))[0].status,"resolved");
+  await expect(request("salaries","POST",{user_id:alice.id,period:"2026-11",amount:"1000.00",note:"November"},mobile),403);
+  await expect(request("salaries","POST",{user_id:alice.id,period:"2026-11",amount:"1000.00",note:"November"},browser));
+  assert.equal((await expect(request("salaries","GET",undefined,mobile)))[0].amount,"1000.00");
+  await expect(request("salaries","POST",{user_id:alice.id,period:"2026-11",amount:"1200.00",note:"Corrected"},browser));
+  assert.equal((await expect(request("salaries?all=1","GET",undefined,browser))).length,1);
+  assert.equal((await expect(request("salaries","GET",undefined,mobile)))[0].amount,"1200.00");
   await expect(request("auth/mobile","POST",{phone:staffPhone,password:password+"b"}),403);
   await expect(request("employees","GET",undefined,mobile),403);
   const A=await expect(request("projects","POST",{name:"North",region:"R",code:"N",latitude:24.7,longitude:46.7},browser));

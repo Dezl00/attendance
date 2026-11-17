@@ -40,6 +40,45 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(section==="leaves"&&id&&!action&&get){admin(a);const attachment=await one(db,"SELECT attachment_name,attachment_type,attachment_data FROM leave_requests WHERE id=$1",[idCheck(id)]);requireThat(attachment,404,"not_found");return ok(attachment);}
   if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);try{await sendAdminNotification(db,{title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
   if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
+  if(route==="complaints"&&get){
+    const all=isAdmin(a)&&url.searchParams.get("all")==="1";
+    return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.status,c.response,c.created_at,c.reviewed_at
+      FROM complaints c JOIN users u ON u.id=c.user_id ${all?"":"WHERE c.user_id=$1"}
+      ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
+  }
+  if(route==="complaints"&&post){
+    const v=z.object({subject:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(2000)}).parse(body);
+    const row=await one(db,"INSERT INTO complaints(user_id,subject,message) VALUES($1,$2,$3) RETURNING id",[a.id,v.subject,v.message]);
+    try{await sendAdminNotification(db,{title:"شكوى جديدة",body:v.subject});}catch(error){console.error("[complaint-notification]",error instanceof Error?error.message:"send_failed");}
+    await audit(db,a.id,"complaint_requested",row.id,{subject:v.subject});return ok(row);
+  }
+  if(section==="complaints"&&action==="review"&&post){
+    admin(a);const v=z.object({resolve:z.boolean(),response:z.string().trim().min(1).max(1000)}).parse(body);
+    const complaint=await one(db,"SELECT user_id,status FROM complaints WHERE id=$1 FOR UPDATE",[idCheck(id)]);
+    requireThat(complaint,404,"not_found");requireThat(complaint.status==="review",409,"already_reviewed");
+    await db.query("UPDATE complaints SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.resolve?"resolved":"rejected",v.response,a.id]);
+    try{await sendUserNotification(db,String(complaint.user_id),{title:v.resolve?"تمت معالجة الشكوى":"تم إغلاق الشكوى",body:v.response});}catch(error){console.error("[complaint-notification]",error instanceof Error?error.message:"send_failed");}
+    await audit(db,a.id,"complaint_reviewed",id,v);return ok();
+  }
+  if(route==="salaries"&&get){
+    const all=isAdmin(a)&&url.searchParams.get("all")==="1",employee=all?url.searchParams.get("employee"):null;
+    const conditions=all?(employee?"WHERE s.user_id=$1":""):"WHERE s.user_id=$1";
+    const values=all?(employee?[idCheck(employee),listing(url)]:[listing(url)]):[a.id,listing(url)];
+    const offset=all&&!employee?"$1":"$2";
+    return ok((await db.query(`SELECT s.id,s.user_id,u.name,u.employee_no,s.period::text,s.amount::text,s.currency,s.note,s.created_at,s.updated_at
+      FROM salary_records s JOIN users u ON u.id=s.user_id ${conditions}
+      ORDER BY s.period DESC,s.created_at DESC LIMIT 80 OFFSET ${offset}`,values)).rows);
+  }
+  if(route==="salaries"&&post){
+    admin(a);const v=z.object({user_id:z.uuid(),period:z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),amount:z.string().regex(/^\d{1,10}(\.\d{1,2})?$/),note:z.string().trim().max(500).default("")}).parse(body);
+    requireThat(await one(db,"SELECT id FROM users WHERE id=$1 AND role='employee'",[v.user_id]),404,"not_found");
+    const row=await one(db,`INSERT INTO salary_records(user_id,period,amount,note,created_by)
+      VALUES($1,$2::date,$3,$4,$5)
+      ON CONFLICT(user_id,period) DO UPDATE SET amount=excluded.amount,note=excluded.note,updated_at=now()
+      RETURNING id`,[v.user_id,v.period+"-01",v.amount,v.note,a.id]);
+    try{await sendUserNotification(db,v.user_id,{title:"تحديث سجل الراتب",body:"أصبح سجل راتبك الشهري متاحًا للعرض."});}catch(error){console.error("[salary-notification]",error instanceof Error?error.message:"send_failed");}
+    await audit(db,a.id,"salary_recorded",row.id,{user_id:v.user_id,period:v.period});return ok(row);
+  }
   if(route==="push/token"&&post){
     const v=pushRegistration.parse(body);
     await registerPushToken(db,a.id,v.token,v.platform);return ok();
@@ -179,7 +218,7 @@ export async function dispatch(req:Request,parts:string[]) {
       try {body=JSON.parse(raw);} catch {throw new Problem(400,"invalid_fields");}
     }
     const path=parts.join("/");
-    if(path==="push/token"||path==="notifications/send"||path==="notifications"||path==="leaves"||parts[0]==="leaves")await ensureNotificationSchema();
+    if(path==="push/token"||path==="notifications/send"||path==="notifications"||["leaves","complaints","salaries"].includes(parts[0]))await ensureNotificationSchema();
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
       const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;

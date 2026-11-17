@@ -20,7 +20,7 @@ const extra: Record<string, [string,string]> = {
   reviewed:["تمت المراجعة","Reviewed"],created_by:["المستخدم","User"], unbound_at:["فك الارتباط","Unbound"], received_at:["وقت الاستلام","Received"],
   employee_search:["البحث بالاسم أو الجوال أو الرقم","Search by name, phone or ID"], page:["صفحة","Page"], links:["روابط مرتبطة","Related actions"],
   metrics:["مؤشرات اليوم","Today's figures"],stat_active:["الموظفون النشطون","Active employees"],weekly_trend:["آخر 7 أيام","Last 7 days"],month_trend:["آخر 30 يومًا","Last 30 days"],
-  leave_requests:["طلبات الإجازات","Leave requests"],leave_request:["طلب إجازة","Leave request"],
+  leave_requests:["طلبات الإجازات","Leave requests"],leave_request:["طلب إجازة","Leave request"],complaints:["الشكاوى","Complaints"],salary:["الرواتب","Salaries"],
   all_types:["كل الفئات","All employee types"], project_summary:["الحضور حسب المشروع","Check-ins by project"],map_hint:["انقر على الخريطة لاختيار الموقع أو أدخل الإحداثيات.","Select a point on the map or enter the coordinates."],
   edit_employee:["تعديل الحساب","Edit account"], edit_project:["تعديل المشروع","Edit project"],attendance_adjust:["تصحيح سجل دوام","Correct attendance"], edit_detail:["تعديل البيانات","Edit details"],
   current_device:["ارتباط الجهاز الحالي","Current device binding"], linked:["مرتبط","Linked"], unlinked:["غير مرتبط","Unbound"],password_min:["10 أحرف على الأقل","At least 10 characters"],
@@ -55,7 +55,7 @@ export function formatStamp(value:unknown, locale:string) {
   }).format(date));
 }
 export const adminSections = [
-  ["","dashboard"],["employees","employees"],["projects","projects"],["attendance","attendance"],["reports","reports"],["reviews","reviews"],["leaves","leave_requests"],
+  ["","dashboard"],["employees","employees"],["projects","projects"],["attendance","attendance"],["reports","reports"],["reviews","reviews"],["leaves","leave_requests"],["complaints","complaints"],["salaries","salary"],
   ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],
 ];
 export function AdminLayout({children}:{children:ReactNode}) {

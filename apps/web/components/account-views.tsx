@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect,useState,type FormEvent } from "react";
-import { CalendarDays,CalendarRange,CloudUpload,FilePenLine,LayoutDashboard,LogOut,Settings2,UserCircle } from "lucide-react";
+import { CalendarDays,CalendarRange,CloudUpload,FilePenLine,LayoutDashboard,LogOut,MessageCircle,Settings2,UserCircle,Wallet } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { api,useData,localDateTime,type Row } from "../lib/client";
 import { useSession,type Profile } from "./session";
@@ -13,7 +13,7 @@ import { format,dateOf } from "../lib/schedule";
 export function More(){
   const {tr}=useWorkspace(),{user}=useSession();
   return <Pane id="/more"><Heading title={tr("more")}/><section className="card menu-list">
-    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role==="employee"?[["/leave","leave_request",CalendarDays]]:[["/admin/leaves","leave_requests",CalendarDays],["/sync","sync",CloudUpload]]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
+    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role==="employee"?[["/leave","leave_request",CalendarDays],["/complaints","complaints",MessageCircle],["/salary","salary",Wallet]]:[["/admin/leaves","leave_requests",CalendarDays],["/admin/complaints","complaints",MessageCircle],["/admin/salaries","salary",Wallet],["/sync","sync",CloudUpload]]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
       ...(user.role!=="employee"?[["/admin","dashboard",LayoutDashboard]]:[])].map(([href,key,Icon])=><MenuLink key={String(href)} href={String(href)} icon={<Icon size={19}/>}>{tr(String(key))}</MenuLink>)}
   </section></Pane>;
 }
@@ -44,6 +44,11 @@ export function Account(){
     {user.change_required&&<Notice code="change_password"/>}
     <section className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <dl><div><dt>{tr("employee_no")}</dt><dd>{user.employee_no}</dd></div><div><dt>{tr("phone")}</dt><dd><bdi>{user.phone}</bdi></dd></div></dl></section>
+    <section className="card menu-list" aria-label={tr("more")}>
+      <MenuLink href={user.role==="employee"?"/leave":"/admin/leaves"} icon={<CalendarDays size={19}/>}>{tr("leave_request")}</MenuLink>
+      <MenuLink href={user.role==="employee"?"/complaints":"/admin/complaints"} icon={<MessageCircle size={19}/>}>{tr("complaints")}</MenuLink>
+      <MenuLink href={user.role==="employee"?"/salary":"/admin/salaries"} icon={<Wallet size={19}/>}>{tr("salary")}</MenuLink>
+    </section>
     {!user.change_required&&<section className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
       <div className="form-grid"><label>{tr("language")}<select name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></select></label>
       <label>{tr("theme")}<select name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</select></label></div>

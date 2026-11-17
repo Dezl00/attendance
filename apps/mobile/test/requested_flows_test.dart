@@ -70,6 +70,26 @@ void main(){
     });
   }
 
+  for(final width in [320.0,430.0]){
+    testWidgets('account keeps the reference structure and opens service screens at $width px',(tester)async{
+      session.user={'id':'owner','role':'owner','name':'Mohamed.Alshobaky','phone':'+966544074287','theme':'light'};
+      tester.view.devicePixelRatio=1;tester.view.physicalSize=Size(width,800);
+      addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(app(AppShell(session:session)));await tester.pumpAndSettle();
+      await tester.tap(find.text('Account').last);await tester.pumpAndSettle();
+      expect(find.byType(AppBar),findsNothing);
+      expect(find.text('Mohamed.Alshobaky'),findsOneWidget);
+      expect(find.text('Leave requests'),findsOneWidget);
+      expect(find.text('Complaints'),findsOneWidget);
+      expect(find.text('Salary'),findsOneWidget);
+      expect(find.text('Devices and sessions'),findsNothing);
+      expect(tester.takeException(),isNull);
+      await tester.tap(find.text('Complaints'));await tester.pumpAndSettle();
+      expect(find.text('Review complaint'),findsNothing);
+      expect(tester.takeException(),isNull);
+    });
+  }
+
   testWidgets('notification dropdown contains manual and automatic notifications with view all',(tester)async{
     await render(tester,NotificationMenu(session:session));
     await tester.tap(find.byIcon(Icons.notifications_none_rounded));

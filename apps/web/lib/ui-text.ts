@@ -1,4 +1,5 @@
 export const text = {
+  complaints:["الشكاوى","Complaints"],salary:["الراتب","Salary"],
   worked_hours:["ساعات العمل الفعلية","Actual hours worked"],
   login:["تسجيل الدخول","Sign in"], phone:["رقم الجوال","Mobile number"],password:["كلمة المرور","Password"],show:["إظهار كلمة المرور","Show password"],hide:["إخفاء كلمة المرور","Hide password"],
   deviceHint:["يرتبط الحساب بهذا المتصفح عند أول دخول.","Your first sign-in enrolls this browser."], attendance:["الحضور والانصراف","Attendance"],
