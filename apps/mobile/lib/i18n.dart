@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'data/api.dart';
 
 const arabic = <String, String>{
+  'Search employee':'البحث عن موظف',
   'Complaints': 'الشكاوى',
   'Salary': 'الراتب',
   'New complaint': 'شكوى جديدة',

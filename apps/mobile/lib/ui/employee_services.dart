@@ -153,7 +153,8 @@ class SalariesPage extends StatefulWidget {
 class _SalariesPageState extends State<SalariesPage> {
   final form = GlobalKey<FormState>(),
       amount = TextEditingController(),
-      note = TextEditingController();
+      note = TextEditingController(),
+      employeeSearch = TextEditingController();
   List<Json> employees = [];
   String? employee;
   DateTime period = DateTime(riyadh().year, riyadh().month);
@@ -166,11 +167,18 @@ class _SalariesPageState extends State<SalariesPage> {
 
   Future<void> loadEmployees() async {
     try {
-      final data = asRows(await widget.session.api.json('employees?q='));
+      final data = asRows(
+        await widget.session.api.json(
+          'employees',
+          query: {'q': employeeSearch.text.trim()},
+        ),
+      );
       if (mounted)
-        setState(
-          () => employees = data.where((r) => r['role'] == 'employee').toList(),
-        );
+        setState(() {
+          employees = data.where((r) => r['role'] == 'employee').toList();
+          if (!employees.any((person) => person['id'] == employee))
+            employee = null;
+        });
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     }
@@ -180,6 +188,7 @@ class _SalariesPageState extends State<SalariesPage> {
   void dispose() {
     amount.dispose();
     note.dispose();
+    employeeSearch.dispose();
     super.dispose();
   }
 
@@ -202,7 +211,30 @@ class _SalariesPageState extends State<SalariesPage> {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                       const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: employeeSearch,
+                              decoration: InputDecoration(
+                                labelText: t(context, 'Search employee'),
+                              ),
+                              onSubmitted: (_) => loadEmployees(),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            onPressed: loadEmployees,
+                            tooltip: t(context, 'Search employee'),
+                          icon: const Icon(Icons.person_outline),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
                       DropdownButtonFormField<String>(
+                        key: ValueKey(
+                          employees.map((person) => person['id']).join(','),
+                        ),
                         initialValue: employee,
                         isExpanded: true,
                         decoration: InputDecoration(
