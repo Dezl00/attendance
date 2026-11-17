@@ -223,7 +223,7 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  late int selected = widget.session.admin ? 0 : 1;
+  late int selected = 0;
   late final visited = <int>{selected};
   @override
   void initState() {
@@ -306,34 +306,19 @@ class _AppShellState extends State<AppShell> {
     final s = widget.session;
     final titles = s.admin
         ? ['Administration', 'Account']
-        : ['More', 'Attendance', 'Reports', 'Account'];
+        : ['Attendance', 'History', 'Reports', 'Account'];
     final icons = s.admin
         ? [Icons.admin_panel_settings_outlined, Icons.person_outline]
         : [
-            Icons.calendar_month_outlined,
-            Icons.calendar_month_outlined,
+            Icons.fingerprint_rounded,
+            Icons.history_rounded,
             Icons.description_outlined,
             Icons.person_outline,
           ];
     final pages = <Widget>[
       if (s.admin) Admin(session: s),
-      if (!s.admin)
-        Pane(
-          children: [
-            for (final link in [
-              ('History', History(session: s)),
-              ('Queue and synchronization', QueuePage(session: s)),
-              ('Weekly schedule', const SizedBox()),
-            ])
-              ListTile(
-                title: Text(t(context, link.$1)),
-                onTap: () => link.$1 == 'Weekly schedule'
-                    ? weekly(context)
-                    : showPage(context, link.$1, link.$2),
-              ),
-          ],
-        ),
       if (!s.admin) Home(session: s),
+      if (!s.admin) History(session: s),
       if (!s.admin) Reports(session: s),
       Account(session: s),
     ];
@@ -348,14 +333,19 @@ class _AppShellState extends State<AppShell> {
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final accountPage = !s.admin && selected == accountIndex;
+    final mainHeader = s.admin || (!s.admin && selected == 0);
+    final compactHeader = !s.admin && !mainHeader && !accountPage;
+    final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light.copyWith(
-        statusBarColor: Colors.transparent,
-      ),
+      value: (accountPage && !lightStatusBar
+              ? SystemUiOverlayStyle.dark
+              : SystemUiOverlayStyle.light)
+          .copyWith(statusBarColor: Colors.transparent),
       child: Scaffold(
         body: Column(
           children: [
-            Container(
+            if (mainHeader) Container(
               width: double.infinity,
               decoration: const BoxDecoration(
                 color: dashboardBlue,
@@ -369,10 +359,7 @@ class _AppShellState extends State<AppShell> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 540),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 23,
-                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                       child: Row(
                         children: [
                           IconButton.filled(
@@ -381,7 +368,7 @@ class _AppShellState extends State<AppShell> {
                             style: IconButton.styleFrom(
                               backgroundColor: const Color(0xffedf3ff),
                               foregroundColor: dashboardBlue,
-                              fixedSize: const Size.square(52),
+                              fixedSize: const Size.square(44),
                             ),
                             icon: const Icon(Icons.person_outline, size: 30),
                           ),
@@ -394,7 +381,8 @@ class _AppShellState extends State<AppShell> {
                                   ar ? 'أهلاً بك' : 'Welcome',
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 16,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w300,
                                   ),
                                 ),
                                 Text(
@@ -402,8 +390,8 @@ class _AppShellState extends State<AppShell> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w600,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w400,
                                   ),
                                 ),
                               ],
@@ -420,13 +408,39 @@ class _AppShellState extends State<AppShell> {
                 ),
               ),
             ),
+            if (compactHeader)
+              Container(
+                width: double.infinity,
+                decoration: const BoxDecoration(
+                  color: dashboardBlue,
+                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: SizedBox(
+                    height: 52,
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.only(start: 20, end: 14),
+                      child: Row(
+                        children: [
+                          Expanded(child: Text(t(context, titles[selected]),
+                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w400))),
+                          IconTheme(data: const IconThemeData(color: Colors.white), child: NotificationMenu(session: s)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (!s.online)
               TextButton(
                 onPressed: s.resume,
                 child: Text(t(context, 'Offline')),
               ),
             Expanded(
-              child: IndexedStack(
+              child: SafeArea(
+                top: accountPage,
+                child: IndexedStack(
                 index: selected,
                 children: [
                   for (var i = 0; i < pages.length; i++)
@@ -435,7 +449,7 @@ class _AppShellState extends State<AppShell> {
                       child: visited.contains(i) ? pages[i] : const SizedBox(),
                     ),
                 ],
-              ),
+              )),
             ),
           ],
         ),
@@ -471,46 +485,12 @@ class _AppShellState extends State<AppShell> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (!s.admin && i == 0)
-                                    SizedBox.square(
-                                      dimension: 24,
-                                      child: Wrap(
-                                        spacing: 3,
-                                        runSpacing: 3,
-                                        children: List.generate(
-                                          4,
-                                          (_) => Container(
-                                            width: 10,
-                                            height: 10,
-                                            decoration: BoxDecoration(
-                                              borderRadius:
-                                                  BorderRadius.circular(2),
-                                              border: Border.all(
-                                                color: selected == i
-                                                    ? Colors.white
-                                                    : Theme.of(
-                                                        context,
-                                                      ).colorScheme.onSurface,
-                                                width: 1.7,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    Icon(
-                                      icons[i],
-                                      color: selected == i
-                                          ? Colors.white
-                                          : null,
-                                    ),
+                                  Icon(icons[i], color: selected == i ? Colors.white : null),
                                   Text(
-                                    titles[i] == 'More' && ar
-                                        ? 'المزيد'
-                                        : t(context, titles[i]),
+                                    t(context, titles[i]),
                                     style: TextStyle(
-                                      fontSize: 14,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w400,
                                       color: selected == i
                                           ? Colors.white
                                           : null,

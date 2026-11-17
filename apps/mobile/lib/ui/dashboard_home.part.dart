@@ -69,7 +69,8 @@ class _HomeState extends State<Home> {
                   t(context, actions[i].$1),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontSize: 17,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w400,
                     color: Color(0xff111318),
                   ),
                 ),

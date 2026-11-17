@@ -23,6 +23,11 @@ class _ProximityState extends State<ProjectProximity> {
       isScrollControlled: true,
       showDragHandle: true,
       useSafeArea: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
       constraints: BoxConstraints.tightFor(
         width: MediaQuery.sizeOf(context).width,
       ),
@@ -41,61 +46,83 @@ class _ProximityState extends State<ProjectProximity> {
                     (site['longitude'] as num).toDouble(),
                   );
             final radius = (site?['radius'] as num?)?.toDouble() ?? 0;
+            final siteAddress = site?['address']?.toString().trim();
+            final locationLabel = siteAddress != null && siteAddress.isNotEmpty
+                ? siteAddress
+                : site?['name']?.toString() ?? (ar ? 'لا يوجد موقع عمل' : 'No active site');
+            final nearBoundary = distance != null && p != null &&
+                (distance - radius).abs() <= p.accuracy;
+            final inside = distance != null && distance <= radius;
+            final good = const Color(0xff23834d), warning = const Color(0xff9a6a08),
+                errorColor = Theme.of(c).colorScheme.error;
+            final statusColor = result.hasError ? errorColor : nearBoundary ? warning : inside ? good : errorColor;
+            Widget badge(String text, IconData icon, {Color? color, Color? fill}) =>
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: fill ?? Theme.of(c).colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(icon, size: 15, color: color ?? Theme.of(c).colorScheme.onSurfaceVariant),
+                    const SizedBox(width: 5),
+                    Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: color ?? Theme.of(c).colorScheme.onSurfaceVariant)),
+                  ]),
+                );
             return SafeArea(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      site?['name'] ??
-                          (ar ? 'لا يوجد موقع عمل' : 'No active site'),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: badge(
+                        locationLabel,
+                        Icons.location_on_outlined,
+                        color: Theme.of(c).colorScheme.onSurface,
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      height: 230,
-                      child: ZoneMap(site: site, fix: p),
+                    const SizedBox(height: 14),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(20),
+                      child: SizedBox(height: 230, child: ZoneMap(site: site, fix: p)),
                     ),
                     if (result.connectionState != ConnectionState.done)
-                      const LinearProgressIndicator()
+                      const Padding(
+                        padding: EdgeInsets.only(top: 10),
+                        child: LinearProgressIndicator(minHeight: 2),
+                      )
                     else if (result.hasError)
-                      Hint(result.error!)
-                    else if (distance != null && p != null)
-                      Text(
-                        ((distance - radius).abs() <= p.accuracy
-                                ? (ar ? 'قرب حدود النطاق' : 'Near boundary')
-                                : distance <= radius
-                                ? (ar ? 'داخل النطاق' : 'Inside zone')
-                                : (ar ? 'خارج النطاق' : 'Outside zone')) +
-                            ' · ' +
-                            (ar
-                                ? 'المسافة إلى مركز المشروع'
-                                : 'Distance to site centre') +
-                            ' ≈ ' +
-                            distance.round().toString() +
-                            ' m',
-                      ),
-                    if (p != null)
-                      Text(
-                        (ar ? 'دقة الموقع ±' : 'Location accuracy ±') +
-                            p.accuracy.round().toString() +
-                            ' m',
-                      ),
-                    TextButton(
-                      onPressed: result.connectionState != ConnectionState.done
-                          ? null
-                          : () {
-                              refresh(() => reading = widget.session.locate());
-                            },
-                      child: Text(ar ? 'تحديث الموقع' : 'Refresh location'),
-                    ),
-                    if (result.hasError)
-                      TextButton(
-                        onPressed: Geolocator.openAppSettings,
-                        child: Text(
-                          ar ? 'إعدادات الموقع' : 'Location settings',
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: badge(ar ? 'تعذر تحديد الموقع' : 'Location unavailable', Icons.warning_amber_rounded, color: errorColor),
                         ),
                       ),
+                    if (distance != null && p != null) ...[
+                      const SizedBox(height: 12),
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        badge('${ar ? 'المسافة' : 'Distance'} · ${distance.round()} ${ar ? 'م' : 'm'}', Icons.near_me_outlined, color: const Color(0xff175da6)),
+                        badge(nearBoundary ? (ar ? 'قرب النطاق' : 'Near boundary') : inside ? (ar ? 'داخل النطاق' : 'Inside zone') : (ar ? 'خارج النطاق' : 'Outside zone'),
+                          nearBoundary ? Icons.warning_amber_rounded : inside ? Icons.check_circle_outline : Icons.location_off_outlined,
+                          color: statusColor, fill: statusColor.withValues(alpha:.10)),
+                        badge('${ar ? 'الدقة' : 'Accuracy'} ±${p.accuracy.round()} ${ar ? 'م' : 'm'}', Icons.gps_fixed, color: Theme.of(c).colorScheme.onSurfaceVariant),
+                      ]),
+                    ],
+                    const SizedBox(height: 14),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xff0759ea), foregroundColor: Colors.white, minimumSize: const Size.fromHeight(46), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
+                      onPressed: result.connectionState != ConnectionState.done
+                          ? null
+                          : () => refresh(() => reading = widget.session.locate()),
+                      icon: const Icon(Icons.my_location_outlined, size: 18),
+                      label: Text(ar ? 'تحديث الموقع' : 'Refresh location'),
+                    ),
+                    if (result.hasError)
+                      Align(alignment: Alignment.center, child: TextButton(onPressed: Geolocator.openAppSettings, child: Text(ar ? 'إعدادات الموقع' : 'Location settings'))),
                   ],
                 ),
               ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../data/session.dart';
@@ -25,6 +26,21 @@ class _ShiftCardState extends State<ShiftCard> {
   Timer? feedback;
   bool busy = false;
   String? success;
+
+  double projectMenuWidth(BuildContext context) {
+    final style = const TextStyle(fontSize: 14, fontWeight: FontWeight.w400);
+    final direction = Directionality.of(context);
+    final longest = widget.sites.fold<double>(0, (width, site) {
+      final painter = TextPainter(
+        text: TextSpan(text: site['name']?.toString() ?? '', style: style),
+        textDirection: direction,
+        maxLines: 1,
+      )..layout();
+      return math.max(width, painter.width);
+    });
+    final available = MediaQuery.sizeOf(context).width - 32;
+    return math.min(available, math.max(170.0, longest + 76)).toDouble();
+  }
 
   @override
   void dispose() {
@@ -152,32 +168,39 @@ class _ShiftCardState extends State<ShiftCard> {
                         Text(ar ? 'موقع العمل' : 'Worksite'),
                       ],
                     ),
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(widget.project?['id']),
+                    InputDecorator(
                       decoration: InputDecoration(
                         isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
+                        contentPadding: const EdgeInsetsDirectional.only(start: 9, end: 3, top: 2, bottom: 2),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(13),
+                          borderSide: BorderSide(color: Theme.of(context).dividerColor),
                         ),
                       ),
-                      isExpanded: true,
-                      initialValue: widget.project?['id'],
-                      hint: Text(ar ? 'اختر المشروع' : 'Select site'),
-                      items: [
-                        for (final p in widget.sites)
-                          DropdownMenuItem<String>(
-                            value: p['id'],
-                            child: Text(
-                              p['name'],
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: widget.onProject,
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          key: ValueKey(widget.project?['id']),
+                          menuWidth: projectMenuWidth(context),
+                          menuMaxHeight: 260,
+                          elevation: 0,
+                          dropdownColor: colors.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+                          isDense: true,
+                          isExpanded: true,
+                          value: widget.project?['id'],
+                          hint: Text(ar ? 'اختر المشروع' : 'Select site'),
+                          items: [
+                            for (final p in widget.sites)
+                              DropdownMenuItem<String>(
+                                value: p['id'],
+                                child: Text(p['name'], maxLines: 2, softWrap: true, overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                          onChanged: widget.onProject,
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -265,8 +288,8 @@ class _ShiftCardState extends State<ShiftCard> {
                             t(context, label),
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w400,
                             ),
                           ),
                         ],
@@ -331,7 +354,8 @@ class _ShiftCardState extends State<ShiftCard> {
                           t(context, metric.$1),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
-                            fontSize: 13,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w400,
                             color: Color(0xff111318),
                           ),
                         ),
@@ -341,8 +365,8 @@ class _ShiftCardState extends State<ShiftCard> {
                           child: Text(
                             metric.$2,
                             style: const TextStyle(
-                              fontSize: 19,
-                              fontWeight: FontWeight.w600,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w400,
                               color: Color(0xff111318),
                             ),
                           ),

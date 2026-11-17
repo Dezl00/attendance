@@ -86,7 +86,15 @@ class _LatinTimePickerState extends State<_LatinTimePicker> {
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
   reverseTransitionDuration:const Duration(milliseconds:160),
-  pageBuilder:(_,__,___) => Scaffold(appBar:AppBar(title:Text(t(context,title))),body:SafeArea(child:child)),
+  pageBuilder:(_,__,___) => Scaffold(appBar:AppBar(
+    title:Text(t(context,title)),
+    toolbarHeight:54,
+    backgroundColor:const Color(0xff0759ea),
+    foregroundColor:Colors.white,
+    elevation:0,
+    scrolledUnderElevation:0,
+    titleTextStyle:TextStyle(fontFamily:Theme.of(context).fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
+  ),body:SafeArea(child:child)),
   transitionsBuilder:(_,animation,__,child)=>FadeTransition(opacity:animation,child:child),
 ));
 
@@ -299,6 +307,10 @@ class _RemoteListState extends State<RemoteList> {
                       padding: const EdgeInsetsDirectional.only(end: 8),
                       child: ChoiceChip(
                         showCheckmark: false,
+                        selectedColor: const Color(0xff0759ea),
+                        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
+                        side: BorderSide.none,
+                        shape: const StadiumBorder(),
                         label: Text(
                           t(
                             context,
@@ -310,6 +322,11 @@ class _RemoteListState extends State<RemoteList> {
                           ),
                         ),
                         selected: selectedStatus == status,
+                        labelStyle: TextStyle(
+                          color: selectedStatus == status ? Colors.white : Theme.of(context).colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w400,
+                          fontSize: 13,
+                        ),
                         onSelected: (_) =>
                             setState(() => selectedStatus = status),
                       ),
