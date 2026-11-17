@@ -3,7 +3,6 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
-import 'employee.dart';
 import 'account_screen.dart';
 
 class Account extends StatelessWidget {
