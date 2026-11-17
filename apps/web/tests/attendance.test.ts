@@ -53,6 +53,12 @@ test("one database serves native and browser workflows with audited decisions",a
   const mobile={"authorization":"Bearer "+native.token,"x-installation":native.installation};
   await expect(request("projects","GET",undefined,mobile),403);
   const changed=await expect(request("me/password","POST",{old:password,password:password+"b"},mobile));mobile.authorization="Bearer "+changed.token;
+  const credential=await expect(request("me/quick-login","POST",{},mobile));
+  await expect(request("auth/quick","POST",credential),401);
+  const quick=await expect(request("auth/quick","POST",credential,{"x-installation":mobile["x-installation"]}));
+  mobile.authorization="Bearer "+quick.token;
+  await expect(request("me/quick-login","DELETE",{},mobile));
+  await expect(request("auth/quick","POST",credential,{"x-installation":mobile["x-installation"]}),401);
   const complaint=await expect(request("complaints","POST",{subject:"Work issue",message:"Please review this issue."},mobile));
   assert.equal((await expect(request("complaints","GET",undefined,mobile)))[0].id,complaint.id);
   assert.equal((await expect(request("complaints?all=1","GET",undefined,browser)))[0].id,complaint.id);

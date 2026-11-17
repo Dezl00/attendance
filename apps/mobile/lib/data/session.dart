@@ -62,19 +62,21 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       if(verified!=true)throw const Failure('device_auth');
     } on PlatformException {throw const Failure('device_auth');}
   }
-  Future<void> setQuickLogin(String password) async {
+  Future<void> setQuickLogin() async {
     if (!await _hasDeviceSecurity()) throw const Failure('device_auth');
-    final phone = user!['phone'] as String;
-    await login(phone,password,offerQuickLogin:false);
+    final account = owner;
     await _verifyAndroidUser();
     try {
-      await _quickVault.write(key:_key,value:jsonEncode({'phone':phone,'password':password}));
+      final saved=await api.json('me/quick-login',method:'POST');
+      if(account!=owner || account==null)throw const Failure('login_required');
+      await _quickVault.write(key:_key,value:jsonEncode(saved));
       await secure.write(key:'$_key:quickOwner',value:owner!);
       _quickOwner=owner;
       notifyListeners();
     } catch (_) { throw const Failure('device_auth'); }
   }
   Future<void> disableQuickLogin() async {
+    if(owner!=null && _quickOwner==owner)await api.json('me/quick-login',method:'DELETE');
     await _quickVault.delete(key:_key);
     await secure.delete(key:'$_key:quickOwner');
     _quickOwner=null;
@@ -89,6 +91,10 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       if(raw==null) throw const Failure('device_auth');
       saved=jsonDecode(raw) as Json;
     } catch (_) { throw const Failure('device_auth'); }
+    if(saved['credential']!=null){
+      final data=await api.json('auth/quick',method:'POST',body:{'credential':saved['credential']}) as Json;
+      await _acceptLogin(data,false);return;
+    }
     await login(saved['phone'] as String,saved['password'] as String,offerQuickLogin:false);
   }
   static const _guestLocaleKey = 'beyond:guest-locale';
@@ -137,7 +143,10 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     final data = await api.json('auth/mobile',method:'POST',body:{
       'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+7',
     }) as Json;
-    api.token = data['token']; api.installation = data['installation']; user = data['user'];
+    await _acceptLogin(data,offerQuickLogin);
+  }
+  Future<void> _acceptLogin(Json data,bool offerQuickLogin) async {
+    api.token=data['token'];api.installation=data['installation'];user=data['user'];
     _applyPreferences();
     await _persist();
     await _loadLocal();
@@ -260,20 +269,21 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       return await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,timeLimit:Duration(seconds:20)));
     } on TimeoutException { throw const Failure('location_timeout'); }
   }
-  Future<Json> attend(String kind) async {
+  Future<Json> attend(String kind,{Json? project}) async {
     if (_capturing) throw const Failure('capture_busy');
     _capturing = true;
     try {
       await _syncTask;
-      return await _capture(kind);
+      return await _capture(kind,project);
     } finally {
       _capturing = false;
     }
   }
-  Future<Json> _capture(String kind) async {
+  Future<Json> _capture(String kind,Json? project) async {
     final id = owner!;
     final position = await locate();
     if (owner != id) throw const Failure('login_required');
+    if(project!=null && Geolocator.distanceBetween(position.latitude,position.longitude,(project['latitude'] as num).toDouble(),(project['longitude'] as num).toDouble())>(project['radius'] as num))throw const Failure('outside_project');
     final backlog = (await local.pending(id)).isNotEmpty;
     final awaitingReview = queue.any((row) => row['status']=='review' && row['kind']=='in' &&
       dayKey(riyadh(DateTime.parse(row['client_at'])))==dayKey(riyadh()));
@@ -288,7 +298,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     final evidence = <String,dynamic>{'id':const Uuid().v4(),'kind':kind,'client_at':DateTime.now().toUtc().toIso8601String(),
-      'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,'offline':offline};
+      'latitude':position.latitude,'longitude':position.longitude,'accuracy':position.accuracy,if(project!=null)'project_id':project['id'],'offline':offline};
     // Persist before delivery. A lost response is safely retried using this same event ID.
     await local.enqueue(id,evidence);
     Json? result;

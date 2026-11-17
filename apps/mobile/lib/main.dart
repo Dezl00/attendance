@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'brand_splash.dart';
@@ -222,8 +223,8 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  int selected = 0;
-  final visited = <int>{0};
+  late int selected = widget.session.admin ? 0 : 1;
+  late final visited = <int>{selected};
   @override
   void initState() {
     super.initState();
@@ -237,6 +238,9 @@ class _AppShellState extends State<AppShell> {
     widget.session.quickPromptPending = false;
     await showModalBottomSheet<void>(
       context: context,
+      constraints: BoxConstraints.tightFor(
+        width: MediaQuery.sizeOf(context).width,
+      ),
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
@@ -290,37 +294,11 @@ class _AppShellState extends State<AppShell> {
   }
 
   Future<void> _enableQuickLogin() async {
-    final password = TextEditingController();
-    final value = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(t(dialogContext, 'Confirm password')),
-        content: TextField(
-          controller: password,
-          autofocus: true,
-          obscureText: true,
-          decoration: InputDecoration(labelText: t(dialogContext, 'Password')),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(t(dialogContext, 'Cancel')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, password.text),
-            child: Text(t(dialogContext, 'Confirm')),
-          ),
-        ],
-      ),
-    );
-    if (value != null && value.isNotEmpty && mounted) {
-      try {
-        await widget.session.setQuickLogin(value);
-      } catch (e) {
-        if (mounted) notify(context, issue(context, e));
-      }
+    try {
+      await widget.session.setQuickLogin();
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
     }
-    password.dispose();
   }
 
   @override
@@ -328,25 +306,40 @@ class _AppShellState extends State<AppShell> {
     final s = widget.session;
     final titles = s.admin
         ? ['Administration', 'Account']
-        : ['Today', 'History', 'Reports', 'Account'];
+        : ['More', 'Attendance', 'Reports', 'Account'];
     final icons = s.admin
         ? [Icons.admin_panel_settings_outlined, Icons.person_outline]
         : [
-            Icons.fingerprint,
+            Icons.calendar_month_outlined,
             Icons.calendar_month_outlined,
             Icons.description_outlined,
             Icons.person_outline,
           ];
     final pages = <Widget>[
       if (s.admin) Admin(session: s),
+      if (!s.admin)
+        Pane(
+          children: [
+            for (final link in [
+              ('History', History(session: s)),
+              ('Queue and synchronization', QueuePage(session: s)),
+              ('Weekly schedule', const SizedBox()),
+            ])
+              ListTile(
+                title: Text(t(context, link.$1)),
+                onTap: () => link.$1 == 'Weekly schedule'
+                    ? weekly(context)
+                    : showPage(context, link.$1, link.$2),
+              ),
+          ],
+        ),
       if (!s.admin) Home(session: s),
-      if (!s.admin) History(session: s),
       if (!s.admin) Reports(session: s),
       Account(session: s),
     ];
     final accountIndex = s.admin ? 1 : 3;
     if (selected >= pages.length) selected = 0;
-    final wide = MediaQuery.sizeOf(context).width >= 760;
+
     void select(int index) {
       setState(() {
         selected = index;
@@ -354,206 +347,188 @@ class _AppShellState extends State<AppShell> {
       });
     }
 
-    return Scaffold(
-      appBar: selected == accountIndex
-          ? null
-          : AppBar(
-              title: Row(
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: accountGradient,
-                      borderRadius: BorderRadius.circular(17),
-                    ),
-                    child: IconButton(
-                      iconSize: 34,
-                      icon: const Icon(
-                        Icons.person_outline_rounded,
-                        color: accountBlue,
-                      ),
-                      tooltip: t(context, 'Account'),
-                      onPressed: () => select(accountIndex),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t(context, 'Hello'),
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        Text(
-                          (s.user?['name'] as String? ?? '')
-                              .trim()
-                              .split(RegExp(r'\s+'))
-                              .first,
-                          style: Theme.of(context).textTheme.bodySmall,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  Text(
-                    dayKey(riyadh()),
-                    textDirection: TextDirection.ltr,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
-                  NotificationMenu(session: s),
-                ],
-              ),
-            ),
-      body: SafeArea(
-        bottom: false,
-        child: Column(
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(
+        statusBarColor: Colors.transparent,
+      ),
+      child: Scaffold(
+        body: Column(
           children: [
-            if (!s.online)
-              Material(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.cloud_off_outlined),
-                  title: Text(t(context, 'Offline')),
-                  trailing: TextButton(
-                    onPressed: s.resume,
-                    child: Text(t(context, 'Retry')),
+            Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                color: dashboardBlue,
+                borderRadius: BorderRadius.vertical(
+                  bottom: Radius.circular(34),
+                ),
+              ),
+              child: SafeArea(
+                bottom: false,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 540),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 23,
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton.filled(
+                            onPressed: () => select(accountIndex),
+                            tooltip: t(context, 'Account'),
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xffedf3ff),
+                              foregroundColor: dashboardBlue,
+                              fixedSize: const Size.square(52),
+                            ),
+                            icon: const Icon(Icons.person_outline, size: 30),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  ar ? 'أهلاً بك' : 'Welcome',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                Text(
+                                  s.user?['name'] ?? '',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconTheme(
+                            data: const IconThemeData(color: Colors.white),
+                            child: NotificationMenu(session: s),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
+            ),
+            if (!s.online)
+              TextButton(
+                onPressed: s.resume,
+                child: Text(t(context, 'Offline')),
+              ),
             Expanded(
-              child: Row(
+              child: IndexedStack(
+                index: selected,
                 children: [
-                  if (wide && selected != accountIndex)
-                    NavigationRail(
-                      selectedIndex: selected,
-                      onDestinationSelected: select,
-                      labelType: NavigationRailLabelType.all,
-                      destinations: [
-                        for (var i = 0; i < titles.length; i++)
-                          NavigationRailDestination(
-                            icon: Icon(icons[i]),
-                            label: Text(t(context, titles[i])),
-                          ),
-                      ],
+                  for (var i = 0; i < pages.length; i++)
+                    TickerMode(
+                      enabled: i == selected,
+                      child: visited.contains(i) ? pages[i] : const SizedBox(),
                     ),
-                  Expanded(
-                    child: IndexedStack(
-                      index: selected,
-                      children: [
-                        for (var i = 0; i < pages.length; i++)
-                          TickerMode(
-                            enabled: i == selected,
-                            child: visited.contains(i)
-                                ? pages[i]
-                                : const SizedBox(),
-                          ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),
           ],
         ),
-      ),
-      bottomNavigationBar: selected == accountIndex
-          ? SafeArea(
-              top: false,
-              child: Center(
-                heightFactor: 1,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: Container(
-                    height: 78,
-                    margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    padding: const EdgeInsets.all(6),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context).colorScheme.surface,
-                      border: Border.all(
-                        color: Theme.of(context).brightness == Brightness.dark
-                            ? const Color(0xff364256)
-                            : const Color(0xffe3e7f0),
-                      ),
-                      borderRadius: BorderRadius.circular(28),
-                    ),
-                    child: Row(
-                      children: [
-                        for (final item in [
-                          (
-                            0,
-                            s.admin ? 'Administration' : 'Today',
-                            s.admin
-                                ? Icons.admin_panel_settings_outlined
-                                : Icons.fingerprint,
-                          ),
-                          (accountIndex, 'Account', Icons.person_outline),
-                        ])
-                          Expanded(
-                            child: InkWell(
-                              onTap: () => select(item.$1),
-                              borderRadius: BorderRadius.circular(24),
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: item.$1 == selected
-                                      ? const Color(0xffdfe9ff)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(24),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      item.$3,
-                                      color: item.$1 == selected
-                                          ? const Color(0xff0860e8)
-                                          : const Color(0xff737b8d),
-                                      size: 24,
-                                    ),
-                                    Text(
-                                      t(context, item.$2),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w300,
-                                        color: item.$1 == selected
-                                            ? const Color(0xff0860e8)
-                                            : const Color(0xff737b8d),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Center(
+            heightFactor: 1,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 540),
+              margin: const EdgeInsets.fromLTRB(13, 4, 13, 8),
+              padding: const EdgeInsets.all(5),
+              decoration: BoxDecoration(
+                border: Border.all(color: dashboardBorder),
+                borderRadius: BorderRadius.circular(27),
+              ),
+              child: Row(
+                children: [
+                  for (var i = 0; i < titles.length; i++)
+                    Expanded(
+                      child: Semantics(
+                        selected: selected == i,
+                        button: true,
+                        child: Material(
+                          color: selected == i
+                              ? dashboardBlue
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(20),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () => select(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 9),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (!s.admin && i == 0)
+                                    SizedBox.square(
+                                      dimension: 24,
+                                      child: Wrap(
+                                        spacing: 3,
+                                        runSpacing: 3,
+                                        children: List.generate(
+                                          4,
+                                          (_) => Container(
+                                            width: 10,
+                                            height: 10,
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                              border: Border.all(
+                                                color: selected == i
+                                                    ? Colors.white
+                                                    : Theme.of(
+                                                        context,
+                                                      ).colorScheme.onSurface,
+                                                width: 1.7,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       ),
+                                    )
+                                  else
+                                    Icon(
+                                      icons[i],
+                                      color: selected == i
+                                          ? Colors.white
+                                          : null,
                                     ),
-                                  ],
-                                ),
+                                  Text(
+                                    titles[i] == 'More' && ar
+                                        ? 'المزيد'
+                                        : t(context, titles[i]),
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: selected == i
+                                          ? Colors.white
+                                          : null,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : wide
-          ? null
-          : SafeArea(
-              child: Container(
-                margin: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(28),
-                  border: Border.all(color: Theme.of(context).dividerColor),
-                ),
-                child: NavigationBar(
-                  selectedIndex: selected,
-                  onDestinationSelected: select,
-                  destinations: [
-                    for (var i = 0; i < titles.length; i++)
-                      NavigationDestination(
-                        icon: Icon(icons[i]),
-                        label: t(context, titles[i]),
+                        ),
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
             ),
+          ),
+        ),
+      ),
     );
   }
 }
