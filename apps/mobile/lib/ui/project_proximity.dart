@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/api.dart';
 import '../data/session.dart';
-import 'common.dart';
 
 class ProjectProximity extends StatefulWidget {
   const ProjectProximity({super.key, required this.session, this.project});
