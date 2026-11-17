@@ -93,7 +93,7 @@ Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Naviga
     foregroundColor:Colors.white,
     elevation:0,
     scrolledUnderElevation:0,
-    titleTextStyle:TextStyle(fontFamily:Theme.of(context).fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
+    titleTextStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
   ),body:SafeArea(child:child)),
   transitionsBuilder:(_,animation,__,child)=>FadeTransition(opacity:animation,child:child),
 ));
