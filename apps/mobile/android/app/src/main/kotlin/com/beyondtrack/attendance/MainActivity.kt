@@ -3,6 +3,9 @@ package com.beyondtrack.attendance
 import io.flutter.embedding.android.FlutterActivity
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.media.AudioAttributes
+import android.media.SoundPool
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.app.KeyguardManager
@@ -15,6 +18,8 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private var pendingAuth: MethodChannel.Result? = null
     private var cancellation: CancellationSignal? = null
+    private var notificationSoundPool: SoundPool? = null
+    private var notificationSoundId = 0
 
     private fun finishAuth(success: Boolean) {
         pendingAuth?.success(success)
@@ -65,6 +70,8 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         cancellation?.cancel()
         finishAuth(false)
+        notificationSoundPool?.release()
+        notificationSoundPool = null
         super.onDestroy()
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -77,12 +84,36 @@ class MainActivity : FlutterActivity() {
                     authenticate(call.argument<String>("title") ?: "Quick sign-in", result)
                 } else result.notImplemented()
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/notification_sound")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "play") {
+                    if (notificationSoundId != 0) notificationSoundPool?.play(notificationSoundId, 1f, 1f, 1, 0, 1f)
+                    result.success(null)
+                } else result.notImplemented()
+            }
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel("attendance_alerts", "Attendance alerts", NotificationManager.IMPORTANCE_HIGH)
+            val channel = NotificationChannel(
+                "attendance_alerts_v2",
+                getString(R.string.attendance_alerts_channel_name),
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            channel.setSound(Uri.parse("android.resource://$packageName/${R.raw.notification}"), audioAttributes)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
+        notificationSoundPool = SoundPool.Builder()
+            .setMaxStreams(2)
+            .setAudioAttributes(audioAttributes)
+            .build()
+            .also { pool ->
+                pool.setOnLoadCompleteListener { _, sampleId, status -> if (status == 0) notificationSoundId = sampleId }
+                pool.load(this, R.raw.notification, 1)
+            }
     }
 }

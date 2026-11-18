@@ -1,0 +1,4 @@
+<resources>
+    <string name="default_notification_channel_id">attendance_alerts_v2</string>
+    <string name="attendance_alerts_channel_name">تنبيهات الحضور</string>
+</resources>

@@ -42,7 +42,7 @@ async function send(target:PushTarget,message:PushMessage) {
   const notification={title:message.title,body:message.body,...(message.imageUrl?{image:message.imageUrl}:{})};
   const response=await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`,{
     method:"POST",headers:{Authorization:"Bearer "+bearer,"Content-Type":"application/json"},
-    body:JSON.stringify({message:{...(fidPattern.test(target.token)?{fid:target.token}:{token:target.token}),notification,android:{priority:"HIGH",notification:{channel_id:"attendance_alerts",...(message.imageUrl?{image:message.imageUrl}:{})}},webpush:{headers:{Urgency:"high"},notification:{icon:"/pwa-192.png",...(message.imageUrl?{image:message.imageUrl}:{})},fcm_options:{link:process.env.PUBLIC_ORIGIN??"https://be-gro.vercel.app"}}}}),
+    body:JSON.stringify({message:{...(fidPattern.test(target.token)?{fid:target.token}:{token:target.token}),notification,android:{priority:"HIGH",notification:{channel_id:"attendance_alerts_v2",sound:"notification",...(message.imageUrl?{image:message.imageUrl}:{})}},webpush:{headers:{Urgency:"high"},notification:{icon:"/pwa-192.png",...(message.imageUrl?{image:message.imageUrl}:{})},fcm_options:{link:process.env.PUBLIC_ORIGIN??"https://be-gro.vercel.app"}}}}),
     signal:AbortSignal.timeout(15000),
   });
   if(response.ok)return true;
