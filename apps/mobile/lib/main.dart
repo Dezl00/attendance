@@ -203,6 +203,7 @@ class AttendanceApp extends StatelessWidget {
       theme: appTheme(false, session.locale),
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
+      builder:(context,child)=>Stack(children:[child!,if(session.user!=null&&!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]),
       home: BrandSplash(
         ready: session.ready,
         child: session.user == null
@@ -408,35 +409,7 @@ class _AppShellState extends State<AppShell> {
                 ),
               ),
             ),
-            if (compactHeader)
-              Container(
-                width: double.infinity,
-                decoration: const BoxDecoration(
-                  color: dashboardBlue,
-                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(22)),
-                ),
-                child: SafeArea(
-                  bottom: false,
-                  child: SizedBox(
-                    height: 52,
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.only(start: 20, end: 14),
-                      child: Row(
-                        children: [
-                          Expanded(child: Text(t(context, titles[selected]),
-                            style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w400))),
-                          TextButton(onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:s,day:dayKey(riyadh()))),child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white))),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (!s.online)
-              TextButton(
-                onPressed: s.resume,
-                child: Text(t(context, 'Offline')),
-              ),
+            if (compactHeader) SizedBox(height:64+MediaQuery.paddingOf(context).top,child:pageHeader(context,titles[selected],actions:[TextButton(onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:s,day:dayKey(riyadh()))),child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white)))])),
             Expanded(
               child: SafeArea(
                 top: accountPage,

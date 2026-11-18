@@ -87,7 +87,7 @@ class _HomeState extends State<Home> {
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 520),
+              constraints: const BoxConstraints(maxWidth: 1100),
               child: Column(
                 children: [
                   ShiftCard(

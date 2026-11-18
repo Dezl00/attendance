@@ -41,7 +41,7 @@ class _ShiftCardState extends State<ShiftCard> {
       return math.max(width, painter.width);
     });
     final available = MediaQuery.sizeOf(context).width - 32;
-    return math.min(available, math.min(240.0, math.max(140.0, longest + 40))).toDouble();
+    return math.min(available, math.min(185.0, math.max(125.0, longest + 24))).toDouble();
   }
 
   @override
@@ -170,7 +170,7 @@ class _ShiftCardState extends State<ShiftCard> {
                         Text(ar ? 'موقع العمل' : 'Worksite'),
                       ],
                     ),
-                    InputDecorator(
+                    SizedBox(width:170,child:InputDecorator(
                       decoration: InputDecoration(
                         isDense: true,
                         contentPadding: const EdgeInsetsDirectional.only(start: 9, end: 3, top: 2, bottom: 2),
@@ -184,7 +184,8 @@ class _ShiftCardState extends State<ShiftCard> {
                         child: DropdownButton<String>(
                           key: ValueKey(widget.project?['id']),
                           menuWidth: projectMenuWidth(context),
-                          menuMaxHeight: 260,
+                          menuMaxHeight: 210,
+                          itemHeight:48,
                           elevation: 0,
                           dropdownColor: colors.surface,
                           borderRadius: BorderRadius.circular(16),
@@ -203,7 +204,7 @@ class _ShiftCardState extends State<ShiftCard> {
                           onChanged: widget.onProject,
                         ),
                       ),
-                    ),
+                    )),
                   ],
                 ),
               ),
@@ -239,7 +240,7 @@ class _ShiftCardState extends State<ShiftCard> {
                   child: CircularProgressIndicator(
                     value: busy ? null : 1,
                     backgroundColor: Theme.of(context).dividerColor,
-                    color: const Color(0xff4d91dc),
+                    color: done ? const Color(0xff25875e):const Color(0xff4d91dc),
                     strokeWidth: 1.3,
                   ),
                 ),

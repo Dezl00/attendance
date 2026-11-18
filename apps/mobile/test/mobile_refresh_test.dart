@@ -28,6 +28,7 @@ class _Api extends Api {
 class _Session extends Session {
   _Session(super.api,super.local);
   @override Future<void> refresh()async{}
+  @override Future<void> updateProfile(Json value)async{user={...user!,...value};}
 }
 void main(){
   for(final width in [320.0,1024.0]){

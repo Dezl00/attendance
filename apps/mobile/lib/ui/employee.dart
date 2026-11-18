@@ -15,7 +15,7 @@ void weekly(BuildContext context){
             final ar=Localizations.localeOf(context).languageCode=='ar';
             final weekdays=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
             showPage(context,'Weekly schedule',Pane(children:[for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
-              Panel(children:[Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(weekdays[day.weekday-1],style:Theme.of(context).textTheme.titleSmall),const SizedBox(height:6),Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr)])),const SizedBox(width:16),Expanded(child:Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.07),borderRadius:BorderRadius.circular(14)),child:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):'6:00 AM – 3:00 PM',textAlign:TextAlign.center)))])])]));
+              Padding(padding:const EdgeInsets.only(bottom:8),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(weekdays[day.weekday-1],style:Theme.of(context).textTheme.titleSmall),const SizedBox(height:6),Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr)])),const SizedBox(width:16),Expanded(child:Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.07),borderRadius:BorderRadius.circular(14)),child:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):(ar?'6:00 ص – 3:00 م':'6:00 AM – 3:00 PM'),textAlign:TextAlign.center)))]))]));
 
 }
 class QueuePage extends StatelessWidget {
@@ -93,7 +93,7 @@ class _HistoryState extends State<History> {
           final ar=Localizations.localeOf(c).languageCode=='ar';
           final names=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
           final active=selected.day==i+1,blue=Theme.of(c).colorScheme.primary;
-          return SizedBox(width:58,height:82,child:Material(color:active?blue:Theme.of(c).colorScheme.surface,borderRadius:BorderRadius.circular(15),child:InkWell(borderRadius:BorderRadius.circular(15),onTap:()=>setState(()=>selected=day),child:Container(
+          return SizedBox(width:58,height:82,child:Material(color:active?blue:(day.isBefore(DateUtils.dateOnly(riyadh()))?Theme.of(c).colorScheme.surfaceContainerHighest:Theme.of(c).colorScheme.surface),borderRadius:BorderRadius.circular(15),child:InkWell(borderRadius:BorderRadius.circular(15),onTap:()=>setState(()=>selected=day),child:Container(
             decoration:BoxDecoration(borderRadius:BorderRadius.circular(15),border:Border.all(color:active?blue:Theme.of(c).dividerColor)),
             padding:const EdgeInsets.symmetric(horizontal:5,vertical:8),child:Column(mainAxisAlignment:MainAxisAlignment.center,children:[
               FittedBox(fit:BoxFit.scaleDown,child:Text(names[day.weekday-1],maxLines:1,softWrap:false,style:TextStyle(fontSize:11,color:active?Colors.white:Theme.of(c).colorScheme.onSurfaceVariant))),

@@ -133,11 +133,15 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     theme = switch(user?['theme']) { 'dark' => ThemeMode.dark, 'light' => ThemeMode.light, _ => ThemeMode.system };
   }
   Future<void> _loadLocal() async {
+    api.cacheOwner=owner;api.readCache=local.read;api.writeCache=local.save;
     final id = owner!;
     today = await local.read(id,'today');
     projects = ((await local.read(id,'projects')) as List?)?.cast<Json>() ?? [];
     history = ((await local.read(id,'history')) as List?)?.cast<Json>() ?? [];
     queue = await local.receipts(id);
+    for(final path in ['leaves','complaints','salaries','corrections','notifications']){
+      unawaited(api.json(path).then<void>((_){}).catchError((Object _){}));
+    }
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
@@ -166,6 +170,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> _expire() async {
     pushNotifications.clearSession();
+    api.cacheOwner=null;api.clearResponseCache();
     api.token = null;
     user = null; today = null; projects = []; history = []; queue = [];
     await _persist();
@@ -188,6 +193,9 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     if(quickEnabled) await disableQuickLogin();
     quickPromptPending=quickAvailable&&!quickEnabled;
     await _persist(); notifyListeners(); unawaited(resume());
+  }
+  Future<void> updateProfile(Json value)async {
+    user={...user!,...value};notifyListeners();await _persist();
   }
   Future<void> preferences(String language,String appearance) async {
     await api.json('preferences',method:'PATCH',body:{'locale':language,'theme':appearance});

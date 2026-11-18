@@ -82,7 +82,10 @@ export async function removePushToken(db:DB,userId:string,token:string) {
 }
 export async function sendAnnouncement(db:DB,actor:string,input:PushMessage) {
   serviceAccount();
-  const row=(await db.query("INSERT INTO notifications(title,body,image_url,created_by) VALUES($1,$2,$3,$4) RETURNING id",[input.title,input.body,input.imageUrl||null,actor])).rows[0];
+  const recipients=(await db.query("SELECT id FROM users WHERE active")).rows;
+  let row:{id:string}|undefined;
+  for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id])).rows[0];row??=inserted as {id:string};}
+  if(!row)throw new Problem(422,"no_recipients");
   const targets=(await db.query("SELECT pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active ORDER BY pt.user_id")).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
   const result=await sendToTargets(db,targets,input);
   await audit(db,actor,"notification_sent",row.id,result);

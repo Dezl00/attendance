@@ -87,6 +87,7 @@ abstract interface class OwnPageHeader {}
 
 PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> actions=const []})=>AppBar(
   title:Text(t(context,title)),actions:actions,toolbarHeight:64,
+  titleTextStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
   backgroundColor:const Color(0xff0759ea),foregroundColor:Colors.white,
   elevation:0,scrolledUnderElevation:0,
   shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
@@ -103,16 +104,7 @@ Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>sh
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
   reverseTransitionDuration:const Duration(milliseconds:160),
-  pageBuilder:(_,__,___) => Scaffold(appBar:child is OwnPageHeader?null:AppBar(
-    shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
-    title:Text(t(context,title)),
-    toolbarHeight:64,
-    backgroundColor:const Color(0xff0759ea),
-    foregroundColor:Colors.white,
-    elevation:0,
-    scrolledUnderElevation:0,
-    titleTextStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
-  ),body:SafeArea(child:child)),
+  pageBuilder:(_,__,___) => Scaffold(appBar:child is OwnPageHeader?null:pageHeader(context,title),body:SafeArea(child:child)),
   transitionsBuilder:(_,animation,__,child)=>FadeTransition(opacity:animation,child:child),
 ));
 
@@ -136,13 +128,20 @@ class Pane extends StatelessWidget {
     return onRefresh == null ? scroll : RefreshIndicator(onRefresh:onRefresh!,child:scroll);
   }
 }
-class Skeleton extends StatelessWidget {
+class Skeleton extends StatefulWidget {
   const Skeleton({super.key,this.rows=4});
   final int rows;
-  @override Widget build(BuildContext context) => Semantics(label:t(context,'Load failed'),child:Pane(children:[
-    for(var i=0;i<rows;i++) Container(height:i==0?140:74,margin:const EdgeInsets.only(bottom:16),
-      decoration:BoxDecoration(color:Theme.of(context).colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(12))),
-  ]));
+  @override State<Skeleton> createState()=>_SkeletonState();
+}
+class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
+  late final AnimationController animation=AnimationController(vsync:this,duration:const Duration(milliseconds:1800));
+  @override void didChangeDependencies(){super.didChangeDependencies();if(MediaQuery.disableAnimationsOf(context)){animation.stop();}else{animation.repeat(reverse:true);}}
+  @override void dispose(){animation.dispose();super.dispose();}
+  @override Widget build(BuildContext context)=>AnimatedBuilder(animation:animation,builder:(context,_) {
+    final colors=Theme.of(context).colorScheme;
+    Widget line(double width)=>Container(width:width,height:10,margin:const EdgeInsets.only(top:10),decoration:BoxDecoration(color:colors.primary.withValues(alpha:.06+.05*animation.value),borderRadius:BorderRadius.circular(8)));
+    return Pane(children:[for(var i=0;i<widget.rows;i++)Container(margin:const EdgeInsets.only(bottom:12),padding:const EdgeInsets.all(18),decoration:BoxDecoration(borderRadius:BorderRadius.circular(22),gradient:LinearGradient(begin:Alignment(-1+2*animation.value,-1),end:Alignment.bottomRight,colors:[colors.surface,colors.primary.withValues(alpha:.045),colors.surface])),child:Row(children:[Container(width:44,height:44,decoration:BoxDecoration(color:colors.primary.withValues(alpha:.08),borderRadius:BorderRadius.circular(14))),const SizedBox(width:16),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[line(140),line(210),line(90)]))]))]);
+  });
 }
 class Hint extends StatelessWidget {
   const Hint(this.error,{super.key,this.retry});

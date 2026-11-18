@@ -3,7 +3,7 @@ import '../data/session.dart';
 import '../i18n.dart';
 import 'account.dart';
 import 'common.dart';
-import 'employee.dart';
+
 import 'employee_services.dart';
 import 'leave_notifications.dart';
 
@@ -34,8 +34,8 @@ class _AccountDetailsState extends State<AccountDetails>{
     if(!form.currentState!.validate())return;
     setState(()=>busy=true);
     try{
-      await widget.session.api.json('me/profile',method:'PATCH',body:{'name':name.text.trim(),'email':email.text.trim()});
-      await widget.session.refresh();
+      final updated=await widget.session.api.json('me/profile',method:'PATCH',body:{'name':name.text.trim(),'email':email.text.trim()});
+      await widget.session.updateProfile(Map<String,dynamic>.from(updated));
       if(mounted)setState(()=>editing=false);
     }catch(e){if(mounted)notify(context,issue(context,e));}
     finally{if(mounted)setState(()=>busy=false);}
@@ -357,7 +357,7 @@ class AccountScreen extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Text(
-                                (user['role']?.toString() ?? '').toUpperCase(),
+                                session.locale=='ar'?({'owner':'المالك','admin':'مدير','employee':'موظف'}[user['role']]??'موظف'):(user['role']?.toString() ?? '').toUpperCase(),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 13,
@@ -367,7 +367,7 @@ class AccountScreen extends StatelessWidget {
                             ),
                             const SizedBox(height: 7),
                             Text(
-                              user['phone']?.toString() ?? '—',
+                              (user['phone']?.toString() ?? '—').replaceFirst(RegExp(r'^\+966'), '0'),
                               textDirection: TextDirection.ltr,
                               style: const TextStyle(
                                 color: Colors.white,
@@ -470,16 +470,7 @@ class AccountScreen extends StatelessWidget {
                       PasswordPage(session: session),
                     ),
                   ),
-                  row(
-                    icon: Icons.edit_calendar,
-                    title: 'Corrections',
-                    trailing: Icon(Icons.chevron_left, color: ink),
-                    onTap: () => _open(
-                      context,
-                      'Corrections',
-                      Corrections(session: session),
-                    ),
-                  ),
+
                 ]),
                 const SizedBox(height: 20),
                 SizedBox(

@@ -44,7 +44,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="me/quick-login" && post){
     requireThat(req.headers.has("authorization"),403,"forbidden");
     const credential=secret();
-    await db.query("UPDATE devices SET quick_hash=$2,quick_password_version=(SELECT md5(password_hash) FROM users WHERE id=$3) WHERE id=$1",[a.device,digest(credential),a.id]);
+    const device=await one(db,"UPDATE devices d SET quick_hash=$2,quick_password_version=md5(u.password_hash) FROM users u WHERE d.id=$1 AND d.user_id=u.id AND u.id=$3 AND d.unbound_at IS NULL RETURNING d.id",[a.device,digest(credential),a.id]);
+    requireThat(device,401,"login_required");
     return ok({credential});
   }
   if(route==="preferences" && patch) {
@@ -52,7 +53,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
-  if(route==="notifications" && get) return ok((await db.query("SELECT id,title,body,image_url,created_at FROM notifications WHERE (recipient_id IS NULL AND created_by IS NOT NULL) OR recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $2",[a.id,listing(url)])).rows);
+  if(route==="notifications" && get) return ok((await db.query("SELECT id,title,body,image_url,created_at FROM notifications WHERE recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $2",[a.id,listing(url)])).rows);
   if(route==="leaves" && get){const all=isAdmin(a)&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
   if(section==="leaves"&&id&&!action&&get){admin(a);const attachment=await one(db,"SELECT attachment_name,attachment_type,attachment_data FROM leave_requests WHERE id=$1",[idCheck(id)]);requireThat(attachment,404,"not_found");return ok(attachment);}
   if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);try{await sendAdminNotification(db,{title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
@@ -255,7 +256,14 @@ export async function dispatch(req:Request,parts:string[]) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
       const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;
     }
-    return await (await store()).transaction(async db=>data(db,await authenticate(db,req,!read),req,parts,body));
+    for(let attempt=0;;attempt++){
+      try{return await (await store()).transaction(async db=>data(db,await authenticate(db,req,!read),req,parts,body));}
+      catch(error){
+        const code=(error as {code?:string}).code;
+        if(path!=="me/quick-login"||attempt>=2||!["40P01","40001"].includes(code??""))throw error;
+        await new Promise(resolve=>setTimeout(resolve,100*(attempt+1)));
+      }
+    }
   } catch(err) {
     if(err instanceof Problem)return json({error:err.code},err.status);
     if(err instanceof z.ZodError)return json({error:"invalid_fields",fields:err.issues.map(i=>i.path.join("."))},422);

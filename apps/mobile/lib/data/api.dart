@@ -25,6 +25,14 @@ class Api {
   String? token;
   String? installation;
   VoidCallback? expired;
+  String? cacheOwner;
+  Future<dynamic> Function(String owner,String key)? readCache;
+  Future<void> Function(String owner,String key,dynamic value)? writeCache;
+  final _memory=<String,dynamic>{};
+  final _cachedAt=<String,DateTime>{};
+  final _pending=<String,Future<dynamic>>{};
+  final _invalidatedOwners=<String>{};
+  void clearResponseCache(){_memory.clear();_cachedAt.clear();}
 
   Uri endpoint(String path, Map<String, String>? query) {
     final base = Uri.tryParse(origin);
@@ -63,6 +71,35 @@ class Api {
       on HttpException { throw const Failure('offline'); }
       on HandshakeException { throw const Failure('tls'); }
   }
-  Future<dynamic> json(String path, {String method = 'GET', Json? body, Map<String,String>? query}) async =>
-    jsonDecode(utf8.decode(await request(path, method: method, body: body, query: query)));
+  Future<dynamic> json(String path, {String method = 'GET', Json? body, Map<String,String>? query}) async {
+    final owner=cacheOwner;
+    if(method!='GET'||owner==null){
+      final result=jsonDecode(utf8.decode(await request(path,method:method,body:body,query:query)));
+      if(method!='GET'){clearResponseCache();if(owner!=null)_invalidatedOwners.add(owner);}
+      return result;
+    }
+    final key='response:${endpoint(path,query)}',memoryKey='$owner:$key';
+    Future<dynamic> fetch()=>_pending.putIfAbsent(memoryKey,()=>()async{
+      try{
+        final value=jsonDecode(utf8.decode(await request(path,query:query)));
+        if(cacheOwner!=owner)throw const Failure('login_required');
+        if(cacheOwner==owner){_memory[memoryKey]=value;_cachedAt[memoryKey]=DateTime.now();try{await writeCache?.call(owner,key,value);}catch(_){}}
+        return value;
+      }finally{_pending.remove(memoryKey);}
+    }());
+    dynamic saved=_memory[memoryKey];
+    if(saved==null){try{saved=await readCache?.call(owner,key);}catch(_){} }
+    if(cacheOwner!=owner)throw const Failure('login_required');
+    if(_invalidatedOwners.contains(owner)&&!_memory.containsKey(memoryKey)){
+      try{return await fetch();}on Failure catch(e){if(e.code!='offline'||saved==null)rethrow;return saved;}
+    }
+    if(saved!=null){
+      _memory[memoryKey]=saved;
+      if(DateTime.now().difference(_cachedAt[memoryKey]??DateTime(2000))>const Duration(seconds:30)){
+        unawaited(fetch().catchError((Object _)=>saved));
+      }
+      return saved;
+    }
+    return fetch();
+  }
 }
