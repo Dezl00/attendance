@@ -79,7 +79,7 @@ class PushNotifications {
         _foreground = FirebaseMessaging.onMessage.listen((message) {
           final title = message.notification?.title,
               body = message.notification?.body;
-          if (title == null && body == null) return;
+          if (_owner == null || (title == null && body == null)) return;
           pushMessengerKey.currentState?.showSnackBar(
             SnackBar(
               content: Text(

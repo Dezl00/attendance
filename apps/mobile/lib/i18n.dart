@@ -97,7 +97,7 @@ const arabic = <String, String>{
   'Check in': 'تسجيل الحضور',
   'Check out': 'تسجيل الانصراف',
   'Completed': 'مكتمل',
-  'Working hours': 'ساعات الدوام',
+  'Working hours': 'ساعات العمل',
   'Riyadh time': 'بتوقيت الرياض',
   'Weekly day off': 'عطلة أسبوعية',
   'Scheduled': 'مجدول',

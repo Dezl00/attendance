@@ -13,7 +13,7 @@ class Admin extends StatelessWidget {
   const Admin({super.key,required this.session});
   final Session session;
   @override Widget build(BuildContext context)=>Pane(onRefresh:session.refresh,children:[
-    Text(t(context,'Administration'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:20),
+
     _Dashboard(key:ValueKey(session.revision),session:session),
     Text(t(context,'Quick actions'),style:Theme.of(context).textTheme.titleMedium),const SizedBox(height:12),
     Wrap(spacing:10,runSpacing:10,children:[
@@ -31,7 +31,7 @@ class Admin extends StatelessWidget {
         if(person==null||!context.mounted)return;
         await showPage(context,'Attendance',RemoteList(api:session.api,path:'attendance/history',query:{'employee':person['id']},
           builder:(c,row,_)=>Panel(children:[Text(row['work_day']),detail(c,'Check in',stamp(row['in_at'])),
-            detail(c,'Check out',stamp(row['out_at'])),detail(c,'Check-in project',row['in_project']),detail(c,'Net minutes',row['net_minutes'])])));
+            detail(c,'Check out',stamp(row['out_at'])),detail(c,'Check-in project',row['in_project'])])));
       }),
       _go(context,'Pending reviews',Icons.rule_folder_outlined,Reviews(session:session)),
       _go(context,'Leave requests',Icons.event_note_outlined,LeaveReviewsPage(session:session)),

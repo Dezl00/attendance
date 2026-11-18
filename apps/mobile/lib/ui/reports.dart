@@ -4,31 +4,38 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
-import 'admin_records.dart';
 
-class Reports extends StatefulWidget {
+
+class Reports extends StatefulWidget implements OwnPageHeader {
   const Reports({super.key,required this.session});
   final Session session;
   @override State<Reports> createState()=>_ReportsState();
 }
 class _ReportsState extends State<Reports> {
   String type='monthly';
-  DateTime from=DateTime(riyadh().year,riyadh().month,1),to=riyadh();
-  Json? report; Object? error; bool loading=false; int page=1;
-  final region=TextEditingController();
-  Json? employee,project;
-  String employeeType='';
-  @override void dispose(){region.dispose();super.dispose();}
-  Map<String,String> get filters=>{'type':type,'from':dayKey(from),'to':dayKey(to),'locale':widget.session.locale,
-    if(employee!=null)'employee':employee!['id'],if(region.text.isNotEmpty)'region':region.text.trim(),
-    if(project!=null)'project':project!['id'],if(employeeType.isNotEmpty)'employee_type':employeeType};
+  DateTime from=DateUtils.dateOnly(riyadh()).subtract(const Duration(days:29)),to=DateUtils.dateOnly(riyadh());
+  Json? report; Object? error; bool loading=false; int page=1; int requestId=0;
+  @override void initState(){super.initState();preview();}
+  Map<String,String> get filters=>{'type':type=='custom'?'attendance':type,'from':dayKey(from),'to':dayKey(to),'locale':widget.session.locale,'layout':'mobile'};
+  Future<void> changePeriod(String value)async{
+    var end=DateUtils.dateOnly(riyadh());
+    var start=end.subtract(Duration(days:value=='weekly'?6:29));
+    if(value=='custom'){
+      final range=await showLatinDateRangePicker(context,initialDateRange:DateTimeRange(start:from,end:to),firstDate:DateTime(2020),lastDate:end);
+      if(range==null||!mounted)return;
+      start=range.start;end=range.end;
+    }
+    setState((){type=value;from=start;to=end;});
+    await preview();
+  }
   Future<void> preview({int target=1}) async {
-    setState(()=>loading=true);
+    final id=++requestId;
+    setState((){loading=true;report=null;error=null;});
     try {
       final data=await widget.session.api.json('reports',query:{...filters,'page':'$target'}) as Json;
-      if(mounted)setState((){report=data;page=target;error=null;});
-    }catch(e){if(mounted)setState(()=>error=e);}
-    finally{if(mounted)setState(()=>loading=false);}
+      if(mounted&&id==requestId)setState((){report=data;page=target;error=null;});
+    }catch(e){if(mounted&&id==requestId)setState(()=>error=e);}
+    finally{if(mounted&&id==requestId)setState(()=>loading=false);}
   }
   Future<void> download(String format) async {
     final bytes=await widget.session.api.request('reports',query:{...filters,'format':format});
@@ -40,38 +47,22 @@ class _ReportsState extends State<Reports> {
       sharePositionOrigin:box==null?null:box.localToGlobal(Offset.zero)&box.size));
   }
   @override Widget build(BuildContext context) {
-    final types=['daily','weekly','monthly','attendance',if(widget.session.admin)...['employee','employee_type','project','region','missing_checkout','corrections','late_history','anomalies','hours','matrix']];
-    return Pane(children:[
-      Text(t(context,'Reports'),style:Theme.of(context).textTheme.headlineSmall),const SizedBox(height:20),
-      Panel(children:[
-        DropdownButtonFormField<String>(initialValue:type,isExpanded:true,decoration:InputDecoration(labelText:t(context,'Type')),items:[
-          for(final value in types)DropdownMenuItem(value:value,child:Text(t(context,value))),
-        ],onChanged:(value){setState((){type=value!;report=null;if(value=='daily')from=to; if(value=='weekly')from=to.subtract(const Duration(days:6));if(value=='monthly'||value=='matrix')from=DateTime(to.year,to.month,1);});}),
-        ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Date range')),subtitle:Text('${latinDigits(dayKey(from))} — ${latinDigits(dayKey(to))}',textDirection:TextDirection.ltr),trailing:const Icon(Icons.calendar_month),
-          onTap:()async{final range=await showLatinDateRangePicker(context,firstDate:DateTime(2020),lastDate:riyadh(),initialDateRange:DateTimeRange(start:from,end:to));
-            if(range!=null)setState((){from=range.start;to=range.end;report=null;});}),
-        if(widget.session.admin)...[
-          ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Employee')),subtitle:Text(employee?['name']??t(context,'All')),
-            trailing:employee==null?const Icon(Icons.chevron_right):IconButton(tooltip:t(context,'All'),icon:const Icon(Icons.close),onPressed:()=>setState(()=>employee=null)),
-            onTap:()async{final chosen=await pickRow(context,widget.session,'employees','Employees',(r)=>"${r['employee_no']} · ${r['name']}");if(chosen!=null&&mounted)setState(()=>employee=chosen);}),
-          ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'Projects')),subtitle:Text(project?['name']??t(context,'All')),
-            trailing:project==null?const Icon(Icons.chevron_right):IconButton(tooltip:t(context,'All'),icon:const Icon(Icons.close),onPressed:()=>setState(()=>project=null)),
-            onTap:()async{final chosen=await pickRow(context,widget.session,'projects?all=1','Projects',(r)=>"${r['code']} · ${r['name']}");if(chosen!=null&&mounted)setState(()=>project=chosen);}),
-          field(context,region,'Region',required:false),
-          DropdownButtonFormField(initialValue:employeeType,decoration:InputDecoration(labelText:t(context,'Employee type')),items:[
-            DropdownMenuItem(value:'',child:Text(t(context,'All'))),
-            for(final v in ['worker','supervisor','engineer','administrative'])DropdownMenuItem(value:v,child:Text(t(context,v))),
-          ],onChanged:(v)=>setState(()=>employeeType=v!)),
-        ],
-        const SizedBox(height:16),Wrap(spacing:10,runSpacing:10,children:[
-          Submit(label:'Preview',action:preview),Submit(label:'Export PDF',action:()=>download('pdf')),
-          if(widget.session.admin)Submit(label:'Export Excel',action:()=>download('xlsx')),
-        ]),
-      ]),
+    final ar=Localizations.localeOf(context).languageCode=='ar';
+    return Scaffold(
+      appBar:pageHeader(context,'Reports',actions:[PopupMenuButton<String>(
+        tooltip:t(context,'Date range'),onSelected:changePeriod,
+        itemBuilder:(_)=>[for(final value in ['weekly','monthly','custom'])PopupMenuItem(value:value,child:Text(value=='weekly'?(ar?'آخر أسبوع':'Last week'):value=='monthly'?(ar?'آخر شهر':'Last month'):(ar?'فترة مخصصة':'Custom range')))],
+        child:Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Row(children:[Text(type=='weekly'?(ar?'آخر أسبوع':'Last week'):type=='monthly'?(ar?'آخر شهر':'Last month'):(ar?'فترة مخصصة':'Custom range'),style:const TextStyle(color:Colors.white)),const Icon(Icons.keyboard_arrow_down,color:Colors.white)])),
+      )]),
+      floatingActionButtonLocation:FloatingActionButtonLocation.centerFloat,
+      floatingActionButton:FloatingActionButton.extended(elevation:0,onPressed:loading?null:()async{try{await download('pdf');}catch(e){if(context.mounted)notify(context,issue(context,e));}},icon:const Icon(Icons.ios_share_rounded),label:Text(ar?'تصدير':'Export')),
+      body:Pane(children:[
+      Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.06),borderRadius:BorderRadius.circular(18)),child:Row(children:[const Icon(Icons.date_range_outlined),const SizedBox(width:12),Expanded(child:Text(latinDigits(dayKey(from)+' — '+dayKey(to)),textDirection:TextDirection.ltr)),if(type=='custom')IconButton(onPressed:()=>changePeriod('custom'),icon:const Icon(Icons.edit_calendar_outlined))])),
+      const SizedBox(height:16),
       if(error!=null)Hint(error!,retry:preview),
       if(loading&&report==null)const SizedBox(height:260,child:Skeleton(rows:2)),
       if(report!=null)...[
-        Text(report!['title'],style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:14),
+
         if((report!['rows'] as List).isEmpty)Text(t(context,'No records'))
         else SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
           columns:[for(final c in report!['columns'])DataColumn(label:Text(c))],
@@ -82,6 +73,7 @@ class _ReportsState extends State<Reports> {
           Text('$page'),TextButton(onPressed:page*80<(report!['total'] as num)&&!loading?()=>preview(target:page+1):null,child:Text(t(context,'Next'))),
         ]),
       ],
-    ]);
+      const SizedBox(height:90),
+    ]));
   }
 }

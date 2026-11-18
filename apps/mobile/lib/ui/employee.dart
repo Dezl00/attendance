@@ -15,8 +15,7 @@ void weekly(BuildContext context){
             final ar=Localizations.localeOf(context).languageCode=='ar';
             final weekdays=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
             showPage(context,'Weekly schedule',Pane(children:[for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
-              ListTile(title:Text(weekdays[day.weekday-1]),subtitle:Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr),
-                trailing:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):'6:00 ${t(context,"AM")} – 3:00 ${t(context,"PM")}'))]));
+              Panel(children:[Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(weekdays[day.weekday-1],style:Theme.of(context).textTheme.titleSmall),const SizedBox(height:6),Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr)])),const SizedBox(width:16),Expanded(child:Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.07),borderRadius:BorderRadius.circular(14)),child:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):'6:00 AM – 3:00 PM',textAlign:TextAlign.center)))])])]));
 
 }
 class QueuePage extends StatelessWidget {
@@ -76,17 +75,13 @@ class _HistoryState extends State<History> {
       Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Expanded(child:Text(latinDigits(record['work_day'].toString()),style:theme.textTheme.titleMedium)),Status(record['out_at']==null?'Open':'Completed')]),
       const SizedBox(height:18),stage('Check in',record['in_at'],record['in_project']),
       stage('Check out',record['out_at'],record['out_project'],last:true),
-      if(record['net_minutes']!=null)Padding(padding:const EdgeInsets.only(top:4),child:detail(context,'Net minutes',record['net_minutes'])),
-      if(record['late_minutes']!=null)detail(context,'Late minutes',record['late_minutes']),
-      Align(alignment:AlignmentDirectional.centerEnd,child:TextButton(onPressed:()=>showPage(context,'Request correction',CorrectionForm(session:widget.session,day:record['work_day'])),child:Text(t(context,'Request correction')))),
+      Align(alignment:Alignment.center,child:TextButton(style:TextButton.styleFrom(backgroundColor:const Color(0xffe8f1ff),foregroundColor:const Color(0xff3573bf)),onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:widget.session,day:record['work_day'])),child:Text(t(context,'Request correction')))),
     ]);
   }
   @override Widget build(BuildContext context) {
     final rows=[...widget.session.history,...extra];
     final shown=calendar?rows.where((r)=>r['work_day']==dayKey(selected)):rows;
     return Pane(onRefresh:()async{await widget.session.refresh();setState((){extra.clear();page=1;more=true;});},children:[
-      Row(children:[Expanded(child:Text(t(context,'History'),style:Theme.of(context).textTheme.headlineSmall)),
-        IconButton(tooltip:t(context,calendar?'List':'Calendar'),onPressed:()=>setState(()=>calendar=!calendar),icon:Icon(calendar?Icons.list:Icons.calendar_month))]),
       if(calendar)...[
         Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month-1,1)),icon:const Icon(Icons.chevron_left)),
@@ -110,22 +105,27 @@ class _HistoryState extends State<History> {
       if(shown.isEmpty)Text(t(context,'No attendance on this day')),
       for(final row in shown)card(row),
       if(more&&widget.session.history.length==80)TextButton(onPressed:fetching?null:loadMore,child:Text(t(context,'Load more'))),
-      TextButton(onPressed:()=>showPage(context,'Request correction',CorrectionForm(session:widget.session,day:dayKey(selected))),child:Text(t(context,'Request correction'))),
     ]);
   }
 }
-class Corrections extends StatelessWidget {
+class Corrections extends StatefulWidget implements OwnPageHeader {
   const Corrections({super.key,required this.session,this.all=false});
   final Session session; final bool all;
-  @override Widget build(BuildContext context)=>Column(children:[
-    if(!all)Padding(padding:const EdgeInsets.all(16),child:FilledButton(onPressed:()=>showPage(context,'Request correction',CorrectionForm(session:session,day:dayKey(riyadh()))),child:Text(t(context,'Request correction')))),
-    Expanded(child:RemoteList(api:session.api,path:'corrections',query:{if(all)'all':'1'},builder:(context,row,reload)=>Panel(children:[
+  @override State<Corrections> createState()=>_CorrectionsState();
+}
+class _CorrectionsState extends State<Corrections>{
+  int revision=0;
+  Session get session=>widget.session;
+  bool get all=>widget.all;
+  @override Widget build(BuildContext context)=>Scaffold(appBar:
+    pageHeader(context,'Corrections',actions:[if(!all)TextButton(onPressed:()async{await showFormDialog(context,'Request correction',CorrectionForm(session:session,day:dayKey(riyadh())));if(mounted)setState(()=>revision++);},child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white)))]),
+    body:RemoteList(key:ValueKey(revision),api:session.api,path:'corrections',query:{if(all)'all':'1'},builder:(context,row,reload)=>Panel(children:[
       Text('${row['work_day']} ${all?row['name']:''}',style:Theme.of(context).textTheme.titleMedium),
       Status(row['status']),detail(context,'New check-in time',stamp(row['requested_in'])),detail(context,'New check-out time',stamp(row['requested_out'])),
       Text(row['reason']),if(row['response']!=null)detail(context,'Response',row['response']),
       if(all&&row['status']=='review')ReviewActions(session:session,path:'corrections/${row['id']}/review',reload:reload),
-    ]))),
-  ]);
+    ])),
+  );
 }
 class ReviewActions extends StatelessWidget {
   const ReviewActions({super.key,required this.session,required this.path,required this.reload});

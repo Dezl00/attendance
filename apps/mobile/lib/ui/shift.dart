@@ -24,6 +24,8 @@ class ShiftCard extends StatefulWidget {
 
 class _ShiftCardState extends State<ShiftCard> {
   Timer? feedback;
+  Timer? ticker;
+  @override void initState(){super.initState();ticker=Timer.periodic(const Duration(seconds:1),(_){if(mounted)setState((){});});}
   bool busy = false;
   String? success;
 
@@ -39,12 +41,13 @@ class _ShiftCardState extends State<ShiftCard> {
       return math.max(width, painter.width);
     });
     final available = MediaQuery.sizeOf(context).width - 32;
-    return math.min(available, math.max(170.0, longest + 76)).toDouble();
+    return math.min(available, math.min(240.0, math.max(140.0, longest + 40))).toDouble();
   }
 
   @override
   void dispose() {
     feedback?.cancel();
+    ticker?.cancel();
     super.dispose();
   }
 
@@ -128,11 +131,10 @@ class _ShiftCardState extends State<ShiftCard> {
     final done = end != null || pending?['kind'] == 'out';
     final provisional = done && record?['out_at'] == null;
     final kind = start != null || pending?['kind'] == 'in' ? 'out' : 'in';
-    final minutes = session.today?['scheduled_minutes'] as num?;
     final ar = Localizations.localeOf(context).languageCode == 'ar';
-    final hours = minutes == null
-        ? '—'
-        : (minutes ~/ 60).toString() + (ar ? ' ساعات' : ' hours');
+    final elapsed = start==null?Duration.zero:(end??DateTime.now()).difference(start);
+    final seconds=math.max(0,elapsed.inSeconds);
+    final hours=(seconds~/3600).toString().padLeft(2,'0')+':'+((seconds%3600)~/60).toString().padLeft(2,'0')+':'+(seconds%60).toString().padLeft(2,'0');
     final label =
         success ??
         (done
@@ -186,7 +188,7 @@ class _ShiftCardState extends State<ShiftCard> {
                           elevation: 0,
                           dropdownColor: colors.surface,
                           borderRadius: BorderRadius.circular(16),
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400,color:colors.onSurface),
                           isDense: true,
                           isExpanded: true,
                           value: widget.project?['id'],

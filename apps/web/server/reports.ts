@@ -11,6 +11,7 @@ const filters=z.object({
   project:z.uuid().optional(),in_project:z.uuid().optional(),out_project:z.uuid().optional(),region:z.string().max(90).optional(),
   status:z.enum(["present","absent","late","off","leave","incomplete","review","scheduled"]).optional(),corrected:z.enum(["true","false"]).optional(),
   type:z.enum(reportTypes).default("attendance"),format:z.enum(["json","pdf","xlsx"]).default("json"),locale:z.enum(["ar","en"]).optional(),
+  layout:z.enum(["default","mobile"]).default("default"),
   page:z.coerce.number().int().min(1).max(100000).default(1),
 });
 export function reportFilter(params:URLSearchParams) {
@@ -107,8 +108,9 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
     rows=Array.from(people,([no,p])=>[no,p.name,...dates.map(d=>p.days.has(d)?label(p.days.get(d)!):null),
       [...p.days.values()].filter(s=>["present","late","incomplete"].includes(s)).length]);
   } else {
-    headers=columns.map(label);
-    rows=list.map(row=>columns.map(k=>["in_at","out_at"].includes(k)?time(row[k]):k==="enabled"?label(row[k]?"yes":"no"):
+    if(f.layout==="mobile")columns=columns.filter(k=>!["employee_no","net","actual"].includes(k));
+    headers=columns.map(k=>f.layout==="mobile"&&k==="extra"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k));
+    rows=list.map(row=>columns.map(k=>f.layout==="mobile"&&k==="extra"?Math.round(Number(row[k]??0)/60*100)/100:["in_at","out_at"].includes(k)?time(row[k]):k==="enabled"?label(row[k]?"yes":"no"):
       ["status","kind","reason"].includes(k)?label(row[k]??""):row[k]??null));
   }
   const doc:ReportDocument={title:label(f.type),locale,range:f.from+" — "+f.to,generatedAt:new Date().toISOString(),columns:headers,rows};

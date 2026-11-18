@@ -13,6 +13,46 @@ const _blue = Color(0xff0860e8),
     _text = Color(0xff17191f),
     _muted = Color(0xff737b8d);
 
+class AccountDetails extends StatefulWidget implements OwnPageHeader {
+  const AccountDetails({super.key,required this.session});
+  final Session session;
+  @override State<AccountDetails> createState()=>_AccountDetailsState();
+}
+class _AccountDetailsState extends State<AccountDetails>{
+  late final name=TextEditingController(text:widget.session.user?['name']);
+  late final email=TextEditingController(text:widget.session.user?['email']);
+  final form=GlobalKey<FormState>();
+  bool editing=false,busy=false;
+  @override void initState(){super.initState();load();}
+  Future<void> load()async{
+    try{final data=await widget.session.api.json('me');if(mounted&&!editing)setState((){name.text=data['name']??'';email.text=data['email']??'';});}
+    catch(e){if(mounted)notify(context,issue(context,e));}
+  }
+  @override void dispose(){name.dispose();email.dispose();super.dispose();}
+  Future<void> save()async{
+    if(!editing){setState(()=>editing=true);return;}
+    if(!form.currentState!.validate())return;
+    setState(()=>busy=true);
+    try{
+      await widget.session.api.json('me/profile',method:'PATCH',body:{'name':name.text.trim(),'email':email.text.trim()});
+      await widget.session.refresh();
+      if(mounted)setState(()=>editing=false);
+    }catch(e){if(mounted)notify(context,issue(context,e));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  @override Widget build(BuildContext context){
+    final ar=Localizations.localeOf(context).languageCode=='ar';
+    return Scaffold(appBar:pageHeader(context,ar?'بيانات الحساب':'Account details',actions:[TextButton(onPressed:busy?null:save,child:Text(ar?(editing?'حفظ':'تعديل'):(editing?'Save':'Edit'),style:const TextStyle(color:Colors.white)))]),body:Pane(children:[
+      Form(key:form,child:Panel(children:[
+        TextFormField(controller:name,readOnly:!editing,decoration:InputDecoration(labelText:ar?'الاسم':'Name'),validator:(v)=>(v??'').trim().isEmpty?t(context,'Required'):null),const SizedBox(height:20),
+        TextFormField(controller:email,readOnly:!editing,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:ar?'البريد الإلكتروني':'Email'),validator:(v)=>v!=null&&v.isNotEmpty&&!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v.trim())?(ar?'أدخل بريدًا إلكترونيًا صحيحًا':'Enter a valid email'):null),const SizedBox(height:20),
+        TextFormField(initialValue:widget.session.user?['phone'],enabled:false,decoration:InputDecoration(labelText:ar?'رقم الهاتف':'Phone',helperText:ar?'يُعدّل بواسطة الإدارة فقط':'Only an administrator can change this',filled:true)),const SizedBox(height:20),
+        detail(context,'Employee ID',widget.session.user?['employee_no']),
+      ])),
+    ]));
+  }
+}
+
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key, required this.session});
   final Session session;
@@ -71,54 +111,7 @@ class AccountScreen extends StatelessWidget {
 
   void _open(BuildContext context, String title, Widget page) =>
       showPage(context, title, page);
-  void _settings(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    constraints:BoxConstraints.tightFor(width:MediaQuery.sizeOf(context).width),
-    builder: (c) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              t(c, 'Account settings'),
-              style: Theme.of(c).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            ListTile(
-              leading: const Icon(Icons.lock_outline),
-              title: Text(t(c, 'Change password')),
-              onTap: () {
-                Navigator.pop(c);
-                _open(
-                  context,
-                  'Change password',
-                  PasswordPage(session: session),
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.language),
-              title: Text(t(c, 'Language')),
-              onTap: () {
-                Navigator.pop(c);
-                _language(context);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.light_mode_outlined),
-              title: Text(t(c, 'Appearance')),
-              onTap: () {
-                Navigator.pop(c);
-                _appearance(context);
-              },
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
+  void _settings(BuildContext context) => showPage(context,'Account settings',AccountDetails(session:session));
   void _language(BuildContext context) => showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -291,7 +284,7 @@ class AccountScreen extends StatelessWidget {
       children: [
         Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: const BoxConstraints(maxWidth: 1100),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

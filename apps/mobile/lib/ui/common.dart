@@ -83,12 +83,30 @@ class _LatinTimePickerState extends State<_LatinTimePicker> {
   }
 }
 
+abstract interface class OwnPageHeader {}
+
+PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> actions=const []})=>AppBar(
+  title:Text(t(context,title)),actions:actions,toolbarHeight:64,
+  backgroundColor:const Color(0xff0759ea),foregroundColor:Colors.white,
+  elevation:0,scrolledUnderElevation:0,
+  shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
+);
+
+Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>showDialog<T>(context:context,builder:(c)=>Dialog(
+  elevation:0,clipBehavior:Clip.antiAlias,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(28)),
+  child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:560,maxHeight:650),child:Column(children:[
+    Padding(padding:const EdgeInsets.fromLTRB(20,12,12,0),child:Row(children:[Expanded(child:Text(t(c,title),style:Theme.of(c).textTheme.titleMedium)),IconButton(onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close))])),
+    Expanded(child:child),
+  ])),
+));
+
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
   reverseTransitionDuration:const Duration(milliseconds:160),
-  pageBuilder:(_,__,___) => Scaffold(appBar:AppBar(
+  pageBuilder:(_,__,___) => Scaffold(appBar:child is OwnPageHeader?null:AppBar(
+    shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
     title:Text(t(context,title)),
-    toolbarHeight:54,
+    toolbarHeight:64,
     backgroundColor:const Color(0xff0759ea),
     foregroundColor:Colors.white,
     elevation:0,
@@ -206,8 +224,8 @@ class Status extends StatelessWidget {
   const Status(this.status,{super.key});
   final String status;
   @override Widget build(BuildContext context) {
-    final color=switch(status){'approved'=>const Color(0xff23834d),'rejected'=>const Color(0xffc23e3e),_=>const Color(0xff947000)};
-    return Text(t(context,status),style:TextStyle(color:color,fontWeight:FontWeight.w600));
+    final color=switch(status){'approved'||'Completed'||'resolved'=>const Color(0xff23834d),'rejected'=>const Color(0xffc23e3e),_=>const Color(0xff947000)};
+    return Align(alignment:AlignmentDirectional.centerStart,child:Container(padding:const EdgeInsets.symmetric(horizontal:12,vertical:5),decoration:BoxDecoration(color:color.withValues(alpha:.10),borderRadius:BorderRadius.circular(12)),child:Text(t(context,status),style:TextStyle(color:color,fontWeight:FontWeight.w500))));
   }
 }
 Future<String?> reviewReason(BuildContext context,String title) async {

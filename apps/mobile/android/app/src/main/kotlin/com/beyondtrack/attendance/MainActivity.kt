@@ -23,6 +23,14 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun confirmCredential(title: String) {
+        try {
+            val intent = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(title, null)
+            if (intent == null) finishAuth(false) else startActivityForResult(intent, 7021)
+        } catch (e: RuntimeException) { finishAuth(false) }
+    }
+
+    @Suppress("DEPRECATION")
     private fun authenticate(title: String, result: MethodChannel.Result) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (pendingAuth != null || !keyguard.isDeviceSecure) {
@@ -37,13 +45,16 @@ class MainActivity : FlutterActivity() {
                 cancellation = signal
                 prompt.authenticate(signal, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(auth: BiometricPrompt.AuthenticationResult) = finishAuth(true)
-                    override fun onAuthenticationError(code: Int, error: CharSequence) = finishAuth(false)
+                    override fun onAuthenticationError(code: Int, error: CharSequence) {
+                        if (code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
+                            code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) finishAuth(false)
+                        else confirmCredential(title)
+                    }
                 })
             } else {
-                val intent = keyguard.createConfirmDeviceCredentialIntent(title, null)
-                if (intent == null) finishAuth(false) else startActivityForResult(intent, 7021)
+                confirmCredential(title)
             }
-        } catch (e: RuntimeException) { finishAuth(false) }
+        } catch (e: RuntimeException) { confirmCredential(title) }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

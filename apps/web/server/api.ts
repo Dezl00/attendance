@@ -18,7 +18,14 @@ const listing=(u:URL)=>{const page=z.coerce.number().int().min(1).max(100000).pa
 async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Response> {
   const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH",del=req.method==="DELETE";
   const ok=(v:unknown={ok:true})=>json(v);
-  if(route==="me" && get) return ok(await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]));
+  if(route==="me" && get) return ok(await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1",[a.id]));
+  if(route==="me/profile" && patch){
+    requireThat(!a.change_required,403,"change_password");
+    const v=z.object({name:z.string().trim().min(1).max(120),email:z.union([z.email().max(254),z.literal("")])}).strict().parse(body);
+    await db.query("UPDATE users SET name=$2,email=$3 WHERE id=$1",[a.id,v.name,v.email||null]);
+    await audit(db,a.id,"profile_updated",a.id);
+    return ok(await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1",[a.id]));
+  }
   if(route==="auth/logout" && post) {
     await db.query("UPDATE sessions SET revoked_at=now() WHERE id=$1",[a.session]);await audit(db,a.id,"logout",a.session);
     const res=ok();sessionCookie(res,req,"ba-session","",0);return res;
@@ -45,7 +52,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
-  if(route==="notifications" && get) return ok((await db.query("SELECT id,title,body,image_url,created_at FROM notifications WHERE recipient_id IS NULL OR recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $2",[a.id,listing(url)])).rows);
+  if(route==="notifications" && get) return ok((await db.query("SELECT id,title,body,image_url,created_at FROM notifications WHERE (recipient_id IS NULL AND created_by IS NOT NULL) OR recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $2",[a.id,listing(url)])).rows);
   if(route==="leaves" && get){const all=isAdmin(a)&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
   if(section==="leaves"&&id&&!action&&get){admin(a);const attachment=await one(db,"SELECT attachment_name,attachment_type,attachment_data FROM leave_requests WHERE id=$1",[idCheck(id)]);requireThat(attachment,404,"not_found");return ok(attachment);}
   if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);try{await sendAdminNotification(db,{title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
@@ -231,7 +238,7 @@ export async function dispatch(req:Request,parts:string[]) {
       try {body=JSON.parse(raw);} catch {throw new Problem(400,"invalid_fields");}
     }
     const path=parts.join("/");
-    if(path==="push/token"||path==="notifications/send"||path==="notifications"||["leaves","complaints","salaries"].includes(parts[0]))await ensureNotificationSchema();
+    if(path==="me"||path==="me/profile"||path==="push/token"||path==="notifications/send"||path==="notifications"||["leaves","complaints","salaries"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);

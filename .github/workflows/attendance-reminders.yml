@@ -2,14 +2,10 @@ name: Attendance reminders
 
 on:
   schedule:
-    - cron: "10,25,40,55 6 * * *"
-      timezone: Asia/Riyadh
-    - cron: "10 7 * * *"
-      timezone: Asia/Riyadh
-    - cron: "5,20,35,50 15 * * *"
-      timezone: Asia/Riyadh
-    - cron: "5 16 * * *"
-      timezone: Asia/Riyadh
+    - cron: "10,25,40,55 3 * * *"
+    - cron: "10 4 * * *"
+    - cron: "5,20,35,50 12 * * *"
+    - cron: "5 13 * * *"
   workflow_dispatch:
     inputs:
       kind:
@@ -31,8 +27,8 @@ jobs:
           MANUAL_KIND: ${{ inputs.kind }}
         run: |
           test -n "$CRON_SECRET"
-          if [ "$EVENT_SCHEDULE" = "10,25,40,55 6 * * *" ] || [ "$EVENT_SCHEDULE" = "10 7 * * *" ]; then KIND=in
-          elif [ "$EVENT_SCHEDULE" = "5,20,35,50 15 * * *" ] || [ "$EVENT_SCHEDULE" = "5 16 * * *" ]; then KIND=out
+          if [ "$EVENT_SCHEDULE" = "10,25,40,55 3 * * *" ] || [ "$EVENT_SCHEDULE" = "10 4 * * *" ]; then KIND=in
+          elif [ "$EVENT_SCHEDULE" = "5,20,35,50 12 * * *" ] || [ "$EVENT_SCHEDULE" = "5 13 * * *" ]; then KIND=out
           else KIND="$MANUAL_KIND"
           fi
           test "$KIND" = in -o "$KIND" = out

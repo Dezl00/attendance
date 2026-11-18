@@ -59,6 +59,14 @@ test("one database serves native and browser workflows with audited decisions",a
   mobile.authorization="Bearer "+quick.token;
   await expect(request("me/quick-login","DELETE",{},mobile));
   await expect(request("auth/quick","POST",credential,{"x-installation":mobile["x-installation"]}),401);
+  await expect(request("me/profile","PATCH",{name:"مريم",email:"employee@example.com",phone:"+966590099999"},mobile),422);
+  const profile=await expect(request("me/profile","PATCH",{name:"مريم",email:"employee@example.com"},mobile));
+  assert.equal(profile.phone,staffPhone);assert.equal(profile.email,"employee@example.com");
+  const compactReport=await expect(request("reports?type=monthly&layout=mobile","GET",undefined,mobile));
+  assert.ok(!compactReport.columns.includes("رقم الموظف"));
+  assert.ok(!compactReport.columns.includes("صافي الدقائق"));
+  assert.ok(!compactReport.columns.includes("الدقائق الفعلية"));
+  assert.ok(compactReport.columns.includes("ساعات إضافية"));
   const complaint=await expect(request("complaints","POST",{subject:"Work issue",message:"Please review this issue."},mobile));
   assert.equal((await expect(request("complaints","GET",undefined,mobile)))[0].id,complaint.id);
   assert.equal((await expect(request("complaints?all=1","GET",undefined,browser)))[0].id,complaint.id);
@@ -190,10 +198,13 @@ test("one database serves native and browser workflows with audited decisions",a
         sent.length=0;
         await expect(request(`leaves/${sick.id}/review`,"POST",{approve:false,response:"More evidence needed"},browser));
         assert.deepEqual(sent,[employeeToken]);
+        await db.query("INSERT INTO notifications(title,body,recipient_id) VALUES('Private admin message','Only owner',$1)",[owner.id]);
+        await db.query("INSERT INTO notifications(title,body) VALUES('Legacy unscoped system message','Do not broadcast')");
         const employeeNotices=await expect(request("notifications","GET",undefined,newDevice));
         assert.ok(employeeNotices.some((row:any)=>row.title==="تمت الموافقة على الإجازة"));
         assert.ok(employeeNotices.some((row:any)=>row.title==="تم رفض طلب الإجازة"));
         assert.ok(employeeNotices.some((row:any)=>row.title==="Test"));
+        assert.ok(!employeeNotices.some((row:any)=>["Private admin message","Legacy unscoped system message"].includes(row.title)));
         assert.ok(!employeeNotices.some((row:any)=>row.title==="طلب إجازة جديد"));
         await expect(request("push/token","DELETE",{token:employeeToken},newDevice));
       });

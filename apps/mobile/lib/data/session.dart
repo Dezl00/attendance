@@ -51,7 +51,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     if (!Platform.isAndroid) return Platform.isIOS;
     try {
       return await const MethodChannel('beyond/device_security').invokeMethod<bool>('available') ?? false;
-    } on PlatformException { return false; }
+    } on PlatformException { return false; } on MissingPluginException { return false; }
   }
   bool get quickEnabled => _quickOwner != null;
   Future<void> _verifyAndroidUser() async {
@@ -60,7 +60,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       final verified=await const MethodChannel('beyond/device_security').invokeMethod<bool>('authenticate',
         {'title':locale=='ar'?'تأكيد الدخول السريع':'Confirm quick sign-in'});
       if(verified!=true)throw const Failure('device_auth');
-    } on PlatformException {throw const Failure('device_auth');}
+    } on PlatformException {throw const Failure('device_auth');} on MissingPluginException {throw const Failure('device_auth');}
   }
   Future<void> setQuickLogin() async {
     if (!await _hasDeviceSecurity()) throw const Failure('device_auth');
@@ -73,7 +73,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       await secure.write(key:'$_key:quickOwner',value:owner!);
       _quickOwner=owner;
       notifyListeners();
-    } catch (_) { throw const Failure('device_auth'); }
+    } on Failure { rethrow; } on PlatformException { throw const Failure('device_auth'); }
   }
   Future<void> disableQuickLogin() async {
     if(owner!=null && _quickOwner==owner)await api.json('me/quick-login',method:'DELETE');
@@ -141,7 +141,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+7',
+      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+9',
     }) as Json;
     await _acceptLogin(data,offerQuickLogin);
   }

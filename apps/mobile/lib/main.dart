@@ -250,7 +250,7 @@ class _AppShellState extends State<AppShell> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Icon(
-                Icons.fingerprint_rounded,
+                Icons.access_time_rounded,
                 size: 44,
                 color: Color(0xff102b55),
               ),
@@ -333,9 +333,9 @@ class _AppShellState extends State<AppShell> {
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
-    final accountPage = !s.admin && selected == accountIndex;
-    final mainHeader = s.admin || (!s.admin && selected == 0);
-    final compactHeader = !s.admin && !mainHeader && !accountPage;
+    final accountPage = selected == accountIndex;
+    final mainHeader = selected == 0;
+    final compactHeader = !s.admin && !mainHeader && !accountPage && selected != 2;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: (accountPage && !lightStatusBar
@@ -425,7 +425,7 @@ class _AppShellState extends State<AppShell> {
                         children: [
                           Expanded(child: Text(t(context, titles[selected]),
                             style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w400))),
-                          IconTheme(data: const IconThemeData(color: Colors.white), child: NotificationMenu(session: s)),
+                          TextButton(onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:s,day:dayKey(riyadh()))),child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white))),
                         ],
                       ),
                     ),

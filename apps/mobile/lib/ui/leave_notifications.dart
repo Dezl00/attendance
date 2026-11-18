@@ -7,7 +7,7 @@ import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
 
-class LeaveRequestPage extends StatefulWidget {
+class LeaveRequestPage extends StatefulWidget implements OwnPageHeader {
   const LeaveRequestPage({super.key,required this.session});
   final Session session;
   @override State<LeaveRequestPage> createState()=>_LeaveRequestPageState();
@@ -19,6 +19,8 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
   PlatformFile? attachment;
   Uint8List? attachmentBytes;
   bool busy=false,formOpen=false;
+  StateSetter? updateDialog;
+  void updateForm(VoidCallback change){setState(change);updateDialog?.call((){});}
   int revision=0;
   @override void dispose(){reason.dispose();super.dispose();}
   Future<void> pickAttachment()async{
@@ -30,14 +32,14 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
       if(length>3*1024*1024){if(mounted)notify(context,t(context,'Attachment too large'));return;}
       final bytes=file.bytes;
       if(bytes==null){if(mounted)notify(context,issue(context,const Failure('invalid_fields')));return;}
-      if(mounted)setState((){attachment=file;attachmentBytes=bytes;});
+      if(mounted)updateForm((){attachment=file;attachmentBytes=bytes;});
     }catch(e){if(mounted)notify(context,issue(context,e));}
   }
   Future<void> submit()async{
     if(!form.currentState!.validate())return;
     if(end.isBefore(start)){notify(context,t(context,'Choose a valid date range'));return;}
     if(kind=='sick'&&attachmentBytes==null){notify(context,t(context,'Medical proof is required'));return;}
-    setState(()=>busy=true);
+    updateForm(()=>busy=true);
     try{
       final file=kind=='sick'?attachment:null,bytes=kind=='sick'?attachmentBytes:null;
       await widget.session.api.json('leaves',method:'POST',body:{'kind':kind,'start_day':dayKey(start),'end_day':dayKey(end),'reason':reason.text.trim(),
@@ -46,36 +48,40 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
         if(file!=null&&bytes!=null)'attachment_data':'data:${_mime(file.name)};base64,${base64Encode(bytes)}',
       });
       if(!mounted)return;
+      if(formOpen)Navigator.pop(context);
       reason.clear();setState((){attachment=null;attachmentBytes=null;formOpen=false;revision++;});
       notify(context,t(context,'Leave request sent'),error:false);
     }catch(e){if(mounted)notify(context,issue(context,e));}
-    finally{if(mounted)setState(()=>busy=false);}
+    finally{if(mounted)updateForm(()=>busy=false);}
   }
   String _mime(String name){final ext=name.toLowerCase().split('.').last;return ext=='pdf'?'application/pdf':ext=='png'?'image/png':'image/jpeg';}
   Future<void> chooseDate(bool isStart)async{
     final selected=await showLatinDatePicker(context,initialDate:isStart?start:end,firstDate:DateTime(2020),lastDate:DateTime(riyadh().year+3));
-    if(selected!=null)setState(()=>isStart?start=selected:end=selected);
+    if(selected!=null)updateForm(()=>isStart?start=selected:end=selected);
   }
-  @override Widget build(BuildContext context)=>RemoteList(
-    key:ValueKey(revision),api:widget.session.api,path:'leaves',statusFilter:true,
-    header:[Panel(children:[ExpansionTile(
-      title:Text(t(context,'New leave request'),style:Theme.of(context).textTheme.titleMedium),
-      trailing:Text(formOpen?'−':'+',style:Theme.of(context).textTheme.titleLarge),
-      onExpansionChanged:(open)=>setState(()=>formOpen=open),
-      tilePadding:EdgeInsets.zero,childrenPadding:const EdgeInsets.only(top:12),
-      children:[Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+  Future<void> openForm()async{
+    setState(()=>formOpen=true);
+    await showFormDialog(context,'Request leave',StatefulBuilder(builder:(c,setDialog){
+      updateDialog=setDialog;
+      return Pane(children:[Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         DropdownButtonFormField<String>(initialValue:kind,isExpanded:true,decoration:InputDecoration(labelText:t(context,'Leave type')),items:[
           DropdownMenuItem(value:'ordinary',child:Text(t(context,'Ordinary leave'))),DropdownMenuItem(value:'sick',child:Text(t(context,'Sick leave'))),
-        ],onChanged:(value)=>setState(()=>kind=value??'ordinary')),
+        ],onChanged:(value)=>updateForm(()=>kind=value??'ordinary')),
         const SizedBox(height:10),
         Row(children:[Expanded(child:ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'From')),subtitle:Text(latinDigits(dayKey(start)),textDirection:TextDirection.ltr),onTap:()=>chooseDate(true))),
           Expanded(child:ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'To')),subtitle:Text(latinDigits(dayKey(end)),textDirection:TextDirection.ltr),onTap:()=>chooseDate(false)))]),
         if(kind=='sick')Padding(padding:const EdgeInsets.only(bottom:12),child:OutlinedButton.icon(onPressed:busy?null:pickAttachment,icon:const Icon(Icons.attach_file),label:Text(attachment?.name??t(context,'Attach medical proof')))),
         field(context,reason,'Reason',lines:3),
         Submit(label:'Submit leave request',enabled:!busy,action:submit),
-      ]))],
-    )])],
-    builder:(c,row,_)=>LeaveCard(row:row,name:widget.session.user?['name']?.toString()??'—'),
+      ]))]);
+    }));
+    updateDialog=null;
+    if(mounted)setState(()=>formOpen=false);
+  }
+  @override Widget build(BuildContext context)=>Scaffold(
+    appBar:pageHeader(context,Localizations.localeOf(context).languageCode=='ar'?'الإجازات':'Leaves',actions:[TextButton(onPressed:openForm,child:Text(t(context,'Request leave'),style:const TextStyle(color:Colors.white)))]),
+    body:RemoteList(key:ValueKey(revision),api:widget.session.api,path:'leaves',statusFilter:true,
+      builder:(c,row,_)=>LeaveCard(row:row,name:widget.session.user?['name']?.toString()??'—')),
   );
 }
 
@@ -275,7 +281,7 @@ class _NotificationMenuState extends State<NotificationMenu>{
       final request=session.api.json('notifications');
       showDialog<void>(context:context,barrierColor:Colors.black12,builder:(dialogContext)=>SafeArea(
         child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.fromLTRB(12,60,12,12),
-          child:Material(elevation:6,borderRadius:BorderRadius.circular(20),clipBehavior:Clip.antiAlias,
+          child:Material(elevation:0,borderRadius:BorderRadius.circular(26),clipBehavior:Clip.antiAlias,
             child:ConstrainedBox(constraints:BoxConstraints(maxWidth:360,maxHeight:MediaQuery.sizeOf(dialogContext).height*.7),
               child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
                 Padding(padding:const EdgeInsetsDirectional.fromSTEB(18,8,8,4),child:Row(children:[
@@ -310,7 +316,7 @@ class NotificationList extends StatelessWidget {
   const NotificationList({super.key,required this.session});
   final Session session;
   @override Widget build(BuildContext context)=>RemoteList(api:session.api,path:'notifications',builder:(c,row,_)=>Panel(children:[
-    Row(crossAxisAlignment:CrossAxisAlignment.start,children:[const Icon(Icons.notifications_active_outlined),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+    Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(c).colorScheme.primary.withValues(alpha:.08),borderRadius:BorderRadius.circular(16)),child:Icon(Icons.notifications_outlined,color:Theme.of(c).colorScheme.primary)),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text(row['title'],style:Theme.of(c).textTheme.titleMedium),Text(row['body']),const SizedBox(height:6),Text(stamp(row['created_at']),style:Theme.of(c).textTheme.bodySmall),
       if(row['image_url']!=null)Padding(padding:const EdgeInsets.only(top:12),child:Image.network(row['image_url'],errorBuilder:(_,__,___)=>const SizedBox.shrink())),
     ]))]),

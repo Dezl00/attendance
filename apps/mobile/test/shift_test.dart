@@ -11,7 +11,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   for (final width in [320.0, 1024.0]) {
-    testWidgets('pending shift shows capture times and scheduled net daily hours on $width', (tester) async {
+    testWidgets('pending shift shows capture times and elapsed hours stopped at checkout on $width', (tester) async {
       sqfliteFfiInit();
       final fixture = (await tester.runAsync(() async {
         final dir = await Directory.systemTemp.createTemp('attendance-shift-');
@@ -34,12 +34,12 @@ void main() {
           home: Scaffold(body: SingleChildScrollView(child: ShiftCard(session: session)))));
         expect(find.text('9:00 AM'), findsOneWidget);
         expect(find.text('10:30 AM'), findsOneWidget);
-        expect(find.text('8 hours'), findsOneWidget);
+        expect(find.text('01:30:00'), findsOneWidget);
         expect(find.text('Completed'), findsNothing);
         expect(find.byIcon(Icons.cloud_upload_outlined), findsOneWidget);
         expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed, isNull);
         await tester.pump(const Duration(seconds: 5));
-        expect(find.text('8 hours'), findsOneWidget);
+        expect(find.text('01:30:00'), findsOneWidget);
         expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox());
