@@ -3,63 +3,57 @@ import 'package:flutter/material.dart';
 
 /// Place once above the router. Signal ready when local startup resolves.
 class BrandSplash extends StatefulWidget {
-  const BrandSplash({super.key, required this.ready, required this.child});
+  const BrandSplash({super.key, required this.ready, required this.child, this.onFinished});
 
   final bool ready;
   final Widget child;
+  final VoidCallback? onFinished;
 
   @override
   State<BrandSplash> createState() => _BrandSplashState();
 }
 
-class _BrandSplashState extends State<BrandSplash> {
-  bool _leaving = false;
-  bool _finished = false;
-  bool _markReady = false;
-  bool _requestedMark = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_requestedMark) return;
-    _requestedMark = true;
-    precacheImage(const AssetImage('assets/brand/mark.png'), context).then((_) {
-      if (!mounted) return;
-      _markReady = true;
-      _exitIfReady();
-    });
+class _BrandSplashState extends State<BrandSplash> with SingleTickerProviderStateMixin {
+  bool announced=false;
+  void announce(){
+    if(announced || !widget.ready || !intro.isCompleted)return;
+    announced=true;
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)widget.onFinished?.call();});
   }
+  @override void didUpdateWidget(BrandSplash oldWidget){super.didUpdateWidget(oldWidget);announce();}
+  late final AnimationController intro=AnimationController(vsync:this,
+    duration:const Duration(milliseconds:2500),animationBehavior:AnimationBehavior.preserve)
+    ..addStatusListener((status){if(status==AnimationStatus.completed){announce();setState((){});}})
+    ..forward();
 
-  @override
-  void didUpdateWidget(covariant BrandSplash oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _exitIfReady();
-  }
+  @override void dispose(){intro.dispose();super.dispose();}
 
-  void _exitIfReady() {
-    if (!_markReady || !widget.ready || _leaving || _finished) return;
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    setState(() {
-      _leaving = true;
-      _finished = reduceMotion;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(fit: StackFit.expand, children: [
-      ExcludeFocus(excluding: !_finished, child: ExcludeSemantics(
-        excluding: !_finished,
-        child: IgnorePointer(ignoring: !_finished, child: widget.child),
-      )),
-      if (!_finished)
-        AnimatedOpacity(
-          opacity: _leaving ? 0 : 1,
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          onEnd: () { if (_leaving) setState(() => _finished = true); },
-          child: ColoredBox(color: Theme.of(context).colorScheme.surface, child: const Center(child: _SplashMark())),
-        ),
+  @override Widget build(BuildContext context){
+    final finished=intro.isCompleted && widget.ready;
+    final reduced=MediaQuery.disableAnimationsOf(context);
+    final dark=MediaQuery.platformBrightnessOf(context)==Brightness.dark;
+    final ink=dark?const Color(0xfff1f6ff):const Color(0xff183452);
+    Widget word(String value,FontWeight weight,double visibility)=>Opacity(opacity:visibility,
+      child:Transform.translate(offset:Offset(0,10*(1-visibility)),child:Text(value,
+        style:TextStyle(fontFamily:'IBM Plex Sans',fontSize:23,fontWeight:weight,color:ink,decoration:TextDecoration.none))));
+    return Stack(textDirection:TextDirection.ltr,fit:StackFit.expand,children:[
+      ExcludeFocus(excluding:!finished,child:ExcludeSemantics(excluding:!finished,child:IgnorePointer(ignoring:!finished,child:widget.child))),
+      if(!finished)AnimatedBuilder(animation:intro,child:const _SplashMark(),builder:(context,mark){
+        double phase(double start,double end)=>Curves.easeOutCubic.transform(((intro.value-start)/(end-start)).clamp(0.0,1.0));
+        final lift=reduced?1.0:phase(.30,.55);
+        final first=reduced?1.0:phase(.37,.61);
+        final second=reduced?1.0:phase(.47,.73);
+        return Opacity(opacity:widget.ready && !reduced?1-phase(.93,1):1,
+          child:ColoredBox(color:dark?const Color(0xff080808):Colors.white,child:Directionality(textDirection:TextDirection.ltr,
+            child:Center(child:SizedBox(height:220,width:280,child:Stack(alignment:Alignment.center,children:[
+              Transform.translate(offset:Offset(0,-22*lift),child:mark),
+              Positioned(bottom:5,left:0,right:0,child:FittedBox(fit:BoxFit.scaleDown,child:Row(mainAxisSize:MainAxisSize.min,children:[
+                word('Beyond',FontWeight.w600,first),const SizedBox(width:3),word('Attendance',FontWeight.w400,second),
+              ]))),
+            ]))),
+          )),
+        );
+      }),
     ]);
   }
 }

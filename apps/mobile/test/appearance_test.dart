@@ -1,7 +1,9 @@
 import 'package:beyond_attendance/main.dart';
+import 'package:beyond_attendance/brand_splash.dart';
 import 'package:beyond_attendance/ui/common.dart';
 import 'package:beyond_attendance/ui/project_proximity.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:beyond_attendance/ui/service_icon.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,6 +16,25 @@ void main() {
     expect(dark.surface, isNot(light.surface));
   });
 
+  testWidgets('startup lifts the logo at 750 ms and reveals the two words in order',(tester)async{
+    await tester.pumpWidget(const BrandSplash(ready:true,child:SizedBox.expand()));
+    double opacity(String word)=>tester.widget<Opacity>(find.ancestor(of:find.text(word),matching:find.byType(Opacity)).first).opacity;
+    final mark=find.byType(Image);
+    final initialY=tester.getCenter(mark).dy;
+    await tester.pump(const Duration(milliseconds:740));
+    expect(tester.getCenter(mark).dy,initialY);
+    await tester.pump(const Duration(milliseconds:320));
+    expect(tester.getCenter(mark).dy,lessThan(initialY));
+    expect(opacity('Beyond'),greaterThan(0));
+    expect(opacity('Attendance'),0);
+    await tester.pump(const Duration(milliseconds:1000));
+    expect(opacity('Attendance'),1);
+    await tester.pump(const Duration(milliseconds:440));
+    await tester.pump(const Duration(milliseconds:16));
+    expect(find.text('Beyond'),findsNothing);
+    expect(tester.takeException(),isNull);
+  });
+
   testWidgets('the person and diameter stay visible in a narrow map', (tester) async {
     final fix = Position(latitude:24,longitude:46,accuracy:4,altitude:0,altitudeAccuracy:0,
       heading:0,headingAccuracy:0,speed:0,speedAccuracy:0,timestamp:DateTime(2026));
@@ -22,7 +43,7 @@ void main() {
         fix:fix,showSiteLabel:true)))));
     await tester.pump();
     expect(find.text('Zone diameter 150 m'),findsOneWidget);
-    final person=tester.getRect(find.byIcon(Icons.person_rounded));
+    final person=tester.getRect(find.byWidgetPredicate((w)=>w is ServiceIcon && w.symbol==ServiceSymbol.person));
     expect(person.overlaps(tester.getRect(find.text('North office'))),isFalse);
     expect(person.overlaps(tester.getRect(find.text('Zone diameter 150 m'))),isFalse);
     expect(tester.takeException(),isNull);

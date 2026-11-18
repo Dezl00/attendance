@@ -7,6 +7,8 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
+import 'service_icon.dart';
+import 'dart:math' as math;
 import 'employee.dart';
 import 'employee_services.dart';
 
@@ -314,37 +316,64 @@ class _InboxHeader extends StatelessWidget {
   final bool showTitle;
   @override Widget build(BuildContext context){
     final count=session.inbox.unread;
-    return Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
-      if(showTitle)Text(t(context,'Notifications'),style:Theme.of(context).textTheme.titleMedium),
+    final readButton=TextButton.icon(
+      onPressed:count==0?null:() async {
+        try{await session.inbox.change();}catch(e){if(context.mounted)notify(context,issue(context,e));}
+      },
+      style:TextButton.styleFrom(
+        backgroundColor:const Color(0xffe8f2ff),foregroundColor:const Color(0xff215b9d),
+        disabledForegroundColor:const Color(0xff677c91),minimumSize:const Size(0,30),
+        visualDensity:VisualDensity.compact,padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),
+        shape:const StadiumBorder()),
+      icon:ServiceIcon(ServiceSymbol.readAll,color:count>0?const Color(0xff215b9d):const Color(0xff677c91),size:16),
+      label:Text(t(context,'Read all'),style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),
+    );
+    final title=Row(mainAxisSize:MainAxisSize.min,spacing:6,children:[
+      if(showTitle)Flexible(child:Text(t(context,'Notifications'),maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.titleSmall)),
       if(count>0)Badge(label:Text('$count'),backgroundColor:accountBlue,textColor:Colors.white),
-      TextButton.icon(
-        onPressed:count==0?null:() async {
-          try{await session.inbox.change();}catch(e){if(context.mounted)notify(context,issue(context,e));}
-        },
-        style:TextButton.styleFrom(backgroundColor:const Color(0xffe7f0ff),foregroundColor:const Color(0xff1556a5),
-          minimumSize:const Size(0,36),padding:const EdgeInsets.symmetric(horizontal:10),shape:const StadiumBorder()),
-        icon:const Icon(Icons.done_all_rounded,size:16),label:Text(t(context,'Read all')),
-      ),
+    ]);
+    if(!showTitle)return Row(mainAxisSize:MainAxisSize.min,spacing:6,children:[title,readButton]);
+    return Row(textDirection:TextDirection.ltr,children:[
+      readButton,const SizedBox(width:8),Expanded(child:Align(alignment:Alignment.centerRight,child:title)),
     ]);
   }
 }
 
 class _NoticeTile extends StatelessWidget {
-  const _NoticeTile(this.row,{required this.open,this.remove});
+  const _NoticeTile(this.row,{required this.open,this.remove,this.compact=false});
   final Json row;
   final VoidCallback open;
   final VoidCallback? remove;
+  final bool compact;
   @override Widget build(BuildContext context){
     final unread=row['read_at']==null;
     final theme=Theme.of(context);
-    return ListTile(
-      onTap:open,
-      leading:Icon(unread?Icons.mark_email_unread_outlined:Icons.drafts_outlined,size:21,
-        color:unread?accountBlue:theme.colorScheme.onSurfaceVariant),
-      title:Text(row['title'],style:TextStyle(fontWeight:unread?FontWeight.w600:FontWeight.w400)),
-      subtitle:Text("${row['body']}\n${stamp(row['created_at'])}",maxLines:4,overflow:TextOverflow.ellipsis),
-      trailing:remove==null?null:IconButton(tooltip:t(context,'Delete notification'),onPressed:remove,icon:const Icon(Icons.delete_outline_rounded,size:20)),
-    );
+    final dark=theme.brightness==Brightness.dark;
+    final accent=dark?const Color(0xffa8cdff):const Color(0xff346ea6);
+    final symbol=switch(row['destination']){
+      'leaves'=>ServiceSymbol.leave,'complaints'=>ServiceSymbol.complaint,
+      'corrections'=>ServiceSymbol.correction,'salaries'=>ServiceSymbol.wallet,
+      'attendance'=>ServiceSymbol.clock,_=>ServiceSymbol.bell,
+    };
+    return Padding(padding:const EdgeInsets.only(bottom:6),child:Material(
+      color:unread?(dark?const Color(0xff202d3c):const Color(0xfff0f6fd)):(dark?const Color(0xff26292d):const Color(0xfff5f6f7)),
+      borderRadius:BorderRadius.circular(14),clipBehavior:Clip.antiAlias,child:InkWell(onTap:open,
+        child:Padding(padding:EdgeInsets.symmetric(horizontal:10,vertical:compact?8:12),child:Row(children:[
+          Container(width:32,height:32,alignment:Alignment.center,
+            decoration:BoxDecoration(color:accent.withValues(alpha:.11),borderRadius:BorderRadius.circular(10)),
+            child:ServiceIcon(symbol,color:accent,size:19)),
+          const SizedBox(width:9),
+          Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+            Text(row['title'],maxLines:compact?1:2,overflow:TextOverflow.ellipsis,
+              style:theme.textTheme.bodyMedium?.copyWith(fontWeight:unread?FontWeight.w600:FontWeight.w400)),
+            if((row['body']??'').toString().isNotEmpty)Text(row['body'],maxLines:compact?1:3,overflow:TextOverflow.ellipsis,
+              style:theme.textTheme.bodySmall?.copyWith(color:theme.colorScheme.onSurfaceVariant)),
+            if(!compact)Text(stamp(row['created_at']),style:theme.textTheme.labelSmall),
+          ])),
+          if(remove!=null)IconButton(tooltip:t(context,'Delete notification'),onPressed:remove,icon:const Icon(Icons.delete_outline_rounded,size:19)),
+        ])),
+      ),
+    ));
   }
 }
 
@@ -361,17 +390,14 @@ class _NotificationMenuState extends State<NotificationMenu>{
     icon:Badge.count(count:session.inbox.unread,isLabelVisible:session.inbox.unread>0,child:const Icon(Icons.notifications_none_rounded,color:Colors.white)),
     onPressed:()=>showDialog<void>(context:context,barrierColor:Colors.black12,builder:(dialogContext)=>SafeArea(
       child:Align(alignment:AlignmentDirectional.topEnd,child:Padding(padding:const EdgeInsets.fromLTRB(12,60,12,12),
-        child:Material(borderRadius:BorderRadius.circular(24),clipBehavior:Clip.antiAlias,
-          child:ConstrainedBox(constraints:BoxConstraints(maxWidth:360,maxHeight:MediaQuery.sizeOf(dialogContext).height*.7),
+        child:Material(borderRadius:BorderRadius.circular(18),clipBehavior:Clip.antiAlias,
+          child:ConstrainedBox(constraints:BoxConstraints(maxWidth:310,maxHeight:math.min(350,MediaQuery.sizeOf(dialogContext).height*.53)),
             child:ListenableBuilder(listenable:session.inbox,builder:(_,__)=>Column(mainAxisSize:MainAxisSize.min,children:[
-              Padding(padding:const EdgeInsetsDirectional.fromSTEB(16,8,4,4),child:Row(children:[
-                Expanded(child:_InboxHeader(session)),
-                IconButton(tooltip:t(context,'Close'),onPressed:()=>Navigator.pop(dialogContext),icon:const Icon(Icons.close,size:20)),
-              ])),
-              Flexible(child:ListView(shrinkWrap:true,children:[
+              Padding(padding:const EdgeInsets.fromLTRB(12,5,12,2),child:_InboxHeader(session)),
+              Flexible(child:ListView(shrinkWrap:true,padding:const EdgeInsets.symmetric(horizontal:9),children:[
                 if(session.inbox.error!=null)Hint(session.inbox.error!,retry:session.inbox.load)
-                else if(session.inbox.page>0 && session.inbox.rows.isEmpty)EmptyState(title:t(context,'No notifications'),height:140),
-                for(final row in session.inbox.rows.take(5))_NoticeTile(row,open:(){
+                else if(session.inbox.page>0 && session.inbox.rows.isEmpty)EmptyState(title:t(context,'No notifications'),height:100),
+                for(final row in session.inbox.rows.take(3))_NoticeTile(row,compact:true,open:(){
                   Navigator.pop(dialogContext);openNotification(context,session,row);
                 }),
               ])),
@@ -395,10 +421,9 @@ class _NotificationListState extends State<NotificationList>{
   @override void initState(){super.initState();unawaited(session.inbox.load());}
   @override Widget build(BuildContext context)=>ListenableBuilder(listenable:session.inbox,builder:(_,__)=>Scaffold(
     appBar:pageHeader(context,'Notifications',actions:[Padding(padding:const EdgeInsetsDirectional.only(end:12),child:_InboxHeader(session,showTitle:false))]),
-    body:Pane(onRefresh:()=>session.inbox.load(force:true),
+    body:Pane(emptyTitle:session.inbox.page>0 && session.inbox.rows.isEmpty?t(context,'No notifications'):null,onRefresh:()=>session.inbox.load(force:true),
     children:[
       if(session.inbox.error!=null)Hint(session.inbox.error!,retry:session.inbox.load),
-      if(session.inbox.page>0 && session.inbox.rows.isEmpty)EmptyState(title:t(context,'No notifications')),
       for(final row in session.inbox.rows)_NoticeTile(row,open:()=>openNotification(context,session,row),remove:() async {
         try{await session.inbox.change(id:row['id'] as String,delete:true);}
         catch(e){if(context.mounted)notify(context,issue(context,e));}

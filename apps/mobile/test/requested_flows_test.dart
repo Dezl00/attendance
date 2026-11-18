@@ -4,6 +4,9 @@ import 'package:beyond_attendance/data/session.dart';
 import 'package:beyond_attendance/main.dart';
 import 'package:beyond_attendance/ui/leave_notifications.dart';
 import 'package:beyond_attendance/ui/shift.dart';
+import 'package:beyond_attendance/ui/employee.dart';
+import 'package:beyond_attendance/ui/service_icon.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite/sqflite.dart';
@@ -51,6 +54,43 @@ void main(){
     await tester.pumpWidget(app(child));
   }
 
+  Future<void> arabicPhone(WidgetTester tester,Widget child)async{
+    tester.view.devicePixelRatio=1;
+    tester.view.physicalSize=const Size(320,568);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(locale:const Locale('ar'),supportedLocales:const [Locale('ar')],
+      localizationsDelegates:GlobalMaterialLocalizations.delegates,theme:appTheme(false,'ar'),home:Scaffold(body:child)));
+    await tester.pumpAndSettle();
+  }
+  testWidgets('Arabic inbox keeps the read action on the left and shows service icons',(tester)async{
+    api.notices[0]['title']='تذكير الحضور';api.notices[1]['title']='الموافقة على الإجازة';
+    await arabicPhone(tester,NotificationMenu(session:session));
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded));await tester.pumpAndSettle();
+    expect(tester.getCenter(find.text('قراءة الكل')).dx,lessThan(tester.getCenter(find.text('الإشعارات')).dx));
+    for(final symbol in [ServiceSymbol.readAll,ServiceSymbol.leave,ServiceSymbol.bell]){
+      expect(find.byWidgetPredicate((w)=>w is ServiceIcon && w.symbol==symbol),findsOneWidget);
+    }
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('empty Arabic correction tabs fit the viewport',(tester)async{
+    await arabicPhone(tester,Corrections(session:session));
+    expect(find.byType(ChoiceChip),findsNWidgets(4));
+    for(var index=0;index<4;index++){
+      final tab=find.byType(ChoiceChip).at(index);
+      await tester.ensureVisible(tab);await tester.tap(tab);await tester.pumpAndSettle();
+      final scroll=tester.state<ScrollableState>(find.byWidgetPredicate((w)=>w is Scrollable && w.axisDirection==AxisDirection.down));
+      expect(scroll.position.maxScrollExtent,0);
+    }
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('Arabic correction times keep the period after the digits',(tester)async{
+    await arabicPhone(tester,const CorrectionCard(row:{'work_day':'2026-11-18','requested_in':'2026-11-18T03:00:00Z','requested_out':'2026-11-18T12:45:00Z'}));
+    expect(tester.getCenter(find.text('ص')).dx,greaterThan(tester.getCenter(find.text('6:00')).dx));
+    expect(tester.getCenter(find.text('م')).dx,greaterThan(tester.getCenter(find.text('3:45')).dx));
+    expect(find.textContaining(RegExp('[٠-٩]')),findsNothing);
+    expect(find.byWidgetPredicate((w)=>w is SizedBox && w.width==96),findsNWidgets(2));
+  });
   testWidgets('login has separate equal-height buttons and disables unsaved quick login',(tester)async{
     await render(tester,Login(session:session));
     final fingerprint=find.widgetWithIcon(FilledButton,Icons.fingerprint);

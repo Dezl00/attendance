@@ -40,9 +40,10 @@ class _StartupState extends State<Startup> {
       final local = await LocalStore.open();
       final value = Session(Api(apiOrigin), local);
       if (!mounted) return;
-      setState(() => session = value);
       await value.initialize();
-      if(mounted)unawaited(value.pushNotifications.requestFirstRunPermissions());
+      if(!mounted){value.dispose();return;}
+      setState(() {session=value;error=null;});
+
     } catch (e) {
       if (mounted) setState(() => error = e);
     }
@@ -56,15 +57,15 @@ class _StartupState extends State<Startup> {
 
   @override
   Widget build(BuildContext context) {
-    if (session != null) return AttendanceApp(session: session!);
-    return MaterialApp(
+    return BrandSplash(ready:session!=null || error!=null,onFinished:(){
+      final value=session;
+      if(value!=null)unawaited(value.pushNotifications.requestFirstRunPermissions());
+    },child:session!=null?AttendanceApp(session:session!):MaterialApp(
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: BrandSplash(
-        ready: error != null,
-        child: Scaffold(
+      home: Scaffold(
           body: Center(
             child: error == null
                 ? const SizedBox()
@@ -82,8 +83,7 @@ class _StartupState extends State<Startup> {
                   ),
           ),
         ),
-      ),
-    );
+    ));
   }
 }
 
@@ -205,14 +205,11 @@ class AttendanceApp extends StatelessWidget {
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
       builder:(context,child)=>Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]),
-      home: BrandSplash(
-        ready: session.ready,
-        child: session.user == null
+      home: session.user == null
             ? Login(session: session)
             : session.mustChange
             ? PasswordPage(session: session, requiredChange: true)
             : AppShell(key: ValueKey(session.owner), session: session),
-      ),
     ),
   );
 }
@@ -425,7 +422,7 @@ class _AppShellState extends State<AppShell> {
                 ),
               ),
             ),
-            if (compactHeader) SizedBox(height:64+MediaQuery.paddingOf(context).top,child:pageHeader(context,titles[selected],actions:[TextButton(onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:s,day:dayKey(riyadh()))),child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white)))])),
+            if (compactHeader) SizedBox(height:64+MediaQuery.paddingOf(context).top,child:pageHeader(context,titles[selected],actions:[HeaderAddButton(label:'Request correction',onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:s,day:dayKey(riyadh()))))])),
             Expanded(
               child: SafeArea(
                 top: accountPage,

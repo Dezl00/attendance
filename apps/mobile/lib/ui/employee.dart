@@ -81,7 +81,7 @@ class _HistoryState extends State<History> {
   @override Widget build(BuildContext context) {
     final rows=[...widget.session.history,...extra];
     final shown=calendar?rows.where((r)=>r['work_day']==dayKey(selected)):rows;
-    return Pane(onRefresh:()async{await widget.session.refresh();setState((){extra.clear();page=1;more=true;});},children:[
+    return Pane(emptyTitle:shown.isEmpty?t(context,'No attendance on this day'):null,onRefresh:()async{await widget.session.refresh();setState((){extra.clear();page=1;more=true;});},children:[
       if(calendar)...[
         Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month-1,1)),icon:const Icon(Icons.chevron_left)),
@@ -102,7 +102,6 @@ class _HistoryState extends State<History> {
         })),
       ],
       const SizedBox(height:16),
-      if(shown.isEmpty)EmptyState(title:t(context,'No attendance on this day'),height:230),
       for(final row in shown)card(row),
       if(more&&widget.session.history.length==80)TextButton(onPressed:fetching?null:loadMore,child:Text(t(context,'Load more'))),
     ]);
@@ -118,8 +117,8 @@ class _CorrectionsState extends State<Corrections>{
   Session get session=>widget.session;
   bool get all=>widget.all;
   @override Widget build(BuildContext context)=>Scaffold(appBar:
-    pageHeader(context,'Corrections',actions:[if(!all)TextButton(onPressed:()async{await showFormDialog(context,'Request correction',CorrectionForm(session:session,day:dayKey(riyadh())));if(mounted)setState(()=>revision++);},child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white)))]),
-    body:RemoteList(key:ValueKey(revision),api:session.api,path:'corrections',query:{if(all)'all':'1'},emptyTitle:'No correction requests',builder:(context,row,reload)=>CorrectionCard(
+    pageHeader(context,'Corrections',actions:[if(!all)HeaderAddButton(label:'Request correction',onPressed:()async{await showFormDialog(context,'Request correction',CorrectionForm(session:session,day:dayKey(riyadh())));if(mounted)setState(()=>revision++);})]),
+    body:RemoteList(key:ValueKey(revision),api:session.api,path:'corrections',statusFilter:true,query:{if(all)'all':'1'},emptyTitle:'No correction requests',builder:(context,row,reload)=>CorrectionCard(
       row:row,name:all?row['name']?.toString():null,
       actions:all&&row['status']=='review'?[ReviewActions(session:session,path:'corrections/${row['id']}/review',reload:reload)]:const [],
     )),
@@ -131,11 +130,11 @@ class CorrectionCard extends StatelessWidget {
   final String? name;
   final List<Widget> actions;
   Color _blue(BuildContext context)=>Theme.of(context).brightness==Brightness.dark?const Color(0xff9fc5ff):const Color(0xff245a9d);
-  String _time(BuildContext context,dynamic value){
-    if(value==null)return '—';
-    final parsed=DateTime.tryParse(value.toString());if(parsed==null)return latinDigits(value.toString());
+  List<String> _time(BuildContext context,dynamic value){
+    if(value==null)return ['—'];
+    final parsed=DateTime.tryParse(value.toString());if(parsed==null)return [latinDigits(value.toString())];
     final date=riyadh(parsed),hour=date.hour%12==0?12:date.hour%12;
-    return latinDigits('$hour:${date.minute.toString().padLeft(2,'0')} ${t(context,date.hour<12?'AM':'PM')}');
+    return ['$hour:${date.minute.toString().padLeft(2,'0')}',t(context,date.hour<12?'AM':'PM')];
   }
   @override Widget build(BuildContext context){
     final theme=Theme.of(context),status=row['status']?.toString()??'review',dark=theme.brightness==Brightness.dark;
@@ -147,14 +146,15 @@ class CorrectionCard extends StatelessWidget {
     Widget timeRow(String title,dynamic value,IconData icon)=>Row(children:[
       Icon(icon,size:19,color:_blue(context)),const SizedBox(width:8),
       Expanded(child:Text(t(context,title),style:theme.textTheme.bodyMedium)),
-      Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:theme.brightness==Brightness.dark?const Color(0xff202d3d):const Color(0xffedf4fc),borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[
-        Icon(Icons.access_time_rounded,size:14,color:_blue(context)),const SizedBox(width:5),Text(_time(context,value),textDirection:TextDirection.ltr,style:theme.textTheme.labelMedium?.copyWith(color:_blue(context),fontWeight:FontWeight.w600)),
-      ])),
+      SizedBox(width:96,child:Container(padding:const EdgeInsets.symmetric(horizontal:6,vertical:6),decoration:BoxDecoration(color:theme.brightness==Brightness.dark?const Color(0xff202d3d):const Color(0xffedf4fc),borderRadius:BorderRadius.circular(10)),child:FittedBox(fit:BoxFit.scaleDown,child:Row(mainAxisSize:MainAxisSize.min,textDirection:TextDirection.ltr,spacing:4,children:[
+        Icon(Icons.access_time_rounded,size:14,color:_blue(context)),
+        for(final part in _time(context,value))Text(part,textDirection:TextDirection.ltr,style:theme.textTheme.labelMedium?.copyWith(color:_blue(context),fontWeight:FontWeight.w600)),
+      ])))),
     ]);
     return Panel(children:[
       Row(children:[
         Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-          Text(day==null?latinDigits(row['work_day']?.toString()??'—'):MaterialLocalizations.of(context).formatFullDate(day),style:theme.textTheme.titleSmall),
+          Text(latinDigits(day==null?(row['work_day']?.toString()??'—'):MaterialLocalizations.of(context).formatFullDate(day)),style:theme.textTheme.titleSmall),
           if(name!=null&&name!.isNotEmpty)Padding(padding:const EdgeInsets.only(top:3),child:Text(name!,style:theme.textTheme.bodySmall?.copyWith(color:theme.colorScheme.onSurfaceVariant))),
         ])),
         Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:statusFill,borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[

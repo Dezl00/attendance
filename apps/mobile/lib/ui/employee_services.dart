@@ -24,12 +24,7 @@ class _ComplaintsPageState extends State<ComplaintsPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar:pageHeader(context,'Complaints',actions:[
-      if(!widget.session.admin)TextButton.icon(
-        onPressed:openForm,
-        icon:const Icon(Icons.add_circle_outline_rounded,size:18),
-        label:Text(t(context,'New complaint'),style:const TextStyle(color:Colors.white,fontSize:13)),
-        style:TextButton.styleFrom(padding:const EdgeInsets.symmetric(horizontal:8)),
-      ),
+      if(!widget.session.admin)HeaderAddButton(label:'New complaint',onPressed:openForm),
     ]),
     body:RemoteList(
     key: ValueKey(revision),api: widget.session.api,path:'complaints',emptyTitle:'No complaints',

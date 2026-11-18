@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/api.dart';
 import '../data/session.dart';
+import 'service_icon.dart';
 
 class ProjectProximity extends StatefulWidget {
   const ProjectProximity({super.key, required this.session, this.project});
@@ -55,19 +56,6 @@ class _ProximityState extends State<ProjectProximity> {
             final good = const Color(0xff23834d), warning = const Color(0xff9a6a08),
                 errorColor = Theme.of(c).colorScheme.error;
             final statusColor = result.hasError ? errorColor : nearBoundary ? warning : inside ? good : errorColor;
-            Widget badge(String text, IconData icon, {Color? color, Color? fill}) =>
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: fill ?? Theme.of(c).colorScheme.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(icon, size: 15, color: color ?? Theme.of(c).colorScheme.onSurfaceVariant),
-                    const SizedBox(width: 5),
-                    Flexible(child:Text(text,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:color ?? Theme.of(c).colorScheme.onSurfaceVariant))),
-                  ]),
-                );
             return SafeArea(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
@@ -77,11 +65,7 @@ class _ProximityState extends State<ProjectProximity> {
                   children: [
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child: badge(
-                        locationLabel,
-                        Icons.location_on_outlined,
-                        color: Theme.of(c).colorScheme.onSurface,
-                      ),
+                      child:_MapLabel(icon:ServiceSymbol.pin,text:locationLabel),
                     ),
                     const SizedBox(height: 14),
                     ClipRRect(
@@ -98,16 +82,15 @@ class _ProximityState extends State<ProjectProximity> {
                         padding: const EdgeInsets.only(top: 10),
                         child: Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: badge(ar ? 'تعذر تحديد الموقع' : 'Location unavailable', Icons.warning_amber_rounded, color: errorColor),
+                          child: _MapLabel(text:ar?'تعذر تحديد الموقع':'Location unavailable',icon:ServiceSymbol.alert,color:errorColor),
                         ),
                       ),
                     if (distance != null && p != null) ...[
                       const SizedBox(height: 12),
                       Wrap(spacing: 8, runSpacing: 8, children: [
-                        badge('${ar ? 'المسافة' : 'Distance'} · ${distance.round()} ${ar ? 'م' : 'm'}', Icons.near_me_outlined, color: const Color(0xff175da6)),
-                        badge(nearBoundary ? (ar ? 'قرب النطاق' : 'Near boundary') : inside ? (ar ? 'داخل النطاق' : 'Inside zone') : (ar ? 'خارج النطاق' : 'Outside zone'),
-                          nearBoundary ? Icons.warning_amber_rounded : inside ? Icons.check_circle_outline : Icons.location_off_outlined,
-                          color: statusColor, fill: statusColor.withValues(alpha:.10)),
+                        _MapLabel(text:'${ar ? 'المسافة' : 'Distance'} · ${distance.round()} ${ar ? 'م' : 'm'}',icon:ServiceSymbol.distance),
+                        _MapLabel(text:nearBoundary ? (ar ? 'قرب النطاق' : 'Near boundary') : inside ? (ar ? 'داخل النطاق' : 'Inside zone') : (ar ? 'خارج النطاق' : 'Outside zone'),
+                          icon:nearBoundary || !inside?ServiceSymbol.alert:ServiceSymbol.check,color:statusColor),
                       ]),
                     ],
                     const SizedBox(height: 14),
@@ -282,18 +265,18 @@ class _ZoneMapState extends State<ZoneMap>{
               errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           ),
           if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-            child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0x202a8f86),border:Border.all(color:const Color(0xff268779),width:2)))),
-          if(sitePoint!=null)Positioned(left:sitePoint.dx-12,top:sitePoint.dy-12,
-            child:_MapMarker(label:site?['name']?.toString()??(ar?'موقع العمل':'Work site'),icon:Icons.business_rounded,color:const Color(0xff126c61),size:24)),
-          if(userPoint!=null)Positioned(left:userPoint.dx-16,top:userPoint.dy-37,
-            child:Column(children:[
-              _MapMarker(label:ar?'موقعك':'Your location',icon:Icons.person_rounded,color:const Color(0xff165cc5),size:32),
-              Container(width:6,height:6,decoration:const BoxDecoration(color:Color(0xff165cc5),shape:BoxShape.circle)),
-            ])),
+            child:const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
+
+          if(userPoint!=null)Positioned(left:userPoint.dx-15,top:userPoint.dy-15,
+            child:Semantics(label:ar?'موقعك':'Your location',child:Container(
+              width:30,height:30,alignment:Alignment.center,
+              decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
+              child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
+            ))),
           if(widget.showSiteLabel && sitePoint!=null)...[
             PositionedDirectional(start:8,top:8,end:8,child:Align(alignment:AlignmentDirectional.centerStart,
-              child:_MapLabel(icon:Icons.business_rounded,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
-            PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:Icons.straighten_rounded,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
+              child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
+            PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
           ],
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
@@ -302,30 +285,23 @@ class _ZoneMapState extends State<ZoneMap>{
   }
 }
 
-class _MapMarker extends StatelessWidget {
-  const _MapMarker({required this.label,required this.icon,required this.color,required this.size});
-  final String label;
-  final IconData icon;
-  final Color color;
-  final double size;
-  @override Widget build(BuildContext context)=>Semantics(label:label,child:Container(
-    width:size,height:size,
-    decoration:BoxDecoration(color:color,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2),
-      boxShadow:const [BoxShadow(color:Color(0x40000000),blurRadius:5,offset:Offset(0,2))]),
-    child:Icon(icon,color:Colors.white,size:size*.6),
-  ));
-}
-
 class _MapLabel extends StatelessWidget {
-  const _MapLabel({required this.icon,required this.text});
-  final IconData icon;
+  const _MapLabel({required this.icon,required this.text,this.color});
+  final ServiceSymbol icon;
   final String text;
-  @override Widget build(BuildContext context)=>Material(color:Theme.of(context).colorScheme.surface,
-    elevation:2,shadowColor:Colors.black26,borderRadius:BorderRadius.circular(16),child:Padding(
-      padding:const EdgeInsets.symmetric(horizontal:10,vertical:5),child:Row(mainAxisSize:MainAxisSize.min,children:[
-        Icon(icon,size:15,color:Theme.of(context).colorScheme.primary),
-        const SizedBox(width:5),
-        Flexible(child:Text(text,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.labelMedium)),
-      ]),
-    ));
+  final Color? color;
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context);
+    final accent=color??(theme.brightness==Brightness.dark?const Color(0xffa8ceff):const Color(0xff255d91));
+    return DecoratedBox(decoration:BoxDecoration(
+      color:theme.colorScheme.surface,border:Border.all(color:theme.dividerColor.withValues(alpha:.22)),borderRadius:BorderRadius.circular(12)),
+      child:Padding(padding:const EdgeInsetsDirectional.fromSTEB(4,3,9,3),child:Row(mainAxisSize:MainAxisSize.min,children:[
+        Container(width:24,height:24,alignment:Alignment.center,decoration:BoxDecoration(
+          color:accent.withValues(alpha:.12),borderRadius:BorderRadius.circular(8)),
+          child:ServiceIcon(icon,color:accent,size:16)),
+        const SizedBox(width:6),
+        Flexible(child:Text(text,maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600))),
+      ])),
+    );
+  }
 }

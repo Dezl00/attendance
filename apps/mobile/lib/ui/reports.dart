@@ -67,15 +67,14 @@ class _ReportsState extends State<Reports> {
       )]),
       floatingActionButtonLocation:FloatingActionButtonLocation.centerFloat,
       floatingActionButton:FloatingActionButton.extended(elevation:0,onPressed:loading?null:()async{try{await download('pdf');}catch(e){if(context.mounted)notify(context,issue(context,e));}},icon:const Icon(Icons.ios_share_rounded),label:Text(ar?'تصدير':'Export')),
-      body:Pane(children:[
+      body:Pane(emptyTitle:report!=null && (report!['rows'] as List).isEmpty?t(context,'No report records'):null,children:[
       Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.06),borderRadius:BorderRadius.circular(18)),child:Row(children:[const Icon(Icons.date_range_outlined),const SizedBox(width:12),Expanded(child:Text(latinDigits(dayKey(from)+' — '+dayKey(to)),textDirection:TextDirection.ltr)),if(type=='custom')IconButton(onPressed:()=>changePeriod('custom'),icon:const Icon(Icons.edit_calendar_outlined))])),
       const SizedBox(height:16),
       if(error!=null)Hint(error!,retry:preview),
       if(loading&&report==null)const SizedBox(height:260,child:Skeleton(rows:2)),
       if(report!=null)...[
 
-        if((report!['rows'] as List).isEmpty)EmptyState(title:t(context,'No report records'),height:280)
-        else SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
+        if((report!['rows'] as List).isNotEmpty)SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
           columns:[for(final c in report!['columns'])if(!_isEmployeeNameColumn(c.toString()))DataColumn(label:Text(c))],
           rows:[for(final row in report!['rows'] as List)DataRow(cells:[for(var i=0;i<report!['columns'].length;i++)if(!_isEmployeeNameColumn(report!['columns'][i].toString()))DataCell(Text(latinDigits(row[i]?.toString()??'—')))])],
         )),
@@ -84,7 +83,7 @@ class _ReportsState extends State<Reports> {
           Text('$page'),TextButton(onPressed:page*80<(report!['total'] as num)&&!loading?()=>preview(target:page+1):null,child:Text(t(context,'Next'))),
         ]),
       ],
-      const SizedBox(height:90),
+      if(report!=null && (report!['rows'] as List).isNotEmpty)const SizedBox(height:90),
     ]));
   }
   bool _isEmployeeNameColumn(String value)=>const {'Employee','الموظف','اسم الموظف','Employee name'}.contains(value.trim());

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../i18n.dart';
+import 'service_icon.dart';
 
 String latinDigits(String value)=>String.fromCharCodes(value.runes.map((rune){
   if(rune>=0x0660&&rune<=0x0669)return rune-0x0660+0x30;
@@ -129,11 +130,11 @@ class FlatActionButton extends StatelessWidget {
 class EmptyState extends StatelessWidget {
   const EmptyState({super.key,required this.title,this.height=220});
   final String title;
-  final double height;
+  final double? height;
   @override Widget build(BuildContext context){
     final theme=Theme.of(context);
-    return SizedBox(height:height,child:Center(child:Semantics(label:title,child:Column(mainAxisSize:MainAxisSize.min,children:[
-      SizedBox(width:100,height:94,child:CustomPaint(painter:_EmptyStatePainter(theme.brightness==Brightness.dark))),
+    return SizedBox(height:height,child:Center(heightFactor:1,child:Semantics(label:title,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      SizedBox(height:(height??200)<=146?52:80,child:FittedBox(child:SizedBox(width:100,height:94,child:CustomPaint(painter:_EmptyStatePainter(theme.brightness==Brightness.dark))))),
       const SizedBox(height:8),
       Text(title,textAlign:TextAlign.center,style:theme.textTheme.bodyMedium?.copyWith(color:theme.colorScheme.onSurfaceVariant.withValues(alpha:.72),fontWeight:FontWeight.w400)),
     ]))));
@@ -183,11 +184,35 @@ class Panel extends StatelessWidget {
       shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12),side:BorderSide(color:Theme.of(context).dividerColor)),
       child:Padding(padding:const EdgeInsets.all(20),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))));
 }
+class HeaderAddButton extends StatelessWidget {
+  const HeaderAddButton({super.key,required this.label,required this.onPressed});
+  final String label;
+  final VoidCallback onPressed;
+  @override Widget build(BuildContext context)=>Padding(
+    padding:const EdgeInsetsDirectional.only(end:12),
+    child:Center(child:TextButton.icon(
+      style:TextButton.styleFrom(backgroundColor:const Color(0xffe7f1ff),foregroundColor:const Color(0xff124984),
+        minimumSize:const Size(0,34),padding:const EdgeInsets.symmetric(horizontal:11),shape:const StadiumBorder()),
+      onPressed:onPressed,icon:const ServiceIcon(ServiceSymbol.plus,color:Color(0xff124984),size:16),
+      label:Text(t(context,label),style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600)),
+    )),
+  );
+}
+
 class Pane extends StatelessWidget {
-  const Pane({super.key, required this.children, this.onRefresh});
+  const Pane({super.key, required this.children, this.onRefresh,this.emptyTitle});
+  final String? emptyTitle;
   final List<Widget> children;
   final Future<void> Function()? onRefresh;
   @override Widget build(BuildContext context) {
+    if(emptyTitle!=null){
+      return CustomScrollView(primary:false,physics:const ClampingScrollPhysics(),slivers:[
+        SliverToBoxAdapter(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
+          child:Padding(padding:const EdgeInsets.fromLTRB(20,16,20,0),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))))),
+        SliverFillRemaining(hasScrollBody:false,child:Align(alignment:const Alignment(0,-.32),
+          child:EmptyState(title:emptyTitle!,height:null))),
+      ]);
+    }
     final scroll = ListView(padding:const EdgeInsets.all(20),physics:const AlwaysScrollableScrollPhysics(),children:[
       Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:960),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))),
     ]);
@@ -384,9 +409,8 @@ class _RemoteListState extends State<RemoteList> {
             (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
           )
         : (rows ?? <Json>[]);
-    final media=MediaQuery.of(context);
-    final emptyHeight=math.max(190.0,media.size.height-media.padding.vertical-104-(widget.statusFilter?52:0)-(widget.header.isEmpty?0:250)).toDouble();
     return Pane(
+      emptyTitle:rows!=null && shown.isEmpty?t(context,widget.emptyTitle):null,
       onRefresh: () => load(force:true),
       children: [
         ...widget.header,
@@ -436,7 +460,6 @@ class _RemoteListState extends State<RemoteList> {
             ),
           ),
         if (error != null) Hint(error!, retry: load),
-        if (rows!=null && shown.isEmpty) EmptyState(title:t(context,widget.emptyTitle),height:emptyHeight),
         for (final row in shown) widget.builder(context, row, () => load(force:true)),
         if (widget.paginate && more && rows != null)
           TextButton(
