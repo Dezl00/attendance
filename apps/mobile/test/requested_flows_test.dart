@@ -4,6 +4,9 @@ import 'package:beyond_attendance/data/session.dart';
 import 'package:beyond_attendance/main.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:beyond_attendance/ui/theme_reveal.dart';
+import 'package:beyond_attendance/ui/common.dart';
+import 'package:beyond_attendance/ui/admin.dart';
+import 'package:beyond_attendance/ui/reports.dart';
 import 'package:beyond_attendance/ui/leave_notifications.dart';
 import 'package:beyond_attendance/ui/shift.dart';
 import 'package:beyond_attendance/ui/employee.dart';
@@ -19,12 +22,24 @@ class UnusedDatabase implements Database {
 class FlowApi extends Api {
   FlowApi():super(apiOrigin);
   final leaves=<Json>[];
+  Map<String,String>? lastReport;
+  bool allowDevices=false;
+
   final decisions=<Json>[];
   final notices=<Json>[
     {'id':'manual','title':'Manual announcement','body':'Team update','created_at':'2026-11-16T06:00:00Z'},
     {'id':'leave','title':'Automatic decision','body':'Leave approved','created_at':'2026-11-16T07:00:00Z','destination':'leaves'},
   ];
   @override Future<dynamic> json(String path,{String method='GET',Json? body,Map<String,String>? query}) async {
+    if(path=='reports'){
+      lastReport=query;
+      return {'columns':['Employee','Date'],'rows':[['QA Employee','2026-11-16']],'total':1};
+    }
+    if(path=='employees')return [{'name':'QA Employee','employee_no':'QA-01','id':'sample','role':'employee','active':true,'phone':'0500000000'}];
+    if(path=='employees/sample/devices'){
+      if(method=='PATCH')allowDevices=body!['allow'];
+      return {'role':'employee','devices':[],'sessions':[],'allow_multiple_devices':allowDevices};
+    }
     if(path=='dashboard')return {'stats':{'employees':5,'active':5,'checked_in':3,'completed':2,'open':1,'absent':0,'pending':1},'projects':<Json>[],
       'trend':[{'day':'2026-11-16','count':3}]};
     if(path=='notifications')return {'rows':notices.map((r)=>{...r}).toList(),'unread':notices.where((r)=>r['read_at']==null).length};
@@ -134,6 +149,40 @@ void main(){
     expect(find.text('More'),findsNothing);
     await tester.tap(find.text('History').first);await tester.pumpAndSettle();
     expect(find.text('No attendance on this day'),findsOneWidget);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('admin reports preserve employee column and send employee and period filters',(tester)async{
+    session.user={'id':'admin','role':'admin','name':'Manager'};
+    await arabicPhone(tester,AdminLayout(enabled:true,child:Reports(session:session)));
+    expect(find.byType(DataTable),findsOneWidget);
+    final filter=find.byIcon(Icons.person_search_outlined);
+    expect(tester.getCenter(filter).dx,lessThan(tester.getCenter(find.text('التقارير')).dx));
+    await tester.tap(filter);await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('QA-01'));await tester.pumpAndSettle();
+    expect(api.lastReport?['employee'],'sample');
+    await tester.tap(find.byType(PopupMenuButton<String>));await tester.pumpAndSettle();
+    await tester.tap(find.text('آخر أسبوع'));await tester.pumpAndSettle();
+    expect(api.lastReport?['type'],'weekly');
+    expect(api.lastReport?['employee'],'sample');
+    expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('admin chooses an employee and enables two-device access',(tester)async{
+    session.user={'id':'admin','role':'admin','name':'Manager'};
+    await render(tester,AdminLayout(enabled:true,child:DeviceDirectory(session:session)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('QA Employee'));await tester.pumpAndSettle();
+    await tester.tap(find.byType(SwitchListTile));await tester.pumpAndSettle();
+    expect(api.allowDevices,isTrue);
+    expect(tester.takeException(),isNull);
+  });
+  testWidgets('employee card opens full editor with header actions on a narrow phone',(tester)async{
+    session.user={'id':'admin','role':'admin','name':'Manager'};
+    await arabicPhone(tester,AdminLayout(enabled:true,child:Directory(session:session)));
+    expect(find.byType(Switch),findsOneWidget);
+    await tester.tap(find.byIcon(Icons.edit_outlined));await tester.pumpAndSettle();
+    expect(find.byType(TextFormField),findsNWidgets(5));
+    expect(find.byIcon(Icons.devices_outlined),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
   for(final role in ['admin','owner']){

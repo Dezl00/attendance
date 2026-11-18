@@ -124,7 +124,16 @@ class Api {
     final owner=cacheOwner;
     if(method!='GET'||owner==null){
       final result=jsonDecode(utf8.decode(await request(path,method:method,body:body,query:query)));
-      if(method!='GET' && owner!=null)_invalidate(owner,path);
+      if(method!='GET' && owner!=null && cacheOwner==owner){
+        _invalidate(owner,path);
+        if(path=='policy' && method=='PATCH' && result is Json){
+          final key='response:${endpoint(path,null)}',memoryKey='$owner:$key';
+          _memory[memoryKey]=result;
+          _cachedAt[memoryKey]=DateTime.now();
+          _dirty.remove(memoryKey);
+          try{await writeCache?.call(owner,key,result);}catch(_){}
+        }
+      }
       return result;
     }
     final key='response:${endpoint(path,query)}',memoryKey='$owner:$key';

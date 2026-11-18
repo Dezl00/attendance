@@ -87,13 +87,25 @@ class _LatinTimePickerState extends State<_LatinTimePicker> {
 
 abstract interface class OwnPageHeader {}
 
-PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> actions=const []})=>AppBar(
-  title:Text(t(context,title)),actions:actions,toolbarHeight:64,
+class AdminLayout extends InheritedWidget {
+  const AdminLayout({super.key,required this.enabled,required super.child});
+  final bool enabled;
+  @override bool updateShouldNotify(AdminLayout oldWidget)=>oldWidget.enabled!=enabled;
+}
+PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> actions=const []}){
+  final admin=context.dependOnInheritedWidgetOfExactType<AdminLayout>()?.enabled??false;
+  final navigation=Navigator.of(context);
+  return AppBar(
+  automaticallyImplyLeading:!admin,
+  title:admin?Row(textDirection:TextDirection.ltr,children:[
+    if(navigation.canPop())const BackButton(),...actions,
+    Expanded(child:Text(t(context,title),textAlign:TextAlign.right,maxLines:1,overflow:TextOverflow.ellipsis)),
+  ]):Text(t(context,title)),actions:admin?null:actions,toolbarHeight:64,
   titleTextStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
   backgroundColor:const Color(0xff0759ea),foregroundColor:Colors.white,
   elevation:0,scrolledUnderElevation:0,
   shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
-);
+); }
 
 Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>showDialog<T>(context:context,builder:(c){
   final height=math.min(540.0,MediaQuery.sizeOf(c).height*.72).toDouble();

@@ -206,7 +206,7 @@ class AttendanceApp extends StatelessWidget {
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
       themeAnimationDuration: Duration.zero,
-      builder:(context,child)=>ThemeReveal(child:Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))])),
+      builder:(context,child)=>AdminLayout(enabled:session.admin,child:ThemeReveal(child:Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]))),
       home: session.user == null
             ? Login(session: session)
             : session.mustChange
@@ -321,10 +321,10 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final s = widget.session;
     final titles = s.admin
-        ? ['Administration', 'Account']
+        ? ['Administration','Employees','Reports','Projects','More','Account']
         : ['Attendance', 'History', 'Reports', 'Account'];
     final icons = s.admin
-        ? [Icons.admin_panel_settings_outlined, Icons.person_outline]
+        ? [Icons.admin_panel_settings_outlined,Icons.people_outline,Icons.description_outlined,Icons.apartment_outlined,Icons.more_horiz,Icons.person_outline]
         : [
             Icons.fingerprint_rounded,
             Icons.history_rounded,
@@ -332,13 +332,13 @@ class _AppShellState extends State<AppShell> {
             Icons.person_outline,
           ];
     final pages = <Widget>[
-      if (s.admin) Admin(session: s),
+      if (s.admin)...[Admin(session:s),Directory(session:s),Reports(session:s),Projects(session:s),AdminMore(session:s)],
       if (!s.admin) Home(session: s),
       if (!s.admin) History(session: s),
       if (!s.admin) Reports(session: s),
       Account(session: s),
     ];
-    final accountIndex = s.admin ? 1 : 3;
+    final accountIndex = s.admin ? 5 : 3;
     if (selected >= pages.length) selected = 0;
 
     void select(int index) {
@@ -349,6 +349,10 @@ class _AppShellState extends State<AppShell> {
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final notifications = IconTheme(
+                            data: const IconThemeData(color: Colors.white),
+                            child: NotificationMenu(session: s),
+                          );
     final accountPage = selected == accountIndex;
     final mainHeader = selected == 0;
     final compactHeader = !s.admin && !mainHeader && !accountPage && selected != 2;
@@ -377,6 +381,7 @@ class _AppShellState extends State<AppShell> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                       child: Row(
+                        textDirection:s.admin?TextDirection.ltr:null,
                         children: [
                           IconButton.filled(
                             onPressed: () => select(accountIndex),
@@ -388,6 +393,7 @@ class _AppShellState extends State<AppShell> {
                             ),
                             icon: const Icon(Icons.person_outline, size: 30),
                           ),
+                          if(s.admin) notifications,
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -413,10 +419,7 @@ class _AppShellState extends State<AppShell> {
                               ],
                             ),
                           ),
-                          IconTheme(
-                            data: const IconThemeData(color: Colors.white),
-                            child: NotificationMenu(session: s),
-                          ),
+                          if(!s.admin) notifications,
                         ],
                       ),
                     ),
@@ -474,7 +477,7 @@ class _AppShellState extends State<AppShell> {
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(icons[i], color: selected == i ? Colors.white : null),
-                                  Text(
+                                  FittedBox(fit:BoxFit.scaleDown,child:Text(
                                     t(context, titles[i]),
                                     style: TextStyle(
                                       fontSize: 13,
@@ -483,7 +486,7 @@ class _AppShellState extends State<AppShell> {
                                           ? Colors.white
                                           : null,
                                     ),
-                                  ),
+                                  )),
                                 ],
                               ),
                             ),

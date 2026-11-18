@@ -165,10 +165,11 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.showSiteLabel=false});
+  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false});
   final Json? site;
   final Position? fix;
   final bool showSiteLabel;
+  final void Function(double latitude,double longitude)? onPick;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
 class _ZoneMapCamera{
@@ -213,7 +214,12 @@ class _ZoneMapState extends State<ZoneMap>{
     final zoom=(math.log(math.min(width,height))/math.ln2).clamp(3.0,18.0).toDouble();
     return _ZoneMapCamera(Offset((minX+maxX)/2,(minY+maxY)/2),zoom);
   }
-  _ZoneMapCamera _camera(Size size)=>_interacted?_ZoneMapCamera(_center,_zoom):_fit(size);
+  _ZoneMapCamera? _editorCamera;
+  _ZoneMapCamera _camera(Size size){
+    if(_interacted)return _ZoneMapCamera(_center,_zoom);
+    if(widget.onPick!=null)return _editorCamera??=_fit(size);
+    return _fit(size);
+  }
   void _scaleStart(ScaleStartDetails details,Size size){
     final camera=_camera(size);
     _interacted=true;_startCenter=camera.center;_startZoom=camera.zoom;_startFocal=details.localFocalPoint;
@@ -253,6 +259,11 @@ class _ZoneMapState extends State<ZoneMap>{
       final diameter=(radius*2).round();
       return GestureDetector(
         behavior:HitTestBehavior.opaque,
+        onTapUp:widget.onPick==null?null:(details){
+          final world=(origin+details.localPosition)/scale;
+          final n=math.pi*(1-2*world.dy.clamp(0,1));
+          widget.onPick!(math.atan((math.exp(n)-math.exp(-n))/2)*180/math.pi,(world.dx*360)%360-180);
+        },
         onScaleStart:(details)=>_scaleStart(details,size),
         onScaleUpdate:(details)=>_scaleUpdate(details,size),
         onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},

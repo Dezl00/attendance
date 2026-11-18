@@ -174,6 +174,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await Future.wait([
       for(final path in ['leaves','complaints','salaries','corrections'])
         api.restoreCache(path,query:admin?allPage:firstPage),
+      if(admin)api.restoreCache('policy'),
       api.restoreCache('attendance/history',query:firstPage),
       api.restoreCache('notifications',query:{'inbox':'1','page':'1'}),
       api.restoreCache('notifications'),
@@ -322,7 +323,11 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
         }
       }catch(_){/* Keep the last successful copy for this account. */}
     }
-    await Future.wait(['leaves','complaints','salaries','corrections','attendance/history'].map(pages));
+    Future<void> warmPolicy() async {
+      if(!admin || api.isFresh('policy',age:const Duration(minutes:10)))return;
+      try{await api.refresh('policy');}catch(_){/* Preserve the last saved settings offline. */}
+    }
+    await Future.wait([warmPolicy(),...['leaves','complaints','salaries','corrections','attendance/history'].map(pages)]);
     if(owner!=account || !_hasLink || !online)return;
     final filters=_monthlyReport;
     try{

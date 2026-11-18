@@ -30,7 +30,7 @@ export const isAdmin = (a: Auth) => a.role !== "employee";
 export function admin(a: Auth) { requireThat(isAdmin(a),403,"forbidden"); }
 export async function protectTarget(db: DB, a: Auth, id: string) {
   admin(a);
-  const u = await one(db,"SELECT id,role FROM users WHERE id=$1 FOR UPDATE",[id]);
+  const u = await one(db,"SELECT id,role FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
   requireThat(u,404,"not_found");
   requireThat(u.role !== "owner" || a.id === id,403,"owner_protected");
   return u;
@@ -70,7 +70,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
     const u = await one(tx,"SELECT * FROM users WHERE id=$1 FOR UPDATE",[user.id]);
     requireThat(u.active && u.password_hash === user.password_hash,401,"invalid_login");
     let key = deviceKey(req,mobile);
-    const multipleDevices = u.role === "admin" || u.role === "owner";
+    const multipleDevices = u.role === "admin" || u.role === "owner" || u.allow_multiple_devices;
     const existing = await one(tx,"SELECT id,key_hash FROM devices WHERE user_id=$1 AND unbound_at IS NULL"+
       (multipleDevices ? " AND key_hash=$2" : ""),multipleDevices ? [u.id,digest(key ?? "")] : [u.id]);
     if (!multipleDevices && existing && (!key || existing.key_hash !== digest(key))) {

@@ -135,19 +135,40 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(section==="projects" && !action) {
     if(get && !id) {
       const all=isAdmin(a) && url.searchParams.get("all")==="1";
-      return ok((await db.query("SELECT * FROM projects "+(all?"":"WHERE active")+" ORDER BY name,id")).rows);
+      return ok((await db.query("SELECT * FROM projects WHERE deleted_at IS NULL "+(all?"":"AND active")+" ORDER BY name,id")).rows);
     }
+    if(id && del){admin(a);const removed=await one(db,"UPDATE projects SET deleted_at=now(),active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",[idCheck(id)]);requireThat(removed,404,"not_found");await audit(db,a.id,"project_deleted",id);return ok();}
     if((post&&!id)||(patch&&id)) return ok(await saveProject(db,a,body,id?idCheck(id):undefined));
   }
   if(section==="employees") {
     admin(a);
     if(!id && get) {
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
-      return ok((await db.query(`SELECT ${safeFields} FROM users WHERE (name ILIKE $1 OR phone ILIKE $1 OR employee_no ILIKE $1)
+      return ok((await db.query(`SELECT ${safeFields},email FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1 OR employee_no ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY employee_no LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
     }
+    if(id && !action && del){
+      const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id,403,"forbidden");
+      await db.query("UPDATE users SET deleted_at=now(),active=false WHERE id=$1",[id]);
+      await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
+      await db.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL WHERE user_id=$1 AND unbound_at IS NULL",[id]);
+      await audit(db,a.id,"user_deleted",id);return ok();
+    }
+    if(id && action==="devices" && patch){
+      const target=await protectTarget(db,a,idCheck(id));requireThat(target.role==="employee",403,"forbidden");
+      const {allow}=z.object({allow:z.boolean()}).parse(body);
+      if(!allow){
+        const keep=await one(db,"SELECT id FROM devices WHERE user_id=$1 AND unbound_at IS NULL ORDER BY last_seen DESC NULLS LAST,linked_at DESC,id LIMIT 1",[id]);
+        if(keep){
+          await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND device_id<>$2 AND revoked_at IS NULL",[id,keep.id]);
+          await db.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL WHERE user_id=$1 AND id<>$2 AND unbound_at IS NULL",[id,keep.id]);
+        }
+      }
+      await db.query("UPDATE users SET allow_multiple_devices=$2 WHERE id=$1",[id,allow]);
+      await audit(db,a.id,"device_policy_changed",id,{allow});return ok();
+    }
     if((post&&!id)||(patch&&id&&!action)) return ok(await savePerson(db,a,body,id?idCheck(id):undefined));
-    if(id && !action && get){const u=await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
+    if(id && !action && get){const u=await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
     if(action==="devices" && get)return ok(await devices(db,a,idCheck(id)));
     if(["revoke","unbind"].includes(action) && post) {
       await protectTarget(db,a,idCheck(id));
@@ -276,14 +297,14 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
-    if(path==="me"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
+    if(["auth","employees","projects","dashboard"].includes(parts[0])||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);
       return await (await store()).transaction(async db=>{
-        const row=await one(db,"SELECT u.id,u.role,d.id AS device FROM users u JOIN devices d ON d.user_id=u.id WHERE u.active AND d.unbound_at IS NULL AND d.quick_hash=$1 AND d.key_hash=$2 AND md5(u.password_hash)=d.quick_password_version FOR UPDATE OF u,d",[digest(credential),digest(req.headers.get("x-installation")??"")]);
+        const row=await one(db,"SELECT u.id,u.role,u.allow_multiple_devices,d.id AS device FROM users u JOIN devices d ON d.user_id=u.id WHERE u.active AND d.unbound_at IS NULL AND d.quick_hash=$1 AND d.key_hash=$2 AND md5(u.password_hash)=d.quick_password_version FOR UPDATE OF u,d",[digest(credential),digest(req.headers.get("x-installation")??"")]);
         requireThat(row,401,"invalid_login"); const token=secret();
-        await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND (device_id=$2 OR $3='employee') AND revoked_at IS NULL",[row.id,row.device,row.role]);
+        await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND (device_id=$2 OR $3::boolean) AND revoked_at IS NULL",[row.id,row.device,row.role==="employee"&&!row.allow_multiple_devices]);
         await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '12 hours')",[row.id,row.device,digest(token)]);
         await audit(db,row.id,"login",row.device);
         return json({token,installation:req.headers.get("x-installation"),user:await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[row.id])});

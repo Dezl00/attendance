@@ -84,32 +84,39 @@ class _PasswordPageState extends State<PasswordPage> {
   }
 }
 
-class Devices extends StatefulWidget {
-  const Devices({super.key, required this.session, this.employee});
+class Devices extends StatefulWidget implements OwnPageHeader {
+  const Devices({
+    super.key,
+    required this.session,
+    this.employee,
+    this.name,
+    this.pick,
+  });
   final Session session;
-  final String? employee;
+  final String? employee, name;
+  final VoidCallback? pick;
   @override
   State<Devices> createState() => _DevicesState();
 }
 
 class _DevicesState extends State<Devices> {
+  bool changing = false;
   Json? data;
   Object? error;
+
   @override
   void initState() {
     super.initState();
     load();
   }
 
-  Future<void> load() async {
+  Future<void> load({bool force = false}) async {
+    final path = widget.employee == null
+        ? 'me/devices'
+        : 'employees/${widget.employee}/devices';
     try {
-      final result =
-          await widget.session.api.json(
-                widget.employee == null
-                    ? 'me/devices'
-                    : 'employees/${widget.employee}/devices',
-              )
-              as Json;
+      final api = widget.session.api;
+      final result = await (force ? api.refresh(path) : api.json(path)) as Json;
       if (mounted)
         setState(() {
           data = result;
@@ -120,79 +127,167 @@ class _DevicesState extends State<Devices> {
     }
   }
 
+  Future<void> change(String action, {bool? allow}) async {
+    if (changing) return;
+    setState(() => changing = true);
+    try {
+      if (allow == null) {
+        final reason = await reviewReason(
+          context,
+          action == 'revoke' ? 'Revoke session' : 'Replace device',
+        );
+        if (reason == null) return;
+        await widget.session.api.json(
+          'employees/${widget.employee}/$action',
+          method: 'POST',
+          body: {'reason': reason},
+        );
+      } else {
+        if (!allow) {
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              content: Text(t(c, 'Keep most recent device?')),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: Text(t(c, 'Cancel')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(c, true),
+                  child: Text(t(c, 'Save')),
+                ),
+              ],
+            ),
+          );
+          if (confirmed != true) return;
+        }
+        await widget.session.api.json(
+          'employees/${widget.employee}/devices',
+          method: 'PATCH',
+          body: {'allow': allow},
+        );
+      }
+      await load(force: true);
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    } finally {
+      if (mounted) setState(() => changing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (data == null && error == null) return const Skeleton();
-    return Pane(
-      onRefresh: load,
-      children: [
-        if (error != null) Hint(error!, retry: load),
-        if (widget.employee != null)
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              for (final action in ['revoke', 'unbind'])
-                Submit(
-                  label: action == 'revoke'
-                      ? 'Revoke session'
-                      : 'Replace device',
-                  action: () async {
-                    final confirmed = await reviewReason(
-                      context,
-                      action == 'revoke' ? 'Revoke session' : 'Replace device',
-                    );
-                    if (confirmed == null) return;
-                    await widget.session.api.json(
-                      'employees/${widget.employee}/$action',
-                      method: 'POST',
-                      body: {'reason': confirmed},
-                    );
-                    await load();
-                  },
-                ),
-            ],
-          ),
-        const SizedBox(height: 16),
-        Text(
-          t(context, 'Devices'),
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        for (final device in data?['devices'] ?? [])
-          Panel(
-            children: [
-              Text(device['label']),
-              detail(context, 'Platform', device['platform']),
-              detail(context, 'Version', device['version']),
-              detail(context, 'Date linked', stamp(device['linked_at'])),
-              detail(context, 'Last activity', stamp(device['last_seen'])),
-              detail(
-                context,
-                'Status',
-                t(
-                  context,
-                  device['unbound_at'] == null ? 'Active' : 'Inactive',
-                ),
+    final employee = widget.employee != null;
+    return Scaffold(
+      appBar: pageHeader(
+        context,
+        'Devices and sessions',
+        actions: [
+          if (widget.pick != null)
+            IconButton(
+              tooltip: t(context, 'Select employee'),
+              onPressed: widget.pick,
+              icon: const Icon(Icons.filter_list),
+            ),
+          if (employee && data != null)
+            PopupMenuButton<String>(
+              enabled: !changing,
+              onSelected: (action) => change(action),
+              itemBuilder: (c) => [
+                for (final action in ['revoke', 'unbind'])
+                  PopupMenuItem(
+                    value: action,
+                    child: Text(
+                      t(
+                        c,
+                        action == 'revoke'
+                            ? 'Revoke session'
+                            : 'Replace device',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+      body: Pane(
+        onRefresh: () => load(force: true),
+        children: [
+          if (widget.name != null)
+            Text(widget.name!, style: Theme.of(context).textTheme.titleLarge),
+          if (error != null) Hint(error!, retry: () => load(force: true)),
+          if (data == null && error == null) const SizedBox(height:180,child:Skeleton(rows:2)),
+          if (data != null) ...[
+            if (employee && data!['role'] == 'employee')
+              Panel(
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    secondary: const Icon(Icons.devices_rounded),
+                    title: Text(t(context, 'Allow multiple devices')),
+                    value: data!['allow_multiple_devices'] == true,
+                    onChanged: changing
+                        ? null
+                        : (v) => change('devices', allow: v),
+                  ),
+                ],
               ),
-            ],
-          ),
-        Text(
-          t(context, 'Sessions'),
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        for (final row in data?['sessions'] ?? [])
-          Panel(
-            children: [
-              detail(context, 'Last login', stamp(row['created_at'])),
-              detail(context, 'Expires', stamp(row['expires_at'])),
-              detail(
-                context,
-                'Status',
-                t(context, row['active'] ? 'Active' : 'Inactive'),
+            Text(
+              t(context, 'Devices'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            for (final device in data!['devices'])
+              Panel(
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      child: Icon(
+                        device['platform'] == 'web'
+                            ? Icons.computer
+                            : Icons.smartphone,
+                      ),
+                    ),
+                    title: Text(device['label']),
+                    subtitle: Text(
+                      '${device['platform']} · ${device['version'] ?? ''}',
+                    ),
+                    trailing: Text(
+                      t(
+                        context,
+                        device['unbound_at'] == null ? 'Active' : 'Inactive',
+                      ),
+                    ),
+                  ),
+                  detail(context, 'Date linked', stamp(device['linked_at'])),
+                  detail(context, 'Last activity', stamp(device['last_seen'])),
+                ],
               ),
-            ],
-          ),
-      ],
+            Text(
+              t(context, 'Sessions'),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            for (final row in data!['sessions'])
+              Panel(
+                children: [
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const CircleAvatar(
+                      child: Icon(Icons.verified_user_outlined),
+                    ),
+                    title: Text(t(context, 'Last login')),
+                    subtitle: Text(stamp(row['created_at'])),
+                    trailing: Text(
+                      t(context, row['active'] == true ? 'Active' : 'Inactive'),
+                    ),
+                  ),
+                  detail(context, 'Expires', stamp(row['expires_at'])),
+                ],
+              ),
+          ],
+        ],
+      ),
     );
   }
 }

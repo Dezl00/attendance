@@ -85,6 +85,12 @@ test("one database serves native and browser workflows with audited decisions",a
   await expect(request("employees","GET",undefined,mobile),403);
   const A=await expect(request("projects","POST",{name:"North",region:"R",code:"N",latitude:24.7,longitude:46.7},browser));
   const B=await expect(request("projects","POST",{name:"South",region:"R",code:"S",latitude:24.8,longitude:46.8},browser));
+  const editable=await expect(request("projects","POST",{name:"Archive",region:"R",code:"QA-archive",address:"Sample address",latitude:24.7,longitude:46.7,radius:360},browser));
+  const toggled=await expect(request("projects/"+editable.id,"PATCH",{active:false},browser));
+  assert.equal(toggled.radius,360);assert.equal(toggled.address,"Sample address");
+  await expect(request("projects/"+editable.id,"DELETE",{},browser));
+  assert.ok(!(await expect(request("projects?all=1","GET",undefined,browser))).some((p:any)=>p.id===editable.id));
+  await expect(request("projects/"+editable.id,"PATCH",{active:true},browser),404);
   const day=riyadhDay();
   if(new Date(day+"T12:00:00Z").getUTCDay()===5)await expect(request("exceptions","POST",{user_id:alice.id,work_day:day,kind:"friday_work",reason:"approved shift"},browser));
   const event=(kind:string,p=A)=>({id:randomUUID(),kind,latitude:p.latitude,longitude:p.longitude,accuracy:5,client_at:new Date().toISOString()});
@@ -150,6 +156,19 @@ test("one database serves native and browser workflows with audited decisions",a
     await assert.rejects(db.query("INSERT INTO devices(user_id,key_hash,label,platform) VALUES($1,$2,'Denied','web')",[manager.id,randomBytes(32).toString("hex")]),/Employee already has an approved device/);
     const employeeHeaders={authorization:"Bearer "+employee.token,"x-installation":employee.installation};
     await expect(request("me","GET",undefined,employeeHeaders));
+    const endpoint=`employees/${manager.id}/devices`;
+    await expect(request(endpoint,"PATCH",{allow:true},employeeHeaders),403);
+    await expect(request(endpoint,"PATCH",{allow:true},browser));
+    await expect(request("auth/mobile","POST",{phone,password:password+"b"}));
+    assert.equal((await expect(request(endpoint,"GET",undefined,browser))).sessions.filter((s:any)=>s.active).length,2);
+    await expect(request(endpoint,"PATCH",{allow:false},browser));
+    const restricted=await expect(request(endpoint,"GET",undefined,browser));
+    assert.equal(restricted.sessions.filter((s:any)=>s.active).length,1);
+    assert.equal(restricted.devices.filter((d:any)=>!d.unbound_at).length,1);
+    await expect(request("employees/"+owner.id,"DELETE",{},browser),403);
+    await expect(request("employees/"+manager.id,"DELETE",{},browser));
+    await expect(request("employees/"+manager.id,"GET",undefined,browser),404);
+    assert.ok(!(await expect(request("employees","GET",undefined,browser))).some((p:any)=>p.id===manager.id));
   });
   await t.test("push registration accepts FIDs; reminders retry failed devices without duplicating successful deliveries",async pushTest=>{
     const fid="c"+"a".repeat(21),legacy="legacy:"+"a".repeat(60);
