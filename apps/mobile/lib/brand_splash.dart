@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -14,10 +13,6 @@ class BrandSplash extends StatefulWidget {
 }
 
 class _BrandSplashState extends State<BrandSplash> {
-  bool _minimumElapsed=false;
-  Timer? _minimum;
-  @override void initState(){super.initState();_minimum=Timer(const Duration(seconds:3),(){if(mounted){_minimumElapsed=true;_exitIfReady();}});}
-  @override void dispose(){_minimum?.cancel();super.dispose();}
   bool _leaving = false;
   bool _finished = false;
   bool _markReady = false;
@@ -42,7 +37,7 @@ class _BrandSplashState extends State<BrandSplash> {
   }
 
   void _exitIfReady() {
-    if (!_minimumElapsed || !_markReady || !widget.ready || _leaving || _finished) return;
+    if (!_markReady || !widget.ready || _leaving || _finished) return;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     setState(() {
       _leaving = true;

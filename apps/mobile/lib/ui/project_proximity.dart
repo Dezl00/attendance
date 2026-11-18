@@ -65,7 +65,7 @@ class _ProximityState extends State<ProjectProximity> {
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(icon, size: 15, color: color ?? Theme.of(c).colorScheme.onSurfaceVariant),
                     const SizedBox(width: 5),
-                    Text(text, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w400, color: color ?? Theme.of(c).colorScheme.onSurfaceVariant)),
+                    Flexible(child:Text(text,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:color ?? Theme.of(c).colorScheme.onSurfaceVariant))),
                   ]),
                 );
             return SafeArea(
@@ -213,13 +213,17 @@ class _ZoneMapState extends State<ZoneMap>{
       if(fix!=null)_world(fix.latitude,fix.longitude),
     ];
     if(points.isEmpty)return _ZoneMapCamera(const Offset(.5,.5),13);
+    final latitude=siteLat??fix?.latitude??24.7136;
+    final radius=(site?['radius'] as num?)?.toDouble()??0;
+    final radiusWorld=radius/(40075016.686*math.cos(latitude*math.pi/180));
+    if(siteLat!=null && siteLon!=null){
+      final center=_world(siteLat,siteLon),extent=Offset(radiusWorld,radiusWorld);
+      points.addAll([center-extent,center+extent]);
+    }
     final minX=points.map((p)=>p.dx).reduce((a,b)=>math.min(a,b).toDouble());
     final maxX=points.map((p)=>p.dx).reduce((a,b)=>math.max(a,b).toDouble());
     final minY=points.map((p)=>p.dy).reduce((a,b)=>math.min(a,b).toDouble());
     final maxY=points.map((p)=>p.dy).reduce((a,b)=>math.max(a,b).toDouble());
-    final latitude=siteLat??fix?.latitude??24.7136;
-    final radius=(site?['radius'] as num?)?.toDouble()??0;
-    final radiusWorld=radius/(40075016.686*math.cos(latitude*math.pi/180));
     final spanX=math.max(maxX-minX,radiusWorld*2).clamp(.00001,1.0).toDouble();
     final spanY=math.max(maxY-minY,radiusWorld*2).clamp(.00001,1.0).toDouble();
     final width=(size.width*.76)/(256*spanX),height=(size.height*.68)/(256*spanY);
@@ -264,10 +268,6 @@ class _ZoneMapState extends State<ZoneMap>{
       final radius=(site?['radius'] as num?)?.toDouble()??0;
       final radiusPixels=siteLat==null?0.0:radius*scale/(40075016.686*math.cos(siteLat*math.pi/180));
       final diameter=(radius*2).round();
-      final maxBadgeWidth=math.max(0.0,size.width-16).toDouble();
-      final badgeCenterX=sitePoint==null||size.width<=40?size.width/2:
-          sitePoint.dx.clamp(maxBadgeWidth/2+8,size.width-maxBadgeWidth/2-8).toDouble();
-      final badgeTop=sitePoint==null?4.0:(sitePoint.dy-radiusPixels-48).clamp(4.0,math.max(4.0,size.height-46)).toDouble();
       return GestureDetector(
         behavior:HitTestBehavior.opaque,
         onScaleStart:(details)=>_scaleStart(details,size),
@@ -282,28 +282,50 @@ class _ZoneMapState extends State<ZoneMap>{
               errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           ),
           if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-            child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0x33245fc7),border:Border.all(color:const Color(0xff2465c9),width:2)))),
-          if(sitePoint!=null)Positioned(left:sitePoint.dx-16,top:sitePoint.dy-18,width:32,height:36,
-            child:Container(decoration:BoxDecoration(color:Colors.white,shape:BoxShape.circle,border:Border.all(color:const Color(0xff2465c9),width:2),boxShadow:const [BoxShadow(color:Color(0x22000000),blurRadius:7,offset:Offset(0,2))]),child:const Icon(Icons.location_on_rounded,size:21,color:Color(0xff2465c9)))),
-          if(widget.showSiteLabel&&sitePoint!=null)Positioned(left:badgeCenterX,top:badgeTop,
-            child:FractionalTranslation(translation:const Offset(-.5,0),child:ConstrainedBox(
-              constraints:BoxConstraints(maxWidth:maxBadgeWidth),child:IntrinsicWidth(child:Container(
-                padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),
-                decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface.withValues(alpha:.96),borderRadius:BorderRadius.circular(10),border:Border.all(color:Theme.of(context).dividerColor)),
-                child:Column(mainAxisSize:MainAxisSize.min,children:[
-                  Text(site?['name']?.toString()??(ar?'موقع العمل':'Work site'),maxLines:1,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),
-                  Text(ar?'قطر النطاق $diameter م':'Zone diameter $diameter m',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.labelSmall?.copyWith(fontSize:10)),
-                ]),
-              )),
-            ))),
-          if(userPoint!=null)Positioned(left:userPoint.dx-20,top:userPoint.dy-42,width:40,height:44,
-            child:const Stack(alignment:Alignment.topCenter,clipBehavior:Clip.none,children:[
-              Icon(Icons.location_on_rounded,size:42,color:Color(0xff2465c9)),
-              Positioned(top:5,child:Icon(Icons.person_rounded,size:17,color:Colors.white)),
+            child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0x202a8f86),border:Border.all(color:const Color(0xff268779),width:2)))),
+          if(sitePoint!=null)Positioned(left:sitePoint.dx-12,top:sitePoint.dy-12,
+            child:_MapMarker(label:site?['name']?.toString()??(ar?'موقع العمل':'Work site'),icon:Icons.business_rounded,color:const Color(0xff126c61),size:24)),
+          if(userPoint!=null)Positioned(left:userPoint.dx-16,top:userPoint.dy-37,
+            child:Column(children:[
+              _MapMarker(label:ar?'موقعك':'Your location',icon:Icons.person_rounded,color:const Color(0xff165cc5),size:32),
+              Container(width:6,height:6,decoration:const BoxDecoration(color:Color(0xff165cc5),shape:BoxShape.circle)),
             ])),
+          if(widget.showSiteLabel && sitePoint!=null)...[
+            PositionedDirectional(start:8,top:8,end:8,child:Align(alignment:AlignmentDirectional.centerStart,
+              child:_MapLabel(icon:Icons.business_rounded,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
+            PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:Icons.straighten_rounded,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
+          ],
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
       );
     }));
   }
+}
+
+class _MapMarker extends StatelessWidget {
+  const _MapMarker({required this.label,required this.icon,required this.color,required this.size});
+  final String label;
+  final IconData icon;
+  final Color color;
+  final double size;
+  @override Widget build(BuildContext context)=>Semantics(label:label,child:Container(
+    width:size,height:size,
+    decoration:BoxDecoration(color:color,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2),
+      boxShadow:const [BoxShadow(color:Color(0x40000000),blurRadius:5,offset:Offset(0,2))]),
+    child:Icon(icon,color:Colors.white,size:size*.6),
+  ));
+}
+
+class _MapLabel extends StatelessWidget {
+  const _MapLabel({required this.icon,required this.text});
+  final IconData icon;
+  final String text;
+  @override Widget build(BuildContext context)=>Material(color:Theme.of(context).colorScheme.surface,
+    elevation:2,shadowColor:Colors.black26,borderRadius:BorderRadius.circular(16),child:Padding(
+      padding:const EdgeInsets.symmetric(horizontal:10,vertical:5),child:Row(mainAxisSize:MainAxisSize.min,children:[
+        Icon(icon,size:15,color:Theme.of(context).colorScheme.primary),
+        const SizedBox(width:5),
+        Flexible(child:Text(text,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.labelMedium)),
+      ]),
+    ));
 }

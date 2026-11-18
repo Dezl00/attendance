@@ -10,6 +10,16 @@ import 'notification_sound.dart';
 final pushMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
 class PushNotifications {
+  final opened=ValueNotifier<Map<String,dynamic>?>(null);
+  VoidCallback? onReceived;
+  StreamSubscription<RemoteMessage>? _openedSubscription;
+  void _open(RemoteMessage message){
+    if(_owner==null || (message.data['recipient']!=null && message.data['recipient']!=_owner))return;
+    opened.value={
+      'recipient':_owner,'id':message.data['notification_id'],'destination':message.data['destination'],
+      'title':message.notification?.title,'body':message.notification?.body,
+    };
+  }
   StreamSubscription<String>? _refresh;
   StreamSubscription<RemoteMessage>? _foreground;
   String? _registeredToken;
@@ -33,6 +43,7 @@ class PushNotifications {
   }
 
   void clearSession() {
+    opened.value=null;
     _owner = null;
     _saveToken = null;
     _savedToken = null;
@@ -77,13 +88,19 @@ class PushNotifications {
         _refresh = FirebaseMessaging.instance.onRegistered.listen((token) {
           unawaited(_save(token));
         }, onError: (Object _) { debugPrint('Push registration failed; will retry.'); });
+        _openedSubscription=FirebaseMessaging.onMessageOpenedApp.listen(_open);
+        final initial=await FirebaseMessaging.instance.getInitialMessage();
+        if(initial!=null)_open(initial);
         _foreground = FirebaseMessaging.onMessage.listen((message) {
           final title = message.notification?.title,
               body = message.notification?.body;
-          if (_owner == null || (title == null && body == null)) return;
+          if (_owner == null || (message.data['recipient']!=null && message.data['recipient']!=_owner) || (title == null && body == null)) return;
+          final recipient=_owner;
+          onReceived?.call();
           playNotificationSound();
           pushMessengerKey.currentState?.showSnackBar(
             SnackBar(
+              action:SnackBarAction(label:Localizations.localeOf(pushMessengerKey.currentContext!).languageCode=='ar'?'فتح':'Open',onPressed:(){if(_owner==recipient)_open(message);}),
               content: Text(
                 [title, body]
                     .whereType<String>()
@@ -116,5 +133,7 @@ class PushNotifications {
     clearSession();
     await _refresh?.cancel();
     await _foreground?.cancel();
+    await _openedSubscription?.cancel();
+    opened.dispose();
   }
 }

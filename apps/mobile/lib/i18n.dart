@@ -22,6 +22,8 @@ const arabic = <String, String>{
   'Salary saved': 'تم حفظ الراتب',
   'Account settings': 'إعدادات الحساب',
   'Log out confirmation': 'هل تريد تسجيل الخروج؟',
+  'Read all': 'قراءة الكل',
+  'Delete notification': 'حذف الإشعار',
   'View all': 'عرض الكل',
   'No notifications': 'لا توجد إشعارات',
   'Quick actions': 'إجراءات سريعة',
@@ -316,6 +318,7 @@ const failures = <String, List<String>>{
     'Connection unavailable. Your pending events remain on this installation.',
     'الاتصال غير متاح. الأحداث المعلقة محفوظة على هذا التثبيت.',
   ],
+  'quick_expired': ['Sign in with your password to enable quick sign-in again.', 'سجّل الدخول بكلمة المرور لتفعيل الدخول السريع مجددًا.'],
   'device_auth': [
     'Device verification did not finish. Use your password or check your screen lock settings.',
     'لم يكتمل التحقق من حماية الجهاز. استخدم كلمة المرور أو راجع إعدادات قفل الشاشة.',

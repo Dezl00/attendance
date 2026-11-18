@@ -10,8 +10,8 @@ export const pushRegistration=z.discriminatedUnion("platform",[
 ]);
 
 type ServiceAccount={project_id:string;client_email:string;private_key:string;token_uri?:string};
-type PushMessage={title:string;body:string;imageUrl?:string|null};
-type PushTarget={token:string;platform:"android"|"web"};
+type PushMessage={title:string;body:string;imageUrl?:string|null;destination?:"leaves"|"complaints"|"corrections"|"salaries"|"attendance";recipient?:string;notificationId?:string};
+type PushTarget={token:string;platform:"android"|"web";recipient?:string;notificationId?:string};
 let oauth:{value:string;expires:number}|undefined;
 let schema:Promise<void>|undefined;
 export function ensureNotificationSchema(){
@@ -42,7 +42,7 @@ async function send(target:PushTarget,message:PushMessage) {
   const notification={title:message.title,body:message.body,...(message.imageUrl?{image:message.imageUrl}:{})};
   const response=await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`,{
     method:"POST",headers:{Authorization:"Bearer "+bearer,"Content-Type":"application/json"},
-    body:JSON.stringify({message:{...(fidPattern.test(target.token)?{fid:target.token}:{token:target.token}),notification,android:{priority:"HIGH",notification:{channel_id:"attendance_alerts_v2",sound:"notification",...(message.imageUrl?{image:message.imageUrl}:{})}},webpush:{headers:{Urgency:"high"},notification:{icon:"/pwa-192.png",...(message.imageUrl?{image:message.imageUrl}:{})},fcm_options:{link:process.env.PUBLIC_ORIGIN??"https://be-gro.vercel.app"}}}}),
+    body:JSON.stringify({message:{...(fidPattern.test(target.token)?{fid:target.token}:{token:target.token}),notification,data:{destination:message.destination??"notifications",...(message.recipient?{recipient:message.recipient}:{}),...(message.notificationId?{notification_id:message.notificationId}:{})},android:{priority:"HIGH",notification:{channel_id:"attendance_alerts_v2",sound:"notification",...(message.imageUrl?{image:message.imageUrl}:{})}},webpush:{headers:{Urgency:"high"},notification:{icon:"/pwa-192.png",...(message.imageUrl?{image:message.imageUrl}:{})},fcm_options:{link:process.env.PUBLIC_ORIGIN??"https://be-gro.vercel.app"}}}}),
     signal:AbortSignal.timeout(15000),
   });
   if(response.ok)return true;
@@ -53,7 +53,7 @@ async function send(target:PushTarget,message:PushMessage) {
 async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
   let sent=0,removed=0,failed=0;
   for(let i=0;i<targets.length;i+=10){
-    const results=await Promise.allSettled(targets.slice(i,i+10).map(target=>send(target,message)));
+    const results=await Promise.allSettled(targets.slice(i,i+10).map(target=>send(target,{...message,recipient:target.recipient??message.recipient,notificationId:target.notificationId??message.notificationId})));
     for(let j=0;j<results.length;j++){
       const result=results[j];
       if(result.status==="fulfilled"&&result.value)sent++;
@@ -64,9 +64,9 @@ async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
   return {sent,removed,failed};
 }
 export async function sendUserNotification(db:DB,userId:string,input:PushMessage) {
-  const row=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,NULL,$4) RETURNING id",[input.title,input.body,input.imageUrl||null,userId])).rows[0];
+  const row=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id,destination) VALUES($1,$2,$3,NULL,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,userId,input.destination??null])).rows[0];
   const targets=(await db.query("SELECT token,platform FROM push_tokens WHERE user_id=$1",[userId])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
-  if(targets.length)await sendToTargets(db,targets,input);
+  if(targets.length)await sendToTargets(db,targets,{...input,recipient:userId,notificationId:String(row.id)});
   return row.id;
 }
 export async function sendAdminNotification(db:DB,input:PushMessage) {
@@ -83,10 +83,11 @@ export async function removePushToken(db:DB,userId:string,token:string) {
 export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,recipientIds?:string[]) {
   serviceAccount();
   const recipients=(await db.query("SELECT id FROM users WHERE active AND ($1::uuid[] IS NULL OR id=ANY($1::uuid[]))",[recipientIds??null])).rows;
+  const entries=new Map<string,string>();
   let row:{id:string}|undefined;
-  for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id])).rows[0];row??=inserted as {id:string};}
+  for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id])).rows[0];entries.set(String(recipient.id),String(inserted.id));row??=inserted as {id:string};}
   if(!row)throw new Problem(422,"no_recipients");
-  const targets=(await db.query("SELECT pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
+  const targets=(await db.query("SELECT pt.user_id,pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"],recipient:String(r.user_id),notificationId:entries.get(String(r.user_id))}));
   const result=await sendToTargets(db,targets,input);
   await audit(db,actor,"notification_sent",row.id,result);
   return {id:row.id,recipients:result.sent,failed:result.failed,removed:result.removed};
@@ -119,8 +120,8 @@ export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date
     try{
       const title=kind==="in"?"تذكير بتسجيل الحضور":"تذكير بتسجيل الانصراف";
       const body=kind==="in"?"لم يُسجّل حضورك بعد. افتح Beyond Attendance وسجّل حضورك.":"لم يُسجّل انصرافك بعد. افتح Beyond Attendance وسجّل انصرافك.";
-      await db.query("INSERT INTO notifications(title,body,created_by,recipient_id) VALUES($1,$2,NULL,$3)",[title,body,row.id]);
-      const delivered=await send({token:String(row.token),platform:row.platform},{title,body});
+      const entry=await db.query("INSERT INTO notifications(title,body,created_by,recipient_id,destination) VALUES($1,$2,NULL,$3,'attendance') RETURNING id",[title,body,row.id]);
+      const delivered=await send({token:String(row.token),platform:row.platform},{title,body,destination:"attendance",recipient:String(row.id),notificationId:String(entry.rows[0].id)});
       if(delivered){
         await db.query("UPDATE attendance_reminder_deliveries SET sent_at=now() WHERE user_id=$1 AND work_day=$2 AND kind=$3 AND token=$4",values);
         sent++;

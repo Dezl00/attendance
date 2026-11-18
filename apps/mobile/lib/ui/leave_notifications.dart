@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
@@ -6,6 +7,8 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
+import 'employee.dart';
+import 'employee_services.dart';
 
 class LeaveRequestPage extends StatefulWidget implements OwnPageHeader {
   const LeaveRequestPage({super.key,required this.session});
@@ -274,6 +277,77 @@ class LeaveReviewsPage extends StatelessWidget {
   }
 }
 
+Future<void> openNotification(BuildContext context,Session session,Json row) async {
+  final id=row['id'] as String?;
+  if(id!=null && row['read_at']==null){
+    unawaited(session.inbox.change(id:id).catchError((Object e){
+      if(context.mounted)notify(context,issue(context,e));
+    }));
+  }
+  switch(row['destination']){
+    case 'leaves':
+      await showPage(context,'Leave requests',session.admin?LeaveReviewsPage(session:session):LeaveRequestPage(session:session));
+    case 'corrections':
+      await showPage(context,'Corrections',Corrections(session:session,all:session.admin));
+    case 'complaints':
+      await showPage(context,'Complaints',ComplaintsPage(session:session));
+    case 'salaries':
+      await showPage(context,'Salary',SalariesPage(session:session));
+    case 'attendance':
+      await showPage(context,'Attendance',Home(session:session));
+    default:
+      if(row['title']==null){
+        await showPage(context,'Notifications',NotificationList(session:session));
+      }else{
+        await showDialog<void>(context:context,builder:(c)=>AlertDialog(
+          title:Text(row['title']),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+            Text(row['body']??''),if(row['image_url']!=null)Image.network(row['image_url'],errorBuilder:(_,__,___)=>const SizedBox.shrink()),
+          ])),actions:[TextButton(onPressed:()=>Navigator.pop(c),child:Text(t(c,'Close')))],
+        ));
+      }
+  }
+}
+
+class _InboxHeader extends StatelessWidget {
+  const _InboxHeader(this.session,{this.showTitle=true});
+  final Session session;
+  final bool showTitle;
+  @override Widget build(BuildContext context){
+    final count=session.inbox.unread;
+    return Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center,children:[
+      if(showTitle)Text(t(context,'Notifications'),style:Theme.of(context).textTheme.titleMedium),
+      if(count>0)Badge(label:Text('$count'),backgroundColor:accountBlue,textColor:Colors.white),
+      TextButton.icon(
+        onPressed:count==0?null:() async {
+          try{await session.inbox.change();}catch(e){if(context.mounted)notify(context,issue(context,e));}
+        },
+        style:TextButton.styleFrom(backgroundColor:const Color(0xffe7f0ff),foregroundColor:const Color(0xff1556a5),
+          minimumSize:const Size(0,36),padding:const EdgeInsets.symmetric(horizontal:10),shape:const StadiumBorder()),
+        icon:const Icon(Icons.done_all_rounded,size:16),label:Text(t(context,'Read all')),
+      ),
+    ]);
+  }
+}
+
+class _NoticeTile extends StatelessWidget {
+  const _NoticeTile(this.row,{required this.open,this.remove});
+  final Json row;
+  final VoidCallback open;
+  final VoidCallback? remove;
+  @override Widget build(BuildContext context){
+    final unread=row['read_at']==null;
+    final theme=Theme.of(context);
+    return ListTile(
+      onTap:open,
+      leading:Icon(unread?Icons.mark_email_unread_outlined:Icons.drafts_outlined,size:21,
+        color:unread?accountBlue:theme.colorScheme.onSurfaceVariant),
+      title:Text(row['title'],style:TextStyle(fontWeight:unread?FontWeight.w600:FontWeight.w400)),
+      subtitle:Text("${row['body']}\n${stamp(row['created_at'])}",maxLines:4,overflow:TextOverflow.ellipsis),
+      trailing:remove==null?null:IconButton(tooltip:t(context,'Delete notification'),onPressed:remove,icon:const Icon(Icons.delete_outline_rounded,size:20)),
+    );
+  }
+}
+
 class NotificationMenu extends StatefulWidget {
   const NotificationMenu({super.key,required this.session});
   final Session session;
@@ -281,53 +355,55 @@ class NotificationMenu extends StatefulWidget {
 }
 class _NotificationMenuState extends State<NotificationMenu>{
   Session get session=>widget.session;
-  late final Future<bool> hasMessages=session.api.json('notifications').then<bool>((value)=>asRows(value).isNotEmpty,onError:(_)=>false);
-  bool opened=false;
-  @override Widget build(BuildContext context)=>IconButton(
-    tooltip:t(context,'Notifications'),icon:FutureBuilder<bool>(future:hasMessages,builder:(context,snapshot)=>Badge(isLabelVisible:!opened&&snapshot.data==true,backgroundColor:const Color(0xffff2525),child:const Icon(Icons.notifications_none_rounded,color:Colors.white))),
-    onPressed:(){
-      setState(()=>opened=true);
-      final request=session.api.json('notifications');
-      showDialog<void>(context:context,barrierColor:Colors.black12,builder:(dialogContext)=>SafeArea(
-        child:Align(alignment:Alignment.topLeft,child:Padding(padding:const EdgeInsets.fromLTRB(12,60,12,12),
-          child:Material(elevation:0,borderRadius:BorderRadius.circular(26),clipBehavior:Clip.antiAlias,
-            child:ConstrainedBox(constraints:BoxConstraints(maxWidth:360,maxHeight:MediaQuery.sizeOf(dialogContext).height*.7),
-              child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-                Padding(padding:const EdgeInsetsDirectional.fromSTEB(18,8,8,4),child:Row(children:[
-                  Expanded(child:Text(t(dialogContext,'Notifications'),style:Theme.of(dialogContext).textTheme.titleMedium)),
-                  IconButton(tooltip:t(dialogContext,'Close'),onPressed:()=>Navigator.pop(dialogContext),icon:const Icon(Icons.close,size:20)),
-                ])),
-                Flexible(child:FutureBuilder<dynamic>(future:request,builder:(c,snapshot){
-                  if(snapshot.hasError)return Padding(padding:const EdgeInsets.all(16),child:Hint(snapshot.error!));
-                  if(!snapshot.hasData)return const Padding(padding:EdgeInsets.all(28),child:Center(child:CircularProgressIndicator()));
-                  final rows=asRows(snapshot.data).take(5).toList();
-                  if(rows.isEmpty)return EmptyState(title:t(c,'No notifications'),height:140);
-                  return ListView.separated(shrinkWrap:true,padding:EdgeInsets.zero,itemCount:rows.length,separatorBuilder:(_,__)=>const Divider(height:1),itemBuilder:(c,index){
-                    final row=rows[index];
-                    return ListTile(leading:const Icon(Icons.notifications_outlined,color:accountBlue),
-                      title:Text(row['title'],maxLines:2,overflow:TextOverflow.ellipsis),
-                      subtitle:Text('${row['body']}\n${stamp(row['created_at'])}',maxLines:4,overflow:TextOverflow.ellipsis),
-                      onTap:(){Navigator.pop(dialogContext);showPage(context,'Notifications',NotificationList(session:session));});
-                  });
-                })),
-                const Divider(height:1),
-                TextButton(onPressed:(){Navigator.pop(dialogContext);showPage(context,'Notifications',NotificationList(session:session));},child:Text(t(dialogContext,'View all'))),
-              ]),
-            ),
+  @override void initState(){super.initState();unawaited(session.inbox.load());}
+  @override Widget build(BuildContext context)=>ListenableBuilder(listenable:session.inbox,builder:(_,__)=>IconButton(
+    tooltip:t(context,'Notifications'),
+    icon:Badge.count(count:session.inbox.unread,isLabelVisible:session.inbox.unread>0,child:const Icon(Icons.notifications_none_rounded,color:Colors.white)),
+    onPressed:()=>showDialog<void>(context:context,barrierColor:Colors.black12,builder:(dialogContext)=>SafeArea(
+      child:Align(alignment:AlignmentDirectional.topEnd,child:Padding(padding:const EdgeInsets.fromLTRB(12,60,12,12),
+        child:Material(borderRadius:BorderRadius.circular(24),clipBehavior:Clip.antiAlias,
+          child:ConstrainedBox(constraints:BoxConstraints(maxWidth:360,maxHeight:MediaQuery.sizeOf(dialogContext).height*.7),
+            child:ListenableBuilder(listenable:session.inbox,builder:(_,__)=>Column(mainAxisSize:MainAxisSize.min,children:[
+              Padding(padding:const EdgeInsetsDirectional.fromSTEB(16,8,4,4),child:Row(children:[
+                Expanded(child:_InboxHeader(session)),
+                IconButton(tooltip:t(context,'Close'),onPressed:()=>Navigator.pop(dialogContext),icon:const Icon(Icons.close,size:20)),
+              ])),
+              Flexible(child:ListView(shrinkWrap:true,children:[
+                if(session.inbox.error!=null)Hint(session.inbox.error!,retry:session.inbox.load)
+                else if(session.inbox.page>0 && session.inbox.rows.isEmpty)EmptyState(title:t(context,'No notifications'),height:140),
+                for(final row in session.inbox.rows.take(5))_NoticeTile(row,open:(){
+                  Navigator.pop(dialogContext);openNotification(context,session,row);
+                }),
+              ])),
+              const Divider(height:1),
+              TextButton(onPressed:(){Navigator.pop(dialogContext);showPage(context,'Notifications',NotificationList(session:session));},child:Text(t(context,'View all'))),
+            ])),
           ),
-        )),
-      ));
-    },
-  );
+        ),
+      )),
+    )),
+  ));
 }
 
-class NotificationList extends StatelessWidget {
+class NotificationList extends StatefulWidget implements OwnPageHeader {
   const NotificationList({super.key,required this.session});
   final Session session;
-  @override Widget build(BuildContext context)=>RemoteList(api:session.api,path:'notifications',emptyTitle:'No notifications',builder:(c,row,_)=>Panel(children:[
-    Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(c).colorScheme.primary.withValues(alpha:.08),borderRadius:BorderRadius.circular(16)),child:Icon(Icons.notifications_outlined,color:Theme.of(c).colorScheme.primary)),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Text(row['title'],style:Theme.of(c).textTheme.titleMedium),Text(row['body']),const SizedBox(height:6),Text(stamp(row['created_at']),style:Theme.of(c).textTheme.bodySmall),
-      if(row['image_url']!=null)Padding(padding:const EdgeInsets.only(top:12),child:Image.network(row['image_url'],errorBuilder:(_,__,___)=>const SizedBox.shrink())),
-    ]))]),
-  ]));
+  @override State<NotificationList> createState()=>_NotificationListState();
+}
+class _NotificationListState extends State<NotificationList>{
+  Session get session=>widget.session;
+  @override void initState(){super.initState();unawaited(session.inbox.load());}
+  @override Widget build(BuildContext context)=>ListenableBuilder(listenable:session.inbox,builder:(_,__)=>Scaffold(
+    appBar:pageHeader(context,'Notifications',actions:[Padding(padding:const EdgeInsetsDirectional.only(end:12),child:_InboxHeader(session,showTitle:false))]),
+    body:Pane(onRefresh:()=>session.inbox.load(force:true),
+    children:[
+      if(session.inbox.error!=null)Hint(session.inbox.error!,retry:session.inbox.load),
+      if(session.inbox.page>0 && session.inbox.rows.isEmpty)EmptyState(title:t(context,'No notifications')),
+      for(final row in session.inbox.rows)_NoticeTile(row,open:()=>openNotification(context,session,row),remove:() async {
+        try{await session.inbox.change(id:row['id'] as String,delete:true);}
+        catch(e){if(context.mounted)notify(context,issue(context,e));}
+      }),
+      if(session.inbox.hasMore)TextButton(onPressed:()=>session.inbox.load(more:true),child:Text(t(context,'Load more'))),
+    ],
+  )));
 }

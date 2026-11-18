@@ -25,23 +25,53 @@ class Api {
   String? token;
   String? installation;
   VoidCallback? expired;
+  bool hasNetworkLink=true;
   String? cacheOwner;
   Future<dynamic> Function(String owner,String key)? readCache;
   Future<void> Function(String owner,String key,dynamic value)? writeCache;
   final _memory=<String,dynamic>{};
   final _cachedAt=<String,DateTime>{};
   final _pending=<String,Future<dynamic>>{};
-  final _invalidatedOwners=<String>{};
-  void clearResponseCache(){_memory.clear();_cachedAt.clear();}
+  final _dirty=<String>{};
+  int _cacheGeneration=0;
+
+  void clearResponseCache(){
+    _cacheGeneration++;
+    _memory.clear(); _cachedAt.clear(); _pending.clear(); _dirty.clear();
+  }
+
+  void _invalidate(String owner,String path) {
+    final group=Uri.parse(path).pathSegments.first;
+    if (group=='push' || group=='auth' || path=='me/quick-login') return;
+    final related=switch(group){
+      'notifications'=>{'notifications'},
+      'complaints' || 'salaries'=>{group,'notifications'},
+      'leaves' || 'corrections'=>{group,'notifications','attendance','reports','dashboard','exceptions'},
+      _=>null,
+    };
+    final base='$owner:response:';
+    for(final key in {..._memory.keys,..._pending.keys}){
+      if(!key.startsWith(base))continue;
+      final path=Uri.parse(key.substring(base.length)).pathSegments;
+      if(related!=null && (path.length<3 || !related.contains(path[2])))continue;
+      _cachedAt.remove(key); _dirty.add(key); _pending.remove(key);
+    }
+  }
+
+  bool isFresh(String path,{Map<String,String>? query,Duration age=const Duration(minutes:2)}){
+    final seen=_cachedAt['$cacheOwner:response:${endpoint(path,query)}'];
+    return seen!=null && DateTime.now().difference(seen)<age;
+  }
 
   Future<void> restoreCache(String path,{Map<String,String>? query}) async {
     final owner=cacheOwner;
-    if(owner==null||_invalidatedOwners.contains(owner))return;
+    if(owner==null)return;
     final key='response:${endpoint(path,query)}',memoryKey='$owner:$key';
     if(_memory.containsKey(memoryKey))return;
+    final generation=_cacheGeneration;
     try{
       final saved=await readCache?.call(owner,key);
-      if(saved!=null&&cacheOwner==owner)_memory[memoryKey]=saved;
+      if(saved!=null&&cacheOwner==owner&&generation==_cacheGeneration)_memory.putIfAbsent(memoryKey,()=>saved);
     }catch(_){}
   }
 
@@ -61,6 +91,7 @@ class Api {
   }
 
   Future<Uint8List> request(String path, {String method = 'GET', Json? body, Map<String, String>? query}) async {
+    if(!hasNetworkLink)throw const Failure('offline');
     final suppliedToken = token;
     HttpClientRequest? opened;
     try {
@@ -69,9 +100,9 @@ class Api {
       request.followRedirects = false;
       if (installation != null) request.headers.set('x-installation', installation!);
       if (suppliedToken != null) request.headers.set('authorization', 'Bearer $suppliedToken');
-      if (body != null) {
+      if (body != null || method != 'GET') {
         request.headers.contentType = ContentType.json;
-        request.add(utf8.encode(jsonEncode(body)));
+        request.add(utf8.encode(jsonEncode(body ?? const {})));
       }
       final response = await request.close().timeout(const Duration(seconds: 45));
       final bytes = await consolidateHttpClientResponseBytes(response).timeout(const Duration(seconds: 60));
@@ -93,7 +124,7 @@ class Api {
     final owner=cacheOwner;
     if(method!='GET'||owner==null){
       final result=jsonDecode(utf8.decode(await request(path,method:method,body:body,query:query)));
-      if(method!='GET'){clearResponseCache();if(owner!=null)_invalidatedOwners.add(owner);}
+      if(method!='GET' && owner!=null)_invalidate(owner,path);
       return result;
     }
     final key='response:${endpoint(path,query)}',memoryKey='$owner:$key';
@@ -101,12 +132,12 @@ class Api {
     dynamic saved=_memory[memoryKey];
     if(saved==null){try{saved=await readCache?.call(owner,key);}catch(_){} }
     if(cacheOwner!=owner)throw const Failure('login_required');
-    if(_invalidatedOwners.contains(owner)&&!_memory.containsKey(memoryKey)){
+    if(_dirty.contains(memoryKey)){
       try{return await fetch();}on Failure catch(e){if(e.code!='offline'||saved==null)rethrow;return saved;}
     }
     if(saved!=null){
       _memory[memoryKey]=saved;
-      if(DateTime.now().difference(_cachedAt[memoryKey]??DateTime(2000))>const Duration(seconds:30)){
+      if(!isFresh(path,query:query)){
         unawaited(fetch().catchError((Object _)=>saved));
       }
       return saved;
@@ -121,12 +152,20 @@ class Api {
     return _fetch(owner,key,memoryKey,path,query);
   }
 
-  Future<dynamic> _fetch(String owner,String key,String memoryKey,String path,Map<String,String>? query)=>_pending.putIfAbsent(memoryKey,()=>()async{
-    try{
+  Future<dynamic> _fetch(String owner,String key,String memoryKey,String path,Map<String,String>? query) {
+    final pending=_pending[memoryKey];
+    if(pending!=null)return pending;
+    final generation=_cacheGeneration;
+    late Future<dynamic> task;
+    task=() async {
       final value=jsonDecode(utf8.decode(await request(path,query:query)));
-      if(cacheOwner!=owner)throw const Failure('login_required');
-      if(cacheOwner==owner){_memory[memoryKey]=value;_cachedAt[memoryKey]=DateTime.now();try{await writeCache?.call(owner,key,value);}catch(_){}}
+      if(cacheOwner!=owner || generation!=_cacheGeneration)throw const Failure('login_required');
+      if(identical(_pending[memoryKey],task)){
+        _memory[memoryKey]=value; _cachedAt[memoryKey]=DateTime.now(); _dirty.remove(memoryKey);
+        try{await writeCache?.call(owner,key,value);}catch(_){}
+      }
       return value;
-    }finally{_pending.remove(memoryKey);}
-  }());
+    }().whenComplete((){if(identical(_pending[memoryKey],task))_pending.remove(memoryKey);});
+    return _pending[memoryKey]=task;
+  }
 }

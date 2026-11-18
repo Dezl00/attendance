@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:beyond_attendance/data/api.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,25 @@ class CachedApi extends Api {
   }
 }
 void main(){
+  test('device enrollment and removal send JSON with the installation credential',() async {
+    final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
+    final api=Api('http://127.0.0.1:${server.port}')..installation='installation'..token='session';
+    final received=<String>[];
+    server.listen((req) async {
+      received.add(req.method);
+      expect(req.headers.contentType?.mimeType,'application/json');
+      expect(req.headers.value('x-installation'),'installation');
+      expect(jsonDecode(await utf8.decoder.bind(req).join()),{});
+      req.response.write('{}');
+      await req.response.close();
+    });
+    try{
+      await api.json('me/quick-login',method:'POST');
+      await api.json('me/quick-login',method:'DELETE');
+      expect(received,['POST','DELETE']);
+    }finally{api.transport.close(force:true);await server.close(force:true);}
+  });
+
   test('responses persist offline and cannot cross account boundaries',()async{
     final disk=<String,dynamic>{};
     final api=CachedApi()..cacheOwner='alice';

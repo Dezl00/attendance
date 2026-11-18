@@ -1,8 +1,6 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../data/api.dart';
-import '../data/notification_sound.dart';
 import '../i18n.dart';
 
 String latinDigits(String value)=>String.fromCharCodes(value.runes.map((rune){
@@ -231,7 +229,6 @@ const accountBlue=Color(0xff1765ad);
 
 OverlayEntry? _currentNotice;
 void notify(BuildContext context,String text,{bool error=true}) {
-  playNotificationSound();
   final overlay=Overlay.of(context,rootOverlay:true);
   _currentNotice?.remove();
   final foreground=error?const Color(0xff861b26):accountBlue;
@@ -341,55 +338,47 @@ class _RemoteListState extends State<RemoteList> {
   int page = 1;
   bool more = true;
   String selectedStatus = 'all';
-  int generation = 0;
   @override
   void initState() {
     super.initState();
     load();
   }
 
-  Future<void> load({bool append = false}) async {
+  Future<void> load({bool append = false,bool force = false}) async {
     if (loading) return;
-    final requestGeneration=++generation;
     final query={...widget.query,'page':'${append ? page + 1 : 1}'};
-    final cached=append?null:widget.api.cached(widget.path,query:query);
-    setState(() => loading = true);
-    try {
-      final result = asRows(
-        await widget.api.json(
-          widget.path,
-          query: query,
-        ),
-      );
-      if (!mounted) return;
-      setState(() {
-        rows = append ? [...rows!, ...result] : result;
-        page = append ? page + 1 : 1;
-        more = result.length == 80;
-        error = null;
+    final api=widget.api;
+    void display(dynamic value) {
+      final result=asRows(value);
+      setState((){
+        rows=append?[...?rows,...result]:result;
+        more=result.length==80;
+        if(append)page++;else page=1;
+        error=null;
       });
-      if(cached!=null&&!append){
-        unawaited(widget.api.refresh(widget.path,query:query).then((value){
-          final fresh=asRows(value);
-          if(mounted&&generation==requestGeneration)setState((){rows=fresh;more=fresh.length==80;});
-        }).catchError((Object _){}));
-      }
-    } catch (e) {
-      if (mounted) setState(() => error = e);
-    } finally {
-      if (mounted) setState(() => loading = false);
     }
+    setState(()=>loading=true);
+    try{
+      if(!append){
+        if(api.cached(widget.path,query:query)==null)await api.restoreCache(widget.path,query:query);
+        if(!mounted)return;
+        final cached=api.cached(widget.path,query:query);
+        if(cached!=null){
+          display(cached);
+          if(!force&&api.isFresh(widget.path,query:query))return;
+        }
+      }
+      final value=force||(!append&&api.cached(widget.path,query:query)!=null)
+          ? await api.refresh(widget.path,query:query)
+          : await api.json(widget.path,query:query);
+      if(mounted)display(value);
+    }catch(e){
+      if(mounted && (rows==null || append || force))setState(()=>error=e);
+    }finally{if(mounted)setState(()=>loading=false);}
   }
 
   @override
   Widget build(BuildContext context) {
-    if (rows == null && error == null) {
-      return const Pane(children:[
-        SizedBox(height:180,child:Center(child:SizedBox.square(
-          dimension:22,child:CircularProgressIndicator(strokeWidth:2),
-        ))),
-      ]);
-    }
     final Iterable<Json> shown = widget.statusFilter
         ? (rows ?? <Json>[]).where(
             (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
@@ -398,7 +387,7 @@ class _RemoteListState extends State<RemoteList> {
     final media=MediaQuery.of(context);
     final emptyHeight=math.max(190.0,media.size.height-media.padding.vertical-104-(widget.statusFilter?52:0)-(widget.header.isEmpty?0:250)).toDouble();
     return Pane(
-      onRefresh: load,
+      onRefresh: () => load(force:true),
       children: [
         ...widget.header,
         if (widget.statusFilter)
@@ -447,8 +436,8 @@ class _RemoteListState extends State<RemoteList> {
             ),
           ),
         if (error != null) Hint(error!, retry: load),
-        if (shown.isEmpty) EmptyState(title:t(context,widget.emptyTitle),height:emptyHeight),
-        for (final row in shown) widget.builder(context, row, load),
+        if (rows!=null && shown.isEmpty) EmptyState(title:t(context,widget.emptyTitle),height:emptyHeight),
+        for (final row in shown) widget.builder(context, row, () => load(force:true)),
         if (widget.paginate && more && rows != null)
           TextButton(
             onPressed: loading ? null : () => load(append: true),

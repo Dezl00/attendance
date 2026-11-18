@@ -15,13 +15,19 @@ class FlowApi extends Api {
   FlowApi():super(apiOrigin);
   final leaves=<Json>[];
   final decisions=<Json>[];
+  final notices=<Json>[
+    {'id':'manual','title':'Manual announcement','body':'Team update','created_at':'2026-11-16T06:00:00Z'},
+    {'id':'leave','title':'Automatic decision','body':'Leave approved','created_at':'2026-11-16T07:00:00Z','destination':'leaves'},
+  ];
   @override Future<dynamic> json(String path,{String method='GET',Json? body,Map<String,String>? query}) async {
     if(path=='dashboard')return {'stats':{'employees':5,'active':5,'checked_in':3,'completed':2,'open':1,'absent':0,'pending':1},'projects':<Json>[],
       'trend':[{'day':'2026-11-16','count':3}]};
-    if(path=='notifications')return [
-      {'title':'Manual announcement','body':'Team update','created_at':'2026-11-16T06:00:00Z'},
-      {'title':'Automatic decision','body':'Leave approved','created_at':'2026-11-16T07:00:00Z'},
-    ];
+    if(path=='notifications')return {'rows':notices.map((r)=>{...r}).toList(),'unread':notices.where((r)=>r['read_at']==null).length};
+    if(path.startsWith('notifications/')){
+      if(method=='DELETE'){notices.removeWhere((r)=>r['id']==path.split('/')[1]);}
+      else{for(final row in notices){if(path.endsWith('read-all')||row['id']==path.split('/')[1])row['read_at']='read';}}
+      return {'ok':true};
+    }
     if(path.endsWith('/review')){decisions.add(body!);return <String,dynamic>{};}
     if(path.startsWith('leaves')){
       if(method=='POST')leaves.add({'id':'request','kind':body!['kind'],'start_day':body['start_day'],'end_day':body['end_day'],'name':'Employee','reason':body['reason'],'status':'review'});
@@ -127,6 +133,24 @@ void main(){
     await tester.pumpAndSettle();
     expect(find.text('Activate later'),findsOneWidget);
     expect(tester.takeException(),isNull);
+  });
+
+  testWidgets('opening a leave notice marks only that notice and the inbox actions update the count',(tester)async{
+    session.user={'id':'worker','role':'employee'};
+    await render(tester,NotificationMenu(session:session));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded));await tester.pumpAndSettle();
+    await tester.tap(find.text('Automatic decision'));await tester.pumpAndSettle();
+    expect(find.byType(LeaveRequestPage),findsOneWidget);
+    expect(session.inbox.unread,1);
+    await tester.pageBack();await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.notifications_none_rounded));await tester.pumpAndSettle();
+    await tester.tap(find.text('Read all'));await tester.pumpAndSettle();
+    expect(session.inbox.unread,0);
+    await tester.tap(find.text('View all'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete notification').first);await tester.pumpAndSettle();
+    expect(find.text('Manual announcement'),findsNothing);
+    expect(find.text('Automatic decision'),findsOneWidget);
   });
 
   testWidgets('ordinary leave appears immediately after sending and sick leave requires proof',(tester)async{

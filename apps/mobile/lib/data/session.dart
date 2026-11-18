@@ -9,6 +9,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 import 'api.dart';
 import 'local_store.dart';
+import 'inbox.dart';
 import 'push_notifications.dart';
 
 class Session extends ChangeNotifier with WidgetsBindingObserver {
@@ -17,6 +18,9 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   final LocalStore local;
   final FlutterSecureStorage secure;
   final PushNotifications pushNotifications = PushNotifications();
+  late final inbox = Inbox(api);
+  bool get _hasLink => api.hasNetworkLink;
+  Future<void>? _warming;
   Json? user;
   Json? today;
   List<Json> projects = [];
@@ -91,11 +95,22 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       if(raw==null) throw const Failure('device_auth');
       saved=jsonDecode(raw) as Json;
     } catch (_) { throw const Failure('device_auth'); }
-    if(saved['credential']!=null){
-      final data=await api.json('auth/quick',method:'POST',body:{'credential':saved['credential']}) as Json;
-      await _acceptLogin(data,false);return;
+    try{
+      if(saved['credential'] is String){
+        final data=await api.json('auth/quick',method:'POST',body:{'credential':saved['credential']}) as Json;
+        await _acceptLogin(data,false);
+      }else if(saved['phone'] is String && saved['password'] is String){
+        await login(saved['phone'],saved['password'],offerQuickLogin:false);
+      }else{
+        throw const Failure('device_auth');
+      }
+    }on Failure catch(e){
+      if(e.code=='invalid_login'){
+        await disableQuickLogin();
+        throw const Failure('quick_expired');
+      }
+      rethrow;
     }
-    await login(saved['phone'] as String,saved['password'] as String,offerQuickLogin:false);
   }
   static const _guestLocaleKey = 'beyond:guest-locale';
   static const _guestThemeKey = 'beyond:guest-theme';
@@ -116,9 +131,14 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       api.expired = () { unawaited(_expire()); };
       WidgetsBinding.instance.addObserver(this);
       _connection = Connectivity().onConnectivityChanged.listen((links) {
-        if (links.contains(ConnectivityResult.none)) { online = false; notifyListeners(); }
+        api.hasNetworkLink = links.any((link)=>link!=ConnectivityResult.none);
+        if (!_hasLink) { online = false; notifyListeners(); }
+        else if(owner==null){online=true;notifyListeners();}
         else { unawaited(resume()); }
       });
+      final initialLinks=await Connectivity().checkConnectivity();
+      api.hasNetworkLink=initialLinks.any((link)=>link!=ConnectivityResult.none);
+      if(!_hasLink)online=false;
       _retry = Timer.periodic(const Duration(seconds:45), (_) => unawaited(resume()));
     } catch (e) { error = e; }
     ready = true;
@@ -132,6 +152,12 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     locale = user?['locale'] ?? 'ar';
     theme = switch(user?['theme']) { 'dark' => ThemeMode.dark, 'light' => ThemeMode.light, _ => ThemeMode.system };
   }
+  Map<String,String> get _monthlyReport {
+    final end=DateUtils.dateOnly(riyadh());
+    return {'type':'monthly','from':dayKey(end.subtract(const Duration(days:29))),
+      'to':dayKey(end),'locale':locale,'layout':'mobile','page':'1'};
+  }
+
   Future<void> _loadLocal() async {
     api.cacheOwner=owner;api.readCache=local.read;api.writeCache=local.save;
     final id = owner!;
@@ -143,12 +169,11 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await Future.wait([
       for(final path in ['leaves','complaints','salaries','corrections'])
         api.restoreCache(path,query:admin?allPage:firstPage),
+      api.restoreCache('attendance/history',query:firstPage),
+      api.restoreCache('notifications',query:{'inbox':'1','page':'1'}),
       api.restoreCache('notifications'),
       api.restoreCache('notifications',query:firstPage),
-      api.restoreCache('reports',query:{
-        'type':'monthly','from':dayKey(DateUtils.dateOnly(riyadh()).subtract(const Duration(days:29))),
-        'to':dayKey(DateUtils.dateOnly(riyadh())),'locale':locale,'layout':'mobile','page':'1',
-      }),
+      api.restoreCache('reports',query:_monthlyReport),
     ]);
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
@@ -164,19 +189,21 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await _loadLocal();
     if(quickEnabled && _quickOwner!=owner) await disableQuickLogin();
     quickPromptPending=offerQuickLogin&&quickAvailable&&!quickEnabled;
-    error = null; online = true; notifyListeners();
+    error = null; online = _hasLink; notifyListeners();
     unawaited(_registerPush());
     unawaited(resume());
   }
   Future<void> _registerPush() async {
     if (owner == null || api.token == null || mustChange || !online) return;
     final id = owner;
+    pushNotifications.onReceived=()=>unawaited(inbox.load(force:true));
     await pushNotifications.register(id!, (token) async {
       if (owner != id || api.token == null || mustChange) throw const Failure('login_required');
       await api.json('push/token',method:'POST',body:{'token':token,'platform':'android'});
     });
   }
   Future<void> _expire() async {
+    inbox.reset();
     pushNotifications.clearSession();
     api.cacheOwner=null;api.clearResponseCache();
     api.token = null;
@@ -221,10 +248,10 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> refresh() => _refreshTask ??= _refresh().whenComplete(() => _refreshTask = null);
   Future<void> _refresh() async {
     final id = owner;
-    if (id == null || api.token == null || mustChange) return;
+    if (id == null || api.token == null || mustChange || !_hasLink) return;
     try {
-      final profile = await api.json('me') as Json;
-      final results = await Future.wait([api.json('attendance/today'),api.json('projects'),api.json('attendance/history')]);
+      final profile = await api.refresh('me') as Json;
+      final results = await Future.wait([api.refresh('attendance/today'),api.refresh('projects'),api.refresh('attendance/history',query:{'page':'1'})]);
       if (owner != id) return;
       if (queue.any((row) => row['status'] == 'review')) {
         final remote = asRows(await api.json('events'));
@@ -239,10 +266,39 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       user = profile; _applyPreferences();
       today = results[0] as Json; projects = asRows(results[1]); history = asRows(results[2]);
       await Future.wait([local.save(id,'today',today),local.save(id,'projects',projects),local.save(id,'history',history),_persist()]);
-      online = true; error = null; revision++;
-    } catch (e) { error = e; if (e is Failure && e.code == 'offline') online = false; }
+      online = _hasLink; error = null; revision++;
+      if(online && owner==id){
+        unawaited(inbox.load(force:true));
+        _warming ??= _warmServices(id).whenComplete(()=>_warming=null);
+      }
+    } catch (e) { if(owner!=id)return; error = e; if (e is Failure && e.code == 'offline') online = false; }
     notifyListeners();
   }
+  Future<void> _warmServices(String account) async {
+    Future<void> pages(String path) async {
+      try {
+        for(var page=1;owner==account && online && _hasLink;page++){
+          final query={if(admin && path!='attendance/history')'all':'1','page':'$page'};
+          final cached=api.cached(path,query:query);
+          final data=cached!=null && api.isFresh(path,query:query,age:const Duration(minutes:5))
+              ? cached : await api.refresh(path,query:query);
+          if(asRows(data).length<80)break;
+        }
+      }catch(_){/* Keep the last successful copy for this account. */}
+    }
+    await Future.wait(['leaves','complaints','salaries','corrections','attendance/history'].map(pages));
+    if(owner!=account || !_hasLink || !online)return;
+    final filters=_monthlyReport;
+    try{
+      for(int page=1;owner==account && _hasLink && online;page++){
+        final query={...filters,'page':'$page'};
+        final report=api.isFresh('reports',query:query,age:const Duration(minutes:10))
+            ? api.cached('reports',query:query) : await api.refresh('reports',query:query);
+        if(report is! Json || (report['rows'] as List).length<80 || page*80>=report['total'])break;
+      }
+    }catch(_){/* Keep the last report available offline. */}
+  }
+
   Future<void> resume() async {
     await refresh();
     if (online) { unawaited(_registerPush()); await sync(); }
@@ -258,7 +314,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
         if (owner != id || api.token == null) break;
         try {
           final result = await api.json('attendance/events',method:'POST',body:{...event,'offline':true}) as Json;
-          await local.acknowledge(id,event,result); submitted = true; online = true;
+          await local.acknowledge(id,event,result); submitted = true; online = _hasLink;
         } on Failure catch (e) {
           if (e.code == 'event_conflict' || e.code == 'invalid_fields') {
             await local.acknowledge(id,event,{'status':'rejected','reason':e.code});
@@ -343,6 +399,6 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this); _retry?.cancel(); _connection?.cancel();
     unawaited(pushNotifications.dispose());
-    api.transport.close(); super.dispose();
+    inbox.dispose(); api.transport.close(); super.dispose();
   }
 }

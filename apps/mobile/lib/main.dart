@@ -41,8 +41,8 @@ class _StartupState extends State<Startup> {
       final value = Session(Api(apiOrigin), local);
       if (!mounted) return;
       setState(() => session = value);
-      await value.pushNotifications.requestFirstRunPermissions();
       await value.initialize();
+      if(mounted)unawaited(value.pushNotifications.requestFirstRunPermissions());
     } catch (e) {
       if (mounted) setState(() => error = e);
     }
@@ -194,6 +194,7 @@ class AttendanceApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
     builder: (_, __) => MaterialApp(
+      key:ValueKey(session.owner),
       debugShowCheckedModeBanner: false,
       title: 'Beyond Attendance',
       locale: Locale(session.locale),
@@ -203,7 +204,7 @@ class AttendanceApp extends StatelessWidget {
       theme: appTheme(false, session.locale),
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
-      builder:(context,child)=>Stack(children:[child!,if(session.user!=null&&!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]),
+      builder:(context,child)=>Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]),
       home: BrandSplash(
         ready: session.ready,
         child: session.user == null
@@ -229,9 +230,24 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    widget.session.pushNotifications.opened.addListener(_openPush);
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _showQuickLoginPrompt(),
+      (_) { _openPush(); _showQuickLoginPrompt(); },
     );
+  }
+
+  void _openPush(){
+    final source=widget.session.pushNotifications.opened;
+    final row=source.value;
+    if(!mounted || row==null || row['recipient']!=widget.session.owner)return;
+    source.value=null;
+    Navigator.of(context).popUntil((route)=>route.isFirst);
+    openNotification(context,widget.session,row);
+  }
+
+  @override void dispose(){
+    widget.session.pushNotifications.opened.removeListener(_openPush);
+    super.dispose();
   }
 
   Future<void> _showQuickLoginPrompt() async {

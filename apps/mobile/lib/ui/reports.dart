@@ -41,7 +41,7 @@ class _ReportsState extends State<Reports> {
         cached=widget.session.api.cached('reports',query:query);
         if(mounted&&id==requestId&&cached is Json)setState((){report=cached;reportKey=key;page=target;});
       }
-      final data=await (cached is Json
+      final data=await (cached is Json && !widget.session.api.isFresh('reports',query:query)
           ? widget.session.api.refresh('reports',query:query)
           : widget.session.api.json('reports',query:query)) as Json;
       if(mounted&&id==requestId)setState((){report=data;reportKey=key;page=target;error=null;});
@@ -79,7 +79,7 @@ class _ReportsState extends State<Reports> {
           columns:[for(final c in report!['columns'])if(!_isEmployeeNameColumn(c.toString()))DataColumn(label:Text(c))],
           rows:[for(final row in report!['rows'] as List)DataRow(cells:[for(var i=0;i<report!['columns'].length;i++)if(!_isEmployeeNameColumn(report!['columns'][i].toString()))DataCell(Text(latinDigits(row[i]?.toString()??'—')))])],
         )),
-        Row(mainAxisAlignment:MainAxisAlignment.end,children:[
+        if ((report!['rows'] as List).isNotEmpty) Row(mainAxisAlignment:MainAxisAlignment.center,children:[
           TextButton(onPressed:page>1&&!loading?()=>preview(target:page-1):null,child:Text(t(context,'Previous'))),
           Text('$page'),TextButton(onPressed:page*80<(report!['total'] as num)&&!loading?()=>preview(target:page+1):null,child:Text(t(context,'Next'))),
         ]),
