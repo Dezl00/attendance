@@ -102,7 +102,7 @@ class _HistoryState extends State<History> {
         })),
       ],
       const SizedBox(height:16),
-      if(shown.isEmpty)Text(t(context,'No attendance on this day')),
+      if(shown.isEmpty)EmptyState(title:t(context,'No attendance on this day'),height:230),
       for(final row in shown)card(row),
       if(more&&widget.session.history.length==80)TextButton(onPressed:fetching?null:loadMore,child:Text(t(context,'Load more'))),
     ]);
@@ -119,13 +119,61 @@ class _CorrectionsState extends State<Corrections>{
   bool get all=>widget.all;
   @override Widget build(BuildContext context)=>Scaffold(appBar:
     pageHeader(context,'Corrections',actions:[if(!all)TextButton(onPressed:()async{await showFormDialog(context,'Request correction',CorrectionForm(session:session,day:dayKey(riyadh())));if(mounted)setState(()=>revision++);},child:Text(t(context,'Request correction'),style:const TextStyle(color:Colors.white)))]),
-    body:RemoteList(key:ValueKey(revision),api:session.api,path:'corrections',query:{if(all)'all':'1'},builder:(context,row,reload)=>Panel(children:[
-      Text('${row['work_day']} ${all?row['name']:''}',style:Theme.of(context).textTheme.titleMedium),
-      Status(row['status']),detail(context,'New check-in time',stamp(row['requested_in'])),detail(context,'New check-out time',stamp(row['requested_out'])),
-      Text(row['reason']),if(row['response']!=null)detail(context,'Response',row['response']),
-      if(all&&row['status']=='review')ReviewActions(session:session,path:'corrections/${row['id']}/review',reload:reload),
-    ])),
+    body:RemoteList(key:ValueKey(revision),api:session.api,path:'corrections',query:{if(all)'all':'1'},emptyTitle:'No correction requests',builder:(context,row,reload)=>CorrectionCard(
+      row:row,name:all?row['name']?.toString():null,
+      actions:all&&row['status']=='review'?[ReviewActions(session:session,path:'corrections/${row['id']}/review',reload:reload)]:const [],
+    )),
   );
+}
+class CorrectionCard extends StatelessWidget {
+  const CorrectionCard({super.key,required this.row,this.name,this.actions=const []});
+  final Json row;
+  final String? name;
+  final List<Widget> actions;
+  Color _blue(BuildContext context)=>Theme.of(context).brightness==Brightness.dark?const Color(0xff9fc5ff):const Color(0xff245a9d);
+  String _time(BuildContext context,dynamic value){
+    if(value==null)return '—';
+    final parsed=DateTime.tryParse(value.toString());if(parsed==null)return latinDigits(value.toString());
+    final date=riyadh(parsed),hour=date.hour%12==0?12:date.hour%12;
+    return latinDigits('$hour:${date.minute.toString().padLeft(2,'0')} ${t(context,date.hour<12?'AM':'PM')}');
+  }
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context),status=row['status']?.toString()??'review',dark=theme.brightness==Brightness.dark;
+    final accepted=status=='approved',rejected=status=='rejected';
+    final statusColor=accepted?(dark?const Color(0xff95d2a8):const Color(0xff267347)):rejected?(dark?const Color(0xffffa7a0):const Color(0xffb64b48)):dark?const Color(0xffe5c475):const Color(0xff8b6b24);
+    final statusFill=accepted?(dark?const Color(0xff183226):const Color(0xffe9f5ed)):rejected?(dark?const Color(0xff382321):const Color(0xfffbeceb)):dark?const Color(0xff332d1e):const Color(0xfffff7e5);
+    final statusIcon=accepted?Icons.check_rounded:rejected?Icons.close_rounded:Icons.schedule_rounded;
+    final day=DateTime.tryParse(row['work_day']?.toString()??'');
+    Widget timeRow(String title,dynamic value,IconData icon)=>Row(children:[
+      Icon(icon,size:19,color:_blue(context)),const SizedBox(width:8),
+      Expanded(child:Text(t(context,title),style:theme.textTheme.bodyMedium)),
+      Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:theme.brightness==Brightness.dark?const Color(0xff202d3d):const Color(0xffedf4fc),borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[
+        Icon(Icons.access_time_rounded,size:14,color:_blue(context)),const SizedBox(width:5),Text(_time(context,value),textDirection:TextDirection.ltr,style:theme.textTheme.labelMedium?.copyWith(color:_blue(context),fontWeight:FontWeight.w600)),
+      ])),
+    ]);
+    return Panel(children:[
+      Row(children:[
+        Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(day==null?latinDigits(row['work_day']?.toString()??'—'):MaterialLocalizations.of(context).formatFullDate(day),style:theme.textTheme.titleSmall),
+          if(name!=null&&name!.isNotEmpty)Padding(padding:const EdgeInsets.only(top:3),child:Text(name!,style:theme.textTheme.bodySmall?.copyWith(color:theme.colorScheme.onSurfaceVariant))),
+        ])),
+        Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:6),decoration:BoxDecoration(color:statusFill,borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[
+          Icon(statusIcon,size:15,color:statusColor),const SizedBox(width:5),Text(t(context,status=='review'?'Pending':status),style:theme.textTheme.labelMedium?.copyWith(color:statusColor,fontWeight:FontWeight.w600)),
+        ])),
+      ]),
+      const SizedBox(height:15),
+      timeRow('New check-in time',row['requested_in'],Icons.login_outlined),
+      const SizedBox(height:10),
+      timeRow('New check-out time',row['requested_out'],Icons.logout_outlined),
+      if((row['reason']?.toString()??'').isNotEmpty)Padding(padding:const EdgeInsets.only(top:14),child:Container(
+        width:double.infinity,padding:const EdgeInsets.symmetric(horizontal:11,vertical:9),
+        decoration:BoxDecoration(color:theme.brightness==Brightness.dark?const Color(0xff252a2f):const Color(0xfff3f5f6),borderRadius:BorderRadius.circular(9)),
+        child:Text(row['reason'].toString(),style:theme.textTheme.bodySmall?.copyWith(color:theme.colorScheme.onSurfaceVariant)),
+      )),
+      if(row['response']!=null)Padding(padding:const EdgeInsets.only(top:10),child:Text('${t(context,'Response')}: ${row['response']}',style:theme.textTheme.bodySmall)),
+      if(actions.isNotEmpty)...[const SizedBox(height:12),...actions],
+    ]);
+  }
 }
 class ReviewActions extends StatelessWidget {
   const ReviewActions({super.key,required this.session,required this.path,required this.reload});
@@ -148,21 +196,33 @@ class _CorrectionFormState extends State<CorrectionForm> {
   TimeOfDay? start,end;
   @override void dispose(){reason.dispose();super.dispose();}
   String? timestamp(TimeOfDay? time)=>time==null?null:'${dayKey(date)}T${time.hour.toString().padLeft(2,'0')}:${time.minute.toString().padLeft(2,'0')}:00+03:00';
-  @override Widget build(BuildContext context)=>Pane(children:[Form(key:form,child:Panel(children:[
-    ListTile(title:Text(t(context,'Date')),subtitle:Text(latinDigits(dayKey(date)),textDirection:TextDirection.ltr),trailing:const Icon(Icons.calendar_month),onTap:()async{
+  @override Widget build(BuildContext context)=>Padding(padding:const EdgeInsets.fromLTRB(16,12,16,16),child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    Text(t(context,'Date'),style:Theme.of(context).textTheme.labelMedium?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
+    const SizedBox(height:4),
+    FlatActionButton(icon:Icons.calendar_month_outlined,label:latinDigits(dayKey(date)),onPressed:()async{
       final day=await showLatinDatePicker(context,initialDate:date,firstDate:DateTime(2020),lastDate:riyadh());if(day!=null)setState(()=>date=day);
     }),
-    for(final checkIn in [true,false])ListTile(title:Text(t(context,checkIn?'New check-in time':'New check-out time')),
-      subtitle:Text(latinDigits((checkIn?start:end)?.format(context)??'—')),trailing:const Icon(Icons.access_time),onTap:()async{
-        final time=await showLatinTimePicker(context,initialTime:TimeOfDay(hour:checkIn?6:15,minute:0));
-        if(time!=null)setState((){if(checkIn)start=time;else end=time;});
-      }),
-    const SizedBox(height:16),field(context,reason,'Reason',lines:3),
+    const SizedBox(height:9),
+    Row(children:[for(var i=0;i<2;i++)...[
+      if(i>0)const SizedBox(width:9),
+      Expanded(child:Builder(builder:(c){
+        final checkIn=i==0,time=checkIn?start:end;
+        final label=t(c,checkIn?'New check-in time':'New check-out time');
+        return Material(color:Theme.of(c).colorScheme.surface,borderRadius:BorderRadius.circular(12),child:InkWell(borderRadius:BorderRadius.circular(12),onTap:()async{
+          final selected=await showLatinTimePicker(context,initialTime:TimeOfDay(hour:checkIn?6:15,minute:0));
+          if(selected!=null)setState((){if(checkIn)start=selected;else end=selected;});
+        },child:Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:9),decoration:BoxDecoration(borderRadius:BorderRadius.circular(12),border:Border.all(color:Theme.of(c).dividerColor)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(label,maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(c).textTheme.labelSmall?.copyWith(color:Theme.of(c).colorScheme.onSurfaceVariant)),
+          const SizedBox(height:3),Row(children:[Icon(checkIn?Icons.login_outlined:Icons.logout_outlined,size:15,color:Theme.of(c).colorScheme.primary),const SizedBox(width:5),Expanded(child:Text(latinDigits(time?.format(context)??'—'),style:Theme.of(c).textTheme.bodyMedium))]),
+        ]))));
+      })),
+    ]]),
+    const SizedBox(height:9),field(context,reason,'Reason',lines:2),
     Submit(label:'Submit',action:()async{
       if(!form.currentState!.validate())return;
       if(start==null&&end==null){notify(context,t(context,'Choose at least one time'));return;}
       await widget.session.api.json('corrections',method:'POST',body:{'work_day':dayKey(date),'requested_in':timestamp(start),'requested_out':timestamp(end),'reason':reason.text.trim()});
       if(context.mounted){notify(context,t(context,'Sent for review'),error:false);Navigator.pop(context);}
     }),
-  ]))]);
+  ])));
 }

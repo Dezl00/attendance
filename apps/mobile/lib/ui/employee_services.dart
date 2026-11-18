@@ -32,7 +32,7 @@ class _ComplaintsPageState extends State<ComplaintsPage> {
       ),
     ]),
     body:RemoteList(
-    key: ValueKey(revision),api: widget.session.api,path:'complaints',
+    key: ValueKey(revision),api: widget.session.api,path:'complaints',emptyTitle:'No complaints',
     query:{if(widget.session.admin)'all':'1'},
     builder: (context, row, reload) => Panel(
       children: [
@@ -140,16 +140,16 @@ class _ComplaintFormState extends State<ComplaintForm>{
     });
     if(mounted)Navigator.of(context).pop(true);
   }
-  @override Widget build(BuildContext context)=>Pane(children:[Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-    field(context,subject,'Subject'),field(context,message,'Complaint details',lines:4),
-    OutlinedButton.icon(onPressed:pickImage,icon:const Icon(Icons.attach_file_rounded),label:Text(t(context,'Attach image'))),
+  @override Widget build(BuildContext context)=>Padding(padding:const EdgeInsets.fromLTRB(16,12,16,16),child:Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,mainAxisSize:MainAxisSize.min,children:[
+    field(context,subject,'Subject'),field(context,message,'Complaint details',lines:3),
+    FlatActionButton(icon:Icons.add_photo_alternate_outlined,label:t(context,'Attach image'),onPressed:pickImage),
     if(attachment!=null&&bytes!=null)Padding(padding:const EdgeInsets.only(top:8,bottom:8),child:Row(children:[
       ClipRRect(borderRadius:BorderRadius.circular(8),child:Image.memory(bytes!,width:48,height:48,fit:BoxFit.cover)),
       const SizedBox(width:10),Expanded(child:Text(attachment!.name,maxLines:1,overflow:TextOverflow.ellipsis)),
       IconButton(tooltip:t(context,'Remove attachment'),onPressed:()=>setState((){attachment=null;bytes=null;}),icon:const Icon(Icons.close_rounded)),
     ])),
     Submit(label:'Send complaint',action:submit),
-  ]))]);
+  ])));
 }
 
 Future<void> _openComplaintAttachment(BuildContext context,Json row,Session session)async{
@@ -220,6 +220,7 @@ class _SalariesPageState extends State<SalariesPage> {
     key: ValueKey(revision),
     api: widget.session.api,
     path: widget.session.admin ? 'salaries?all=1' : 'salaries',
+    emptyTitle:'No salary records',
     header: widget.session.admin
         ? [
             Panel(

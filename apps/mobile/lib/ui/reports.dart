@@ -74,7 +74,7 @@ class _ReportsState extends State<Reports> {
       if(loading&&report==null)const SizedBox(height:260,child:Skeleton(rows:2)),
       if(report!=null)...[
 
-        if((report!['rows'] as List).isEmpty)Text(t(context,'No records'))
+        if((report!['rows'] as List).isEmpty)EmptyState(title:t(context,'No report records'),height:280)
         else SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
           columns:[for(final c in report!['columns'])if(!_isEmployeeNameColumn(c.toString()))DataColumn(label:Text(c))],
           rows:[for(final row in report!['rows'] as List)DataRow(cells:[for(var i=0;i<report!['columns'].length;i++)if(!_isEmployeeNameColumn(report!['columns'][i].toString()))DataCell(Text(latinDigits(row[i]?.toString()??'—')))])],

@@ -86,7 +86,7 @@ class _ProximityState extends State<ProjectProximity> {
                     const SizedBox(height: 14),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(20),
-                      child: SizedBox(height: 230, child: ZoneMap(site: site, fix: p)),
+                      child: SizedBox(height: 230, child: ZoneMap(site: site, fix: p,showSiteLabel:true)),
                     ),
                     if (result.connectionState != ConnectionState.done)
                       const Padding(
@@ -182,9 +182,10 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix});
+  const ZoneMap({super.key, this.site, this.fix,this.showSiteLabel=false});
   final Json? site;
   final Position? fix;
+  final bool showSiteLabel;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
 class _ZoneMapCamera{
@@ -263,6 +264,10 @@ class _ZoneMapState extends State<ZoneMap>{
       final radius=(site?['radius'] as num?)?.toDouble()??0;
       final radiusPixels=siteLat==null?0.0:radius*scale/(40075016.686*math.cos(siteLat*math.pi/180));
       final diameter=(radius*2).round();
+      final maxBadgeWidth=math.max(0.0,size.width-16).toDouble();
+      final badgeCenterX=sitePoint==null||size.width<=40?size.width/2:
+          sitePoint.dx.clamp(maxBadgeWidth/2+8,size.width-maxBadgeWidth/2-8).toDouble();
+      final badgeTop=sitePoint==null?4.0:(sitePoint.dy-radiusPixels-48).clamp(4.0,math.max(4.0,size.height-46)).toDouble();
       return GestureDetector(
         behavior:HitTestBehavior.opaque,
         onScaleStart:(details)=>_scaleStart(details,size),
@@ -280,13 +285,22 @@ class _ZoneMapState extends State<ZoneMap>{
             child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0x33245fc7),border:Border.all(color:const Color(0xff2465c9),width:2)))),
           if(sitePoint!=null)Positioned(left:sitePoint.dx-16,top:sitePoint.dy-18,width:32,height:36,
             child:Container(decoration:BoxDecoration(color:Colors.white,shape:BoxShape.circle,border:Border.all(color:const Color(0xff2465c9),width:2),boxShadow:const [BoxShadow(color:Color(0x22000000),blurRadius:7,offset:Offset(0,2))]),child:const Icon(Icons.location_on_rounded,size:21,color:Color(0xff2465c9)))),
-          if(sitePoint!=null)Positioned(left:sitePoint.dx-88,top:sitePoint.dy-radiusPixels-48,width:176,height:42,
-            child:Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,borderRadius:BorderRadius.circular(11),border:Border.all(color:Theme.of(context).dividerColor),boxShadow:const [BoxShadow(color:Color(0x18000000),blurRadius:5,offset:Offset(0,2))]),child:Column(mainAxisSize:MainAxisSize.min,children:[
-              Text(site?['name']?.toString()??(ar?'موقع العمل':'Work site'),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),
-              Text(ar?'قطر النطاق $diameter م':'Zone diameter $diameter m',style:Theme.of(context).textTheme.labelSmall?.copyWith(fontSize:10)),
-            ]))),
-          if(userPoint!=null)Positioned(left:userPoint.dx-19,top:userPoint.dy-19,width:38,height:38,
-            child:Container(decoration:BoxDecoration(color:Colors.white,shape:BoxShape.circle,border:Border.all(color:const Color(0xff0759ea),width:2),boxShadow:const [BoxShadow(color:Color(0x33000000),blurRadius:8,offset:Offset(0,2))]),child:const Icon(Icons.person_pin_circle_rounded,size:29,color:Color(0xff0759ea)))),
+          if(widget.showSiteLabel&&sitePoint!=null)Positioned(left:badgeCenterX,top:badgeTop,
+            child:FractionalTranslation(translation:const Offset(-.5,0),child:ConstrainedBox(
+              constraints:BoxConstraints(maxWidth:maxBadgeWidth),child:IntrinsicWidth(child:Container(
+                padding:const EdgeInsets.symmetric(horizontal:8,vertical:4),
+                decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface.withValues(alpha:.96),borderRadius:BorderRadius.circular(10),border:Border.all(color:Theme.of(context).dividerColor)),
+                child:Column(mainAxisSize:MainAxisSize.min,children:[
+                  Text(site?['name']?.toString()??(ar?'موقع العمل':'Work site'),maxLines:1,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),
+                  Text(ar?'قطر النطاق $diameter م':'Zone diameter $diameter m',maxLines:1,overflow:TextOverflow.ellipsis,style:Theme.of(context).textTheme.labelSmall?.copyWith(fontSize:10)),
+                ]),
+              )),
+            ))),
+          if(userPoint!=null)Positioned(left:userPoint.dx-20,top:userPoint.dy-42,width:40,height:44,
+            child:const Stack(alignment:Alignment.topCenter,clipBehavior:Clip.none,children:[
+              Icon(Icons.location_on_rounded,size:42,color:Color(0xff2465c9)),
+              Positioned(top:5,child:Icon(Icons.person_rounded,size:17,color:Colors.white)),
+            ])),
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
       );

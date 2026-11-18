@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'notification_sound.dart';
 
 final pushMessengerKey = GlobalKey<ScaffoldMessengerState>();
 
@@ -80,6 +81,7 @@ class PushNotifications {
           final title = message.notification?.title,
               body = message.notification?.body;
           if (_owner == null || (title == null && body == null)) return;
+          playNotificationSound();
           pushMessengerKey.currentState?.showSnackBar(
             SnackBar(
               content: Text(

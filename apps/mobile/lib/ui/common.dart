@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../data/api.dart';
+import '../data/notification_sound.dart';
 import '../i18n.dart';
 
 String latinDigits(String value)=>String.fromCharCodes(value.runes.map((rune){
@@ -94,13 +96,76 @@ PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> a
   shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
 );
 
-Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>showDialog<T>(context:context,builder:(c)=>Dialog(
-  elevation:0,clipBehavior:Clip.antiAlias,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(28)),
-  child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:560,maxHeight:650),child:Column(children:[
-    Padding(padding:const EdgeInsets.fromLTRB(20,12,12,0),child:Row(children:[Expanded(child:Text(t(c,title),style:Theme.of(c).textTheme.titleMedium)),IconButton(onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close))])),
-    Expanded(child:child),
-  ])),
-));
+Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>showDialog<T>(context:context,builder:(c){
+  final height=math.min(540.0,MediaQuery.sizeOf(c).height*.72).toDouble();
+  return Dialog(
+    elevation:0,clipBehavior:Clip.antiAlias,backgroundColor:Theme.of(c).colorScheme.surface,
+    insetPadding:const EdgeInsets.symmetric(horizontal:22,vertical:18),
+    shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(22)),
+    child:ConstrainedBox(constraints:BoxConstraints(maxWidth:500,maxHeight:height),child:Column(mainAxisSize:MainAxisSize.min,children:[
+      Padding(padding:const EdgeInsetsDirectional.fromSTEB(18,8,8,6),child:Row(children:[
+        Expanded(child:Text(t(c,title),style:Theme.of(c).textTheme.titleMedium)),
+        IconButton(visualDensity:VisualDensity.compact,onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close_rounded)),
+      ])),
+      Divider(height:1,color:Theme.of(c).dividerColor),
+      Flexible(fit:FlexFit.loose,child:child),
+    ])),
+  );
+});
+
+class FlatActionButton extends StatelessWidget {
+  const FlatActionButton({super.key,required this.icon,required this.label,required this.onPressed});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context);
+    return Material(color:theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(13),child:InkWell(
+      onTap:onPressed,borderRadius:BorderRadius.circular(13),child:Padding(padding:const EdgeInsets.symmetric(horizontal:12,vertical:9),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+        Icon(icon,size:19,color:theme.colorScheme.primary),const SizedBox(width:8),Flexible(child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.labelLarge)),
+      ])),
+    ));
+  }
+}
+
+class EmptyState extends StatelessWidget {
+  const EmptyState({super.key,required this.title,this.height=220});
+  final String title;
+  final double height;
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context);
+    return SizedBox(height:height,child:Center(child:Semantics(label:title,child:Column(mainAxisSize:MainAxisSize.min,children:[
+      SizedBox(width:100,height:94,child:CustomPaint(painter:_EmptyStatePainter(theme.brightness==Brightness.dark))),
+      const SizedBox(height:8),
+      Text(title,textAlign:TextAlign.center,style:theme.textTheme.bodyMedium?.copyWith(color:theme.colorScheme.onSurfaceVariant.withValues(alpha:.72),fontWeight:FontWeight.w400)),
+    ]))));
+  }
+}
+
+class _EmptyStatePainter extends CustomPainter {
+  const _EmptyStatePainter(this.dark);
+  final bool dark;
+  @override void paint(Canvas canvas,Size size){
+    final outline=dark?const Color(0xff505860):const Color(0xffd9dfe4);
+    final fill=dark?const Color(0xff282d32):const Color(0xfff7f8f9);
+    final line=dark?const Color(0xff3c4349):const Color(0xffe6eaed);
+    final page=RRect.fromRectAndRadius(const Rect.fromLTWH(18,7,54,69),const Radius.circular(9));
+    canvas.drawRRect(page,Paint()..color=fill);
+    canvas.drawRRect(page,Paint()..color=outline..style=PaintingStyle.stroke..strokeWidth=2);
+    final strokes=Paint()..color=line..strokeWidth=2.4..strokeCap=StrokeCap.round;
+    canvas.drawLine(const Offset(28,23),const Offset(59,23),strokes);
+    canvas.drawLine(const Offset(28,32),const Offset(54,32),strokes);
+    canvas.drawLine(const Offset(28,41),const Offset(48,41),strokes);
+    final glass=Paint()..color=dark?const Color(0xff30363c):const Color(0xffeef1f3);
+    final glassOutline=Paint()..color=outline..style=PaintingStyle.stroke..strokeWidth=4;
+    canvas.drawCircle(const Offset(63,57),16,glass);
+    canvas.drawCircle(const Offset(63,57),16,glassOutline);
+    canvas.drawLine(const Offset(74,69),const Offset(85,80),Paint()..color=outline..strokeWidth=6..strokeCap=StrokeCap.round);
+    final mark=TextPainter(text:TextSpan(text:'?',style:TextStyle(color:dark?const Color(0xff8e979f):const Color(0xffaeb7bf),fontSize:19,fontWeight:FontWeight.w600)),textDirection:TextDirection.ltr)..layout();
+    mark.paint(canvas,const Offset(57,46));
+  }
+  @override bool shouldRepaint(covariant _EmptyStatePainter oldDelegate)=>oldDelegate.dark!=dark;
+}
 
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
@@ -166,6 +231,7 @@ const accountBlue=Color(0xff1765ad);
 
 OverlayEntry? _currentNotice;
 void notify(BuildContext context,String text,{bool error=true}) {
+  playNotificationSound();
   final overlay=Overlay.of(context,rootOverlay:true);
   _currentNotice?.remove();
   final foreground=error?const Color(0xff861b26):accountBlue;
@@ -254,6 +320,7 @@ class RemoteList extends StatefulWidget {
     this.paginate = true,
     this.header = const [],
     this.statusFilter = false,
+    this.emptyTitle = 'No records',
   });
   final Api api;
   final String path;
@@ -262,6 +329,7 @@ class RemoteList extends StatefulWidget {
   final bool paginate;
   final List<Widget> header;
   final bool statusFilter;
+  final String emptyTitle;
   @override
   State<RemoteList> createState() => _RemoteListState();
 }
@@ -327,6 +395,8 @@ class _RemoteListState extends State<RemoteList> {
             (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
           )
         : (rows ?? <Json>[]);
+    final media=MediaQuery.of(context);
+    final emptyHeight=math.max(190.0,media.size.height-media.padding.vertical-104-(widget.statusFilter?52:0)-(widget.header.isEmpty?0:250)).toDouble();
     return Pane(
       onRefresh: load,
       children: [
@@ -377,7 +447,7 @@ class _RemoteListState extends State<RemoteList> {
             ),
           ),
         if (error != null) Hint(error!, retry: load),
-        if (shown.isEmpty) Text(t(context, 'No records')),
+        if (shown.isEmpty) EmptyState(title:t(context,widget.emptyTitle),height:emptyHeight),
         for (final row in shown) widget.builder(context, row, load),
         if (widget.paginate && more && rows != null)
           TextButton(

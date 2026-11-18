@@ -59,28 +59,44 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
     final selected=await showLatinDatePicker(context,initialDate:isStart?start:end,firstDate:DateTime(2020),lastDate:DateTime(riyadh().year+3));
     if(selected!=null)updateForm(()=>isStart?start=selected:end=selected);
   }
+  Widget dateChoice(String label,DateTime value,VoidCallback onTap){
+    final theme=Theme.of(context);
+    return Expanded(child:Material(color:theme.colorScheme.surface,borderRadius:BorderRadius.circular(12),child:InkWell(
+      onTap:onTap,borderRadius:BorderRadius.circular(12),child:Container(
+        padding:const EdgeInsets.symmetric(horizontal:12,vertical:9),
+        decoration:BoxDecoration(borderRadius:BorderRadius.circular(12),border:Border.all(color:theme.dividerColor)),
+        child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(t(context,label),style:theme.textTheme.labelSmall?.copyWith(color:theme.colorScheme.onSurfaceVariant)),
+          const SizedBox(height:3),Text(latinDigits(dayKey(value)),textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium),
+        ]),
+      ),
+    )));
+  }
   Future<void> openForm()async{
     setState(()=>formOpen=true);
     await showFormDialog(context,'Request leave',StatefulBuilder(builder:(c,setDialog){
       updateDialog=setDialog;
-      return Pane(children:[Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        DropdownButtonFormField<String>(initialValue:kind,isExpanded:true,decoration:InputDecoration(labelText:t(context,'Leave type')),items:[
+      return Padding(padding:const EdgeInsets.fromLTRB(16,12,16,16),child:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        DropdownButtonFormField<String>(initialValue:kind,isExpanded:true,elevation:0,borderRadius:BorderRadius.circular(12),
+          dropdownColor:Theme.of(context).colorScheme.surface,menuMaxHeight:220,
+          decoration:InputDecoration(labelText:t(context,'Leave type')),items:[
           DropdownMenuItem(value:'ordinary',child:Text(t(context,'Ordinary leave'))),DropdownMenuItem(value:'sick',child:Text(t(context,'Sick leave'))),
         ],onChanged:(value)=>updateForm(()=>kind=value??'ordinary')),
-        const SizedBox(height:10),
-        Row(children:[Expanded(child:ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'From')),subtitle:Text(latinDigits(dayKey(start)),textDirection:TextDirection.ltr),onTap:()=>chooseDate(true))),
-          Expanded(child:ListTile(contentPadding:EdgeInsets.zero,title:Text(t(context,'To')),subtitle:Text(latinDigits(dayKey(end)),textDirection:TextDirection.ltr),onTap:()=>chooseDate(false)))]),
-        if(kind=='sick')Padding(padding:const EdgeInsets.only(bottom:12),child:OutlinedButton.icon(onPressed:busy?null:pickAttachment,icon:const Icon(Icons.attach_file),label:Text(attachment?.name??t(context,'Attach medical proof')))),
-        field(context,reason,'Reason',lines:3),
+        const SizedBox(height:9),
+        Row(children:[dateChoice('From',start,()=>chooseDate(true)),const SizedBox(width:9),dateChoice('To',end,()=>chooseDate(false))]),
+        if(kind=='sick')Padding(padding:const EdgeInsets.only(top:9,bottom:4),child:FlatActionButton(
+          icon:Icons.attach_file_rounded,label:attachment?.name??t(context,'Attach medical proof'),onPressed:busy?null:pickAttachment,
+        )),
+        const SizedBox(height:6),field(context,reason,'Reason',lines:2),
         Submit(label:'Submit leave request',enabled:!busy,action:submit),
-      ]))]);
+      ])));
     }));
     updateDialog=null;
     if(mounted)setState(()=>formOpen=false);
   }
   @override Widget build(BuildContext context)=>Scaffold(
     appBar:pageHeader(context,Localizations.localeOf(context).languageCode=='ar'?'الإجازات':'Leaves',actions:[TextButton(onPressed:openForm,child:Text(t(context,'Request leave'),style:const TextStyle(color:Colors.white)))]),
-    body:RemoteList(key:ValueKey(revision),api:widget.session.api,path:'leaves',statusFilter:true,
+    body:RemoteList(key:ValueKey(revision),api:widget.session.api,path:'leaves',statusFilter:true,emptyTitle:'No leave requests',
       builder:(c,row,_)=>LeaveCard(row:row,name:widget.session.user?['name']?.toString()??'—')),
   );
 }
@@ -91,44 +107,36 @@ class LeaveCard extends StatelessWidget {
   final String name;
   final List<Widget> actions;
   @override Widget build(BuildContext context){
-    final theme=Theme.of(context),colors=theme.colorScheme,dark=theme.brightness==Brightness.dark;
-    final status=row['status']?.toString()??'review';
-    final badgeBackground=switch(status){
-      'approved'=>dark?const Color(0xff11281b):const Color(0xffe7f4eb),
-      'rejected'=>dark?const Color(0xff301615):const Color(0xfffbeae8),
-      _=>dark?const Color(0xff302715):const Color(0xfffff6df),
-    };
-    final badgeText=switch(status){
-      'approved'=>dark?const Color(0xff8cdbab):const Color(0xff21613a),
-      'rejected'=>dark?const Color(0xffffaaa2):const Color(0xff9d302b),
-      _=>dark?const Color(0xffefd07d):const Color(0xff835813),
-    };
-    Widget detailBlock(IconData icon,String title,Widget value)=>Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
-      Container(width:36,height:36,decoration:BoxDecoration(color:colors.primaryContainer,borderRadius:BorderRadius.circular(8)),child:Icon(icon,size:19,color:colors.onPrimaryContainer)),
-      const SizedBox(width:10),
-      Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
-        Text(t(context,title),style:theme.textTheme.bodySmall?.copyWith(color:colors.onSurfaceVariant)),const SizedBox(height:2),value,
-      ])),
-    ]);
-    final type=detailBlock(Icons.event_note_outlined,'Leave type',Text(t(context,row['kind']=='sick'?'Sick leave':'Ordinary leave'),style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)));
-    final dates=detailBlock(Icons.date_range_outlined,'Date range',Wrap(spacing:5,crossAxisAlignment:WrapCrossAlignment.center,children:[
-      Text(latinDigits(row['start_day']?.toString()??'—'),textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)),
-      Text(t(context,'To')),Text(latinDigits(row['end_day']?.toString()??'—'),textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)),
-    ]));
+    final theme=Theme.of(context),colors=theme.colorScheme,status=row['status']?.toString()??'review',dark=theme.brightness==Brightness.dark;
+    final approved=status=='approved',rejected=status=='rejected';
+    final statusColor=approved?(dark?const Color(0xff95d2a8):const Color(0xff287448)):rejected?(dark?const Color(0xffffa7a0):const Color(0xffb64a46)):dark?const Color(0xffe5c475):const Color(0xff8b6b24);
+    final statusFill=approved?(dark?const Color(0xff183226):const Color(0xffe9f5ed)):rejected?(dark?const Color(0xff382321):const Color(0xfffbeceb)):dark?const Color(0xff332d1e):const Color(0xfffff7e5);
+    final statusIcon=approved?Icons.check_rounded:rejected?Icons.close_rounded:Icons.schedule_rounded;
+    final kind=row['kind']=='sick'?'Sick leave':'Ordinary leave';
+    final start=latinDigits(row['start_day']?.toString()??'—'),end=latinDigits(row['end_day']?.toString()??'—');
     return Panel(children:[
       Row(children:[
-        Container(width:38,height:38,decoration:BoxDecoration(color:colors.primaryContainer,borderRadius:BorderRadius.circular(8)),child:Icon(Icons.person_outline,color:colors.onPrimaryContainer,size:20)),
-        const SizedBox(width:10),Expanded(child:Text(name,style:theme.textTheme.titleMedium,overflow:TextOverflow.ellipsis)),
-        Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:5),decoration:BoxDecoration(color:badgeBackground,borderRadius:BorderRadius.circular(6)),child:Text(t(context,status=='review'?'Pending':status),style:theme.textTheme.labelSmall?.copyWith(color:badgeText,fontWeight:FontWeight.w600))),
+        Container(width:38,height:38,decoration:BoxDecoration(color:statusFill,borderRadius:BorderRadius.circular(12)),child:Icon(Icons.event_available_outlined,color:statusColor,size:20)),
+        const SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+          Text(name,style:theme.textTheme.titleSmall,overflow:TextOverflow.ellipsis),
+          const SizedBox(height:2),Text(t(context,kind),style:theme.textTheme.bodySmall?.copyWith(color:colors.onSurfaceVariant)),
+        ])),
+        const SizedBox(width:8),Container(padding:const EdgeInsets.symmetric(horizontal:9,vertical:6),decoration:BoxDecoration(color:statusFill,borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[
+          Icon(statusIcon,size:15,color:statusColor),const SizedBox(width:4),Text(t(context,status=='review'?'Pending':status),style:theme.textTheme.labelSmall?.copyWith(color:statusColor,fontWeight:FontWeight.w600)),
+        ])),
       ]),
-      const SizedBox(height:14),
-      Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:colors.surfaceContainerHighest,borderRadius:BorderRadius.circular(8)),child:LayoutBuilder(builder:(context,constraints){
-        if(constraints.maxWidth<500)return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[type,const SizedBox(height:12),Divider(color:theme.dividerColor,height:1),const SizedBox(height:12),dates]);
-        return Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Expanded(child:type),Container(width:1,height:42,margin:const EdgeInsets.symmetric(horizontal:16),color:theme.dividerColor),Expanded(flex:2,child:dates)]);
-      })),
-      if((row['reason']?.toString()??'').isNotEmpty)Padding(padding:const EdgeInsets.only(top:12),child:Text(row['reason'].toString(),style:theme.textTheme.bodyMedium?.copyWith(color:colors.onSurfaceVariant))),
-      if(row['response']!=null)Padding(padding:const EdgeInsets.only(top:10),child:Text('${t(context,'Response')}: ${row['response']}',style:theme.textTheme.bodyMedium)),
-      if(actions.isNotEmpty)...[const SizedBox(height:12),Divider(color:theme.dividerColor,height:1),const SizedBox(height:12),...actions],
+      const SizedBox(height:15),
+      Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Icon(Icons.date_range_outlined,size:18,color:colors.onSurfaceVariant),const SizedBox(width:8),
+        Expanded(child:Wrap(spacing:6,runSpacing:3,crossAxisAlignment:WrapCrossAlignment.center,children:[
+          Text(start,textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w500)),
+          Text(t(context,'To'),style:theme.textTheme.bodySmall?.copyWith(color:colors.onSurfaceVariant)),
+          Text(end,textDirection:TextDirection.ltr,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w500)),
+        ])),
+      ]),
+      if((row['reason']?.toString()??'').isNotEmpty)Padding(padding:const EdgeInsets.only(top:11),child:Text(row['reason'].toString(),style:theme.textTheme.bodySmall?.copyWith(color:colors.onSurfaceVariant,height:1.35))),
+      if(row['response']!=null)Padding(padding:const EdgeInsets.only(top:9),child:Text('${t(context,'Response')}: ${row['response']}',style:theme.textTheme.bodySmall)),
+      if(actions.isNotEmpty)...[const SizedBox(height:12),Divider(color:theme.dividerColor,height:1),const SizedBox(height:10),...actions],
     ]);
   }
 }
@@ -141,6 +149,7 @@ class LeaveReviewsPage extends StatelessWidget {
     api: session.api,
     path: 'leaves?all=1',
     statusFilter: true,
+    emptyTitle:'No leave requests',
     builder: (c, row, reload) => LeaveCard(
       row: row,
       name: row['name']?.toString() ?? '—',
@@ -292,7 +301,7 @@ class _NotificationMenuState extends State<NotificationMenu>{
                   if(snapshot.hasError)return Padding(padding:const EdgeInsets.all(16),child:Hint(snapshot.error!));
                   if(!snapshot.hasData)return const Padding(padding:EdgeInsets.all(28),child:Center(child:CircularProgressIndicator()));
                   final rows=asRows(snapshot.data).take(5).toList();
-                  if(rows.isEmpty)return Padding(padding:const EdgeInsets.all(24),child:Text(t(c,'No notifications'),textAlign:TextAlign.center));
+                  if(rows.isEmpty)return EmptyState(title:t(c,'No notifications'),height:140);
                   return ListView.separated(shrinkWrap:true,padding:EdgeInsets.zero,itemCount:rows.length,separatorBuilder:(_,__)=>const Divider(height:1),itemBuilder:(c,index){
                     final row=rows[index];
                     return ListTile(leading:const Icon(Icons.notifications_outlined,color:accountBlue),
@@ -315,7 +324,7 @@ class _NotificationMenuState extends State<NotificationMenu>{
 class NotificationList extends StatelessWidget {
   const NotificationList({super.key,required this.session});
   final Session session;
-  @override Widget build(BuildContext context)=>RemoteList(api:session.api,path:'notifications',builder:(c,row,_)=>Panel(children:[
+  @override Widget build(BuildContext context)=>RemoteList(api:session.api,path:'notifications',emptyTitle:'No notifications',builder:(c,row,_)=>Panel(children:[
     Row(crossAxisAlignment:CrossAxisAlignment.start,children:[Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(c).colorScheme.primary.withValues(alpha:.08),borderRadius:BorderRadius.circular(16)),child:Icon(Icons.notifications_outlined,color:Theme.of(c).colorScheme.primary)),const SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text(row['title'],style:Theme.of(c).textTheme.titleMedium),Text(row['body']),const SizedBox(height:6),Text(stamp(row['created_at']),style:Theme.of(c).textTheme.bodySmall),
       if(row['image_url']!=null)Padding(padding:const EdgeInsets.only(top:12),child:Image.network(row['image_url'],errorBuilder:(_,__,___)=>const SizedBox.shrink())),
