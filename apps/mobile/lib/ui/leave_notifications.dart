@@ -235,7 +235,7 @@ class LeaveReviewsPage extends StatelessWidget {
   );
   Future<void> _openAttachment(BuildContext c, Json row) async {
     try {
-      final file = await session.api.json('leaves/${row['id']}');
+      final file = await session.api.uncachedJson('leaves/${row['id']}');
       final data = file['attachment_data'] as String?;
       if (data == null) throw const Failure('not_found');
       final bytes = base64Decode(data.substring(data.indexOf(',') + 1)),

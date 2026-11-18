@@ -108,7 +108,6 @@ class _ProximityState extends State<ProjectProximity> {
                         badge(nearBoundary ? (ar ? 'قرب النطاق' : 'Near boundary') : inside ? (ar ? 'داخل النطاق' : 'Inside zone') : (ar ? 'خارج النطاق' : 'Outside zone'),
                           nearBoundary ? Icons.warning_amber_rounded : inside ? Icons.check_circle_outline : Icons.location_off_outlined,
                           color: statusColor, fill: statusColor.withValues(alpha:.10)),
-                        badge('${ar ? 'الدقة' : 'Accuracy'} ±${p.accuracy.round()} ${ar ? 'م' : 'm'}', Icons.gps_fixed, color: Theme.of(c).colorScheme.onSurfaceVariant),
                       ]),
                     ],
                     const SizedBox(height: 14),
@@ -182,129 +181,115 @@ class _ProximityState extends State<ProjectProximity> {
   }
 }
 
-class ZoneMap extends StatelessWidget {
+class ZoneMap extends StatefulWidget {
   const ZoneMap({super.key, this.site, this.fix});
   final Json? site;
   final Position? fix;
-  Offset world(double lat, double lon) {
-    final s = math.sin(lat.clamp(-85.05, 85.05) * math.pi / 180);
-    return Offset(
-      (lon + 180) / 360,
-      (1 - math.log((1 + s) / (1 - s)) / (2 * math.pi)) / 2,
-    );
+  @override State<ZoneMap> createState()=>_ZoneMapState();
+}
+class _ZoneMapCamera{
+  const _ZoneMapCamera(this.center,this.zoom);
+  final Offset center;
+  final double zoom;
+}
+class _ZoneMapState extends State<ZoneMap>{
+  bool _interacted=false;
+  Offset _center=Offset.zero,_startCenter=Offset.zero,_startFocal=Offset.zero;
+  double _zoom=16,_startZoom=16;
+  static const _tileBase='https://tile.openstreetmap.org';
+  Offset _world(double lat,double lon){
+    final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
+    final sine=math.sin(radians);
+    return Offset((lon+180)/360,(1-math.log((1+sine)/(1-sine))/(2*math.pi))/2);
   }
-
+  _ZoneMapCamera _fit(Size size){
+    final site=widget.site;
+    final fix=widget.fix;
+    final siteLat=(site?['latitude'] as num?)?.toDouble();
+    final siteLon=(site?['longitude'] as num?)?.toDouble();
+    final points=<Offset>[
+      if(siteLat!=null&&siteLon!=null)_world(siteLat,siteLon),
+      if(fix!=null)_world(fix.latitude,fix.longitude),
+    ];
+    if(points.isEmpty)return _ZoneMapCamera(const Offset(.5,.5),13);
+    final minX=points.map((p)=>p.dx).reduce((a,b)=>math.min(a,b).toDouble());
+    final maxX=points.map((p)=>p.dx).reduce((a,b)=>math.max(a,b).toDouble());
+    final minY=points.map((p)=>p.dy).reduce((a,b)=>math.min(a,b).toDouble());
+    final maxY=points.map((p)=>p.dy).reduce((a,b)=>math.max(a,b).toDouble());
+    final latitude=siteLat??fix?.latitude??24.7136;
+    final radius=(site?['radius'] as num?)?.toDouble()??0;
+    final radiusWorld=radius/(40075016.686*math.cos(latitude*math.pi/180));
+    final spanX=math.max(maxX-minX,radiusWorld*2).clamp(.00001,1.0).toDouble();
+    final spanY=math.max(maxY-minY,radiusWorld*2).clamp(.00001,1.0).toDouble();
+    final width=(size.width*.76)/(256*spanX),height=(size.height*.68)/(256*spanY);
+    final zoom=(math.log(math.min(width,height))/math.ln2).clamp(3.0,18.0).toDouble();
+    return _ZoneMapCamera(Offset((minX+maxX)/2,(minY+maxY)/2),zoom);
+  }
+  _ZoneMapCamera _camera(Size size)=>_interacted?_ZoneMapCamera(_center,_zoom):_fit(size);
+  void _scaleStart(ScaleStartDetails details,Size size){
+    final camera=_camera(size);
+    _interacted=true;_startCenter=camera.center;_startZoom=camera.zoom;_startFocal=details.localFocalPoint;
+    _center=camera.center;_zoom=camera.zoom;
+  }
+  void _scaleUpdate(ScaleUpdateDetails details,Size size){
+    final zoom=(_startZoom+math.log(details.scale)/math.ln2).clamp(3.0,18.0).toDouble();
+    final initialScale=256*math.pow(2,_startZoom).toDouble(),scale=256*math.pow(2,zoom).toDouble();
+    final focalWorld=_startCenter+Offset((_startFocal.dx-size.width/2)/initialScale,(_startFocal.dy-size.height/2)/initialScale);
+    final center=focalWorld-Offset((details.localFocalPoint.dx-size.width/2)/scale,(details.localFocalPoint.dy-size.height/2)/scale);
+    setState((){_center=center;_zoom=zoom;});
+  }
   @override
   Widget build(BuildContext context) {
-    final lat = (site?['latitude'] as num?)?.toDouble() ?? fix?.latitude,
-        lon = (site?['longitude'] as num?)?.toDouble() ?? fix?.longitude;
-    if (lat == null || lon == null)
+    if(widget.site==null&&widget.fix==null)
       return const Center(child: Icon(Icons.location_searching));
-    final a = world(lat, lon),
-        b = fix == null ? a : world(fix!.latitude, fix!.longitude);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
-      child: LayoutBuilder(
-        builder: (c, box) {
-          final radius = (site?['radius'] as num?)?.toDouble() ?? 0,
-              unit = radius / (40075017 * math.cos(lat * math.pi / 180));
-          int z = 17;
-          while (z > 1 &&
-              (math.max((a.dx - b.dx).abs(), unit * 2) * 256 * (1 << z) >
-                      box.maxWidth * .75 ||
-                  math.max((a.dy - b.dy).abs(), unit * 2) * 256 * (1 << z) >
-                      box.maxHeight * .7)) {
-            z--;
-          }
-          final n = 1 << z,
-              scale = n * 256.0,
-              origin =
-                  (a + b) * (scale / 2) -
-                  Offset(box.maxWidth / 2, box.maxHeight / 2),
-              center = a * scale - origin,
-              user = b * scale - origin,
-              r = unit * scale;
-          return Stack(
-            clipBehavior: Clip.hardEdge,
-            children: [
-              for (
-                int x = (origin.dx / 256).floor();
-                x <= ((origin.dx + box.maxWidth) / 256).floor();
-                x++
-              )
-                for (
-                  int y = (origin.dy / 256).floor();
-                  y <= ((origin.dy + box.maxHeight) / 256).floor();
-                  y++
-                )
-                  Positioned(
-                    left: x * 256 - origin.dx,
-                    top: y * 256 - origin.dy,
-                    width: 256,
-                    height: 256,
-                    child: Image.network(
-                      'https://tile.openstreetmap.org/$z/${x % n}/$y.png',
-                      headers: const {'User-Agent': 'BeyondAttendance/1.0'},
-                      errorBuilder: (_, __, ___) => ColoredBox(
-                        color: const Color(0xffedf3fa),
-                        child: Center(
-                          child: Text(
-                            Localizations.localeOf(context).languageCode == 'ar'
-                                ? 'تعذّر تحميل الخريطة'
-                                : 'Map unavailable',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Colors.black54,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              if (site != null)
-                Positioned(
-                  left: center.dx - r,
-                  top: center.dy - r,
-                  width: 2 * r,
-                  height: 2 * r,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: const Color(0x330860e8),
-                      border: Border.all(color: Colors.blue),
-                    ),
-                  ),
-                ),
-              if (site != null)
-                Positioned(
-                  left: center.dx - 9,
-                  top: center.dy - 17,
-                  child: const Icon(Icons.location_on_outlined, size: 18),
-                ),
-              if (fix != null)
-                Positioned(
-                  left: user.dx - 5,
-                  top: user.dy - 5,
-                  child: const CircleAvatar(
-                    radius: 5,
-                    backgroundColor: Colors.blue,
-                  ),
-                ),
-              const Positioned(
-                bottom: 0,
-                left: 0,
-                child: ColoredBox(
-                  color: Colors.white,
-                  child: Text(
-                    '© OpenStreetMap',
-                    style: TextStyle(color: Colors.black, fontSize: 9),
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
+    final site=widget.site,fix=widget.fix;
+    final ar=Localizations.localeOf(context).languageCode=='ar';
+    return ClipRRect(borderRadius:BorderRadius.circular(12),child:LayoutBuilder(builder:(context,box){
+      final size=Size(box.maxWidth,box.maxHeight);
+      final camera=_camera(size);
+      final scale=256*math.pow(2,camera.zoom).toDouble();
+      final zoom=camera.zoom.floor().clamp(3,18).toInt();
+      final count=1<<zoom;
+      final tileSize=scale/count;
+      final origin=camera.center*scale-Offset(size.width/2,size.height/2);
+      final firstX=(origin.dx/tileSize).floor();
+      final lastX=((origin.dx+size.width)/tileSize).floor();
+      final firstY=math.max(0,(origin.dy/tileSize).floor()).toInt();
+      final lastY=math.min(count-1,((origin.dy+size.height)/tileSize).floor()).toInt();
+      Offset pixel(double latitude,double longitude)=>_world(latitude,longitude)*scale-origin;
+      final siteLat=(site?['latitude'] as num?)?.toDouble(),siteLon=(site?['longitude'] as num?)?.toDouble();
+      final sitePoint=siteLat==null||siteLon==null?null:pixel(siteLat,siteLon);
+      final userPoint=fix==null?null:pixel(fix.latitude,fix.longitude);
+      final radius=(site?['radius'] as num?)?.toDouble()??0;
+      final radiusPixels=siteLat==null?0.0:radius*scale/(40075016.686*math.cos(siteLat*math.pi/180));
+      final diameter=(radius*2).round();
+      return GestureDetector(
+        behavior:HitTestBehavior.opaque,
+        onScaleStart:(details)=>_scaleStart(details,size),
+        onScaleUpdate:(details)=>_scaleUpdate(details,size),
+        onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
+        child:Stack(clipBehavior:Clip.hardEdge,children:[
+          Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
+          for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
+            left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
+            child:Image.network('$_tileBase/$zoom/${x%count}/$y.png',fit:BoxFit.cover,
+              headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
+              errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
+          ),
+          if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
+            child:DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:const Color(0x33245fc7),border:Border.all(color:const Color(0xff2465c9),width:2)))),
+          if(sitePoint!=null)Positioned(left:sitePoint.dx-16,top:sitePoint.dy-18,width:32,height:36,
+            child:Container(decoration:BoxDecoration(color:Colors.white,shape:BoxShape.circle,border:Border.all(color:const Color(0xff2465c9),width:2),boxShadow:const [BoxShadow(color:Color(0x22000000),blurRadius:7,offset:Offset(0,2))]),child:const Icon(Icons.location_on_rounded,size:21,color:Color(0xff2465c9)))),
+          if(sitePoint!=null)Positioned(left:sitePoint.dx-88,top:sitePoint.dy-radiusPixels-48,width:176,height:42,
+            child:Container(padding:const EdgeInsets.symmetric(horizontal:10,vertical:4),decoration:BoxDecoration(color:Theme.of(context).colorScheme.surface,borderRadius:BorderRadius.circular(11),border:Border.all(color:Theme.of(context).dividerColor),boxShadow:const [BoxShadow(color:Color(0x18000000),blurRadius:5,offset:Offset(0,2))]),child:Column(mainAxisSize:MainAxisSize.min,children:[
+              Text(site?['name']?.toString()??(ar?'موقع العمل':'Work site'),maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w600)),
+              Text(ar?'قطر النطاق $diameter م':'Zone diameter $diameter m',style:Theme.of(context).textTheme.labelSmall?.copyWith(fontSize:10)),
+            ]))),
+          if(userPoint!=null)Positioned(left:userPoint.dx-19,top:userPoint.dy-19,width:38,height:38,
+            child:Container(decoration:BoxDecoration(color:Colors.white,shape:BoxShape.circle,border:Border.all(color:const Color(0xff0759ea),width:2),boxShadow:const [BoxShadow(color:Color(0x33000000),blurRadius:8,offset:Offset(0,2))]),child:const Icon(Icons.person_pin_circle_rounded,size:29,color:Color(0xff0759ea)))),
+          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap',style:TextStyle(color:Colors.black87,fontSize:9))))),
+        ]),
+      );
+    }));
   }
 }

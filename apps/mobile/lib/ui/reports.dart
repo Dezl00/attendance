@@ -14,9 +14,10 @@ class Reports extends StatefulWidget implements OwnPageHeader {
 class _ReportsState extends State<Reports> {
   String type='monthly';
   DateTime from=DateUtils.dateOnly(riyadh()).subtract(const Duration(days:29)),to=DateUtils.dateOnly(riyadh());
-  Json? report; Object? error; bool loading=false; int page=1; int requestId=0;
+  Json? report; Object? error; bool loading=false; int page=1; int requestId=0; String? reportKey;
   @override void initState(){super.initState();preview();}
   Map<String,String> get filters=>{'type':type=='custom'?'attendance':type,'from':dayKey(from),'to':dayKey(to),'locale':widget.session.locale,'layout':'mobile'};
+  String _key(Map<String,String> query)=>Uri(queryParameters:query).query;
   Future<void> changePeriod(String value)async{
     var end=DateUtils.dateOnly(riyadh());
     var start=end.subtract(Duration(days:value=='weekly'?6:29));
@@ -30,11 +31,21 @@ class _ReportsState extends State<Reports> {
   }
   Future<void> preview({int target=1}) async {
     final id=++requestId;
-    setState((){loading=true;report=null;error=null;});
+    final query={...filters,'page':'$target'};
+    final key=_key(query);
+    var cached=widget.session.api.cached('reports',query:query);
+    setState((){loading=true;error=null;if(cached is Json){report=cached;reportKey=key;page=target;}else if(reportKey!=key){report=null;reportKey=key;}});
     try {
-      final data=await widget.session.api.json('reports',query:{...filters,'page':'$target'}) as Json;
-      if(mounted&&id==requestId)setState((){report=data;page=target;error=null;});
-    }catch(e){if(mounted&&id==requestId)setState(()=>error=e);}
+      if(cached==null){
+        await widget.session.api.restoreCache('reports',query:query);
+        cached=widget.session.api.cached('reports',query:query);
+        if(mounted&&id==requestId&&cached is Json)setState((){report=cached;reportKey=key;page=target;});
+      }
+      final data=await (cached is Json
+          ? widget.session.api.refresh('reports',query:query)
+          : widget.session.api.json('reports',query:query)) as Json;
+      if(mounted&&id==requestId)setState((){report=data;reportKey=key;page=target;error=null;});
+    }catch(e){if(mounted&&id==requestId&&cached==null)setState(()=>error=e);}
     finally{if(mounted&&id==requestId)setState(()=>loading=false);}
   }
   Future<void> download(String format) async {
@@ -65,8 +76,8 @@ class _ReportsState extends State<Reports> {
 
         if((report!['rows'] as List).isEmpty)Text(t(context,'No records'))
         else SingleChildScrollView(scrollDirection:Axis.horizontal,child:DataTable(
-          columns:[for(final c in report!['columns'])DataColumn(label:Text(c))],
-          rows:[for(final row in report!['rows'])DataRow(cells:[for(final cell in row)DataCell(Text(latinDigits(cell?.toString()??'—')))])],
+          columns:[for(final c in report!['columns'])if(!_isEmployeeNameColumn(c.toString()))DataColumn(label:Text(c))],
+          rows:[for(final row in report!['rows'] as List)DataRow(cells:[for(var i=0;i<report!['columns'].length;i++)if(!_isEmployeeNameColumn(report!['columns'][i].toString()))DataCell(Text(latinDigits(row[i]?.toString()??'—')))])],
         )),
         Row(mainAxisAlignment:MainAxisAlignment.end,children:[
           TextButton(onPressed:page>1&&!loading?()=>preview(target:page-1):null,child:Text(t(context,'Previous'))),
@@ -76,4 +87,5 @@ class _ReportsState extends State<Reports> {
       const SizedBox(height:90),
     ]));
   }
+  bool _isEmployeeNameColumn(String value)=>const {'Employee','الموظف','اسم الموظف','Employee name'}.contains(value.trim());
 }

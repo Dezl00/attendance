@@ -60,13 +60,22 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
   if(route==="complaints"&&get){
     const all=isAdmin(a)&&url.searchParams.get("all")==="1";
-    return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.status,c.response,c.created_at,c.reviewed_at
+    return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.attachment_name,c.attachment_type,c.status,c.response,c.created_at,c.reviewed_at
       FROM complaints c JOIN users u ON u.id=c.user_id ${all?"":"WHERE c.user_id=$1"}
       ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
+  if(section==="complaints"&&id&&!action&&get){
+    const attachment=await one(db,"SELECT user_id,attachment_name,attachment_type,attachment_data FROM complaints WHERE id=$1",[idCheck(id)]);
+    requireThat(attachment,404,"not_found");requireThat(isAdmin(a)||String(attachment.user_id)===a.id,403,"forbidden");
+    return ok({attachment_name:attachment.attachment_name,attachment_type:attachment.attachment_type,attachment_data:attachment.attachment_data});
+  }
   if(route==="complaints"&&post){
-    const v=z.object({subject:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(2000)}).parse(body);
-    const row=await one(db,"INSERT INTO complaints(user_id,subject,message) VALUES($1,$2,$3) RETURNING id",[a.id,v.subject,v.message]);
+    const v=z.object({subject:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(2000),
+      attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["image/jpeg","image/png","image/webp"]).optional(),attachment_data:z.string().max(4_300_000).optional()}).parse(body);
+    requireThat((!v.attachment_data&&!v.attachment_name&&!v.attachment_type)||!!v.attachment_data&&!!v.attachment_name&&!!v.attachment_type,422,"invalid_fields");
+    requireThat(!v.attachment_data||v.attachment_data.startsWith(`data:${v.attachment_type};base64,`),422,"invalid_fields");
+    const row=await one(db,"INSERT INTO complaints(user_id,subject,message,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
+      [a.id,v.subject,v.message,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);
     try{await sendAdminNotification(db,{title:"شكوى جديدة",body:v.subject});}catch(error){console.error("[complaint-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"complaint_requested",row.id,{subject:v.subject});return ok(row);
   }

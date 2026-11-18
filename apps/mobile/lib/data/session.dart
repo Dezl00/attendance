@@ -139,9 +139,17 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     projects = ((await local.read(id,'projects')) as List?)?.cast<Json>() ?? [];
     history = ((await local.read(id,'history')) as List?)?.cast<Json>() ?? [];
     queue = await local.receipts(id);
-    for(final path in ['leaves','complaints','salaries','corrections','notifications']){
-      unawaited(api.json(path).then<void>((_){}).catchError((Object _){}));
-    }
+    final firstPage={'page':'1'},allPage={'all':'1','page':'1'};
+    await Future.wait([
+      for(final path in ['leaves','complaints','salaries','corrections'])
+        api.restoreCache(path,query:admin?allPage:firstPage),
+      api.restoreCache('notifications'),
+      api.restoreCache('notifications',query:firstPage),
+      api.restoreCache('reports',query:{
+        'type':'monthly','from':dayKey(DateUtils.dateOnly(riyadh()).subtract(const Duration(days:29))),
+        'to':dayKey(DateUtils.dateOnly(riyadh())),'locale':locale,'layout':'mobile','page':'1',
+      }),
+    ]);
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{

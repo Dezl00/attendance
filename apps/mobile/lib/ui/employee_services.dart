@@ -1,10 +1,13 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
 
-class ComplaintsPage extends StatefulWidget {
+class ComplaintsPage extends StatefulWidget implements OwnPageHeader {
   const ComplaintsPage({super.key, required this.session});
   final Session session;
   @override
@@ -12,69 +15,25 @@ class ComplaintsPage extends StatefulWidget {
 }
 
 class _ComplaintsPageState extends State<ComplaintsPage> {
-  final form = GlobalKey<FormState>(),
-      subject = TextEditingController(),
-      message = TextEditingController();
   int revision = 0;
-  @override
-  void dispose() {
-    subject.dispose();
-    message.dispose();
-    super.dispose();
+  Future<void> openForm()async{
+    final sent=await showFormDialog<bool>(context,'New complaint',ComplaintForm(session:widget.session));
+    if(sent==true&&mounted)setState(()=>revision++);
   }
 
   @override
-  Widget build(BuildContext context) => RemoteList(
-    key: ValueKey(revision),
-    api: widget.session.api,
-    path: widget.session.admin ? 'complaints?all=1' : 'complaints',
-    header: widget.session.admin
-        ? []
-        : [
-            Panel(
-              children: [
-                Form(
-                  key: form,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        t(context, 'New complaint'),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const SizedBox(height: 12),
-                      field(context, subject, 'Subject'),
-                      field(context, message, 'Complaint details', lines: 4),
-                      Submit(
-                        label: 'Send complaint',
-                        action: () async {
-                          if (!form.currentState!.validate()) return;
-                          await widget.session.api.json(
-                            'complaints',
-                            method: 'POST',
-                            body: {
-                              'subject': subject.text.trim(),
-                              'message': message.text.trim(),
-                            },
-                          );
-                          subject.clear();
-                          message.clear();
-                          if (mounted) {
-                            setState(() => revision++);
-                            notify(
-                              context,
-                              t(context, 'Complaint sent'),
-                              error: false,
-                            );
-                          }
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
+  Widget build(BuildContext context) => Scaffold(
+    appBar:pageHeader(context,'Complaints',actions:[
+      if(!widget.session.admin)TextButton.icon(
+        onPressed:openForm,
+        icon:const Icon(Icons.add_circle_outline_rounded,size:18),
+        label:Text(t(context,'New complaint'),style:const TextStyle(color:Colors.white,fontSize:13)),
+        style:TextButton.styleFrom(padding:const EdgeInsets.symmetric(horizontal:8)),
+      ),
+    ]),
+    body:RemoteList(
+    key: ValueKey(revision),api: widget.session.api,path:'complaints',
+    query:{if(widget.session.admin)'all':'1'},
     builder: (context, row, reload) => Panel(
       children: [
         Row(
@@ -95,6 +54,11 @@ class _ComplaintsPageState extends State<ComplaintsPage> {
           ),
         const SizedBox(height: 10),
         Text(row['message']?.toString() ?? ''),
+        if(row['attachment_name']!=null)Padding(padding:const EdgeInsets.only(top:10),child:ListTile(
+          contentPadding:EdgeInsets.zero,dense:true,leading:const Icon(Icons.image_outlined),
+          title:Text(row['attachment_name'].toString(),maxLines:1,overflow:TextOverflow.ellipsis),
+          onTap:()=>_openComplaintAttachment(context,row,widget.session),
+        )),
         if (row['response'] != null)
           Padding(
             padding: const EdgeInsets.only(top: 12),
@@ -140,7 +104,66 @@ class _ComplaintsPageState extends State<ComplaintsPage> {
           ),
       ],
     ),
-  );
+  ));
+}
+
+class ComplaintForm extends StatefulWidget {
+  const ComplaintForm({super.key,required this.session});
+  final Session session;
+  @override State<ComplaintForm> createState()=>_ComplaintFormState();
+}
+class _ComplaintFormState extends State<ComplaintForm>{
+  final form=GlobalKey<FormState>(),subject=TextEditingController(),message=TextEditingController();
+  PlatformFile? attachment;
+  Uint8List? bytes;
+  @override void dispose(){subject.dispose();message.dispose();super.dispose();}
+  String _mime(String name){final ext=name.toLowerCase().split('.').last;return ext=='png'?'image/png':ext=='webp'?'image/webp':'image/jpeg';}
+  Future<void> pickImage()async{
+    try{
+      final result=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const['jpg','jpeg','png','webp'],withData:true);
+      if(result==null||result.files.isEmpty)return;
+      final file=result.files.first;
+      if(file.size>3*1024*1024){if(mounted)notify(context,t(context,'Attachment too large'));return;}
+      if(file.bytes==null){if(mounted)notify(context,issue(context,const Failure('invalid_fields')));return;}
+      if(mounted)setState((){attachment=file;bytes=file.bytes;});
+    }catch(e){if(mounted)notify(context,issue(context,e));}
+  }
+  Future<void> submit()async{
+    if(!form.currentState!.validate())return;
+    final file=attachment;
+    final payload=bytes;
+    await widget.session.api.json('complaints',method:'POST',body:{
+      'subject':subject.text.trim(),'message':message.text.trim(),
+      if(file!=null&&payload!=null)'attachment_name':file.name,
+      if(file!=null&&payload!=null)'attachment_type':_mime(file.name),
+      if(file!=null&&payload!=null)'attachment_data':'data:${_mime(file.name)};base64,${base64Encode(payload)}',
+    });
+    if(mounted)Navigator.of(context).pop(true);
+  }
+  @override Widget build(BuildContext context)=>Pane(children:[Form(key:form,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    field(context,subject,'Subject'),field(context,message,'Complaint details',lines:4),
+    OutlinedButton.icon(onPressed:pickImage,icon:const Icon(Icons.attach_file_rounded),label:Text(t(context,'Attach image'))),
+    if(attachment!=null&&bytes!=null)Padding(padding:const EdgeInsets.only(top:8,bottom:8),child:Row(children:[
+      ClipRRect(borderRadius:BorderRadius.circular(8),child:Image.memory(bytes!,width:48,height:48,fit:BoxFit.cover)),
+      const SizedBox(width:10),Expanded(child:Text(attachment!.name,maxLines:1,overflow:TextOverflow.ellipsis)),
+      IconButton(tooltip:t(context,'Remove attachment'),onPressed:()=>setState((){attachment=null;bytes=null;}),icon:const Icon(Icons.close_rounded)),
+    ])),
+    Submit(label:'Send complaint',action:submit),
+  ]))]);
+}
+
+Future<void> _openComplaintAttachment(BuildContext context,Json row,Session session)async{
+  try{
+    final attached=await session.api.uncachedJson('complaints/${row['id']}');
+    final data=attached['attachment_data'] as String?;
+    if(data==null)throw const Failure('not_found');
+    final image=base64Decode(data.substring(data.indexOf(',')+1));
+    if(!context.mounted)return;
+    await showDialog<void>(context:context,builder:(c)=>Dialog(child:Padding(padding:const EdgeInsets.all(12),child:ConstrainedBox(
+      constraints:BoxConstraints(maxWidth:MediaQuery.sizeOf(c).width*.85,maxHeight:MediaQuery.sizeOf(c).height*.78),
+      child:InteractiveViewer(child:Image.memory(image,fit:BoxFit.contain)),
+    ))));
+  }catch(e){if(context.mounted)notify(context,issue(context,e));}
 }
 
 class SalariesPage extends StatefulWidget {

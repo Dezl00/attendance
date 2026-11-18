@@ -104,7 +104,9 @@ Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>sh
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
   reverseTransitionDuration:const Duration(milliseconds:160),
-  pageBuilder:(_,__,___) => Scaffold(appBar:child is OwnPageHeader?null:pageHeader(context,title),body:SafeArea(child:child)),
+  pageBuilder:(_,__,___) => child is OwnPageHeader
+      ? SafeArea(top:false,child:child)
+      : Scaffold(appBar:pageHeader(context,title),body:SafeArea(child:child)),
   transitionsBuilder:(_,animation,__,child)=>FadeTransition(opacity:animation,child:child),
 ));
 
@@ -135,12 +137,17 @@ class Skeleton extends StatefulWidget {
 }
 class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
   late final AnimationController animation=AnimationController(vsync:this,duration:const Duration(milliseconds:1800));
-  @override void didChangeDependencies(){super.didChangeDependencies();if(MediaQuery.disableAnimationsOf(context)){animation.stop();}else{animation.repeat(reverse:true);}}
+  @override void didChangeDependencies(){super.didChangeDependencies();if(MediaQuery.disableAnimationsOf(context)){animation.stop();}else{animation.repeat();}}
   @override void dispose(){animation.dispose();super.dispose();}
   @override Widget build(BuildContext context)=>AnimatedBuilder(animation:animation,builder:(context,_) {
-    final colors=Theme.of(context).colorScheme;
-    Widget line(double width)=>Container(width:width,height:10,margin:const EdgeInsets.only(top:10),decoration:BoxDecoration(color:colors.primary.withValues(alpha:.06+.05*animation.value),borderRadius:BorderRadius.circular(8)));
-    return Pane(children:[for(var i=0;i<widget.rows;i++)Container(margin:const EdgeInsets.only(bottom:12),padding:const EdgeInsets.all(18),decoration:BoxDecoration(borderRadius:BorderRadius.circular(22),gradient:LinearGradient(begin:Alignment(-1+2*animation.value,-1),end:Alignment.bottomRight,colors:[colors.surface,colors.primary.withValues(alpha:.045),colors.surface])),child:Row(children:[Container(width:44,height:44,decoration:BoxDecoration(color:colors.primary.withValues(alpha:.08),borderRadius:BorderRadius.circular(14))),const SizedBox(width:16),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[line(140),line(210),line(90)]))]))]);
+    final theme=Theme.of(context),dark=theme.brightness==Brightness.dark;
+    final base=dark?const Color(0xff202020):const Color(0xffeff1f3),highlight=dark?const Color(0xff292929):const Color(0xfffafbfc);
+    Widget block(double height,{double? width,double radius=7})=>SizedBox(width:width,height:height,child:ClipRRect(borderRadius:BorderRadius.circular(radius),child:Stack(fit:StackFit.expand,children:[
+      ColoredBox(color:base),
+      Positioned(top:(height+56)*animation.value-56,left:0,right:0,height:56,
+        child:DecoratedBox(decoration:BoxDecoration(gradient:LinearGradient(begin:Alignment.topCenter,end:Alignment.bottomCenter,colors:[base,highlight,base])))),
+    ])));
+    return Pane(children:[for(var i=0;i<widget.rows;i++)Container(margin:const EdgeInsets.only(bottom:12),padding:const EdgeInsets.all(18),decoration:BoxDecoration(color:theme.colorScheme.surface,borderRadius:BorderRadius.circular(18),border:Border.all(color:theme.dividerColor)),child:Row(children:[block(44,width:44,radius:14),const SizedBox(width:14),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[block(10,width:140),const SizedBox(height:10),block(10,width:210),const SizedBox(height:10),block(10,width:90)]))]))]);
   });
 }
 class Hint extends StatelessWidget {
@@ -265,6 +272,7 @@ class _RemoteListState extends State<RemoteList> {
   int page = 1;
   bool more = true;
   String selectedStatus = 'all';
+  int generation = 0;
   @override
   void initState() {
     super.initState();
@@ -273,12 +281,15 @@ class _RemoteListState extends State<RemoteList> {
 
   Future<void> load({bool append = false}) async {
     if (loading) return;
+    final requestGeneration=++generation;
+    final query={...widget.query,'page':'${append ? page + 1 : 1}'};
+    final cached=append?null:widget.api.cached(widget.path,query:query);
     setState(() => loading = true);
     try {
       final result = asRows(
         await widget.api.json(
           widget.path,
-          query: {...widget.query, 'page': '${append ? page + 1 : 1}'},
+          query: query,
         ),
       );
       if (!mounted) return;
@@ -288,6 +299,12 @@ class _RemoteListState extends State<RemoteList> {
         more = result.length == 80;
         error = null;
       });
+      if(cached!=null&&!append){
+        unawaited(widget.api.refresh(widget.path,query:query).then((value){
+          final fresh=asRows(value);
+          if(mounted&&generation==requestGeneration)setState((){rows=fresh;more=fresh.length==80;});
+        }).catchError((Object _){}));
+      }
     } catch (e) {
       if (mounted) setState(() => error = e);
     } finally {
@@ -297,7 +314,13 @@ class _RemoteListState extends State<RemoteList> {
 
   @override
   Widget build(BuildContext context) {
-    if (rows == null && error == null) return const Skeleton();
+    if (rows == null && error == null) {
+      return const Pane(children:[
+        SizedBox(height:180,child:Center(child:SizedBox.square(
+          dimension:22,child:CircularProgressIndicator(strokeWidth:2),
+        ))),
+      ]);
+    }
     final Iterable<Json> shown = widget.statusFilter
         ? (rows ?? <Json>[]).where(
             (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
