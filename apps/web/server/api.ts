@@ -106,8 +106,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="notifications/send"&&post){
     admin(a);
-    const v=z.object({title:z.string().trim().min(1).max(120),body:z.string().trim().min(1).max(1000),imageUrl:z.union([z.url().max(2048),z.literal("")]).optional().refine(value=>!value||value.startsWith("https://"))}).parse(body);
-    return ok(await sendAnnouncement(db,a.id,{title:v.title,body:v.body,imageUrl:v.imageUrl||null}));
+    const v=z.object({recipientIds:z.array(z.uuid()).min(1).max(500).optional(),title:z.string().trim().min(1).max(120),body:z.string().trim().min(1).max(1000),imageUrl:z.union([z.url().max(2048),z.literal("")]).optional().refine(value=>!value||value.startsWith("https://"))}).parse(body);
+    return ok(await sendAnnouncement(db,a.id,{title:v.title,body:v.body,imageUrl:v.imageUrl||null},v.recipientIds));
   }
   if(section==="projects" && !action) {
     if(get && !id) {
@@ -171,6 +171,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="corrections" && post) {
     const c=correctionInput.parse(body); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)admin(a);
     const row=await one(db,"INSERT INTO corrections(user_id,work_day,requested_in,requested_out,reason) VALUES($1,$2,$3,$4,$5) RETURNING id,status",[target,c.work_day,c.requested_in??null,c.requested_out??null,c.reason]);
+    try{await sendAdminNotification(db,{title:"طلب تصحيح جديد",body:`يوجد طلب تصحيح حضور ليوم ${c.work_day} بانتظار المراجعة.`});}
+    catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"correction_requested",row.id);return ok(row);
   }
   if(route==="corrections" && get) {
@@ -178,7 +180,13 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.work_day::text,c.requested_in,c.requested_out,c.reason,c.status,c.response FROM corrections c
       JOIN users u ON u.id=c.user_id ${all?"":"WHERE u.id=$1"} ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
-  if(section==="corrections" && action==="review" && post){const r=review.parse(body);await reviewCorrection(db,a,idCheck(id),r.approve,r.reason);return ok();}
+  if(section==="corrections" && action==="review" && post){
+    const r=review.parse(body);
+    const recipient=await reviewCorrection(db,a,idCheck(id),r.approve,r.reason);
+    try{await sendUserNotification(db,recipient,{title:r.approve?"تمت الموافقة على طلب التصحيح":"تم رفض طلب التصحيح",body:r.reason});}
+    catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
+    return ok();
+  }
   if(route==="policy") {
     admin(a);if(get)return ok(await currentPolicy(db));
     if(patch){const p=policy.parse(body),keys=Object.keys(p);await db.query("LOCK TABLE policies IN EXCLUSIVE MODE");
@@ -239,7 +247,7 @@ export async function dispatch(req:Request,parts:string[]) {
       try {body=JSON.parse(raw);} catch {throw new Problem(400,"invalid_fields");}
     }
     const path=parts.join("/");
-    if(path==="me"||path==="me/profile"||path==="push/token"||path==="notifications/send"||path==="notifications"||["leaves","complaints","salaries"].includes(parts[0]))await ensureNotificationSchema();
+    if(path==="me"||path==="me/profile"||path==="push/token"||path==="notifications/send"||path==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);

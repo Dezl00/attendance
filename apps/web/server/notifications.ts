@@ -80,13 +80,13 @@ export async function registerPushToken(db:DB,userId:string,token:string,platfor
 export async function removePushToken(db:DB,userId:string,token:string) {
   await db.query("DELETE FROM push_tokens WHERE user_id=$1 AND token=$2",[userId,token]);
 }
-export async function sendAnnouncement(db:DB,actor:string,input:PushMessage) {
+export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,recipientIds?:string[]) {
   serviceAccount();
-  const recipients=(await db.query("SELECT id FROM users WHERE active")).rows;
+  const recipients=(await db.query("SELECT id FROM users WHERE active AND ($1::uuid[] IS NULL OR id=ANY($1::uuid[]))",[recipientIds??null])).rows;
   let row:{id:string}|undefined;
   for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id])).rows[0];row??=inserted as {id:string};}
   if(!row)throw new Problem(422,"no_recipients");
-  const targets=(await db.query("SELECT pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active ORDER BY pt.user_id")).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
+  const targets=(await db.query("SELECT pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
   const result=await sendToTargets(db,targets,input);
   await audit(db,actor,"notification_sent",row.id,result);
   return {id:row.id,recipients:result.sent,failed:result.failed,removed:result.removed};

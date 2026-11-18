@@ -117,4 +117,5 @@ export async function reviewCorrection(db:DB,a:Auth,id:string,approve:boolean,no
   }
   await db.query("UPDATE corrections SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,approve?"approved":"rejected",note,a.id]);
   await audit(db,a.id,"correction_reviewed",id,{approve,note});
+  return String(c.user_id);
 }

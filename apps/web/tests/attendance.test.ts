@@ -179,6 +179,11 @@ test("one database serves native and browser workflows with audited decisions",a
       await pushTest.test("leave requests validate proof, notify administrators, and send private decisions to employees",async()=>{
         const employeeToken="employee:"+"b".repeat(60);
         await expect(request("push/token","POST",{token:employeeToken,platform:"android"},newDevice));
+        sent.length=0;
+        await expect(request("notifications/send","POST",{title:"Targeted employee announcement",body:"Private audience",recipientIds:[alice.id]},browser));
+        assert.deepEqual(sent,[employeeToken]);
+        assert.ok(!(await expect(request("notifications","GET",undefined,browser))).some((row:any)=>row.title==="Targeted employee announcement"));
+        await expect(request("notifications/send","POST",{title:"Empty audience",body:"Do not broadcast",recipientIds:[]},browser),422);
         const leaveInput={kind:"ordinary",start_day:"2026-12-01",end_day:"2026-12-02",reason:"Family appointment"};
         await expect(request("leaves","POST",{...leaveInput,kind:"sick"},newDevice),422);
         await expect(request("leaves","POST",leaveInput,browser),403);
@@ -198,6 +203,25 @@ test("one database serves native and browser workflows with audited decisions",a
         sent.length=0;
         await expect(request(`leaves/${sick.id}/review`,"POST",{approve:false,response:"More evidence needed"},browser));
         assert.deepEqual(sent,[employeeToken]);
+        for(const approve of [true,false]){
+          sent.length=0;
+          const correction=await expect(request("corrections","POST",{work_day:"2026-11-18",requested_in:"2026-11-18T06:00:00+03:00",requested_out:"2026-11-18T15:00:00+03:00",reason:"Please correct my attendance"},newDevice));
+          assert.ok(sent.includes(fid));assert.ok(!sent.includes(employeeToken));
+          sent.length=0;
+          await expect(request('corrections/'+correction.id+'/review','POST',{approve,reason:approve?'Approved correction':'Rejected correction'},browser));
+          assert.deepEqual(sent,[employeeToken]);
+          const count=(await db.query('SELECT count(*)::int count FROM notifications')).rows[0].count;
+          await expect(request('corrections/'+correction.id+'/review','POST',{approve,reason:'Repeated'},browser),409);
+          assert.equal((await db.query('SELECT count(*)::int count FROM notifications')).rows[0].count,count);
+        }
+        for(const resolve of [true,false]){
+          sent.length=0;
+          const complaint=await expect(request('complaints','POST',{subject:'Notification test',message:'Please review'},newDevice));
+          assert.ok(sent.includes(fid));assert.ok(!sent.includes(employeeToken));
+          sent.length=0;
+          await expect(request('complaints/'+complaint.id+'/review','POST',{resolve,response:resolve?'Resolved complaint':'Rejected complaint'},browser));
+          assert.deepEqual(sent,[employeeToken]);
+        }
         await db.query("INSERT INTO notifications(title,body,recipient_id) VALUES('Private admin message','Only owner',$1)",[owner.id]);
         await db.query("INSERT INTO notifications(title,body) VALUES('Legacy unscoped system message','Do not broadcast')");
         const employeeNotices=await expect(request("notifications","GET",undefined,newDevice));
