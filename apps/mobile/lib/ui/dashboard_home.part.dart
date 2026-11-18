@@ -18,6 +18,8 @@ class _HomeState extends State<Home> {
     final project =
         sites.where((p) => p['id'] == projectId).firstOrNull ??
         sites.firstOrNull;
+    final colors=Theme.of(context).colorScheme;
+    final dark=colors.brightness==Brightness.dark;
     final actions = [
       ('Weekly schedule', Icons.calendar_month_outlined, () => weekly(context)),
       (
@@ -53,7 +55,7 @@ class _HomeState extends State<Home> {
     ];
     Widget tile(int i) => Expanded(
       child: Material(
-        color: const Color(0xffeaf4ff),
+        color: dark ? colors.primaryContainer : const Color(0xffeaf4ff),
         borderRadius: BorderRadius.circular(21),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -63,15 +65,15 @@ class _HomeState extends State<Home> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(actions[i].$2, color: dashboardBlue, size: 30),
+                Icon(actions[i].$2, color: dark ? colors.onPrimaryContainer : dashboardBlue, size: 30),
                 const SizedBox(height: 6),
                 Text(
                   t(context, actions[i].$1),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w400,
-                    color: Color(0xff111318),
+                    color: colors.onSurface,
                   ),
                 ),
               ],

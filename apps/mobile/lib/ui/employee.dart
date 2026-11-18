@@ -75,7 +75,7 @@ class _HistoryState extends State<History> {
       Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Expanded(child:Text(latinDigits(record['work_day'].toString()),style:theme.textTheme.titleMedium)),Status(record['out_at']==null?'Open':'Completed')]),
       const SizedBox(height:18),stage('Check in',record['in_at'],record['in_project']),
       stage('Check out',record['out_at'],record['out_project'],last:true),
-      Align(alignment:Alignment.center,child:TextButton(style:TextButton.styleFrom(backgroundColor:const Color(0xffe8f1ff),foregroundColor:const Color(0xff3573bf)),onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:widget.session,day:record['work_day'])),child:Text(t(context,'Request correction')))),
+      Align(alignment:Alignment.center,child:TextButton(style:TextButton.styleFrom(backgroundColor:theme.colorScheme.primaryContainer,foregroundColor:theme.colorScheme.onPrimaryContainer),onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:widget.session,day:record['work_day'])),child:Text(t(context,'Request correction')))),
     ]);
   }
   @override Widget build(BuildContext context) {

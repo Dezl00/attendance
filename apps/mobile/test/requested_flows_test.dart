@@ -2,6 +2,8 @@ import 'package:beyond_attendance/data/api.dart';
 import 'package:beyond_attendance/data/local_store.dart';
 import 'package:beyond_attendance/data/session.dart';
 import 'package:beyond_attendance/main.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:beyond_attendance/ui/theme_reveal.dart';
 import 'package:beyond_attendance/ui/leave_notifications.dart';
 import 'package:beyond_attendance/ui/shift.dart';
 import 'package:beyond_attendance/ui/employee.dart';
@@ -91,6 +93,26 @@ void main(){
     expect(find.textContaining(RegExp('[٠-٩]')),findsNothing);
     expect(find.byWidgetPredicate((w)=>w is SizedBox && w.width==96),findsNWidgets(2));
   });
+  testWidgets('account switches both ways during the reveal and saves the last choice',(tester)async{
+    FlutterSecureStorage.setMockInitialValues({});
+    session.user={'id':'employee','role':'employee','name':'Employee','theme':'light'};
+    session.ready=true; session.locale='en'; session.theme=ThemeMode.light;
+    await tester.pumpWidget(AttendanceApp(session:session));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Account').first);await tester.pumpAndSettle();
+    final night=find.byTooltip('Dark');
+    await tester.ensureVisible(night);await tester.pumpAndSettle();
+    await tester.tap(night);await tester.pump();
+    expect(session.theme,ThemeMode.dark);
+    expect(Theme.of(tester.element(night)).brightness,Brightness.dark);
+    await tester.pump(const Duration(milliseconds:100));
+    await tester.tap(find.byTooltip('Light'));await tester.pumpAndSettle();
+    expect(session.theme,ThemeMode.light);
+    expect(session.user?['theme'],'light');
+    expect(find.byType(ThemeReveal),findsOneWidget);
+    expect(tester.takeException(),isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('login has separate equal-height buttons and disables unsaved quick login',(tester)async{
     await render(tester,Login(session:session));
     final fingerprint=find.widgetWithIcon(FilledButton,Icons.fingerprint);

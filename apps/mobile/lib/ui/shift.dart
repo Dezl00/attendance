@@ -145,12 +145,13 @@ class _ShiftCardState extends State<ShiftCard> {
             ? 'Check in'
             : 'Check out');
     final colors = Theme.of(context).colorScheme;
+    final dark=colors.brightness==Brightness.dark;
     final dates = MaterialLocalizations.of(context), date = riyadh();
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: colors.surface,
-        border: Border.all(color: const Color(0xffd5dff1)),
+        border: Border.all(color: dark?colors.outlineVariant:const Color(0xffd5dff1)),
         borderRadius: BorderRadius.circular(26),
       ),
       child: Column(
@@ -260,12 +261,12 @@ class _ShiftCardState extends State<ShiftCard> {
                     shape: const CircleBorder(),
                     backgroundColor: done
                         ? const Color(0xff25875e)
-                        : const Color(0xff0759ea),
+                        : dark?const Color(0xff295d9d):const Color(0xff0759ea),
                     foregroundColor: Colors.white,
                     disabledForegroundColor: Colors.white,
                     disabledBackgroundColor: done
                         ? const Color(0xff25875e)
-                        : const Color(0xff7695b7),
+                        : dark?const Color(0xff39495c):const Color(0xff7695b7),
                   ),
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -320,19 +321,22 @@ class _ShiftCardState extends State<ShiftCard> {
                   'Check in',
                   clock(start),
                   Icons.login,
-                  const Color(0xff00b526),
+                  dark?const Color(0xff7cd6a5):const Color(0xff18804b),
+                  dark?const Color(0xff193028):const Color(0xffe7fae9),
                 ),
                 (
                   'Check out',
                   clock(end),
                   Icons.logout,
-                  const Color(0xff0860e8),
+                  dark?colors.onPrimaryContainer:const Color(0xff0860e8),
+                  dark?colors.primaryContainer:const Color(0xffeaf2ff),
                 ),
                 (
                   'Working hours',
                   hours,
                   Icons.timer_outlined,
-                  const Color(0xffff7500),
+                  dark?const Color(0xffe8bb85):const Color(0xffa4530c),
+                  dark?const Color(0xff33291f):const Color(0xfffdf1df),
                 ),
               ])
                 Expanded(
@@ -343,11 +347,7 @@ class _ShiftCardState extends State<ShiftCard> {
                       horizontal: 5,
                     ),
                     decoration: BoxDecoration(
-                      color: metric.$1 == 'Check in'
-                          ? const Color(0xffe7fae9)
-                          : metric.$1 == 'Check out'
-                          ? const Color(0xffeaf2ff)
-                          : const Color(0xfffce7ec),
+                      color: metric.$5,
                       borderRadius: BorderRadius.circular(15),
                     ),
                     child: Column(
@@ -356,10 +356,10 @@ class _ShiftCardState extends State<ShiftCard> {
                         Text(
                           t(context, metric.$1),
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w400,
-                            color: Color(0xff111318),
+                            color: colors.onSurface,
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -367,10 +367,10 @@ class _ShiftCardState extends State<ShiftCard> {
                           fit: BoxFit.scaleDown,
                           child: Text(
                             metric.$2,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.w400,
-                              color: Color(0xff111318),
+                              color: colors.onSurface,
                             ),
                           ),
                         ),

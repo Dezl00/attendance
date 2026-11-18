@@ -3,6 +3,8 @@ import '../data/session.dart';
 import '../i18n.dart';
 import 'account.dart';
 import 'common.dart';
+import 'theme_reveal.dart';
+import 'service_icon.dart';
 
 import 'employee_services.dart';
 import 'leave_notifications.dart';
@@ -74,9 +76,13 @@ class AccountScreen extends StatelessWidget {
     String? appearance,
   ) async {
     try {
+      if(appearance!=null && appearance!=session.theme.name){
+        final dark=appearance=='dark' || appearance=='system' && MediaQuery.platformBrightnessOf(context)==Brightness.dark;
+        if(dark!=(Theme.of(context).brightness==Brightness.dark))ThemeReveal.start(context);
+      }
       await session.preferences(
         locale ?? session.locale,
-        appearance ?? session.user?['theme']?.toString() ?? 'system',
+        appearance ?? session.theme.name,
       );
     } catch (e) {
       if (context.mounted) notify(context, issue(context, e));
@@ -146,7 +152,7 @@ class AccountScreen extends StatelessWidget {
           for (final mode in const ['light', 'dark', 'system'])
             ListTile(
               title: Text(t(c, mode)),
-              trailing: session.user?['theme'] == mode
+              trailing: session.theme.name == mode
                   ? const Icon(Icons.check, color: _blue)
                   : null,
               onTap: () {
@@ -450,11 +456,7 @@ class AccountScreen extends StatelessWidget {
                   row(
                     icon: Icons.light_mode_outlined,
                     title: 'Appearance',
-                    value: t(
-                      context,
-                      session.user?['theme']?.toString() ?? 'system',
-                    ),
-                    trailing: RotatedBox(quarterTurns:3,child:Icon(Icons.chevron_left,size:20,color:ink)),
+                    trailing:_AppearanceToggle(dark:dark,onSelect:(mode)=>_preference(context,null,mode)),
                     onTap: () => _appearance(context),
                   ),
                 ]),
@@ -478,8 +480,8 @@ class AccountScreen extends StatelessWidget {
                   child: TextButton.icon(
                     onPressed: () => _logout(context),
                     style: TextButton.styleFrom(
-                      backgroundColor: const Color(0xfffce1e4),
-                      foregroundColor: const Color(0xff991b1b),
+                      backgroundColor: dark?Theme.of(context).colorScheme.errorContainer:const Color(0xfffce1e4),
+                      foregroundColor: dark?Theme.of(context).colorScheme.onErrorContainer:const Color(0xff991b1b),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(20),
                       ),
@@ -561,4 +563,29 @@ class _ShortcutPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ShortcutPainter old) => old.shape != shape;
+}
+
+class _AppearanceToggle extends StatelessWidget {
+  const _AppearanceToggle({required this.dark,required this.onSelect});
+  final bool dark;
+  final ValueChanged<String> onSelect;
+  @override Widget build(BuildContext context){
+    final track=dark?const Color(0xff192331):const Color(0xffe9eef6);
+    final selected=dark?const Color(0xff354860):Colors.white;
+    return Container(width:88,height:40,padding:const EdgeInsets.all(3),
+      decoration:BoxDecoration(color:track,borderRadius:BorderRadius.circular(22)),
+      child:Stack(children:[
+        AnimatedAlign(alignment:dark?Alignment.centerRight:Alignment.centerLeft,
+          duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:160),
+          curve:Curves.easeOut,child:Container(width:40,height:34,decoration:BoxDecoration(color:selected,borderRadius:BorderRadius.circular(18)))),
+        Row(textDirection:TextDirection.ltr,children:[
+          for(final night in [false,true])Expanded(child:Semantics(selected:night==dark,
+            child:IconButton(tooltip:t(context,night?'Dark':'Light'),padding:EdgeInsets.zero,
+              onPressed:()=>onSelect(night?'dark':'light'),
+              icon:ServiceIcon(night?ServiceSymbol.moon:ServiceSymbol.sun,size:20,
+                color:night==dark?(dark?const Color(0xffc5ddff):const Color(0xff935e13)):Theme.of(context).colorScheme.onSurfaceVariant)))),
+        ]),
+      ]),
+    );
+  }
 }

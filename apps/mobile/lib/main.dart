@@ -9,6 +9,7 @@ import 'data/session.dart';
 import 'data/push_notifications.dart';
 import 'i18n.dart';
 import 'ui/common.dart';
+import 'ui/theme_reveal.dart';
 import 'ui/employee.dart';
 import 'ui/reports.dart';
 import 'ui/account.dart';
@@ -98,8 +99,8 @@ ThemeData appTheme(bool dark, String locale) {
       ).copyWith(
         primary: const Color(0xff1777de),
         onPrimary: Colors.white,
-        primaryContainer: accents.primaryContainer,
-        onPrimaryContainer: accents.onPrimaryContainer,
+        primaryContainer: dark ? const Color(0xff1b2b40) : accents.primaryContainer,
+        onPrimaryContainer: dark ? const Color(0xffb5d6ff) : accents.onPrimaryContainer,
         secondary: accents.secondary,
         onSecondary: accents.onSecondary,
         secondaryContainer: accents.secondaryContainer,
@@ -115,8 +116,8 @@ ThemeData appTheme(bool dark, String locale) {
             ? const Color(0xff202020)
             : const Color(0xfff1f3f6),
         onError: Colors.white,
-        errorContainer: accents.errorContainer,
-        onErrorContainer: accents.onErrorContainer,
+        errorContainer: dark ? const Color(0xff382328) : accents.errorContainer,
+        onErrorContainer: dark ? const Color(0xffffb8bb) : accents.onErrorContainer,
         error: const Color(0xffb52c2c),
       );
   return ThemeData(
@@ -204,7 +205,8 @@ class AttendanceApp extends StatelessWidget {
       theme: appTheme(false, session.locale),
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
-      builder:(context,child)=>Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]),
+      themeAnimationDuration: Duration.zero,
+      builder:(context,child)=>ThemeReveal(child:Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))])),
       home: session.user == null
             ? Login(session: session)
             : session.mustChange
@@ -525,22 +527,14 @@ class _LoginState extends State<Login> {
     ),
     icon: const Icon(Icons.language),
   );
-  Widget _themeControl(BuildContext context) => IconButton(
-    tooltip: t(
-      context,
-      widget.session.theme == ThemeMode.dark ? 'Light' : 'Dark',
-    ),
-    onPressed: () => widget.session.loginPreferences(
-      appearance: widget.session.theme == ThemeMode.dark
-          ? ThemeMode.light
-          : ThemeMode.dark,
-    ),
-    icon: Icon(
-      widget.session.theme == ThemeMode.dark
-          ? Icons.light_mode_outlined
-          : Icons.dark_mode_outlined,
-    ),
-  );
+  Widget _themeControl(BuildContext context) {
+    final dark=Theme.of(context).brightness==Brightness.dark;
+    return IconButton(
+      tooltip:t(context,dark?'Light':'Dark'),
+      onPressed:(){ThemeReveal.start(context);widget.session.loginPreferences(appearance:dark?ThemeMode.light:ThemeMode.dark);},
+      icon:Icon(dark?Icons.light_mode_outlined:Icons.dark_mode_outlined),
+    );
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(

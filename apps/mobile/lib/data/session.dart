@@ -32,6 +32,9 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Object? error;
   String locale = 'ar';
   ThemeMode theme = ThemeMode.system;
+  Json? _pendingPreferences;
+  Future<void>? _savingPreferences;
+  int _preferenceRevision=0;
   int revision = 0;
   StreamSubscription<List<ConnectivityResult>>? _connection;
   Timer? _retry;
@@ -125,6 +128,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       if (saved != null) {
         final data = jsonDecode(saved) as Json;
         api.token = data['token']; api.installation = data['installation']; user = data['user'];
+        _pendingPreferences=data['pendingPreferences'] as Json?;
         _applyPreferences();
       }
       if (owner != null) await _loadLocal();
@@ -147,10 +151,11 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     unawaited(resume());
   }
 
-  Future<void> _persist() => secure.write(key:_key,value:jsonEncode({'token':api.token,'installation':api.installation,'user':user}));
+  Future<void> _persist() => secure.write(key:_key,value:jsonEncode({'token':api.token,'installation':api.installation,'user':user,if(_pendingPreferences!=null)'pendingPreferences':_pendingPreferences}));
   void _applyPreferences() {
-    locale = user?['locale'] ?? 'ar';
-    theme = switch(user?['theme']) { 'dark' => ThemeMode.dark, 'light' => ThemeMode.light, _ => ThemeMode.system };
+    final preferences=_pendingPreferences??user;
+    locale = preferences?['locale'] ?? 'ar';
+    theme = switch(preferences?['theme']) { 'dark' => ThemeMode.dark, 'light' => ThemeMode.light, _ => ThemeMode.system };
   }
   Map<String,String> get _monthlyReport {
     final end=DateUtils.dateOnly(riyadh());
@@ -203,6 +208,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     });
   }
   Future<void> _expire() async {
+    _pendingPreferences=null; _preferenceRevision++;
     inbox.reset();
     pushNotifications.clearSession();
     api.cacheOwner=null;api.clearResponseCache();
@@ -233,16 +239,43 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     user={...user!,...value};notifyListeners();await _persist();
   }
   Future<void> preferences(String language,String appearance) async {
-    await api.json('preferences',method:'PATCH',body:{'locale':language,'theme':appearance});
-    user = {...user!,'locale':language,'theme':appearance}; _applyPreferences();
-    await _persist(); notifyListeners();
+    if(owner==null)return;
+    _pendingPreferences={'locale':language,'theme':appearance};
+    _preferenceRevision++;
+    _applyPreferences();
+    notifyListeners();
+    await _persist();
+    if(online && _hasLink)await _savePreferences();
+  }
+
+  Future<void> _savePreferences()=>_savingPreferences??=_flushPreferences().whenComplete(()=>_savingPreferences=null);
+
+  Future<void> _flushPreferences() async {
+    final account=owner;
+    while(account!=null && owner==account && _pendingPreferences!=null){
+      final choice=_pendingPreferences!;
+      try{
+        await api.json('preferences',method:'PATCH',body:choice);
+      }on Failure catch(e){
+        if(owner!=account)return;
+        if(e.code=='offline')return;
+        if(!identical(choice,_pendingPreferences))continue;
+        _pendingPreferences=null;
+        _applyPreferences();notifyListeners();await _persist();rethrow;
+      }
+      if(owner!=account)return;
+      user={...user!,...choice};
+      _preferenceRevision++;
+      if(identical(choice,_pendingPreferences))_pendingPreferences=null;
+      await _persist();
+    }
   }
   Future<void> loginPreferences({String? language,ThemeMode? appearance}) async {
     if(language!=null)locale=language;
     if(appearance!=null)theme=appearance;
+    notifyListeners();
     await secure.write(key:_guestLocaleKey,value:locale);
     await secure.write(key:_guestThemeKey,value:switch(theme){ThemeMode.dark=>'dark',ThemeMode.light=>'light',_=>'system'});
-    notifyListeners();
   }
 
   Future<void> refresh() => _refreshTask ??= _refresh().whenComplete(() => _refreshTask = null);
@@ -250,6 +283,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     final id = owner;
     if (id == null || api.token == null || mustChange || !_hasLink) return;
     try {
+      if(_pendingPreferences!=null)await _savePreferences();
+      final prefRevision=_preferenceRevision;
       final profile = await api.refresh('me') as Json;
       final results = await Future.wait([api.refresh('attendance/today'),api.refresh('projects'),api.refresh('attendance/history',query:{'page':'1'})]);
       if (owner != id) return;
@@ -263,6 +298,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
         queue = await local.receipts(id);
         if (owner != id) return;
       }
+      if(prefRevision!=_preferenceRevision){profile['locale']=user?['locale'];profile['theme']=user?['theme'];}
       user = profile; _applyPreferences();
       today = results[0] as Json; projects = asRows(results[1]); history = asRows(results[2]);
       await Future.wait([local.save(id,'today',today),local.save(id,'projects',projects),local.save(id,'history',history),_persist()]);

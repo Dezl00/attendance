@@ -66,7 +66,7 @@ class _ReportsState extends State<Reports> {
         child:Padding(padding:const EdgeInsets.symmetric(horizontal:16),child:Row(children:[Text(type=='weekly'?(ar?'آخر أسبوع':'Last week'):type=='monthly'?(ar?'آخر شهر':'Last month'):(ar?'فترة مخصصة':'Custom range'),style:const TextStyle(color:Colors.white)),const Icon(Icons.keyboard_arrow_down,color:Colors.white)])),
       )]),
       floatingActionButtonLocation:FloatingActionButtonLocation.centerFloat,
-      floatingActionButton:FloatingActionButton.extended(elevation:0,onPressed:loading?null:()async{try{await download('pdf');}catch(e){if(context.mounted)notify(context,issue(context,e));}},icon:const Icon(Icons.ios_share_rounded),label:Text(ar?'تصدير':'Export')),
+      floatingActionButton:FloatingActionButton.extended(backgroundColor:Theme.of(context).colorScheme.primaryContainer,foregroundColor:Theme.of(context).colorScheme.onPrimaryContainer,elevation:0,onPressed:loading?null:()async{try{await download('pdf');}catch(e){if(context.mounted)notify(context,issue(context,e));}},icon:const Icon(Icons.ios_share_rounded),label:Text(ar?'تصدير':'Export')),
       body:Pane(emptyTitle:report!=null && (report!['rows'] as List).isEmpty?t(context,'No report records'):null,children:[
       Container(padding:const EdgeInsets.all(16),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.06),borderRadius:BorderRadius.circular(18)),child:Row(children:[const Icon(Icons.date_range_outlined),const SizedBox(width:12),Expanded(child:Text(latinDigits(dayKey(from)+' — '+dayKey(to)),textDirection:TextDirection.ltr)),if(type=='custom')IconButton(onPressed:()=>changePeriod('custom'),icon:const Icon(Icons.edit_calendar_outlined))])),
       const SizedBox(height:16),
