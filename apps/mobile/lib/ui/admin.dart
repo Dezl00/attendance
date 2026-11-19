@@ -737,7 +737,7 @@ class _PersonEditorState extends State<PersonEditor> {
     final body = <String, dynamic>{
       'name': name.text.trim(),
       'email': email.text.trim(),
-      if(widget.person==null || widget.person?['account_ready']!=true&&phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
+      if(widget.person==null || phone.text.trim().isNotEmpty && phone.text.trim()!=widget.person?['phone']) 'phone': phone.text.trim(),
       'employee_type': type,
       for(final key in _hrFields.keys) key:hr[key]!.text.trim(),
       if (widget.person == null ||
@@ -808,8 +808,8 @@ class _PersonEditorState extends State<PersonEditor> {
                 keyboard: TextInputType.emailAddress,
                 required: false,
               ),
-              TextFormField(key:const ValueKey('employee-phone'),controller:phone,enabled:widget.person==null||widget.person?['account_ready']!=true,keyboardType:TextInputType.phone,decoration:InputDecoration(labelText:t(c,'Mobile number'),helperText:widget.person?['account_ready']==false?t(c,'Phone required for login'):null),
-                validator:(value)=>widget.person?['account_ready']==true||(widget.person!=null&&(value??'').trim().isEmpty)||RegExp(r'^\+?[0-9 ()-]{8,34}$').hasMatch((value??'').trim())?null:t(c,'Required')),
+              TextFormField(key:const ValueKey('employee-phone'),controller:phone,enabled:widget.person==null||widget.person?['role']=='employee',keyboardType:TextInputType.phone,decoration:InputDecoration(labelText:t(c,'Mobile number'),helperText:widget.person?['account_ready']==false?t(c,'Phone required for login'):null),
+                validator:(value)=>(widget.person?['account_ready']==false&&(value??'').trim().isEmpty)||RegExp(r'^\+?[0-9 ()-]{8,34}$').hasMatch((value??'').trim())?null:t(c,'Required')),
               const SizedBox(height:18),
       for(final entry in _hrFields.entries) field(c,hr[entry.key]!,entry.value,required:false),
               DropdownButtonFormField<String>(

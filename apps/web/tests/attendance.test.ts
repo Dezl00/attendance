@@ -82,7 +82,8 @@ test("one database serves native and browser workflows with audited decisions",a
   await expect(request("auth/quick","POST",credential,{"x-installation":mobile["x-installation"]}),401);
   await expect(request("me/profile","PATCH",{name:"مريم",email:"employee@example.com",phone:"+966590099999"},mobile),403);
   await expect(request("me/profile","PATCH",{name:"مريم",email:"employee@example.com"},mobile),403);
-  await expect(request(`employees/${alice.id}`,"PATCH",{phone:"+966590099999"},browser),403);
+  await expect(request(`employees/${alice.id}`,"PATCH",{phone:"+966590099999"},browser));
+  await expect(request(`employees/${alice.id}`,"PATCH",{phone:staffPhone},browser));
   const updated=await expect(request(`employees/${alice.id}`,"PATCH",{email:"employee@example.com",department:"الإنشاءات"},browser));
   assert.equal(updated.phone,staffPhone);assert.equal(updated.email,"employee@example.com");assert.equal(updated.department,"الإنشاءات");assert.equal(updated.nationality,"مصرية");
   const employeeProfile=await expect(request("me","GET",undefined,mobile));
@@ -195,6 +196,8 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.equal(restricted.devices.filter((d:any)=>!d.unbound_at).length,1);
     await expect(request("employees/"+owner.id,"DELETE",{},browser),403);
     await expect(request("employees/"+manager.id,"DELETE",{},browser));
+    const replacement=await expect(request("employees","POST",{name:"Replacement",phone:manager.phone,employee_type:"worker"},browser));
+    assert.notEqual(replacement.id,manager.id);
     await expect(request("employees/"+manager.id,"GET",undefined,browser),404);
     assert.ok(!(await expect(request("employees","GET",undefined,browser))).some((p:any)=>p.id===manager.id));
   });

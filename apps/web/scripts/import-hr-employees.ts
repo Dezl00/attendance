@@ -61,7 +61,7 @@ try{
 let adminPhoneConflicts=0;
 await db.transaction(async tx=>{
     for(const item of rows){
-      let existing=item.phone?await one(tx,"SELECT id,role FROM users WHERE phone=$1 FOR UPDATE",[item.phone]):null;
+      let existing=item.phone?await one(tx,"SELECT id,role FROM users WHERE phone=$1 AND deleted_at IS NULL FOR UPDATE",[item.phone]):null;
       if(existing&&existing.role!=="employee"){
         item.phone=null;item.password=null;existing=null;adminPhoneConflicts++;
       }

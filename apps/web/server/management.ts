@@ -37,8 +37,8 @@ export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   requireThat(!(target.role==="owner" && (p.role || p.active===false)),403,"owner_protected");
   requireThat(target.account_ready || !p.role || p.role==="employee",403,"phone_required");
   const changes:Record<string,unknown>=Object.fromEntries(Object.entries(p).filter(([key])=>key!=="password").map(([key,value])=>[key,value===""?null:value]));
-  if(p.phone){
-    requireThat(!target.account_ready && target.role==="employee",403,"phone_immutable");
+  if(p.phone) requireThat(target.role==="employee",403,"phone_immutable");
+  if(p.phone && !target.account_ready){
     changes.account_ready=true;changes.active=true;changes.password_hash=await hashPassword(p.password??phonePassword(p.phone));changes.change_required=false;
   }else if(p.active===true&&!target.account_ready)requireThat(false,422,"phone_required");
   if(p.password&&!target.account_ready&&!p.phone)requireThat(false,422,"phone_required");

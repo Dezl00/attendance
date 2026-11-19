@@ -14,12 +14,12 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
   const [password,setPassword]=useState("");
   const set=(key:string,value:unknown)=>setValues(old=>({...old,[key]:value}));
   return <section className="admin-card"><h2>{t(person?"edit_employee":administrator?"add_admin":"add_employee")}</h2><ActionForm
-    onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(!person||(!person.account_ready&&values.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
+    onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(!person||(values.phone && values.phone!==person.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
       onSaved(await api("employees"+(person?"/"+person.id:""),person?"PATCH":"POST",payload));}}
     after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
     <div className="admin-fields">
       <Field label={t("name")}><input required maxLength={160} value={values.name??""} onChange={e=>set("name",e.target.value)}/></Field>
-      <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX أو +9665XXXXXXXX" dir="ltr" required={!person} maxLength={34} disabled={!!person?.account_ready} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
+      <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX أو +9665XXXXXXXX" dir="ltr" required={!person||!!person.account_ready} maxLength={34} disabled={!!person&&person.role!=="employee"} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
       {hrFields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":key.includes("email")?"email":"text"} dir="ltr" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
       <Field label={t("employee_type")}><Choices value={values.employee_type} values={types} onChange={v=>set("employee_type",v)}/></Field>
       {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} disabled={!!person&&!person.account_ready} onChange={v=>set("role",v)}/></Field>

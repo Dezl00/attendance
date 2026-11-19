@@ -68,7 +68,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
       since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END RETURNING attempts`,[key]);
     requireThat(limit.attempts <= (key.startsWith("ip:") ? 120 : 12),429,"rate_limited");
   }
-  const user = await one(db,"SELECT id,password_hash,active FROM users WHERE phone=$1 AND account_ready",[input.phone]);
+  const user = await one(db,"SELECT id,password_hash,active FROM users WHERE phone=$1 AND deleted_at IS NULL AND account_ready",[input.phone]);
   if (!(await matches(input.password,user?.password_hash ?? dummy)) || !user?.active) {
     await audit(db,null,"login_failed",user?.id,{ip}); throw new Problem(401,"invalid_login");
   }
