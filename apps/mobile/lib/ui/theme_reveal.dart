@@ -32,7 +32,10 @@ class _ThemeRevealState extends State<ThemeReveal> with SingleTickerProviderStat
     var painted=true;
     assert(() {painted=!boundary.debugNeedsPaint;return true;}());
     if(!painted)return;
-    final snapshot = boundary.toImageSync(pixelRatio: math.min(2.0, MediaQuery.devicePixelRatioOf(context)));
+    final ui.Image snapshot;
+    try {
+      snapshot=boundary.toImageSync(pixelRatio: math.min(2.0, MediaQuery.devicePixelRatioOf(context)));
+    } on StateError { return; } on UnsupportedError { return; }
     setState(() { previous?.dispose(); previous = snapshot; });
     clock.forward(from: 0);
   }

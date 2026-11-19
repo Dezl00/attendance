@@ -3,6 +3,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 /// Inline artwork also renders on installations with a subsetted icon font.
 enum ServiceSymbol {
+  more('<g fill="currentColor" stroke="none"><circle cx="4" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="20" cy="12" r="2.1"/></g>'),
+  edit('<path d="m4 16 12-12a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L8 20l-5 1 1-5Zm10-10 4 4"/>'),
+  delete('<path d="M3 6h18M9 6V4h6v2M6 6l1 14h10l1-14M10 10v6m4-6v6"/>'),
   sun('<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>'),
   moon('<path d="M20.4 14A8.8 8.8 0 0 1 10 3.6 8.8 8.8 0 1 0 20.4 14Z"/>'),
   readAll('<path d="m2 12 4 4 9-10m-5 9 2 2L22 6"/>'),

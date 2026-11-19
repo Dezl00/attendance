@@ -18,7 +18,16 @@ const listing=(u:URL)=>{const page=z.coerce.number().int().min(1).max(100000).pa
 async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Response> {
   const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH",del=req.method==="DELETE";
   const ok=(v:unknown={ok:true})=>json(v);
-  if(route==="me" && get) return ok(await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1",[a.id]));
+  if(route==="me" && get) {
+    const encoded=req.headers.get("x-device-model");
+    if(encoded && encoded.length<=1080 && req.headers.has("authorization")){
+      let label="";
+      try{label=decodeURIComponent(encoded).trim();}catch{/* Ignore invalid optional metadata. */}
+      if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
+        await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
+    }
+    return ok(await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1",[a.id]));
+  }
   if(route==="me/profile" && patch){
     requireThat(!a.change_required,403,"change_password");
     const v=z.object({name:z.string().trim().min(1).max(120),email:z.union([z.email().max(254),z.literal("")])}).strict().parse(body);

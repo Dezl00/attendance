@@ -179,6 +179,22 @@ class _DevicesState extends State<Devices> {
   @override
   Widget build(BuildContext context) {
     final employee = widget.employee != null;
+    final devices = asRows(data?['devices'] ?? []);
+    final deviceById = {for (final device in devices) device['id']: device};
+    String model(Json session) {
+      final label =
+          deviceById[session['device_id']]?['label']?.toString().trim() ?? '';
+      if (label.isEmpty ||
+          const {
+            'android',
+            'ios',
+            'beyond attendance android',
+            'beyond attendance ios',
+          }.contains(label.toLowerCase()))
+        return t(context, 'Model unavailable');
+      return label;
+    }
+
     return Scaffold(
       appBar: pageHeader(
         context,
@@ -217,7 +233,8 @@ class _DevicesState extends State<Devices> {
           if (widget.name != null)
             Text(widget.name!, style: Theme.of(context).textTheme.titleLarge),
           if (error != null) Hint(error!, retry: () => load(force: true)),
-          if (data == null && error == null) const SizedBox(height:180,child:Skeleton(rows:2)),
+          if (data == null && error == null)
+            const SizedBox(height: 180, child: Skeleton(rows: 2)),
           if (data != null) ...[
             if (employee && data!['role'] == 'employee')
               Panel(
@@ -237,54 +254,76 @@ class _DevicesState extends State<Devices> {
               t(context, 'Devices'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            for (final device in data!['devices'])
-              Panel(
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      child: Icon(
-                        device['platform'] == 'web'
-                            ? Icons.computer
-                            : Icons.smartphone,
+            ResponsiveCards(
+              children: [
+                for (final device in devices)
+                  Panel(
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(
+                          child: Icon(
+                            device['platform'] == 'web'
+                                ? Icons.computer
+                                : Icons.smartphone,
+                          ),
+                        ),
+                        title: Text(device['label']),
+                        subtitle: Text(
+                          '${device['platform']} · ${device['version'] ?? ''}',
+                        ),
+                        trailing: Text(
+                          t(
+                            context,
+                            device['unbound_at'] == null
+                                ? 'Active'
+                                : 'Inactive',
+                          ),
+                        ),
                       ),
-                    ),
-                    title: Text(device['label']),
-                    subtitle: Text(
-                      '${device['platform']} · ${device['version'] ?? ''}',
-                    ),
-                    trailing: Text(
-                      t(
+                      detail(
                         context,
-                        device['unbound_at'] == null ? 'Active' : 'Inactive',
+                        'Date linked',
+                        stamp(device['linked_at']),
                       ),
-                    ),
+                      detail(
+                        context,
+                        'Last activity',
+                        stamp(device['last_seen']),
+                      ),
+                    ],
                   ),
-                  detail(context, 'Date linked', stamp(device['linked_at'])),
-                  detail(context, 'Last activity', stamp(device['last_seen'])),
-                ],
-              ),
+              ],
+            ),
             Text(
               t(context, 'Sessions'),
               style: Theme.of(context).textTheme.titleMedium,
             ),
-            for (final row in data!['sessions'])
-              Panel(
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const CircleAvatar(
-                      child: Icon(Icons.verified_user_outlined),
-                    ),
-                    title: Text(t(context, 'Last login')),
-                    subtitle: Text(stamp(row['created_at'])),
-                    trailing: Text(
-                      t(context, row['active'] == true ? 'Active' : 'Inactive'),
-                    ),
+            ResponsiveCards(
+              children: [
+                for (final row in asRows(data!['sessions']))
+                  Panel(
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.verified_user_outlined),
+                        ),
+                        title: Text(t(context, 'Last login')),
+                        subtitle: Text(stamp(row['created_at'])),
+                        trailing: Text(
+                          t(
+                            context,
+                            row['active'] == true ? 'Active' : 'Inactive',
+                          ),
+                        ),
+                      ),
+                      detail(context, 'Expires', stamp(row['expires_at'])),
+                      detail(context, 'Phone model', model(row)),
+                    ],
                   ),
-                  detail(context, 'Expires', stamp(row['expires_at'])),
-                ],
-              ),
+              ],
+            ),
           ],
         ],
       ),

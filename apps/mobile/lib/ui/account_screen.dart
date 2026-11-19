@@ -438,12 +438,11 @@ class AccountScreen extends StatelessWidget {
                     icon: Icons.fingerprint,
                     title: 'Quick sign-in',
                     subtitle: 'Use device security to sign in',
-                    trailing: Switch.adaptive(
+                    trailing: Switch(
                       value: session.quickEnabled,
                       onChanged: session.quickAvailable || session.quickEnabled
                           ? (v) => _quick(context, v)
                           : null,
-                      activeTrackColor: const Color(0xff08a32b),
                     ),
                   ),
                   row(

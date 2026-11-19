@@ -24,6 +24,7 @@ class FlowApi extends Api {
   final leaves=<Json>[];
   Map<String,String>? lastReport;
   bool allowDevices=false;
+  final people=<Json>[{'name':'QA Employee','employee_no':'QA-01','id':'sample','role':'employee','employee_type':'worker','active':true,'phone':'0500000000'}];
 
   final decisions=<Json>[];
   final notices=<Json>[
@@ -35,10 +36,18 @@ class FlowApi extends Api {
       lastReport=query;
       return {'columns':['Employee','Date'],'rows':[['QA Employee','2026-11-16']],'total':1};
     }
-    if(path=='employees')return [{'name':'QA Employee','employee_no':'QA-01','id':'sample','role':'employee','active':true,'phone':'0500000000'}];
+    if(path=='employees')return people.map((row)=>{...row}).toList();
+    if(path=='employees/sample'){
+      if(method=='DELETE')people.removeWhere((row)=>row['id']=='sample');
+      if(method=='PATCH')people.firstWhere((row)=>row['id']=='sample').addAll(body!);
+      return {'ok':true};
+    }
     if(path=='employees/sample/devices'){
       if(method=='PATCH')allowDevices=body!['allow'];
-      return {'role':'employee','devices':[],'sessions':[],'allow_multiple_devices':allowDevices};
+      return {'role':'employee',
+        'devices':[{'id':'d','label':'Pixel 9','platform':'mobile'}],
+        'sessions':[{'device_id':'d','active':true}],
+        'allow_multiple_devices':allowDevices};
     }
     if(path=='dashboard')return {'stats':{'employees':5,'active':5,'checked_in':3,'completed':2,'open':1,'absent':0,'pending':1},'projects':<Json>[],
       'trend':[{'day':'2026-11-16','count':3}]};
@@ -112,6 +121,7 @@ void main(){
     FlutterSecureStorage.setMockInitialValues({});
     session.user={'id':'employee','role':'employee','name':'Employee','theme':'light'};
     session.ready=true; session.locale='en'; session.theme=ThemeMode.light;
+    session.online=false;api.hasNetworkLink=false;
     await tester.pumpWidget(AttendanceApp(session:session));await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Account').first);await tester.pumpAndSettle();
     final night=find.byTooltip('Dark');
@@ -158,7 +168,8 @@ void main(){
     final filter=find.byIcon(Icons.person_search_outlined);
     expect(tester.getCenter(filter).dx,lessThan(tester.getCenter(find.text('التقارير')).dx));
     await tester.tap(filter);await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('QA-01'));await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField),'٠٥٠٠');await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of:find.byType(ListTile),matching:find.text('QA Employee')));await tester.pumpAndSettle();
     expect(api.lastReport?['employee'],'sample');
     await tester.tap(find.byType(PopupMenuButton<String>));await tester.pumpAndSettle();
     await tester.tap(find.text('آخر أسبوع'));await tester.pumpAndSettle();
@@ -172,6 +183,7 @@ void main(){
     await render(tester,AdminLayout(enabled:true,child:DeviceDirectory(session:session)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('QA Employee'));await tester.pumpAndSettle();
+    expect(find.text('Pixel 9'),findsNWidgets(2));
     await tester.tap(find.byType(SwitchListTile));await tester.pumpAndSettle();
     expect(api.allowDevices,isTrue);
     expect(tester.takeException(),isNull);
@@ -180,9 +192,17 @@ void main(){
     session.user={'id':'admin','role':'admin','name':'Manager'};
     await arabicPhone(tester,AdminLayout(enabled:true,child:Directory(session:session)));
     expect(find.byType(Switch),findsOneWidget);
-    await tester.tap(find.byIcon(Icons.edit_outlined));await tester.pumpAndSettle();
+    expect(find.textContaining('QA-01'),findsNothing);
+    await tester.tap(find.byTooltip('تعديل'));await tester.pumpAndSettle();
     expect(find.byType(TextFormField),findsNWidgets(5));
     expect(find.byIcon(Icons.devices_outlined),findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).first,'Edited name');
+    await tester.tap(find.text('حفظ'));await tester.pumpAndSettle();
+    expect(find.text('Edited name'),findsOneWidget);
+    await tester.tap(find.byTooltip('حذف'));await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton,'حذف'));await tester.pumpAndSettle();
+    expect(find.text('QA Employee'),findsNothing);
+    expect(api.people,isEmpty);
     expect(tester.takeException(),isNull);
   });
   for(final role in ['admin','owner']){
@@ -193,6 +213,53 @@ void main(){
       expect(find.byType(ShiftCard),findsNothing);
       expect(find.text('Account'),findsOneWidget);expect(find.text('Administration'),findsWidgets);
       expect(find.text('Attendance trend'),findsOneWidget);
+      expect(find.byWidgetPredicate((w)=>w is ServiceIcon && w.symbol==ServiceSymbol.more),findsOneWidget);
+      expect(tester.takeException(),isNull);
+    });
+  }
+
+  for(final width in [390.0,800.0]){
+    testWidgets('directory cards and instant job and phone filters at $width',(tester)async{
+      session.user={'id':'admin','role':'admin','name':'Manager'};
+      api.people.add({'name':'Second person','id':'second','employee_type':'engineer','phone':'+966590001122','active':true});
+      tester.view.devicePixelRatio=1;tester.view.physicalSize=Size(width,960);
+      addTearDown(tester.view.resetDevicePixelRatio);addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(app(Directory(session:session)));await tester.pumpAndSettle();
+      final first=tester.getTopLeft(find.text('QA Employee'));
+      final second=tester.getTopLeft(find.text('Second person'));
+      if(width>=600){expect(second.dy,first.dy);expect(second.dx,greaterThan(first.dx));}
+      else{expect(second.dx,first.dx);expect(second.dy,greaterThan(first.dy));}
+      await tester.enterText(find.byType(TextField),'٠٥٩٠٠٠');await tester.pumpAndSettle();
+      expect(find.text('Second person'),findsOneWidget);expect(find.text('QA Employee'),findsNothing);
+      await tester.enterText(find.byType(TextField),'');await tester.pumpAndSettle();
+      await tester.tap(find.text('All job types'));await tester.pumpAndSettle();
+      await tester.tap(find.text('Engineer').last);await tester.pumpAndSettle();
+      expect(find.text('Second person'),findsOneWidget);expect(find.text('QA Employee'),findsNothing);
+    });
+  }
+  for(final lang in ['ar','en']){
+    testWidgets('home profile and pushed back button follow $lang direction',(tester)async{
+      final rtl=lang=='ar';
+      session.user={'id':'admin','role':'admin','name':'Test Manager'};
+      tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(360,800);
+      addTearDown(tester.view.resetDevicePixelRatio);addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(MaterialApp(locale:Locale(lang),supportedLocales:const [Locale('ar'),Locale('en')],
+        localizationsDelegates:GlobalMaterialLocalizations.delegates,
+        builder:(_,child)=>AdminLayout(enabled:true,child:child!),home:AppShell(session:session)));
+      await tester.pumpAndSettle();
+      final avatar=tester.getRect(find.byTooltip(rtl?'الحساب':'Account').first);
+      final name=tester.getRect(find.text('Test Manager'));
+      expect(rtl?avatar.left-name.right:name.left-avatar.right,inInclusiveRange(12,16));
+      await tester.tap(find.text(rtl?'الموظفون':'Employees').last);await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(rtl?'تعديل':'Edit'));await tester.pumpAndSettle();
+      final back=find.byType(BackButton);
+      final backX=tester.getCenter(back).dx;
+      expect(rtl?backX>300:backX<60,isTrue);
+      expect(Directionality.of(tester.element(back)),rtl?TextDirection.rtl:TextDirection.ltr);
+      final save=tester.getCenter(find.text(rtl?'حفظ':'Save')).dx;
+      expect(save,lessThan(180));
+      await tester.tap(back);await tester.pumpAndSettle();
+      expect(find.text('QA Employee'),findsOneWidget);
       expect(tester.takeException(),isNull);
     });
   }

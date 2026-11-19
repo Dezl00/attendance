@@ -94,13 +94,11 @@ class AdminLayout extends InheritedWidget {
 }
 PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> actions=const []}){
   final admin=context.dependOnInheritedWidgetOfExactType<AdminLayout>()?.enabled??false;
-  final navigation=Navigator.of(context);
+  final actionsBeforeTitle=admin && Directionality.of(context)==TextDirection.ltr && actions.isNotEmpty;
+  final heading=Text(t(context,title),textAlign:TextAlign.start,maxLines:1,overflow:TextOverflow.ellipsis);
   return AppBar(
-  automaticallyImplyLeading:!admin,
-  title:admin?Row(textDirection:TextDirection.ltr,children:[
-    if(navigation.canPop())const BackButton(),...actions,
-    Expanded(child:Text(t(context,title),textAlign:TextAlign.right,maxLines:1,overflow:TextOverflow.ellipsis)),
-  ]):Text(t(context,title)),actions:admin?null:actions,toolbarHeight:64,
+  title:actionsBeforeTitle?Row(children:[...actions, Expanded(child:heading)]):heading,
+  actions:actionsBeforeTitle?null:actions,toolbarHeight:64,
   titleTextStyle:TextStyle(fontFamily:Theme.of(context).textTheme.bodyMedium?.fontFamily,fontSize:16,fontWeight:FontWeight.w400,color:Colors.white),
   backgroundColor:const Color(0xff0759ea),foregroundColor:Colors.white,
   elevation:0,scrolledUnderElevation:0,
@@ -181,9 +179,9 @@ class _EmptyStatePainter extends CustomPainter {
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
   transitionDuration:const Duration(milliseconds:180),
   reverseTransitionDuration:const Duration(milliseconds:160),
-  pageBuilder:(_,__,___) => child is OwnPageHeader
+  pageBuilder:(routeContext,__,___) => child is OwnPageHeader
       ? SafeArea(top:false,child:child)
-      : Scaffold(appBar:pageHeader(context,title),body:SafeArea(child:child)),
+      : Scaffold(appBar:pageHeader(routeContext,title),body:SafeArea(child:child)),
   transitionsBuilder:(_,animation,__,child)=>FadeTransition(opacity:animation,child:child),
 ));
 
@@ -225,7 +223,7 @@ class Pane extends StatelessWidget {
           child:EmptyState(title:emptyTitle!,height:null))),
       ]);
     }
-    final scroll = ListView(padding:const EdgeInsets.all(20),physics:const AlwaysScrollableScrollPhysics(),children:[
+    final scroll = ListView(primary:false,padding:const EdgeInsets.all(20),physics:const AlwaysScrollableScrollPhysics(),children:[
       Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:960),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))),
     ]);
     return onRefresh == null ? scroll : RefreshIndicator(onRefresh:onRefresh!,child:scroll);
@@ -355,12 +353,17 @@ class RemoteList extends StatefulWidget {
     this.header = const [],
     this.statusFilter = false,
     this.emptyTitle = 'No records',
+    this.loadAllPages = false,
+    this.responsiveCards = false,
+    this.matches,
   });
   final Api api;
   final String path;
   final Map<String, String> query;
   final Widget Function(BuildContext, Json, VoidCallback) builder;
   final bool paginate;
+  final bool loadAllPages, responsiveCards;
+  final bool Function(Json)? matches;
   final List<Widget> header;
   final bool statusFilter;
   final String emptyTitle;
@@ -374,6 +377,7 @@ class _RemoteListState extends State<RemoteList> {
   bool loading = false;
   int page = 1;
   bool more = true;
+  bool refreshQueued = false;
   String selectedStatus = 'all';
   @override
   void initState() {
@@ -382,7 +386,7 @@ class _RemoteListState extends State<RemoteList> {
   }
 
   Future<void> load({bool append = false,bool force = false}) async {
-    if (loading) return;
+    if (loading) {if(force)refreshQueued=true;return;}
     final query={...widget.query,'page':'${append ? page + 1 : 1}'};
     final api=widget.api;
     void display(dynamic value) {
@@ -402,25 +406,38 @@ class _RemoteListState extends State<RemoteList> {
         final cached=api.cached(widget.path,query:query);
         if(cached!=null){
           display(cached);
-          if(!force&&api.isFresh(widget.path,query:query))return;
+          if(!force&&api.isFresh(widget.path,query:query)&&!(widget.loadAllPages&&more))return;
         }
       }
-      final value=force||(!append&&api.cached(widget.path,query:query)!=null)
+      final value=force||(!widget.loadAllPages&&!append&&api.cached(widget.path,query:query)!=null)
           ? await api.refresh(widget.path,query:query)
           : await api.json(widget.path,query:query);
-      if(mounted)display(value);
+      if(!mounted)return;
+      display(value);
+      while(widget.loadAllPages && more && mounted){
+        final nextQuery={...widget.query,'page':'${page+1}'};
+        final next=asRows(await (force?api.refresh(widget.path,query:nextQuery):api.json(widget.path,query:nextQuery)));
+        if(!mounted)return;
+        setState((){ rows=[...?rows,...next];page++;more=next.length==80; });
+      }
     }catch(e){
       if(mounted && (rows==null || append || force))setState(()=>error=e);
-    }finally{if(mounted)setState(()=>loading=false);}
+    }finally{
+      if(mounted){
+        setState(()=>loading=false);
+        if(refreshQueued){refreshQueued=false;await load(force:true);}
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final Iterable<Json> shown = widget.statusFilter
+    final Iterable<Json> byStatus = widget.statusFilter
         ? (rows ?? <Json>[]).where(
             (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
           )
         : (rows ?? <Json>[]);
+    final shown=widget.matches==null?byStatus:byStatus.where(widget.matches!);
     return Pane(
       emptyTitle:rows!=null && shown.isEmpty?t(context,widget.emptyTitle):null,
       onRefresh: () => load(force:true),
@@ -472,8 +489,11 @@ class _RemoteListState extends State<RemoteList> {
             ),
           ),
         if (error != null) Hint(error!, retry: load),
-        for (final row in shown) widget.builder(context, row, () => load(force:true)),
-        if (widget.paginate && more && rows != null)
+        if(widget.responsiveCards)
+          ResponsiveCards(children:[for(final row in shown) widget.builder(context,row,()=>load(force:true))])
+        else
+          for (final row in shown) widget.builder(context, row, () => load(force:true)),
+        if (widget.paginate && !widget.loadAllPages && more && rows != null)
           TextButton(
             onPressed: loading ? null : () => load(append: true),
             child: Text(t(context, 'Load more')),
@@ -481,4 +501,23 @@ class _RemoteListState extends State<RemoteList> {
       ],
     );
   }
+}
+
+class ResponsiveCards extends StatelessWidget {
+  const ResponsiveCards({super.key,required this.children});
+  final List<Widget> children;
+  @override Widget build(BuildContext context)=>LayoutBuilder(builder:(context,box){
+    final double width=MediaQuery.sizeOf(context).shortestSide>=600 && box.maxWidth>=530
+        ? (box.maxWidth-16)/2 : box.maxWidth;
+    return Wrap(spacing:16,children:[for(final child in children) SizedBox(key:child.key,width:width,child:child)]);
+  });
+}
+
+bool matchesEmployee(Json person,String query){
+  final text=latinDigits(query.trim()).toLowerCase();
+  if(text.isEmpty || person['name'].toString().toLowerCase().contains(text))return true;
+  final number=text.replaceAll(RegExp(r'[\s()+-]'),'');
+  if(number.isEmpty || !RegExp(r'^\d+$').hasMatch(number))return false;
+  final phone=latinDigits(person['phone']?.toString()??'').replaceAll(RegExp(r'\D'),'');
+  return phone.contains(number) || (phone.startsWith('966') && ('0'+phone.substring(3)).contains(number));
 }

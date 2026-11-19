@@ -2,6 +2,10 @@ import 'package:flutter/widgets.dart';
 import 'data/api.dart';
 
 const arabic = <String, String>{
+  'Name or phone number':'الاسم أو رقم الهاتف',
+  'All job types':'جميع الوظائف',
+  'Phone model':'طراز الجهاز',
+  'Model unavailable':'الطراز غير متوفر',
   'Search employee':'البحث عن موظف',
   'Complaints': 'الشكاوى',
   'Salary': 'الراتب',

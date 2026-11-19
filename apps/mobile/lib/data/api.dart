@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'device_model.dart';
 
 typedef Json = Map<String, dynamic>;
 const apiOrigin = String.fromEnvironment('API_ORIGIN', defaultValue: 'https://be-gro.vercel.app');
@@ -100,6 +101,9 @@ class Api {
       request.followRedirects = false;
       if (installation != null) request.headers.set('x-installation', installation!);
       if (suppliedToken != null) request.headers.set('authorization', 'Bearer $suppliedToken');
+      if(path=='me' && method=='GET' && suppliedToken!=null && deviceModel!=null){
+        request.headers.set('x-device-model',Uri.encodeComponent(deviceModel!));
+      }
       if (body != null || method != 'GET') {
         request.headers.contentType = ContentType.json;
         request.add(utf8.encode(jsonEncode(body ?? const {})));

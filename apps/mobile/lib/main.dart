@@ -9,6 +9,7 @@ import 'data/session.dart';
 import 'data/push_notifications.dart';
 import 'i18n.dart';
 import 'ui/common.dart';
+import 'ui/service_icon.dart';
 import 'ui/theme_reveal.dart';
 import 'ui/employee.dart';
 import 'ui/reports.dart';
@@ -123,6 +124,12 @@ ThemeData appTheme(bool dark, String locale) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: colors,
+    switchTheme: SwitchThemeData(
+      trackColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.selected) ? const Color(0xff218552) : null),
+      thumbColor: WidgetStateProperty.resolveWith((states) =>
+          states.contains(WidgetState.selected) ? Colors.white : null),
+    ),
     fontFamily: locale == 'ar' ? 'IBM Plex Sans Arabic' : 'IBM Plex Sans',
     scaffoldBackgroundColor: dark ? Colors.black : Colors.white,
     dividerColor: border,
@@ -381,7 +388,6 @@ class _AppShellState extends State<AppShell> {
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                       child: Row(
-                        textDirection:s.admin?TextDirection.ltr:null,
                         children: [
                           IconButton.filled(
                             onPressed: () => select(accountIndex),
@@ -393,7 +399,6 @@ class _AppShellState extends State<AppShell> {
                             ),
                             icon: const Icon(Icons.person_outline, size: 30),
                           ),
-                          if(s.admin) notifications,
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(
@@ -419,7 +424,7 @@ class _AppShellState extends State<AppShell> {
                               ],
                             ),
                           ),
-                          if(!s.admin) notifications,
+                          notifications,
                         ],
                       ),
                     ),
@@ -476,7 +481,10 @@ class _AppShellState extends State<AppShell> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(icons[i], color: selected == i ? Colors.white : null),
+                                  if (s.admin && titles[i]=='More')
+                                    ServiceIcon(ServiceSymbol.more, size:24, color:selected==i?Colors.white:Theme.of(context).colorScheme.onSurface)
+                                  else
+                                    Icon(icons[i], color: selected == i ? Colors.white : null),
                                   FittedBox(fit:BoxFit.scaleDown,child:Text(
                                     t(context, titles[i]),
                                     style: TextStyle(

@@ -40,7 +40,11 @@ test("one database serves native and browser workflows with audited decisions",a
   await expect(request("me","GET",undefined,ownerMobile),401);
   ownerMobile.authorization="Bearer "+ownerAgain.token;
   assert.equal(ownerAgain.installation,ownerNative.installation);
-  assert.equal((await expect(request("me/devices","GET",undefined,browser))).devices.length,2);
+  await expect(request("me","GET",undefined,{...ownerMobile,"x-device-model":encodeURIComponent("Samsung SM-S921B")}));
+  const inventory=await expect(request("me/devices","GET",undefined,browser));
+  assert.equal(inventory.devices.length,2);
+  const handset=inventory.devices.find((device:any)=>device.label==="Samsung SM-S921B");
+  assert.ok(handset && inventory.sessions.some((session:any)=>session.active && session.device_id===handset.id));
   await expect(request("auth/logout","POST",{},ownerMobile));
   await expect(request("me","GET",undefined,ownerMobile),401);
   await expect(request("me","GET",undefined,browser));

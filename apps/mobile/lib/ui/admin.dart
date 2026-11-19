@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'common.dart';
+import 'service_icon.dart';
 import 'reports.dart';
 import 'employee.dart';
 import 'admin_records.dart';
@@ -434,6 +435,7 @@ class _DashboardState extends State<_Dashboard> {
 
 class _ManagementCard extends StatefulWidget {
   const _ManagementCard({
+    super.key,
     required this.session,
     required this.path,
     required this.row,
@@ -456,9 +458,13 @@ class _ManagementCard extends StatefulWidget {
 
 class _ManagementCardState extends State<_ManagementCard> {
   bool busy = false;
+  bool? pendingActive;
   Future<void> change({bool? active}) async {
     if (busy) return;
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      pendingActive = active;
+    });
     try {
       if (active == null) {
         final confirmed = await showDialog<bool>(
@@ -485,11 +491,18 @@ class _ManagementCardState extends State<_ManagementCard> {
         method: active == null ? 'DELETE' : 'PATCH',
         body: active == null ? {} : {'active': active},
       );
-      if (mounted) widget.reload();
+      if (mounted) {
+        if (active != null) widget.row['active'] = active;
+        widget.reload();
+      }
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted)
+        setState(() {
+          busy = false;
+          pendingActive = null;
+        });
     }
   }
 
@@ -517,29 +530,36 @@ class _ManagementCardState extends State<_ManagementCard> {
       const Divider(height: 24),
       Row(
         children: [
-          Switch(
-            value: widget.row['active'] == true,
-            onChanged: busy || widget.protected
-                ? null
-                : (v) => change(active: v),
-          ),
-          Expanded(
-            child: Text(
-              t(c, widget.row['active'] == true ? 'Active' : 'Inactive'),
-              style: Theme.of(c).textTheme.labelSmall,
+          Semantics(
+            label: t(c, 'Active'),
+            child: Switch(
+              value: pendingActive ?? (widget.row['active'] == true),
+              onChanged: busy || widget.protected
+                  ? null
+                  : (v) => change(active: v),
             ),
           ),
+          const Spacer(),
           IconButton(
             tooltip: t(c, 'Edit'),
-            onPressed: widget.editable ? widget.edit : null,
-            icon: const Icon(Icons.edit_outlined),
+            onPressed: widget.editable && !busy ? widget.edit : null,
+            icon: ServiceIcon(
+              ServiceSymbol.edit,
+              size: 22,
+              color: widget.editable
+                  ? Theme.of(c).colorScheme.primary
+                  : Theme.of(c).disabledColor,
+            ),
           ),
           IconButton(
             tooltip: t(c, 'Delete'),
             onPressed: busy || widget.protected ? null : () => change(),
-            icon: Icon(
-              Icons.delete_outline,
-              color: widget.protected ? null : Theme.of(c).colorScheme.error,
+            icon: ServiceIcon(
+              ServiceSymbol.delete,
+              size: 22,
+              color: widget.protected
+                  ? Theme.of(c).disabledColor
+                  : Theme.of(c).colorScheme.error,
             ),
           ),
         ],
@@ -562,6 +582,7 @@ class Directory extends StatefulWidget implements OwnPageHeader {
 
 class _DirectoryState extends State<Directory> {
   int revision = 0;
+  String search = '', job = '';
   Session get session => widget.session;
   @override
   Widget build(BuildContext c) {
@@ -591,24 +612,81 @@ class _DirectoryState extends State<Directory> {
           ),
         ],
       ),
-      body: RemoteList(
-        key: ValueKey(revision),
-        api: session.api,
-        path: 'employees',
-        query: {'role': widget.administrators ? 'admin' : 'employee'},
-        builder: (c, row, reload) => _ManagementCard(
-          session: session,
-          path: 'employees',
-          row: row,
-          summary: "${row['employee_no']} · ${row['phone']}",
-          icon: widget.administrators
-              ? Icons.admin_panel_settings_outlined
-              : Icons.person_outline,
-          protected: row['role'] == 'owner' || row['id'] == session.owner,
-          editable: row['role'] != 'owner' || row['id'] == session.owner,
-          edit: () => edit(row),
-          reload: reload,
-        ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 960),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        decoration: InputDecoration(
+                          hintText: t(c, 'Name or phone number'),
+                          prefixIcon: const Icon(Icons.search),
+                        ),
+                        onChanged: (s) => setState(() => search = s),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    DropdownButton<String>(
+                      value: job,
+                      items: [
+                        for (final value in [
+                          '',
+                          'worker',
+                          'supervisor',
+                          'engineer',
+                          'administrative',
+                        ])
+                          DropdownMenuItem(
+                            value: value,
+                            child: Text(
+                              t(c, value.isEmpty ? 'All job types' : value),
+                              style: Theme.of(c).textTheme.bodyMedium,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) => setState(() => job = value ?? ''),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: RemoteList(
+              key: ValueKey(revision),
+              api: session.api,
+              path: 'employees',
+              loadAllPages: true,
+              responsiveCards: true,
+              matches: (row) =>
+                  (job.isEmpty || row['employee_type'] == job) &&
+                  matchesEmployee(row, search),
+              query: {'role': widget.administrators ? 'admin' : 'employee'},
+              builder: (c, row, reload) => _ManagementCard(
+                key: ValueKey(row['id']),
+                session: session,
+                path: 'employees',
+                row: row,
+                summary: [
+                  if (row['employee_type'] != null) t(c, row['employee_type']),
+                  row['phone'],
+                ].whereType<String>().join(' · '),
+                icon: widget.administrators
+                    ? Icons.admin_panel_settings_outlined
+                    : Icons.person_outline,
+                protected: row['role'] == 'owner' || row['id'] == session.owner,
+                editable: row['role'] != 'owner' || row['id'] == session.owner,
+                edit: () => edit(row),
+                reload: reload,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -692,8 +770,13 @@ class _PersonEditorState extends State<PersonEditor> {
             tooltip: t(c, 'Devices and sessions'),
             icon: const Icon(Icons.devices_outlined),
             onPressed: () => showPage(
-              c, 'Devices and sessions',
-              Devices(session: widget.session, employee: widget.person!['id'], name: widget.person!['name']),
+              c,
+              'Devices and sessions',
+              Devices(
+                session: widget.session,
+                employee: widget.person!['id'],
+                name: widget.person!['name'],
+              ),
             ),
           ),
       ],
@@ -805,8 +888,10 @@ class _ProjectsState extends State<Projects> {
         key: ValueKey(revision),
         api: session.api,
         path: 'projects?all=1',
+        responsiveCards: true,
         paginate: false,
         builder: (c, row, reload) => _ManagementCard(
+          key: ValueKey(row['id']),
           session: session,
           path: 'projects',
           row: row,
@@ -1131,6 +1216,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
           body: RemoteList(
             api: widget.session.api,
             path: 'employees',
+            responsiveCards: true,
             query: const {'role': 'employee'},
             builder: (ctx, row, _) => Panel(
               children: [
@@ -1140,7 +1226,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
                     child: Icon(Icons.person_outline),
                   ),
                   title: Text(row['name']),
-                  subtitle: Text(row['employee_no']),
+                  subtitle: Text(row['phone'] ?? ''),
                   trailing: const Icon(Icons.devices_outlined),
                   onTap: () => setState(() => person = row),
                 ),

@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 import 'api.dart';
+import 'device_model.dart';
 import 'local_store.dart';
 import 'inbox.dart';
 import 'push_notifications.dart';
@@ -184,7 +185,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':'Beyond Attendance ${Platform.operatingSystem}','version':'1.0.0+9',
+      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':'1.0.0+10',
     }) as Json;
     await _acceptLogin(data,offerQuickLogin);
   }
@@ -242,11 +243,12 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> preferences(String language,String appearance) async {
     if(owner==null)return;
     _pendingPreferences={'locale':language,'theme':appearance};
+    user={...user!,..._pendingPreferences!};
     _preferenceRevision++;
     _applyPreferences();
     notifyListeners();
     await _persist();
-    if(online && _hasLink)await _savePreferences();
+    if(online && _hasLink)unawaited(_savePreferences());
   }
 
   Future<void> _savePreferences()=>_savingPreferences??=_flushPreferences().whenComplete(()=>_savingPreferences=null);
@@ -257,15 +259,12 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       final choice=_pendingPreferences!;
       try{
         await api.json('preferences',method:'PATCH',body:choice);
-      }on Failure catch(e){
-        if(owner!=account)return;
-        if(e.code=='offline')return;
-        if(!identical(choice,_pendingPreferences))continue;
-        _pendingPreferences=null;
-        _applyPreferences();notifyListeners();await _persist();rethrow;
+      }on Failure {
+        // Keep the local choice until a later refresh can sync it.
+        return;
       }
       if(owner!=account)return;
-      user={...user!,...choice};
+      user={...user!,...(_pendingPreferences??choice)};
       _preferenceRevision++;
       if(identical(choice,_pendingPreferences))_pendingPreferences=null;
       await _persist();

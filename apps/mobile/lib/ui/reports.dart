@@ -4,7 +4,6 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
-import 'admin_records.dart';
 
 class Reports extends StatefulWidget implements OwnPageHeader {
   const Reports({super.key, required this.session});
@@ -16,6 +15,7 @@ class Reports extends StatefulWidget implements OwnPageHeader {
 class _ReportsState extends State<Reports> {
   String type = 'monthly';
   Json? employee;
+  final employeeMenu = MenuController();
   DateTime from = DateUtils.dateOnly(
         riyadh(),
       ).subtract(const Duration(days: 29)),
@@ -112,18 +112,11 @@ class _ReportsState extends State<Reports> {
     }
   }
 
-  Future<void> pickEmployee() async {
-    final row = await pickRow(
-      context,
-      widget.session,
-      'employees',
-      'Employees',
-      (p) => "${p['name']} · ${p['employee_no']}",
-      query: {'role': 'employee'},
-    );
-    if (mounted && row != null) {
-      setState(() => employee = row);
-      await preview();
+  void pickEmployee() {
+    if (employeeMenu.isOpen) {
+      employeeMenu.close();
+    } else {
+      employeeMenu.open();
     }
   }
 
@@ -249,23 +242,42 @@ class _ReportsState extends State<Reports> {
             : null,
         children: [
           if (widget.session.admin)
-            Row(
-              children: [
-                const Icon(Icons.people_outline),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(employee?['name'] ?? t(context, 'All employees')),
-                ),
-                if (employee != null)
-                  IconButton(
-                    tooltip: t(context, 'All employees'),
-                    onPressed: () {
-                      setState(() => employee = null);
-                      preview();
-                    },
-                    icon: const Icon(Icons.close),
+            LayoutBuilder(
+              builder: (c, box) => MenuAnchor(
+                controller: employeeMenu,
+                menuChildren: [
+                  SizedBox(
+                    width: box.maxWidth.clamp(200, 400).toDouble(),
+                    child: _EmployeeOptions(
+                      api: widget.session.api,
+                      onPick: (row) {
+                        employeeMenu.close();
+                        setState(() => employee = row);
+                        preview();
+                      },
+                    ),
                   ),
-              ],
+                ],
+                builder: (c, _, __) => Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: OutlinedButton(
+                    onPressed: pickEmployee,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.people_outline),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            employee?['name'] ?? t(c, 'All employees'),
+                            textAlign: TextAlign.start,
+                          ),
+                        ),
+                        const Icon(Icons.arrow_drop_down),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ),
           Container(
             padding: const EdgeInsets.all(16),
@@ -358,4 +370,60 @@ class _ReportsState extends State<Reports> {
     'اسم الموظف',
     'Employee name',
   }.contains(value.trim());
+}
+
+class _EmployeeOptions extends StatefulWidget {
+  const _EmployeeOptions({required this.api, required this.onPick});
+  final Api api;
+  final ValueChanged<Json?> onPick;
+  @override
+  State<_EmployeeOptions> createState() => _EmployeeOptionsState();
+}
+
+class _EmployeeOptionsState extends State<_EmployeeOptions> {
+  String search = '';
+  @override
+  Widget build(BuildContext c) {
+    final available =
+        MediaQuery.sizeOf(c).height - MediaQuery.viewInsetsOf(c).bottom;
+    return SizedBox(
+      height: (available * .50).clamp(160, 340).toDouble(),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: TextField(
+              decoration: InputDecoration(
+                hintText: t(c, 'Name or phone number'),
+                prefixIcon: const Icon(Icons.search),
+              ),
+              onChanged: (v) => setState(() => search = v),
+            ),
+          ),
+          if (search.isEmpty)
+            ListTile(
+              dense: true,
+              title: Text(t(c, 'All employees')),
+              onTap: () => widget.onPick(null),
+            ),
+          Expanded(
+            child: PrimaryScrollController.none(
+              child: RemoteList(
+                api: widget.api,
+                path: 'employees',
+                query: const {'role': 'employee'},
+                loadAllPages: true,
+                matches: (row) => matchesEmployee(row, search),
+                builder: (c, row, _) => ListTile(
+                  title: Text(row['name']),
+                  subtitle: Text(row['phone'] ?? ''),
+                  onTap: () => widget.onPick(row),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
