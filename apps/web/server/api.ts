@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { digest, audit, one, Problem, requireThat, store, type DB } from "./db";
-import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, type Auth } from "./identity";
+import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, employeeFields, type Auth } from "./identity";
 import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEvent, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
@@ -26,14 +26,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
         await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
     }
-    return ok(await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1",[a.id]));
+    return ok(await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]));
   }
   if(route==="me/profile" && patch){
-    requireThat(!a.change_required,403,"change_password");
-    const v=z.object({name:z.string().trim().min(1).max(120),email:z.union([z.email().max(254),z.literal("")])}).strict().parse(body);
-    await db.query("UPDATE users SET name=$2,email=$3 WHERE id=$1",[a.id,v.name,v.email||null]);
-    await audit(db,a.id,"profile_updated",a.id);
-    return ok(await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1",[a.id]));
+    throw new Problem(403,"profile_read_only");
   }
   if(route==="auth/logout" && post) {
     await db.query("UPDATE sessions SET revoked_at=now() WHERE id=$1",[a.session]);await audit(db,a.id,"logout",a.session);
@@ -115,7 +111,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const conditions=all?(employee?"WHERE s.user_id=$1":""):"WHERE s.user_id=$1";
     const values=all?(employee?[idCheck(employee),listing(url)]:[listing(url)]):[a.id,listing(url)];
     const offset=all&&!employee?"$1":"$2";
-    return ok((await db.query(`SELECT s.id,s.user_id,u.name,u.employee_no,s.period::text,s.amount::text,s.currency,s.note,s.created_at,s.updated_at
+    return ok((await db.query(`SELECT s.id,s.user_id,u.name,s.period::text,s.amount::text,s.currency,s.note,s.created_at,s.updated_at
       FROM salary_records s JOIN users u ON u.id=s.user_id ${conditions}
       ORDER BY s.period DESC,s.created_at DESC LIMIT 80 OFFSET ${offset}`,values)).rows);
   }
@@ -153,8 +149,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     admin(a);
     if(!id && get) {
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
-      return ok((await db.query(`SELECT ${safeFields},email FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1 OR employee_no ILIKE $1)
-        AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY employee_no LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
+      return ok((await db.query(`SELECT ${employeeFields} FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
+        AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY name,id LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
     }
     if(id && !action && del){
       const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id,403,"forbidden");
@@ -177,7 +173,20 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       await audit(db,a.id,"device_policy_changed",id,{allow});return ok();
     }
     if((post&&!id)||(patch&&id&&!action)) return ok(await savePerson(db,a,body,id?idCheck(id):undefined));
-    if(id && !action && get){const u=await one(db,"SELECT "+safeFields+",email FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
+    if(id && action==="contract" && post){
+      const target=await protectTarget(db,a,idCheck(id));
+      requireThat(target.role==="employee",404,"not_found");
+      const v=z.object({file_name:z.string().trim().min(1).max(180),file_type:z.enum(["application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document"]),file_data:z.string().min(1).max(11_200_000)}).strict().parse(body);
+      requireThat(v.file_data.startsWith(`data:${v.file_type};base64,`),422,"invalid_fields");
+      await db.query("UPDATE users SET contract_file_name=$2,contract_file_type=$3,contract_file_data=$4 WHERE id=$1",[id,v.file_name,v.file_type,v.file_data]);
+      await audit(db,a.id,"employee_contract_uploaded",id,{file_name:v.file_name});return ok({file_name:v.file_name});
+    }
+    if(id && action==="contract" && get){
+      await protectTarget(db,a,idCheck(id));
+      const file=await one(db,"SELECT contract_file_name file_name,contract_file_type file_type,contract_file_data file_data FROM users WHERE id=$1 AND deleted_at IS NULL",[id]);
+      requireThat(file?.file_data,404,"not_found");return ok(file);
+    }
+    if(id && !action && get){const u=await one(db,"SELECT "+employeeFields+" FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
     if(action==="devices" && get)return ok(await devices(db,a,idCheck(id)));
     if(["revoke","unbind"].includes(action) && post) {
       await protectTarget(db,a,idCheck(id));

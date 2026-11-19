@@ -126,7 +126,7 @@ class _RecordEditorState extends State<RecordEditor> {
       widget.session,
       'employees',
       'Employees',
-      (r) => "${r['employee_no']} · ${r['name']}",
+      (r) => "${r['name']}",
     );
     if (row != null && mounted)
       setState(() {

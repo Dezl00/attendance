@@ -30,7 +30,7 @@ const names:Record<string,[string,string]>={
   employee_type:["تقرير فئة الموظف","Employee type report"],project:["تقرير المشروع","Project report"],region:["تقرير المنطقة","Regional report"],
   missing_checkout:["سجلات دون انصراف","Missing check-outs"],corrections:["تاريخ التصحيحات","Correction history"],
   late_history:["التحليل التاريخي للتأخر","Historical lateness"],anomalies:["محاولات تحتاج انتباهًا","Attendance anomalies"],hours:["ساعات العمل","Working hours"],
-  employee_no:["رقم الموظف","Employee ID"],name:["الموظف","Employee"],day:["التاريخ","Date"],status:["الحالة","Status"],in_at:["وقت الحضور","Check-in"],
+  name:["الموظف","Employee"],day:["التاريخ","Date"],status:["الحالة","Status"],in_at:["وقت الحضور","Check-in"],
   out_at:["وقت الانصراف","Check-out"],in_project:["مشروع الحضور","Check-in project"],out_project:["مشروع الانصراف","Check-out project"],
   net:["صافي الدقائق","Net minutes"],actual:["الدقائق الفعلية","Actual minutes"],extra:["دقائق إضافية مسجلة","Recorded extra minutes"],late:["متأخر","Late"],
   historical_minutes:["دقائق بعد 6:00 AM","Minutes after 6:00 AM"],policy:["نسخة السياسة","Policy version"],enabled:["احتساب التأخر حينها","Enforcement at the time"],
@@ -55,15 +55,15 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
   let columns:string[],list:Record<string,any>[];
   if(f.type==="corrections" || f.type==="anomalies") {
     const corr=f.type==="corrections", d=corr?"s.work_day":"(s.client_at AT TIME ZONE 'Asia/Riyadh')::date";
-    columns=["employee_no","name","day","status","reason",corr?"response":"kind"];
+    columns=["name","day","status","reason",corr?"response":"kind"];
     const table=corr?"corrections":"events";
     if(!corr) {
       predicates.push("s.status IN ('review','rejected')");
       if(f.project) predicates.push("s.project_id="+bind(f.project));
       if(f.region) predicates.push("s.project_id IN (SELECT id FROM projects WHERE region="+bind(f.region)+")");
     }
-    list=(await db.query(`SELECT u.employee_no,u.name,${d}::text AS day,s.status,s.reason,${corr?"s.response":"s.kind"}
-      FROM ${table} s JOIN users u ON u.id=s.user_id WHERE ${d} BETWEEN $1 AND $2 ${where()} ORDER BY day DESC,u.employee_no LIMIT 50001`,values)).rows;
+    list=(await db.query(`SELECT u.id user_id,u.name,${d}::text AS day,s.status,s.reason,${corr?"s.response":"s.kind"}
+      FROM ${table} s JOIN users u ON u.id=s.user_id WHERE ${d} BETWEEN $1 AND $2 ${where()} ORDER BY day DESC,u.name LIMIT 50001`,values)).rows;
   } else {
     if(f.project) {const p=bind(f.project); predicates.push("(r.in_project="+p+" OR r.out_project="+p+")");}
     if(f.in_project) predicates.push("r.in_project="+bind(f.in_project));
@@ -76,7 +76,7 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
     const date=bind(riyadhDay());
     const status=f.status?" WHERE status="+bind(f.status):"";
     list=(await db.query(`WITH daily AS (
-      SELECT u.id user_id,u.employee_no,u.name,d.day::date::text AS day,r.id,r.in_at,r.out_at,pin.name in_project,pout.name out_project,
+      SELECT u.id user_id,u.name,d.day::date::text AS day,r.id,r.in_at,r.out_at,pin.name in_project,pout.name out_project,
       r.net_minutes net,r.actual_minutes actual,r.overtime_minutes extra,r.policy_id policy,p.late_enabled enabled,
       greatest(0,ceil(extract(epoch from (r.in_at-((d.day::date + time '06:00') AT TIME ZONE 'Asia/Riyadh')))/60))::int historical_minutes,
       CASE WHEN r.id IS NOT NULL THEN CASE WHEN r.late_minutes>0 AND ${enabled}::boolean THEN 'late' WHEN r.out_at IS NULL THEN 'incomplete' ELSE 'present' END
@@ -89,9 +89,9 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
       LEFT JOIN projects pin ON pin.id=r.in_project LEFT JOIN projects pout ON pout.id=r.out_project
       LEFT JOIN policies p ON p.id=r.policy_id LEFT JOIN exceptions x ON x.user_id=u.id AND x.work_day=d.day::date
       WHERE (r.id IS NOT NULL OR (u.active AND d.day::date >= (u.created_at AT TIME ZONE 'Asia/Riyadh')::date)) ${where()})
-      SELECT * FROM daily${status} ORDER BY day DESC,employee_no LIMIT 50001`,values)).rows;
-    columns=f.type==="late_history"?["employee_no","name","day","in_at","in_project","historical_minutes","policy","enabled"]:
-      ["employee_no","name","day","status","in_at","out_at","in_project","out_project","net","actual","extra"];
+      SELECT * FROM daily${status} ORDER BY day DESC,name,user_id LIMIT 50001`,values)).rows;
+    columns=f.type==="late_history"?["name","day","in_at","in_project","historical_minutes","policy","enabled"]:
+      ["name","day","status","in_at","out_at","in_project","out_project","net","actual","extra"];
   }
   requireThat(list.length<=50000,422,"narrow_range");
   const time=(v:any)=>v?new Intl.DateTimeFormat(locale==="ar"?"ar-SA-u-ca-gregory-nu-latn":"en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h12"}).format(new Date(v)):null;
@@ -101,14 +101,14 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
     requireThat(dates.length<=31,422,"matrix_month");
     const people=new Map<string,{name:string;days:Map<string,string>}>();
     for(const row of list) {
-      if(!people.has(row.employee_no)) people.set(row.employee_no,{name:row.name,days:new Map()});
-      people.get(row.employee_no)!.days.set(row.day,row.status);
+      if(!people.has(row.user_id)) people.set(row.user_id,{name:row.name,days:new Map()});
+      people.get(row.user_id)!.days.set(row.day,row.status);
     }
-    headers=[label("employee_no"),label("name"),...dates,label("total")];
-    rows=Array.from(people,([no,p])=>[no,p.name,...dates.map(d=>p.days.has(d)?label(p.days.get(d)!):null),
+    headers=[label("name"),...dates,label("total")];
+    rows=Array.from(people,([,p])=>[p.name,...dates.map(d=>p.days.has(d)?label(p.days.get(d)!):null),
       [...p.days.values()].filter(s=>["present","late","incomplete"].includes(s)).length]);
   } else {
-    if(f.layout==="mobile")columns=columns.filter(k=>!["employee_no","net","actual"].includes(k));
+    if(f.layout==="mobile")columns=columns.filter(k=>!["net","actual"].includes(k));
     headers=columns.map(k=>f.layout==="mobile"&&k==="extra"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k));
     rows=list.map(row=>columns.map(k=>f.layout==="mobile"&&k==="extra"?Math.round(Number(row[k]??0)/60*100)/100:["in_at","out_at"].includes(k)?time(row[k]):k==="enabled"?label(row[k]?"yes":"no"):
       ["status","kind","reason"].includes(k)?label(row[k]??""):row[k]??null));

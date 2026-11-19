@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
@@ -534,7 +535,7 @@ class _ManagementCardState extends State<_ManagementCard> {
             label: t(c, 'Active'),
             child: Switch(
               value: pendingActive ?? (widget.row['active'] == true),
-              onChanged: busy || widget.protected
+              onChanged: busy || widget.protected || widget.row['account_ready']!=true
                   ? null
                   : (v) => change(active: v),
             ),
@@ -674,7 +675,7 @@ class _DirectoryState extends State<Directory> {
                 row: row,
                 summary: [
                   if (row['employee_type'] != null) t(c, row['employee_type']),
-                  row['phone'],
+                  if (row['phone'] != null) row['phone'] else if(row['account_ready']!=true) t(c,'No login account'),
                 ].whereType<String>().join(' · '),
                 icon: widget.administrators
                     ? Icons.admin_panel_settings_outlined
@@ -711,10 +712,10 @@ class PersonEditor extends StatefulWidget implements OwnPageHeader {
 class _PersonEditorState extends State<PersonEditor> {
   final form = GlobalKey<FormState>();
   late final name = TextEditingController(text: widget.person?['name'] ?? ''),
-      number = TextEditingController(text: widget.person?['employee_no'] ?? ''),
       phone = TextEditingController(text: widget.person?['phone'] ?? ''),
       email = TextEditingController(text: widget.person?['email'] ?? ''),
       password = TextEditingController();
+  late final hr = {for(final key in _hrFields.keys) key:TextEditingController(text:widget.person?[key]?.toString()??'')};
   late String type = (widget.person?['employee_type'] as String?) ?? 'worker',
       role =
           (widget.person?['role'] as String?) ??
@@ -723,10 +724,10 @@ class _PersonEditorState extends State<PersonEditor> {
   @override
   void dispose() {
     name.dispose();
-    number.dispose();
     phone.dispose();
     email.dispose();
     password.dispose();
+    for(final controller in hr.values) controller.dispose();
     super.dispose();
   }
 
@@ -735,10 +736,10 @@ class _PersonEditorState extends State<PersonEditor> {
     if (!form.currentState!.validate()) return;
     final body = <String, dynamic>{
       'name': name.text.trim(),
-      'employee_no': number.text.trim(),
       'email': email.text.trim(),
-      'phone': phone.text.trim(),
+      if(widget.person==null || widget.person?['account_ready']!=true&&phone.text.trim().isNotEmpty) 'phone': phone.text.trim(),
       'employee_type': type,
+      for(final key in _hrFields.keys) key:hr[key]!.text.trim(),
       if (widget.person == null ||
           (widget.person!['role'] != 'owner' &&
               widget.person!['id'] != widget.session.owner)) ...{
@@ -754,6 +755,18 @@ class _PersonEditorState extends State<PersonEditor> {
     );
     widget.reload();
     if (c.mounted) Navigator.pop(c);
+  }
+
+  Future<void> attachContract() async {
+    if(widget.person==null)return;
+    final result=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const ['pdf','doc','docx'],withData:true);
+    if(result==null||result.files.isEmpty)return;
+    final file=result.files.single,bytes=file.bytes??(file.path!=null?await File(file.path!).readAsBytes():null);
+    if(bytes==null){if(mounted)notify(context,issue(context,StateError('Could not read selected file')));return;}
+    final mime=switch(file.extension?.toLowerCase()){ 'pdf'=>'application/pdf','doc'=>'application/msword','docx'=>'application/vnd.openxmlformats-officedocument.wordprocessingml.document',_=>''};
+    if(mime.isEmpty)return;
+    await widget.session.api.json('employees/${widget.person!['id']}/contract',method:'POST',body:{'file_name':file.name,'file_type':mime,'file_data':'data:$mime;base64,${base64Encode(bytes)}'});
+    if(mounted){widget.reload();notify(context,t(context,'Saved'));}
   }
 
   @override
@@ -795,8 +808,10 @@ class _PersonEditorState extends State<PersonEditor> {
                 keyboard: TextInputType.emailAddress,
                 required: false,
               ),
-              field(c, number, 'Employee ID'),
-              field(c, phone, 'Mobile number', keyboard: TextInputType.phone),
+              TextFormField(key:const ValueKey('employee-phone'),controller:phone,enabled:widget.person==null||widget.person?['account_ready']!=true,keyboardType:TextInputType.phone,decoration:InputDecoration(labelText:t(c,'Mobile number'),helperText:widget.person?['account_ready']==false?t(c,'Phone required for login'):null),
+                validator:(value)=>widget.person?['account_ready']==true||(widget.person!=null&&(value??'').trim().isEmpty)||RegExp(r'^\+?[0-9 ()-]{8,34}$').hasMatch((value??'').trim())?null:t(c,'Required')),
+              const SizedBox(height:18),
+      for(final entry in _hrFields.entries) field(c,hr[entry.key]!,entry.value,required:false),
               DropdownButtonFormField<String>(
                 initialValue: type,
                 decoration: InputDecoration(labelText: t(c, 'Employee type')),
@@ -834,17 +849,18 @@ class _PersonEditorState extends State<PersonEditor> {
                 title: Text(t(c, 'Active')),
                 onChanged:
                     widget.person != null &&
-                        widget.person!['id'] == widget.session.owner
+                        (widget.person!['id'] == widget.session.owner || widget.person!['account_ready']!=true&&phone.text.trim().isEmpty)
                     ? null
                     : (x) => setState(() => active = x),
               ),
-              field(
+              if(widget.person!=null||widget.adminRole) field(
                 c,
                 password,
                 'New password',
                 secret: true,
-                required: widget.person == null,
+                required: widget.person == null && widget.adminRole,
               ),
+              if(widget.person!=null) OutlinedButton.icon(onPressed:attachContract,icon:const Icon(Icons.attach_file),label:Text(widget.person!['contract_file_name']??t(c,'Attach contract'))),
             ],
           ),
         ),
@@ -852,6 +868,8 @@ class _PersonEditorState extends State<PersonEditor> {
     ),
   );
 }
+
+const _hrFields={'personal_email':'Personal email','department':'Department','job_title':'Job title','bank_account':'Bank account','nationality':'Nationality','national_id':'National ID / residence permit','residence_expiry':'Residence permit expiry','passport_number':'Passport number','passport_expiry':'Passport expiry','gender':'Gender','birth_date':'Date of birth','residency_status':'Residency status','marital_status':'Marital status','address_street':'Street','address_country':'Country','address_city':'City','address_state':'State / region','address_postal_code':'Postal code','contract_reference':'Contract reference','contract_start':'Contract start','contract_end':'Contract end','contract_type':'Contract type','insurance_document_no':'Insurance document number','insurance_expiry':'Insurance expiry'};
 
 class Projects extends StatefulWidget implements OwnPageHeader {
   const Projects({super.key, required this.session});
@@ -1186,7 +1204,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
       widget.session,
       'employees',
       'Employee',
-      (r) => "${r['name']} · ${r['employee_no']}",
+      (r) => "${r['name']}",
       query: const {'role': 'employee'},
     );
     if (mounted && row != null) setState(() => person = row);
