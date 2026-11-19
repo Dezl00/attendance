@@ -19,7 +19,7 @@ class _Api extends Api {
   Json? saved;
   bool empty=false;
   @override Future<dynamic> json(String path,{String method='GET',Json? body,Map<String,String>? query})async{
-    if(path=='me')return {'name':'Employee','email':'employee@example.com'};
+    if(path=='me')return {'name':'Employee','phone':'+966590000002','email':'employee@example.com','department':'Construction','national_id':'1234567890','contract_reference':'C-1'};
     if(path=='me/profile'){saved=body;return body;}
     if(path=='reports'){
       queries.add({...?query});
@@ -75,18 +75,18 @@ void main(){
     session.dispose();
   });
   for(final width in [320.0,1024.0]){
-    testWidgets('account edits inline without changing phone at $width',(tester)async{
+    testWidgets('account shows read-only profile data without internal number or contract at $width',(tester)async{
       final api=_Api();
       final edited=_Session(api,LocalStore(_Database()))..user={'id':'employee','name':'Employee','phone':'+966590000002'};
       await tester.binding.setSurfaceSize(Size(width,900));
       await tester.pumpWidget(MaterialApp(theme:appTheme(false,'en'),home:AccountDetails(session:edited)));
       await tester.pumpAndSettle();
-      expect(tester.widget<TextFormField>(find.byType(TextFormField).last).enabled,isFalse);
-      await tester.tap(find.text('Edit'));await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextFormField).first,'Updated employee');
-      await tester.tap(find.text('Save'));await tester.pumpAndSettle();
-      expect(api.saved,{'name':'Updated employee','email':'employee@example.com'});
-      expect(find.text('Edit'),findsOneWidget);
+      expect(find.byType(TextFormField),findsNothing);
+      expect(find.text('Construction'),findsOneWidget);
+      expect(find.text('1234567890'),findsOneWidget);
+      expect(find.text('Edit'),findsNothing);
+      expect(find.text('Employee ID'),findsNothing);
+      expect(find.text('Contract file'),findsNothing);
       expect(tester.takeException(),isNull);
       await tester.pumpWidget(const SizedBox());
       edited.dispose();api.transport.close(force:true);

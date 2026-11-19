@@ -24,7 +24,7 @@ class FlowApi extends Api {
   final leaves=<Json>[];
   Map<String,String>? lastReport;
   bool allowDevices=false;
-  final people=<Json>[{'name':'QA Employee','employee_no':'QA-01','id':'sample','role':'employee','employee_type':'worker','active':true,'phone':'0500000000'}];
+  final people=<Json>[{'name':'QA Employee','employee_no':'QA-01','id':'sample','role':'employee','employee_type':'worker','active':true,'account_ready':true,'phone':'0500000000'}];
 
   final decisions=<Json>[];
   final notices=<Json>[
@@ -194,7 +194,9 @@ void main(){
     expect(find.byType(Switch),findsOneWidget);
     expect(find.textContaining('QA-01'),findsNothing);
     await tester.tap(find.byTooltip('تعديل'));await tester.pumpAndSettle();
-    expect(find.byType(TextFormField),findsNWidgets(5));
+    expect(find.byType(TextFormField),findsWidgets);
+    expect(find.text('الرقم الوظيفي'),findsNothing);
+    expect(tester.widget<TextFormField>(find.byKey(const ValueKey('employee-phone'))).enabled,isFalse);
     expect(find.byIcon(Icons.devices_outlined),findsOneWidget);
     await tester.enterText(find.byType(TextFormField).first,'Edited name');
     await tester.tap(find.text('حفظ'));await tester.pumpAndSettle();

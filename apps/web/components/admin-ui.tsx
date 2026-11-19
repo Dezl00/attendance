@@ -18,7 +18,7 @@ const extra: Record<string, [string,string]> = {
   yes:["نعم","Yes"],no:["لا","No"],present:["حاضر","Present"],off:["عطلة أسبوعية","Weekly holiday"],incomplete:["سجل مفتوح","Open attendance"],
   scheduled:["مجدول","Scheduled"], approval_queue:["طلبات التصحيح","Correction requests"], offline_events:["حركات دون اتصال","Offline events"],
   reviewed:["تمت المراجعة","Reviewed"],created_by:["المستخدم","User"], unbound_at:["فك الارتباط","Unbound"], received_at:["وقت الاستلام","Received"],
-  employee_search:["البحث بالاسم أو الجوال أو الرقم","Search by name, phone or ID"], page:["صفحة","Page"], links:["روابط مرتبطة","Related actions"],
+  employee_search:["البحث بالاسم أو الجوال","Search by name or phone"], page:["صفحة","Page"], links:["روابط مرتبطة","Related actions"],
   metrics:["مؤشرات اليوم","Today's figures"],stat_active:["الموظفون النشطون","Active employees"],weekly_trend:["آخر 7 أيام","Last 7 days"],month_trend:["آخر 30 يومًا","Last 30 days"],
   leave_requests:["طلبات الإجازات","Leave requests"],leave_request:["طلب إجازة","Leave request"],complaints:["الشكاوى","Complaints"],salary:["الرواتب","Salaries"],
   all_types:["كل الفئات","All employee types"], project_summary:["الحضور حسب المشروع","Check-ins by project"],map_hint:["انقر على الخريطة لاختيار الموقع أو أدخل الإحداثيات.","Select a point on the map or enter the coordinates."],
@@ -40,6 +40,8 @@ const extra: Record<string, [string,string]> = {
   correction_submit:["إرسال للمراجعة","Submit for review"], personnel:["سجل الموظفين","Personnel"], minute:["دقيقة","min"],date_preset:["الفترة","Period"],joined:["تاريخ الإنشاء","Created"],
   error_unknown:["تعذّر إتمام الطلب","The request could not be completed"], attendances:["سجلات الحضور","Attendance records"],not_found:["تعذّر العثور على السجل","Record not found"],
   rows:["صفوف","rows"], approvals:["الموافقات","Approvals"],reported_location:["الموقع المسجل","Recorded location"],price:["قيمة الاستقطاع","Deduction amount"],
+  personal_email:["البريد الشخصي","Personal email"],department:["القسم","Department"],job_title:["المسمى الوظيفي","Job title"],bank_account:["الحساب البنكي","Bank account"],nationality:["الجنسية","Nationality"],national_id:["رقم الهوية / الإقامة","National ID / residence permit"],residence_expiry:["انتهاء الإقامة","Residence permit expiry"],passport_number:["رقم جواز السفر","Passport number"],passport_expiry:["انتهاء الجواز","Passport expiry"],gender:["الجنس","Gender"],birth_date:["تاريخ الميلاد","Date of birth"],residency_status:["حالة الإقامة","Residency status"],marital_status:["الحالة الاجتماعية","Marital status"],address_street:["الشارع","Street"],address_country:["الدولة","Country"],address_city:["المدينة","City"],address_state:["الولاية / المنطقة","State / region"],address_postal_code:["الرمز البريدي","Postal code"],contract_reference:["مرجع العقد","Contract reference"],contract_start:["بدء العقد","Contract start"],contract_end:["انتهاء العقد","Contract end"],contract_type:["نوع العقد","Contract type"],insurance_document_no:["رقم وثيقة التأمين","Insurance document number"],insurance_expiry:["انتهاء التأمين","Insurance expiry"],contract_file:["ملف العقد","Contract file"],contract_file_name:["العقد المرفق","Attached contract"],upload_contract:["إرفاق العقد","Attach contract"],replace_contract:["استبدال العقد","Replace contract"],
+  account_toggle:["حالة الدخول","Account access"],disable_account:["تعطيل الحساب","Disable account"],enable_account:["تفعيل الحساب","Enable account"],no_phone:["بدون رقم هاتف","No phone"],no_login_account:["لا يوجد حساب دخول حتى إضافة هاتف","No login until a phone is added"],phone_required_to_create_account:["لن يُنشأ حساب الدخول إلا بعد إضافة رقم هاتف فريد.","A login account is created after a unique phone number is added."],
 };
 export const types = ["worker","supervisor","engineer","administrative"];
 export function useLabels() {
@@ -102,7 +104,7 @@ export function EmployeePicker({value,onChange,required=false}:{value:string;onC
   return <div className="employee-picker"><Field label={t("employee_search")}><input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></Field>
     <Field label={t("user_id")}><select value={value} onChange={e=>onChange(e.target.value)} required={required}><option value="">{t(required?"select":"all")}</option>
       {value&&!users.data?.some(u=>u.id===value)&&<option value={value}>{selected.data?.name??"…"}</option>}
-      {(users.data??[]).map(u=><option key={u.id} value={u.id}>{u.name} · {u.employee_no}</option>)}</select></Field>
+      {(users.data??[]).map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
     {users.error&&<Notice message={users.error} retry={users.reload}/>}</div>;
 }
 export function ActionForm({children,onSave,button="save",disabled,after}:{children:ReactNode;onSave:()=>Promise<void>;button?:string;disabled?:boolean;after?:ReactNode}) {

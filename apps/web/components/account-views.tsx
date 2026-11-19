@@ -43,7 +43,7 @@ export function Account(){
   return <Pane id="/account"><Heading title={tr("account")}/><Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
     <section className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
-      <dl><div><dt>{tr("employee_no")}</dt><dd>{user.employee_no}</dd></div><div><dt>{tr("phone")}</dt><dd><bdi>{user.phone}</bdi></dd></div></dl></section>
+      <dl>{profileFields.map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
     <section className="card menu-list" aria-label={tr("more")}>
       <MenuLink href={user.role==="employee"?"/leave":"/admin/leaves"} icon={<CalendarDays size={19}/>}>{tr("leave_request")}</MenuLink>
       <MenuLink href={user.role==="employee"?"/complaints":"/admin/complaints"} icon={<MessageCircle size={19}/>}>{tr("complaints")}</MenuLink>
@@ -65,6 +65,8 @@ export function Account(){
     <button disabled={busy||!online} onClick={logout}><LogOut size={17}/>{tr("logout")}</button>
   </Pane>;
 }
+
+const profileFields=["phone","email","personal_email","department","job_title","bank_account","nationality","national_id","residence_expiry","passport_number","passport_expiry","gender","birth_date","residency_status","marital_status","address_street","address_country","address_city","address_state","address_postal_code","contract_reference","contract_start","contract_end","contract_type","insurance_document_no","insurance_expiry"] as const;
 export function Corrections(){
   const {tr,today,locale}=useWorkspace(),search=useSearchParams(),{online}=useSession(),result=useData<Row[]>("corrections");
   const [error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
