@@ -9,20 +9,22 @@ import { ActionForm,AdminPage,AuditList,Choices,EmployeePicker,Field,Grid,Pager,
 
 function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row;onSaved:(row:Row)=>void;onCancel:()=>void;administrator?:boolean}) {
   const t=useLabels();
-  const [values,setValues]=useState<Row>(person?{name:person.name,employee_no:person.employee_no,phone:person.phone,employee_type:person.employee_type,active:person.active,role:person.role}:
-    {name:"",employee_no:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true});
+  const [values,setValues]=useState<Row>(person?{...person}:
+    {name:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true});
   const [password,setPassword]=useState("");
   const set=(key:string,value:unknown)=>setValues(old=>({...old,[key]:value}));
   return <section className="admin-card"><h2>{t(person?"edit_employee":administrator?"add_admin":"add_employee")}</h2><ActionForm
-    onSave={async()=>{const payload={...values};if(person?.role==="owner"){delete payload.role;delete payload.active;}if(password)payload.password=password;
+    onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(!person||(!person.account_ready&&values.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
       onSaved(await api("employees"+(person?"/"+person.id:""),person?"PATCH":"POST",payload));}}
     after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
     <div className="admin-fields">
-      {["name","employee_no","phone"].map(key=><Field key={key} label={t(key)}><input type={key==="phone"?"tel":"text"} inputMode={key==="phone"?"tel":undefined} placeholder={key==="phone"?"05XXXXXXXX أو +9665XXXXXXXX":undefined} dir={key==="name"?undefined:"ltr"} required maxLength={key==="phone"?34:160} value={values[key]} onChange={e=>set(key,e.target.value)}/></Field>)}
+      <Field label={t("name")}><input required maxLength={160} value={values.name??""} onChange={e=>set("name",e.target.value)}/></Field>
+      <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX أو +9665XXXXXXXX" dir="ltr" required={!person} maxLength={34} disabled={!!person?.account_ready} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
+      {hrFields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":key.includes("email")?"email":"text"} dir="ltr" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
       <Field label={t("employee_type")}><Choices value={values.employee_type} values={types} onChange={v=>set("employee_type",v)}/></Field>
-      {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} onChange={v=>set("role",v)}/></Field>
-        <label className="admin-checkbox"><input type="checkbox" checked={values.active} onChange={e=>set("active",e.target.checked)}/>{t("active")}</label></>}
-      <Field label={t(person?"reset_password":"password")}><input type="password" autoComplete="new-password" value={password} minLength={10} maxLength={128} required={!person} onChange={e=>setPassword(e.target.value)}/><small>{t(person?"no_change":"password_min")}</small></Field>
+      {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} disabled={!!person&&!person.account_ready} onChange={v=>set("role",v)}/></Field>
+        <label className="admin-checkbox"><input type="checkbox" checked={values.active} disabled={!!person&&!person.account_ready} onChange={e=>set("active",e.target.checked)}/>{t("active")}</label></>}
+      {(person||administrator)&&<Field label={t(person?"reset_password":"password")}><input type="password" autoComplete="new-password" value={password} minLength={10} maxLength={128} required={!person&&administrator} onChange={e=>setPassword(e.target.value)}/><small>{t(person?"no_change":"password_min")}</small></Field>}
     </div>
   </ActionForm></section>;
 }
@@ -30,13 +32,17 @@ export function People({administrators=false}:{administrators?:boolean}) {
   const t=useLabels(),router=useRouter();
   const [search,setSearch]=useState(""),[type,setType]=useState(""),[active,setActive]=useState(""),[page,setPage]=useState(1),[adding,setAdding]=useState(false);
   const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,type,active,page:String(page),role:administrators?"admin":""}));
+  const [toggleError,setToggleError]=useState("");
+  async function toggle(row:Row){setToggleError("");try{await api("employees/"+row.id,"PATCH",{active:!row.active});query.reload();}catch(e){setToggleError((e as Error).message);}}
   return <AdminPage title={t(administrators?"administrators":"employees")} actions={<button className="admin-primary" type="button" onClick={()=>setAdding(true)}>{t(administrators?"add_admin":"add_employee")}</button>}>
     {adding&&<PersonEditor administrator={administrators} onCancel={()=>setAdding(false)} onSaved={row=>router.push("/admin/employees/"+row.id)}/>}
     <div className="admin-card admin-fields"><Field label={t("employee_search")}><input type="search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></Field>
       <Field label={t("employee_type")}><Choices all values={types} value={type} onChange={v=>{setType(v);setPage(1);}}/></Field>
       <Field label={t("status")}><select value={active} onChange={e=>{setActive(e.target.value);setPage(1);}}><option value="">{t("all")}</option><option value="true">{t("active")}</option><option value="false">{t("inactive")}</option></select></Field></div>
-    <QueryState query={query}><Grid headers={["name","employee_no","phone","employee_type","role","status"].map(t)} rows={(query.data??[]).map(row=>[
-      <Link key={row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,row.employee_no,<bdi key="phone">{row.phone}</bdi>,t(row.employee_type),t(row.role==="admin"?"admin_role":row.role),t(row.active?"active":"inactive"),
+    {toggleError&&<p role="alert">{t(toggleError)}</p>}
+    <QueryState query={query}><Grid headers={["name","phone","employee_type","role","status",...(!administrators?["account_toggle"]:[])].map(t)} rows={(query.data??[]).map(row=>[
+      <Link key={row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,<bdi key="phone">{row.phone||t("no_phone")}</bdi>,t(row.employee_type),t(row.role==="admin"?"admin_role":row.role),t(row.active?"active":"inactive"),
+      ...(!administrators?[row.account_ready?<button key="toggle" type="button" className="admin-link-button" onClick={()=>void toggle(row)}>{t(row.active?"disable_account":"enable_account")}</button>:t("no_login_account")]:[]),
     ])}/><Pager page={page} setPage={setPage} more={query.data?.length===80}/></QueryState>
   </AdminPage>;
 }
@@ -77,13 +83,28 @@ export function PersonDetail({id}:{id:string}) {
   const person=query.data,protectedOwner=person?.role==="owner"&&person.id!==user.id;
   return <AdminPage title={person?.name??t("details")} actions={<Link className="admin-link-button" href="/admin/employees">{t("employees")}</Link>}><QueryState query={query}>{person&&<>
     <section className="admin-card"><div className="admin-section-head"><h2>{t("profile")}</h2>{!protectedOwner&&<button onClick={()=>setEditing(true)}>{t("edit_detail")}</button>}</div>
-      <dl className="admin-fields">{["employee_no","phone","employee_type","role","created_at","last_login"].map(key=><div key={key}><dt>{t(key)}</dt><dd>{key.endsWith("_at")||key==="last_login"?formatStamp(person[key],locale):["role","employee_type"].includes(key)?t(person[key]==="admin"?"admin_role":person[key]):<bdi>{person[key]}</bdi>}</dd></div>)}</dl>
+      <dl className="admin-fields">{profileFields.map(key=><div key={key}><dt>{t(key)}</dt><dd>{dateFields.has(key)?String(person[key]??"—"):key==="employee_type"||key==="role"?t(person[key]==="admin"?"admin_role":person[key]):<bdi>{person[key]||"—"}</bdi>}</dd></div>)}
+        <div><dt>{t("created_at")}</dt><dd>{formatStamp(person.created_at,locale)}</dd></div><div><dt>{t("last_login")}</dt><dd>{formatStamp(person.last_login,locale)}</dd></div></dl>
       <nav className="admin-links"><Link href={"/admin/reports?type=employee&employee="+id}>{t("employee_report")}</Link><Link href={"/admin/reviews?employee="+id}>{t("corrections")}</Link></nav></section>
     {editing&&<PersonEditor person={person} onCancel={()=>setEditing(false)} onSaved={()=>{setEditing(false);query.reload();}}/>}
+    <ContractFile person={person} onSaved={query.reload}/>
     <DeviceDetails employee={id} protectedOwner={protectedOwner}/>
     <section className="admin-card"><h2>{t("history")}</h2><AttendanceHistory employee={id}/><details><summary>{t("attendance_adjust")}</summary><CorrectAttendance employee={id}/></details></section>
     <section className="admin-card"><h2>{t("audit")}</h2><AuditList employee={id}/></section>
   </>}</QueryState></AdminPage>;
+}
+
+const hrFields=["email","personal_email","department","job_title","bank_account","nationality","national_id","residence_expiry","passport_number","passport_expiry","gender","birth_date","residency_status","marital_status","address_street","address_country","address_city","address_state","address_postal_code","contract_reference","contract_start","contract_end","contract_type","insurance_document_no","insurance_expiry"];
+const dateFields=new Set(["residence_expiry","passport_expiry","birth_date","contract_start","contract_end","insurance_expiry"]);
+const profileFields=["name","phone","email",...hrFields.filter(k=>k!=="email"),"employee_type","role","active"];
+
+function ContractFile({person,onSaved}:{person:Row;onSaved:()=>void}){
+  const t=useLabels(),[busy,setBusy]=useState(false),[error,setError]=useState("");
+  async function upload(file?:File){if(!file)return;setBusy(true);setError("");try{const type=file.type||({pdf:"application/pdf",doc:"application/msword",docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document"} as Record<string,string>)[file.name.split(".").pop()?.toLowerCase()??""];if(!type)throw new Error("invalid_fields");const encoded=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});await api(`employees/${person.id}/contract`,"POST",{file_name:file.name,file_type:type,file_data:encoded});onSaved();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  async function download(){setBusy(true);setError("");try{const file=await api<{file_name:string;file_type:string;file_data:string}>(`employees/${person.id}/contract`);const bytes=Uint8Array.from(atob(file.file_data.split(",")[1]),c=>c.charCodeAt(0));const blob=new Blob([bytes],{type:file.file_type});const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download=file.file_name;link.click();URL.revokeObjectURL(url);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
+  return <section className="admin-card"><h2>{t("contract_file")}</h2>{person.contract_file_name&&<p>{person.contract_file_name}</p>}
+    <div className="admin-actions">{person.contract_file_name&&<button type="button" disabled={busy} onClick={download}>{t("download")}</button>}
+      <label className="admin-link-button">{busy?t("loading"):t(person.contract_file_name?"replace_contract":"upload_contract")}<input hidden type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={e=>void upload(e.currentTarget.files?.[0])}/></label></div>{error&&<p role="alert">{error}</p>}</section>;
 }
 export function DevicesPage() {
   const t=useLabels(),params=useSearchParams(),[employee,setEmployee]=useState(params.get("employee")??""),{user}=useSession();

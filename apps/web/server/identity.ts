@@ -5,7 +5,8 @@ import { audit, digest, one, Problem, requireThat, store, type DB } from "./db";
 
 const derive = promisify(scrypt);
 const dummy = "0".repeat(32) + "." + "0".repeat(128);
-export const safeFields = "id,employee_no,name,phone,employee_type,role,active,change_required,locale,theme,created_at,last_login";
+export const safeFields = "id,name,phone,employee_type,role,active,account_ready,change_required,locale,theme,created_at,last_login,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry";
+export const employeeFields = safeFields + ",contract_file_name";
 export const secret = () => randomBytes(32).toString("base64url");
 export const passwordInput = z.string().min(10).max(128);
 export const phoneInput = z.string().trim().max(34).transform(v => {
@@ -16,6 +17,11 @@ export const phoneInput = z.string().trim().max(34).transform(v => {
   if (/^05\d{8}$/.test(phone)) phone = "+966" + phone.slice(1);
   return phone;
 }).pipe(z.string().regex(/^\+[1-9]\d{7,14}$/));
+export function phonePassword(phone:string){
+  const canonical=phoneInput.parse(phone);
+  if(!canonical.startsWith("+9665"))throw new Problem(422,"default_password_requires_saudi_phone");
+  return "0"+canonical.slice(4);
+}
 export async function hashPassword(pass: string) {
   const salt = randomBytes(16).toString("hex");
   return salt + "." + ((await derive(pass,salt,64)) as Buffer).toString("hex");
@@ -30,7 +36,7 @@ export const isAdmin = (a: Auth) => a.role !== "employee";
 export function admin(a: Auth) { requireThat(isAdmin(a),403,"forbidden"); }
 export async function protectTarget(db: DB, a: Auth, id: string) {
   admin(a);
-  const u = await one(db,"SELECT id,role FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
+  const u = await one(db,"SELECT id,role,account_ready FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
   requireThat(u,404,"not_found");
   requireThat(u.role !== "owner" || a.id === id,403,"owner_protected");
   return u;
@@ -62,7 +68,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
       since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END RETURNING attempts`,[key]);
     requireThat(limit.attempts <= (key.startsWith("ip:") ? 120 : 12),429,"rate_limited");
   }
-  const user = await one(db,"SELECT id,password_hash,active FROM users WHERE phone=$1",[input.phone]);
+  const user = await one(db,"SELECT id,password_hash,active FROM users WHERE phone=$1 AND account_ready",[input.phone]);
   if (!(await matches(input.password,user?.password_hash ?? dummy)) || !user?.active) {
     await audit(db,null,"login_failed",user?.id,{ip}); throw new Problem(401,"invalid_login");
   }

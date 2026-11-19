@@ -12,7 +12,7 @@ const words={
   complaints:["الشكاوى","Complaints"],salary:["الراتب","Salary"],subject:["عنوان الشكوى","Subject"],message:["تفاصيل الشكوى","Complaint details"],
   send:["إرسال الشكوى","Send complaint"],response:["الرد","Response"],resolved:["تمت المعالجة","Resolved"],rejected:["مرفوض","Rejected"],review:["قيد المراجعة","Pending"],
   resolve:["تمت المعالجة","Resolve"],reject:["رفض","Reject"],period:["الشهر","Month"],amount:["المبلغ (ر.س)","Amount (SAR)"],note:["ملاحظة","Note"],
-  employee:["الموظف","Employee"],employeeSearch:["البحث عن موظف بالاسم أو الرقم","Find employee by name or ID"],save:["حفظ الراتب","Save salary"],empty:["لا توجد سجلات بعد","No records yet"],
+  employee:["الموظف","Employee"],employeeSearch:["البحث عن موظف بالاسم أو الجوال","Find employee by name or phone"],save:["حفظ الراتب","Save salary"],empty:["لا توجد سجلات بعد","No records yet"],
 } as const;
 function useWords(){const {locale}=useWorkspace();return (key:keyof typeof words)=>words[key][locale==="ar"?0:1];}
 
@@ -58,13 +58,13 @@ export function Salaries({admin=false}:{admin?:boolean}){
   const content=<><Notice code={error}/><Notice code={notice} good/>
     {admin&&<section className="card"><form className="form" onSubmit={submit}>
       <label>{w("employeeSearch")}<input type="search" value={search} onChange={e=>{setSearch(e.target.value);setEmployee("");}}/></label>
-      <div className="form-grid"><label>{w("employee")}<select name="user_id" required value={employee} onChange={e=>setEmployee(e.target.value)}><option value="">—</option>{employees.data?.filter(e=>e.role==="employee").map(e=><option key={e.id} value={e.id}>{e.name} · {e.employee_no}</option>)}</select></label>
+      <div className="form-grid"><label>{w("employee")}<select name="user_id" required value={employee} onChange={e=>setEmployee(e.target.value)}><option value="">—</option>{employees.data?.filter(e=>e.role==="employee").map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
       <label>{w("period")}<input name="period" type="month" required/></label><label>{w("amount")}<input name="amount" type="number" min="0" step="0.01" required dir="ltr"/></label></div>
       <label>{w("note")}<textarea name="note" maxLength={500}/></label><div><button className="primary" disabled={busy||!online}>{w("save")}</button></div>
     </form></section>}
     {list.error?<Retry code={list.error} onRetry={list.reload}/>:!list.data?<Skeleton/>:!list.data.length?<Empty/>:list.data.map(row=><article className="card" key={row.id}>
       <div className="section-title"><h2><bdi>{row.period?.slice(0,7)}</bdi></h2><strong><bdi>{Number(row.amount).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})} {row.currency}</bdi></strong></div>
-      {admin&&<p>{row.name} · {row.employee_no}</p>}{row.note&&<p className="muted">{row.note}</p>}
+      {admin&&<p>{row.name}</p>}{row.note&&<p className="muted">{row.note}</p>}
     </article>)}</>;
   return admin?<AdminPage title={w("salary")}>{content}</AdminPage>:<Pane id="/salary"><Heading title={w("salary")}/>{content}</Pane>;
 }

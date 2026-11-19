@@ -21,39 +21,22 @@ class AccountDetails extends StatefulWidget implements OwnPageHeader {
   @override State<AccountDetails> createState()=>_AccountDetailsState();
 }
 class _AccountDetailsState extends State<AccountDetails>{
-  late final name=TextEditingController(text:widget.session.user?['name']);
-  late final email=TextEditingController(text:widget.session.user?['email']);
-  final form=GlobalKey<FormState>();
-  bool editing=false,busy=false;
+  Map<String,dynamic> details={};
   @override void initState(){super.initState();load();}
   Future<void> load()async{
-    try{final data=await widget.session.api.json('me');if(mounted&&!editing)setState((){name.text=data['name']??'';email.text=data['email']??'';});}
+    try{final data=await widget.session.api.json('me');if(mounted)setState(()=>details=Map<String,dynamic>.from(data));}
     catch(e){if(mounted)notify(context,issue(context,e));}
-  }
-  @override void dispose(){name.dispose();email.dispose();super.dispose();}
-  Future<void> save()async{
-    if(!editing){setState(()=>editing=true);return;}
-    if(!form.currentState!.validate())return;
-    setState(()=>busy=true);
-    try{
-      final updated=await widget.session.api.json('me/profile',method:'PATCH',body:{'name':name.text.trim(),'email':email.text.trim()});
-      await widget.session.updateProfile(Map<String,dynamic>.from(updated));
-      if(mounted)setState(()=>editing=false);
-    }catch(e){if(mounted)notify(context,issue(context,e));}
-    finally{if(mounted)setState(()=>busy=false);}
   }
   @override Widget build(BuildContext context){
     final ar=Localizations.localeOf(context).languageCode=='ar';
-    return Scaffold(appBar:pageHeader(context,ar?'بيانات الحساب':'Account details',actions:[TextButton(onPressed:busy?null:save,child:Text(ar?(editing?'حفظ':'تعديل'):(editing?'Save':'Edit'),style:const TextStyle(color:Colors.white)))]),body:Pane(children:[
-      Form(key:form,child:Panel(children:[
-        TextFormField(controller:name,readOnly:!editing,decoration:InputDecoration(labelText:ar?'الاسم':'Name'),validator:(v)=>(v??'').trim().isEmpty?t(context,'Required'):null),const SizedBox(height:20),
-        TextFormField(controller:email,readOnly:!editing,keyboardType:TextInputType.emailAddress,decoration:InputDecoration(labelText:ar?'البريد الإلكتروني':'Email'),validator:(v)=>v!=null&&v.isNotEmpty&&!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(v.trim())?(ar?'أدخل بريدًا إلكترونيًا صحيحًا':'Enter a valid email'):null),const SizedBox(height:20),
-        TextFormField(initialValue:widget.session.user?['phone'],enabled:false,decoration:InputDecoration(labelText:ar?'رقم الهاتف':'Phone',helperText:ar?'يُعدّل بواسطة الإدارة فقط':'Only an administrator can change this',filled:true)),const SizedBox(height:20),
-        detail(context,'Employee ID',widget.session.user?['employee_no']),
-      ])),
+    final values=details.isEmpty?widget.session.user??<String,dynamic>{}:details;
+    return Scaffold(appBar:pageHeader(context,ar?'بيانات الحساب':'Account details'),body:Pane(children:[
+      Panel(children:[for(final entry in _profileFields.entries) detail(context,entry.value,values[entry.key])]),
     ]));
   }
 }
+
+const _profileFields={'name':'Name','phone':'Mobile number','email':'Work email','personal_email':'Personal email','department':'Department','job_title':'Job title','bank_account':'Bank account','nationality':'Nationality','national_id':'National ID / residence permit','residence_expiry':'Residence permit expiry','passport_number':'Passport number','passport_expiry':'Passport expiry','gender':'Gender','birth_date':'Date of birth','residency_status':'Residency status','marital_status':'Marital status','address_street':'Street','address_country':'Country','address_city':'City','address_state':'State / region','address_postal_code':'Postal code','contract_reference':'Contract reference','contract_start':'Contract start','contract_end':'Contract end','contract_type':'Contract type','insurance_document_no':'Insurance document number','insurance_expiry':'Insurance expiry'};
 
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key, required this.session});

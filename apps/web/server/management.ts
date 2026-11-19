@@ -1,12 +1,16 @@
 import { z } from "zod";
 import { audit, one, requireThat, type DB } from "./db";
-import { admin, hashPassword, isAdmin, safeFields, passwordInput, phoneInput, protectTarget, type Auth } from "./identity";
+import { admin, hashPassword, isAdmin, safeFields, employeeFields, passwordInput, phoneInput, phonePassword, protectTarget, type Auth } from "./identity";
 import { currentPolicy, dayInput } from "./attendance";
 import { riyadhDay } from "../lib/schedule";
 
 const label=z.string().trim().min(1).max(160);
+const optionalText=z.string().trim().max(500).or(z.literal(""));
+const optionalEmail=z.union([z.email().max(254),z.literal("")]);
+const optionalDate=optionalText;
 export const employeeType=z.enum(["worker","supervisor","engineer","administrative"]);
-export const person=z.object({name:label,employee_no:label,email:z.union([z.email().max(254),z.literal("")]).optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true)});
+export const person=z.object({name:label,email:optionalEmail.optional(),personal_email:optionalEmail.optional(),department:optionalText.optional(),job_title:optionalText.optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true),
+  bank_account:optionalText.optional(),nationality:optionalText.optional(),national_id:optionalText.optional(),residence_expiry:optionalDate.optional(),passport_number:optionalText.optional(),passport_expiry:optionalDate.optional(),gender:optionalText.optional(),birth_date:optionalDate.optional(),residency_status:optionalText.optional(),marital_status:optionalText.optional(),address_street:optionalText.optional(),address_country:optionalText.optional(),address_city:optionalText.optional(),address_state:optionalText.optional(),address_postal_code:optionalText.optional(),contract_reference:optionalText.optional(),contract_start:optionalDate.optional(),contract_end:optionalDate.optional(),contract_type:optionalText.optional(),insurance_document_no:optionalText.optional(),insurance_expiry:optionalDate.optional()});
 export const project=z.object({name:label,code:label,region:label,address:z.string().max(300).default(""),description:z.string().max(1000).default(""),
   latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),radius:z.number().int().min(1).max(100000).default(100),active:z.boolean().default(true)});
 export const policy=z.object({late_enabled:z.boolean(),grace_enabled:z.boolean(),grace_minutes:z.number().int().min(0).max(540),max_accuracy:z.number().int().min(1).max(1000),
@@ -17,16 +21,28 @@ export const prefs=z.object({locale:z.enum(["ar","en"]),theme:z.enum(["system","
 export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   admin(a);
   if(!id) {
-    const p=person.extend({password:passwordInput}).parse(body);
-    const row=await one(db,`INSERT INTO users(name,employee_no,phone,employee_type,role,active,password_hash,email)
-      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${safeFields}`,[p.name,p.employee_no,p.phone,p.employee_type,p.role,p.active,await hashPassword(p.password),p.email||null]);
+    const p=person.extend({password:passwordInput.optional()}).parse(body);
+    requireThat(p.role==="employee"||!!p.password,422,"invalid_fields");
+    const fields=Object.keys(p).filter(k=>!['password','name','role','active','phone','employee_type'].includes(k));
+    const values=fields.map(k=>{const value=p[k as keyof typeof p];return value===""?null:value;});
+    const employeeNo=await one(db,"SELECT lpad(nextval('internal_employee_number_seq')::text,8,'0') AS value");
+    const extraFields=fields.length?`,${fields.join(',')}`:"",extraValues=fields.length?`,${fields.map((_,i)=>`$${i+8}`).join(',')}`:"";
+    const initialPassword=p.password??phonePassword(p.phone);
+    const row=await one(db,`INSERT INTO users(name,employee_no,phone,employee_type,role,active,account_ready,password_hash,change_required${extraFields})
+      VALUES($1,$2,$3,$4,$5,$6,true,$7,false${extraValues}) RETURNING ${safeFields}`,[p.name,employeeNo.value,p.phone,p.employee_type,p.role,p.active,await hashPassword(initialPassword),...values]);
     await audit(db,a.id,"user_created",row.id,{role:p.role});return row;
   }
   const target=await protectTarget(db,a,id);
   const p=person.partial().extend({role:z.enum(["employee","admin"]).optional(),active:z.boolean().optional(),password:passwordInput.optional()}).strict().parse(body);
   requireThat(!(target.role==="owner" && (p.role || p.active===false)),403,"owner_protected");
-  const changes:Record<string,unknown>={...p};delete changes.password;
-  if(p.password) {changes.password_hash=await hashPassword(p.password);changes.change_required=true;}
+  requireThat(target.account_ready || !p.role || p.role==="employee",403,"phone_required");
+  const changes:Record<string,unknown>=Object.fromEntries(Object.entries(p).filter(([key])=>key!=="password").map(([key,value])=>[key,value===""?null:value]));
+  if(p.phone){
+    requireThat(!target.account_ready && target.role==="employee",403,"phone_immutable");
+    changes.account_ready=true;changes.active=true;changes.password_hash=await hashPassword(p.password??phonePassword(p.phone));changes.change_required=false;
+  }else if(p.active===true&&!target.account_ready)requireThat(false,422,"phone_required");
+  if(p.password&&!target.account_ready&&!p.phone)requireThat(false,422,"phone_required");
+  if(p.password) {changes.password_hash=await hashPassword(p.password);changes.change_required=false;}
   requireThat(Object.keys(changes).length,422,"invalid_fields");
   await db.query("UPDATE users SET "+Object.keys(changes).map((k,i)=>k+"=$"+(i+2)).join(",")+" WHERE id=$1",[id,...Object.values(changes)]);
   if(p.password || p.active===false || (p.role && p.role!==target.role)) await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
