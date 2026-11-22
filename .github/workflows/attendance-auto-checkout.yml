@@ -1,0 +1,22 @@
+name: Automatic attendance checkout
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  close-due-shifts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close attendance at project end times
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_SECRET"
+          curl --fail-with-body --silent --show-error --max-time 300 \
+            -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://be-gro.vercel.app/api/cron/auto-checkout

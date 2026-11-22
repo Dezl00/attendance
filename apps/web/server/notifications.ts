@@ -94,20 +94,24 @@ export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,reci
 }
 export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date()) {
   const riyadh=new Date(now.getTime()+3*60*60*1000),day=riyadh.toISOString().slice(0,10);
-  const minute=riyadh.getUTCHours()*60+riyadh.getUTCMinutes(),target=kind==="in"?6*60+10:15*60+5;
-  // Scheduled retries run every 15 minutes during the first hour after each reminder time.
-  if(minute<target||minute>target+60)return {sent:0,skipped:"outside_window"};
+  const minute=riyadh.getUTCHours()*60+riyadh.getUTCMinutes();
+  const schedules=(await db.query<{id:string;start_time:string;end_time:string;active:boolean}>("SELECT id,start_time::text,end_time::text,active FROM projects")).rows;
+  const minuteOf=(value:string)=>{const [hour,part]=value.slice(0,5).split(":").map(Number);return hour*60+part;};
+  const due=schedules.filter(project=>kind==="in"
+    ? project.active&&minute>=minuteOf(project.start_time)+10&&minute<=minuteOf(project.start_time)+70
+    : minute>=minuteOf(project.end_time)-10&&minute<=minuteOf(project.end_time));
+  if(!due.length)return {sent:0,skipped:"outside_window"};
   serviceAccount();
   const query=kind==="in"?`SELECT u.id,pt.token,pt.platform FROM users u JOIN push_tokens pt ON pt.user_id=u.id
     WHERE u.active AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=u.id AND a.work_day=$1)
     AND NOT EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='leave')
     AND (EXTRACT(DOW FROM $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='friday_work'))
-    ORDER BY u.id`: `SELECT u.id,pt.token,pt.platform FROM users u JOIN push_tokens pt ON pt.user_id=u.id
-    WHERE u.active AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=u.id AND a.work_day=$1 AND a.out_at IS NOT NULL)
+    ORDER BY u.id`: `SELECT u.id,pt.token,pt.platform FROM attendance a JOIN users u ON u.id=a.user_id JOIN push_tokens pt ON pt.user_id=u.id
+    WHERE a.work_day=$1 AND a.out_at IS NULL AND a.in_project=ANY($2::uuid[]) AND u.active
     AND NOT EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='leave')
     AND (EXTRACT(DOW FROM $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='friday_work'))
     ORDER BY u.id`;
-  const users=(await db.query(query,[day])).rows;
+  const users=(await db.query(query,kind==="in"?[day]:[day,due.map(project=>project.id)])).rows;
   let sent=0,failed=0,removed=0;
   for(const row of users){
     const values=[row.id,day,kind,row.token];

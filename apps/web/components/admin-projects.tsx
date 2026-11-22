@@ -30,7 +30,7 @@ function ProjectMap({latitude,longitude,radius,onChange}:{latitude:number;longit
   return <><div ref={node} className="admin-map" role="application" aria-label={t("location_map")} tabIndex={0}/>{fault&&<Notice message={fault}/>}</>;
 }
 function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void;onCancel:()=>void}) {
-  const t=useLabels(),[value,setValue]=useState<Row>(project??{name:"",code:"",region:"",latitude:24.7136,longitude:46.6753,radius:100,active:true,address:"",description:""});
+  const t=useLabels(),[value,setValue]=useState<Row>(project?{...project,start_time:String(project.start_time??"06:00").slice(0,5),end_time:String(project.end_time??"15:00").slice(0,5)}:{name:"",code:"",region:"",latitude:24.7136,longitude:46.6753,radius:100,active:true,address:"",description:"",start_time:"06:00",end_time:"15:00"});
   const [gpsError,setGpsError]=useState(""),[place,setPlace]=useState(""),[matches,setMatches]=useState<Row[]>([]),[searching,setSearching]=useState(false);
   async function searchPlace(){
     if(searching||place.trim().length<3)return;
@@ -42,7 +42,7 @@ function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void
   const changePoint=useCallback((latitude:number,longitude:number)=>setValue(prev=>({...prev,latitude,longitude})),[]);
   async function locate() {setGpsError("");try{const point=await window.attendanceStore.locate();changePoint(point.latitude,point.longitude);}catch(err){setGpsError(err instanceof Error?err.message:"gps_unavailable");}}
   return <section className="admin-card"><h2>{t(project?"edit_project":"add_project")}</h2><ActionForm onSave={async()=>{
-    const body=Object.fromEntries(["name","code","region","latitude","longitude","radius","active","address","description"].map(k=>[k,value[k]]));
+    const body=Object.fromEntries(["name","code","region","latitude","longitude","radius","active","address","description","start_time","end_time"].map(k=>[k,value[k]]));
     await api("projects"+(project?"/"+project.id:""),project?"PATCH":"POST",body);onSaved();
   }} after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
     <div className="admin-fields">{["name","code","region","address"].map(key=><Field key={key} label={t(key)}><input required={key!=="address"} maxLength={key==="address"?300:160} value={value[key]} onChange={e=>set(key,e.target.value)}/></Field>)}</div>
@@ -51,6 +51,7 @@ function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void
     {matches.map(p=><button type="button" key={p.place_id} onClick={()=>{changePoint(Number(p.lat),Number(p.lon));setMatches([]);}}>{p.display_name}</button>)}
     <p>{t("map_hint")}</p><ProjectMap latitude={value.latitude} longitude={value.longitude} radius={value.radius} onChange={changePoint}/>
     <Field label={`${t("radius")} · ${value.radius} m`}><input type="range" min="1" max={Math.max(2000,Number(value.radius)||1)} step="1" value={value.radius||1} onChange={e=>set("radius",Number(e.target.value))}/><small dir="rtl">قطر الدائرة: <b dir="ltr">{Number(value.radius)*2}</b> متر</small></Field>
+    <div className="admin-fields"><Field label={t("starts")}><input type="time" required value={value.start_time} onChange={e=>set("start_time",e.target.value)}/></Field><Field label={t("ends")}><input type="time" required value={value.end_time} onChange={e=>set("end_time",e.target.value)}/></Field></div>
     <div className="admin-fields">{["latitude","longitude","radius"].map(key=><Field key={key} label={t(key)}><input lang="en" type="number" dir="ltr" required
       min={key==="latitude"?-90:key==="longitude"?-180:1} max={key==="latitude"?90:key==="longitude"?180:100000} step={key==="radius"?1:"any"} value={value[key]}
       onChange={e=>set(key,e.target.value===""?"":Number(e.target.value))}/></Field>)}</div>
@@ -65,8 +66,8 @@ export function Projects() {
   return <AdminPage title={t("projects")} actions={<button className="admin-primary" onClick={()=>setEditor(null)}>{t("add_project")}</button>}>
     {editor!==undefined&&<ProjectEditor key={editor?.id??"new"} project={editor??undefined} onCancel={()=>setEditor(undefined)} onSaved={()=>{setEditor(undefined);query.reload();}}/>}
     <div className="admin-fields"><Field label={t("search")}><input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></Field><Field label={t("status")}><Choices all values={["active","inactive"]} value={status} onChange={setStatus}/></Field></div>
-    <QueryState query={query}><Grid headers={["name","code","region","radius","status","details"].map(t)} rows={visible.map(p=>[
-      p.name,p.code,p.region,p.radius,t(p.active?"active":"inactive"),<div className="admin-actions" key={p.id}><button type="button" onClick={()=>setEditor(p)}>{t("edit")}</button><Link href={"/admin/reports?type=project&project="+p.id}>{t("reports")}</Link></div>,
+    <QueryState query={query}><Grid headers={["name","code","region","radius","schedule","status","details"].map(t)} rows={visible.map(p=>[
+      p.name,p.code,p.region,p.radius,`${String(p.start_time??"06:00").slice(0,5)}–${String(p.end_time??"15:00").slice(0,5)}`,t(p.active?"active":"inactive"),<div className="admin-actions" key={p.id}><button type="button" onClick={()=>setEditor(p)}>{t("edit")}</button><Link href={"/admin/reports?type=project&project="+p.id}>{t("reports")}</Link></div>,
     ])}/></QueryState>
   </AdminPage>;
 }

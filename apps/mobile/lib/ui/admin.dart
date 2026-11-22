@@ -954,7 +954,9 @@ class _ProjectEditorState extends State<ProjectEditor> {
       ),
       radius = TextEditingController(
         text: '${widget.project?['radius'] ?? 100}',
-      );
+      ),
+      startTime = TextEditingController(text: '${widget.project?['start_time'] ?? '06:00'}'.substring(0,5)),
+      endTime = TextEditingController(text: '${widget.project?['end_time'] ?? '15:00'}'.substring(0,5));
   late bool active = widget.project?['active'] ?? true;
   List<Json> matches = [];
   bool searching = false;
@@ -1012,6 +1014,19 @@ class _ProjectEditorState extends State<ProjectEditor> {
       camera++;
     }
   });
+  Future<void> pickScheduleTime(TextEditingController controller) async {
+    final parts=controller.text.split(':');
+    final initial=TimeOfDay(hour:int.tryParse(parts.first)??6,minute:parts.length>1?int.tryParse(parts[1])??0:0);
+    final picked=await showLatinTimePicker(context,initialTime:initial);
+    if(picked!=null)setState(()=>controller.text='${picked.hour.toString().padLeft(2,'0')}:${picked.minute.toString().padLeft(2,'0')}');
+  }
+  Widget scheduleTimeField(String label,TextEditingController controller)=>Padding(
+    padding:const EdgeInsets.only(bottom:16),
+    child:InkWell(onTap:()=>pickScheduleTime(controller),child:InputDecorator(
+      decoration:InputDecoration(labelText:t(context,label),suffixIcon:const Icon(Icons.schedule_outlined),border:const OutlineInputBorder()),
+      child:Text(controller.text,textDirection:TextDirection.ltr),
+    )),
+  );
   @override
   void dispose() {
     for (final x in [
@@ -1023,6 +1038,8 @@ class _ProjectEditorState extends State<ProjectEditor> {
       latitude,
       longitude,
       radius,
+      startTime,
+      endTime,
     ])
       x.dispose();
     super.dispose();
@@ -1038,6 +1055,9 @@ class _ProjectEditorState extends State<ProjectEditor> {
       notify(c, t(c, 'Numbers are invalid'));
       return;
     }
+    if(!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(startTime.text)||!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(endTime.text)||startTime.text.compareTo(endTime.text)>=0){
+      notify(c,t(c,'Invalid shift times'));return;
+    }
     await widget.session.api.json(
       widget.project == null ? 'projects' : 'projects/${widget.project!['id']}',
       method: widget.project == null ? 'POST' : 'PATCH',
@@ -1050,6 +1070,8 @@ class _ProjectEditorState extends State<ProjectEditor> {
         'latitude': lat,
         'longitude': lon,
         'radius': r,
+        'start_time': startTime.text.trim(),
+        'end_time': endTime.text.trim(),
         'active': active,
       },
     );
@@ -1073,6 +1095,8 @@ class _ProjectEditorState extends State<ProjectEditor> {
               field(c, name, 'Name'),
               field(c, code, 'Code'),
               field(c, region, 'Region'),
+              scheduleTimeField('Start time',startTime),
+              scheduleTimeField('End time',endTime),
               TextFormField(
                 controller: address,
                 decoration: InputDecoration(

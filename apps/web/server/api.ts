@@ -197,13 +197,14 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     }
   }
   if(route==="attendance/today" && get) {
-    const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,r.net_minutes,
+    const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,pi.start_time::text start_time,pi.end_time::text end_time,r.net_minutes,
       CASE WHEN (SELECT late_enabled FROM policies ORDER BY id DESC LIMIT 1) THEN r.late_minutes ELSE NULL END late_minutes
       FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
       WHERE r.user_id=$1 AND (r.work_day=$2 OR r.out_at IS NULL) ORDER BY (r.out_at IS NULL) DESC,r.work_day DESC LIMIT 1`,[a.id,riyadhDay()]);
     const day=riyadhDay(), exception=await one(db,"SELECT kind FROM exceptions WHERE user_id=$1 AND work_day=$2",[a.id,day]);
     const off=exception?.kind==="leave" || (new Date(day).getUTCDay()===5 && exception?.kind!=="friday_work");
-    return ok({scheduled_minutes:off?0:hours(new Date(day+"T06:00:00+03:00"),new Date(day+"T15:00:00+03:00"),day).net,record:rec??null,day,max_accuracy:(await currentPolicy(db)).max_accuracy});
+    const startTime=rec?.start_time??"06:00",endTime=rec?.end_time??"15:00";
+    return ok({scheduled_minutes:off?0:hours(new Date(day+`T${startTime.slice(0,5)}:00+03:00`),new Date(day+`T${endTime.slice(0,5)}:00+03:00`),day,startTime,endTime).net,record:rec??null,day,max_accuracy:(await currentPolicy(db)).max_accuracy});
   }
   if(route==="attendance/events" && post) {
     requireThat(!body?.user_id || body.user_id===a.id,403,"forbidden");

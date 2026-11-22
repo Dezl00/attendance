@@ -11,8 +11,14 @@ const optionalDate=optionalText;
 export const employeeType=z.enum(["worker","supervisor","engineer","administrative"]);
 export const person=z.object({name:label,email:optionalEmail.optional(),personal_email:optionalEmail.optional(),department:optionalText.optional(),job_title:optionalText.optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true),
   bank_account:optionalText.optional(),nationality:optionalText.optional(),national_id:optionalText.optional(),residence_expiry:optionalDate.optional(),passport_number:optionalText.optional(),passport_expiry:optionalDate.optional(),gender:optionalText.optional(),birth_date:optionalDate.optional(),residency_status:optionalText.optional(),marital_status:optionalText.optional(),address_street:optionalText.optional(),address_country:optionalText.optional(),address_city:optionalText.optional(),address_state:optionalText.optional(),address_postal_code:optionalText.optional(),contract_reference:optionalText.optional(),contract_start:optionalDate.optional(),contract_end:optionalDate.optional(),contract_type:optionalText.optional(),insurance_document_no:optionalText.optional(),insurance_expiry:optionalDate.optional()});
-export const project=z.object({name:label,code:label,region:label,address:z.string().max(300).default(""),description:z.string().max(1000).default(""),
-  latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),radius:z.number().int().min(1).max(100000).default(100),active:z.boolean().default(true)});
+const projectFields=z.object({name:label,code:label,region:label,address:z.string().max(300).default(""),description:z.string().max(1000).default(""),
+  latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),radius:z.number().int().min(1).max(100000).default(100),
+  start_time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).default("06:00"),end_time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).default("15:00"),active:z.boolean().default(true)});
+export const project=projectFields.refine(v=>v.start_time.slice(0,5)<v.end_time.slice(0,5),{path:["end_time"],message:"invalid_shift"});
+const projectUpdate=projectFields.partial().extend({
+  address:z.string().max(300).optional(),description:z.string().max(1000).optional(),radius:z.number().int().min(1).max(100000).optional(),
+  start_time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).optional(),end_time:z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/).optional(),active:z.boolean().optional(),
+}).strict();
 export const policy=z.object({late_enabled:z.boolean(),grace_enabled:z.boolean(),grace_minutes:z.number().int().min(0).max(540),max_accuracy:z.number().int().min(1).max(1000),
   overtime:z.enum(["record","automatic","approval"]),warnings:z.boolean(),deductions:z.boolean(),reason:label});
 export const exceptionInput=z.object({user_id:z.uuid(),work_day:dayInput,kind:z.enum(["friday_work","leave"]),reason:label});
@@ -49,8 +55,13 @@ export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   await audit(db,a.id,"user_updated",id,{fields:Object.keys(p)});return one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[id]);
 }
 export async function saveProject(db:DB,a:Auth,body:unknown,id?:string) {
-  admin(a);const p=id?project.partial().extend({active:z.boolean().optional(),radius:z.number().int().min(1).max(100000).optional(),address:z.string().max(300).optional(),description:z.string().max(1000).optional()}).strict().parse(body):project.parse(body),keys=Object.keys(p),vals=Object.values(p);
+  admin(a);const p=id?projectUpdate.parse(body):project.parse(body),keys=Object.keys(p),vals=Object.values(p);
   requireThat(keys.length,422,"invalid_fields");
+  if(id && (p.start_time || p.end_time)) {
+    const current=await one(db,"SELECT start_time::text,end_time::text FROM projects WHERE id=$1 AND deleted_at IS NULL",[id]);
+    requireThat(current,404,"not_found");
+    requireThat((p.start_time??current.start_time).slice(0,5)<(p.end_time??current.end_time).slice(0,5),422,"invalid_fields");
+  }
   const row=id?await one(db,"UPDATE projects SET "+keys.map((k,i)=>k+"=$"+(i+2)).join(",")+",updated_at=now() WHERE id=$1 AND deleted_at IS NULL RETURNING *",[id,...vals]):
     await one(db,"INSERT INTO projects("+keys.join(",")+") VALUES("+keys.map((_,i)=>"$"+(i+1)).join(",")+") RETURNING *",vals);
   requireThat(row,404,"not_found");await audit(db,a.id,id?"project_updated":"project_created",row.id,p);return row;

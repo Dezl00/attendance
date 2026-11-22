@@ -10,18 +10,14 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> {
-  String? projectId;
   @override
   Widget build(BuildContext context) {
     final s = widget.session,
         sites = s.projects.where((p) => p['active'] != false).toList();
-    final project =
-        sites.where((p) => p['id'] == projectId).firstOrNull ??
-        sites.firstOrNull;
     final colors=Theme.of(context).colorScheme;
     final dark=colors.brightness==Brightness.dark;
     final actions = [
-      ('Weekly schedule', Icons.calendar_month_outlined, () => weekly(context)),
+      ('Weekly schedule', Icons.calendar_month_outlined, () => weekly(context, sites)),
       (
         'Request leave',
         Icons.event_note_outlined,
@@ -94,9 +90,7 @@ class _HomeState extends State<Home> {
                 children: [
                   ShiftCard(
                     session: s,
-                    project: project,
                     sites: sites,
-                    onProject: (id) => setState(() => projectId = id),
                   ),
                   for (final i in [0, 2])
                     Padding(
@@ -110,7 +104,7 @@ class _HomeState extends State<Home> {
                       ),
                     ),
                   const SizedBox(height: 14),
-                  ProjectProximity(session: s, project: project),
+                  ProjectProximity(session: s),
                   if (s.error != null) Hint(s.error!, retry: s.resume),
                 ],
               ),

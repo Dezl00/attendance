@@ -306,8 +306,22 @@ test("one database serves native and browser workflows with audited decisions",a
       const retry=await sendAttendanceReminders(db,"in",time);assert.equal(retry.sent,1);
       assert.equal(sent.filter(x=>x===fid).length,1);assert.equal(sent.filter(x=>x===legacy).length,2);
       const again=await sendAttendanceReminders(db,"in",time);assert.equal(again.sent,0);
-      const out=await sendAttendanceReminders(db,"out",new Date("2026-11-16T12:10:00Z"));assert.equal(out.sent,2);
+      const out=await sendAttendanceReminders(db,"out",new Date("2026-11-16T12:10:00Z"));assert.equal(out.sent,0);
       assert.equal((await sendAttendanceReminders(db,"in",new Date("2026-11-16T10:00:00Z"))).skipped,"outside_window");
+      const policyId=(await one(db,"SELECT id FROM policies ORDER BY id DESC LIMIT 1")).id;
+      await db.query("INSERT INTO attendance(user_id,work_day,in_at,in_project,policy_id) VALUES($1,'2026-11-17','2026-11-17T06:00:00+03:00',$2,$3)",[alice.id,A.id,policyId]);
+      const reminderEmployeeToken="reminder:"+"c".repeat(60);
+      await db.query("INSERT INTO push_tokens(user_id,token,platform) VALUES($1,$2,'android')",[alice.id,reminderEmployeeToken]);
+      sent.length=0;
+      const missedIn=await sendAttendanceReminders(db,"in",new Date("2026-11-17T03:15:00Z"));
+      assert.equal(missedIn.eligible,2);assert.ok(!sent.includes(reminderEmployeeToken));
+      sent.length=0;
+      const missedOut=await sendAttendanceReminders(db,"out",new Date("2026-11-17T11:50:00Z"));
+      assert.equal(missedOut.eligible,1);assert.deepEqual(sent,[reminderEmployeeToken]);
+      await db.query("UPDATE attendance SET out_at='2026-11-17T12:00:00+03:00' WHERE user_id=$1 AND work_day='2026-11-17'",[alice.id]);
+      sent.length=0;
+      const afterCheckout=await sendAttendanceReminders(db,"out",new Date("2026-11-17T12:00:00Z"));
+      assert.equal(afterCheckout.eligible,0);assert.equal(sent.length,0);
       delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       assert.equal((await request("notifications/send","POST",{title:"Test",body:"Test"},browser)).data.error,"push_not_configured");
     }finally{globalThis.fetch=originalFetch;if(originalAccount===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;else process.env.FIREBASE_SERVICE_ACCOUNT_JSON=originalAccount;}

@@ -9,13 +9,19 @@ import 'project_proximity.dart';
 import 'leave_notifications.dart';
 
 part 'dashboard_home.part.dart';
-void weekly(BuildContext context){
+void weekly(BuildContext context,[List<Json> sites=const []]){
             final today=riyadh();
             final start=today.subtract(Duration(days:(today.weekday+1)%7));
             final ar=Localizations.localeOf(context).languageCode=='ar';
             final weekdays=ar?['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد']:['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
-            showPage(context,'Weekly schedule',Pane(children:[for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
-              Padding(padding:const EdgeInsets.only(bottom:8),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(weekdays[day.weekday-1],style:Theme.of(context).textTheme.titleSmall),const SizedBox(height:6),Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr)])),const SizedBox(width:16),Expanded(child:Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.07),borderRadius:BorderRadius.circular(14)),child:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):(ar?'6:00 ص – 3:00 م':'6:00 AM – 3:00 PM'),textAlign:TextAlign.center)))]))]));
+            showPage(context,'Weekly schedule',Pane(children:[
+              if(sites.isNotEmpty) ...[
+                Text(t(context,'Project schedules'),style:Theme.of(context).textTheme.titleMedium),
+                for(final site in sites)Padding(padding:const EdgeInsets.only(bottom:8),child:Panel(children:[Text(site['name']??'—'),Text('${(site['start_time']??'06:00').toString().substring(0,5)} – ${(site['end_time']??'15:00').toString().substring(0,5)}',textDirection:TextDirection.ltr)])),
+                const SizedBox(height:12),
+              ],
+              for(final day in List.generate(7,(i)=>start.add(Duration(days:i))))
+              Padding(padding:const EdgeInsets.only(bottom:8),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(weekdays[day.weekday-1],style:Theme.of(context).textTheme.titleSmall),const SizedBox(height:6),Text(latinDigits(dayKey(day)),textDirection:TextDirection.ltr)])),const SizedBox(width:16),Expanded(child:Container(padding:const EdgeInsets.all(12),decoration:BoxDecoration(color:Theme.of(context).colorScheme.primary.withValues(alpha:.07),borderRadius:BorderRadius.circular(14)),child:Text(day.weekday==DateTime.friday?t(context,'Weekly day off'):(sites.isEmpty?(ar?'6:00 ص – 3:00 م':'6:00 AM – 3:00 PM'):t(context,'See project schedules above')),textAlign:TextAlign.center)))]))]));
 
 }
 class QueuePage extends StatelessWidget {

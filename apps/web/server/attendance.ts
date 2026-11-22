@@ -14,14 +14,14 @@ export function distance(a:number,b:number,c:number,d:number) {
   const h=Math.sin((c-a)*rad/2)**2 + Math.cos(a*rad)*Math.cos(c*rad)*Math.sin((d-b)*rad/2)**2;
   return 12742017.6*Math.asin(Math.sqrt(Math.min(1,h)));
 }
-export function hours(start:Date,end:Date,day:string) {
-  const shiftStart=Date.parse(day+"T06:00:00+03:00"), shiftEnd=Date.parse(day+"T15:00:00+03:00");
+export function hours(start:Date,end:Date,day:string,startTime="06:00",endTime="15:00") {
+  const shiftStart=Date.parse(day+`T${startTime.slice(0,5)}:00+03:00`), shiftEnd=Date.parse(day+`T${endTime.slice(0,5)}:00+03:00`);
   const minutes=(ms:number)=>Math.max(0,Math.floor(ms/60000));
   return {actual:minutes(+end- +start),net:Math.max(0,minutes(Math.min(+end,shiftEnd)-Math.max(+start,shiftStart))-60),
     extra:minutes(+end-Math.max(+start,shiftEnd))};
 }
-export function lateness(at:Date,day:string,p:Record<string,any>) {
-  const ms=+at-Date.parse(day+"T06:00:00+03:00");
+export function lateness(at:Date,day:string,p:Record<string,any>,startTime="06:00") {
+  const ms=+at-Date.parse(day+`T${startTime.slice(0,5)}:00+03:00`);
   return p.late_enabled && ms>(p.grace_enabled ? p.grace_minutes : 0)*60000 ? Math.ceil(ms/60000) : 0;
 }
 export async function recordProblem(db:DB,user:string,kind:string,at:Date) {
@@ -38,12 +38,13 @@ export async function recordProblem(db:DB,user:string,kind:string,at:Date) {
 async function applyEvent(db:DB,user:string,id:string,kind:string,at:Date,project:string,p:Record<string,any>) {
   const day=riyadhDay(at);
   if(kind==="in") {
-    const late=lateness(at,day,p);
+    const site=await one(db,"SELECT start_time::text FROM projects WHERE id=$1",[project]);
+    const late=lateness(at,day,p,site?.start_time??"06:00");
     const rec=await one(db,"INSERT INTO attendance(user_id,work_day,in_at,in_project,in_event,policy_id,late_minutes) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id",[user,day,at,project,id,p.id,late]);
     if(late && p.warnings && (await currentPolicy(db)).late_enabled) await db.query("INSERT INTO adjustments(user_id,record_id,kind,reason,status) VALUES($1,$2,'warning','late_arrival','review')",[user,rec.id]);
   } else {
-    const rec=await one(db,"SELECT id,in_at,work_day::text FROM attendance WHERE user_id=$1 AND out_at IS NULL FOR UPDATE",[user]);
-    const h=hours(new Date(rec.in_at),at,rec.work_day);
+    const rec=await one(db,"SELECT r.id,r.in_at,r.work_day::text,p.start_time::text,p.end_time::text FROM attendance r LEFT JOIN projects p ON p.id=r.in_project WHERE r.user_id=$1 AND r.out_at IS NULL FOR UPDATE OF r",[user]);
+    const h=hours(new Date(rec.in_at),at,rec.work_day,rec.start_time??"06:00",rec.end_time??"15:00");
     await db.query("UPDATE attendance SET out_at=$2,out_project=$3,out_event=$4,actual_minutes=$5,net_minutes=$6,overtime_minutes=$7 WHERE id=$1",[rec.id,at,project,id,h.actual,h.net,p.overtime==="record"?0:h.extra]);
     if(h.extra && p.overtime!=="record") await db.query("INSERT INTO adjustments(user_id,record_id,kind,reason,status,amount) VALUES($1,$2,'overtime','after_shift',$3,$4)",[user,rec.id,p.overtime==="automatic"?"approved":"review",h.extra]);
   }
@@ -58,7 +59,7 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   }
   const now=new Date(), at=e.offline?new Date(e.client_at):now;
   const p=e.offline ? await one(db,"SELECT * FROM policies WHERE effective_at <= $1 ORDER BY id DESC LIMIT 1",[at]) ?? await currentPolicy(db) : await currentPolicy(db);
-  const projects=(await db.query<{id:string;name:string;latitude:number;longitude:number;radius:number}>("SELECT id,name,latitude,longitude,radius FROM projects WHERE active ORDER BY id")).rows;
+  const projects=(await db.query<{id:string;name:string;latitude:number;longitude:number;radius:number;start_time:string;end_time:string}>("SELECT id,name,latitude,longitude,radius,start_time::text,end_time::text FROM projects WHERE active ORDER BY id")).rows;
   const nearest=projects.filter(pr=>!e.project_id||pr.id===e.project_id).map(pr=>({...pr,meters:distance(e.latitude,e.longitude,pr.latitude,pr.longitude)}))
     .filter(pr=>pr.meters<=pr.radius).sort((x,y)=>x.meters-y.meters)[0];
   let reason="";
@@ -101,18 +102,18 @@ export async function reviewCorrection(db:DB,a:Auth,id:string,approve:boolean,no
   requireThat(c?.status==="review",409,"already_reviewed");
   if(approve) {
     await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[c.user_id]);
-    const old=await one(db,"SELECT * FROM attendance WHERE user_id=$1 AND work_day=$2 FOR UPDATE",[c.user_id,c.day]);
+    const old=await one(db,"SELECT r.*,p.start_time::text project_start,p.end_time::text project_end FROM attendance r LEFT JOIN projects p ON p.id=r.in_project WHERE r.user_id=$1 AND r.work_day=$2 FOR UPDATE OF r",[c.user_id,c.day]);
     const start=c.requested_in??old?.in_at, end=c.requested_out??old?.out_at;
     requireThat(start && riyadhDay(new Date(start))===c.day && (!end || +new Date(end)>=+new Date(start)),422,"invalid_time");
     const overlap=await one(db,`SELECT id FROM attendance WHERE user_id=$1 AND work_day<>$2 AND
       tstzrange(in_at,out_at,'[)') && tstzrange($3::timestamptz,$4::timestamptz,'[)') LIMIT 1`,[c.user_id,c.day,start,end??null]);
     requireThat(!overlap,409,"already_open");
     const p=await one(db,"SELECT * FROM policies WHERE effective_at<=$1 ORDER BY id DESC LIMIT 1",[start]) ?? await currentPolicy(db);
-    const h=end ? hours(new Date(start),new Date(end),c.day):null;
+    const h=end ? hours(new Date(start),new Date(end),c.day,old?.project_start??"06:00",old?.project_end??"15:00"):null;
     const rec=await one(db,`INSERT INTO attendance(user_id,work_day,in_at,out_at,policy_id,late_minutes,actual_minutes,net_minutes,overtime_minutes,corrected)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,true) ON CONFLICT(user_id,work_day) DO UPDATE SET in_at=excluded.in_at,out_at=excluded.out_at,
       policy_id=excluded.policy_id,late_minutes=excluded.late_minutes,actual_minutes=excluded.actual_minutes,net_minutes=excluded.net_minutes,
-      overtime_minutes=excluded.overtime_minutes,corrected=true RETURNING id`,[c.user_id,c.day,start,end??null,p.id,lateness(new Date(start),c.day,p),h?.actual??null,h?.net??null,p.overtime==="record"?0:h?.extra??0]);
+      overtime_minutes=excluded.overtime_minutes,corrected=true RETURNING id`,[c.user_id,c.day,start,end??null,p.id,lateness(new Date(start),c.day,p,old?.project_start??"06:00"),h?.actual??null,h?.net??null,p.overtime==="record"?0:h?.extra??0]);
     await audit(db,a.id,"attendance_corrected",rec.id,{before:old??null,requested_in:c.requested_in,requested_out:c.requested_out,note});
   }
   await db.query("UPDATE corrections SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,approve?"approved":"rejected",note,a.id]);

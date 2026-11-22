@@ -10,13 +10,9 @@ class ShiftCard extends StatefulWidget {
   const ShiftCard({
     super.key,
     required this.session,
-    this.project,
     this.sites = const [],
-    this.onProject,
   });
-  final Json? project;
   final List<Json> sites;
-  final ValueChanged<String?>? onProject;
   final Session session;
   @override
   State<ShiftCard> createState() => _ShiftCardState();
@@ -29,21 +25,6 @@ class _ShiftCardState extends State<ShiftCard> {
   bool busy = false;
   String? success;
 
-  double projectMenuWidth(BuildContext context) {
-    final style = const TextStyle(fontSize: 14, fontWeight: FontWeight.w400);
-    final direction = Directionality.of(context);
-    final longest = widget.sites.fold<double>(0, (width, site) {
-      final painter = TextPainter(
-        text: TextSpan(text: site['name']?.toString() ?? '', style: style),
-        textDirection: direction,
-        maxLines: 1,
-      )..layout();
-      return math.max(width, painter.width);
-    });
-    final available = MediaQuery.sizeOf(context).width - 32;
-    return math.min(available, math.min(185.0, math.max(125.0, longest + 24))).toDouble();
-  }
-
   @override
   void dispose() {
     feedback?.cancel();
@@ -55,7 +36,7 @@ class _ShiftCardState extends State<ShiftCard> {
     if (busy || success != null) return;
     setState(() => busy = true);
     try {
-      final result = await widget.session.attend(kind, project: widget.project);
+      final result = await widget.session.attend(kind);
       if (!mounted) return;
       if (result['status'] == 'approved') {
         setState(
@@ -171,41 +152,7 @@ class _ShiftCardState extends State<ShiftCard> {
                         Text(ar ? 'موقع العمل' : 'Worksite'),
                       ],
                     ),
-                    SizedBox(width:170,child:InputDecorator(
-                      decoration: InputDecoration(
-                        isDense: true,
-                        contentPadding: const EdgeInsetsDirectional.only(start: 9, end: 3, top: 2, bottom: 2),
-                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(13)),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(13),
-                          borderSide: BorderSide(color: Theme.of(context).dividerColor),
-                        ),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          key: ValueKey(widget.project?['id']),
-                          menuWidth: projectMenuWidth(context),
-                          menuMaxHeight: 210,
-                          itemHeight:48,
-                          elevation: 0,
-                          dropdownColor: colors.surface,
-                          borderRadius: BorderRadius.circular(16),
-                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w400,color:colors.onSurface),
-                          isDense: true,
-                          isExpanded: true,
-                          value: widget.project?['id'],
-                          hint: Text(ar ? 'اختر المشروع' : 'Select site'),
-                          items: [
-                            for (final p in widget.sites)
-                              DropdownMenuItem<String>(
-                                value: p['id'],
-                                child: Text(p['name'], maxLines: 2, softWrap: true, overflow: TextOverflow.ellipsis),
-                              ),
-                          ],
-                          onChanged: widget.onProject,
-                        ),
-                      ),
-                    )),
+                    Text(ar ? 'يُحدَّد تلقائيًا حسب موقعك' : 'Detected automatically from your location',style:Theme.of(context).textTheme.bodySmall),
                   ],
                 ),
               ),
@@ -250,7 +197,7 @@ class _ShiftCardState extends State<ShiftCard> {
                       busy ||
                           success != null ||
                           done ||
-                          widget.project == null ||
+                          widget.sites.isEmpty ||
                           session.today == null
                       ? null
                       : () => register(kind),

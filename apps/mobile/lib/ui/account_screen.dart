@@ -346,7 +346,7 @@ class AccountScreen extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Text(
-                                session.locale=='ar'?({'owner':'المالك','admin':'مدير','employee':'موظف'}[user['role']]??'موظف'):(user['role']?.toString() ?? '').toUpperCase(),
+                                (user['job_title']?.toString().trim().isNotEmpty??false)?user['job_title'].toString():t(context,user['employee_type']?.toString()??'worker'),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 13,

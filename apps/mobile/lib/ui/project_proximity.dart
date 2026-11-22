@@ -6,17 +6,21 @@ import '../data/session.dart';
 import 'service_icon.dart';
 
 class ProjectProximity extends StatefulWidget {
-  const ProjectProximity({super.key, required this.session, this.project});
+  const ProjectProximity({super.key, required this.session});
   final Session session;
-  final Json? project;
   @override
   State<ProjectProximity> createState() => _ProximityState();
 }
 
 class _ProximityState extends State<ProjectProximity> {
   Position? fix;
+  Json? nearest(Position? position) {
+    if(position==null)return null;
+    final sites=widget.session.projects.where((p)=>p['active']!=false).where((p)=>Geolocator.distanceBetween(position.latitude,position.longitude,(p['latitude'] as num).toDouble(),(p['longitude'] as num).toDouble())<=(p['radius'] as num)).toList()
+      ..sort((a,b)=>Geolocator.distanceBetween(position.latitude,position.longitude,(a['latitude'] as num).toDouble(),(a['longitude'] as num).toDouble()).compareTo(Geolocator.distanceBetween(position.latitude,position.longitude,(b['latitude'] as num).toDouble(),(b['longitude'] as num).toDouble())));
+    return sites.firstOrNull;
+  }
   Future<void> open() async {
-    final site = widget.project;
     var reading = widget.session.locate();
     await showModalBottomSheet<void>(
       context: context,
@@ -36,7 +40,7 @@ class _ProximityState extends State<ProjectProximity> {
           future: reading,
           builder: (c, result) {
             final ar = Localizations.localeOf(c).languageCode == 'ar',
-                p = result.data;
+                p = result.data, site=nearest(result.data);
             final distance = p == null || site == null
                 ? null
                 : Geolocator.distanceBetween(
@@ -65,7 +69,7 @@ class _ProximityState extends State<ProjectProximity> {
                   children: [
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child:_MapLabel(icon:ServiceSymbol.pin,text:locationLabel),
+                      child:_MapLabel(icon:ServiceSymbol.pin,text:site==null?(ar?'أقرب مشروع ضمن النطاق':'Nearest project in range'):locationLabel),
                     ),
                     const SizedBox(height: 14),
                     ClipRRect(
@@ -154,7 +158,7 @@ class _ProximityState extends State<ProjectProximity> {
               SizedBox(
                 width: 106,
                 height: 70,
-                child: ZoneMap(site: widget.project, fix: fix),
+                child: ZoneMap(fix: fix),
               ),
             ],
           ),

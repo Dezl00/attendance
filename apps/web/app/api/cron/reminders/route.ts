@@ -10,10 +10,18 @@ export async function POST(request:Request) {
   if(!expected||Buffer.byteLength(provided)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(provided),Buffer.from(expected)))return Response.json({error:"unauthorized"},{status:401});
   try{
     const input=await request.json() as {kind?:unknown};
-    if(input.kind!=="in"&&input.kind!=="out")return Response.json({error:"invalid_kind"},{status:422});
+    if(input.kind!=="in"&&input.kind!=="out"&&input.kind!=="all")return Response.json({error:"invalid_kind"},{status:422});
     await ensureNotificationSchema();
-    const result=await sendAttendanceReminders(await store(),input.kind);
-    return Response.json(result,{status:result.failed?503:200});
+    const db=await store();
+    let result,failed=0;
+    const failureCount=(delivery:Awaited<ReturnType<typeof sendAttendanceReminders>>)=>"failed" in delivery?delivery.failed??0:0;
+    if(input.kind==="all"){
+      const checkin=await sendAttendanceReminders(db,"in"),checkout=await sendAttendanceReminders(db,"out");
+      result={in:checkin,out:checkout};failed=failureCount(checkin)+failureCount(checkout);
+    }else{
+      result=await sendAttendanceReminders(db,input.kind);failed=failureCount(result);
+    }
+    return Response.json(result,{status:failed?503:200});
   }catch(error){
     console.error("[attendance-reminders]",error instanceof Error?error.name:"Error");
     return Response.json({error:"reminders_unavailable"},{status:503});

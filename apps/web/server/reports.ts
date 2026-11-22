@@ -78,12 +78,12 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
     list=(await db.query(`WITH daily AS (
       SELECT u.id user_id,u.name,d.day::date::text AS day,r.id,r.in_at,r.out_at,pin.name in_project,pout.name out_project,
       r.net_minutes net,r.actual_minutes actual,r.overtime_minutes extra,r.policy_id policy,p.late_enabled enabled,
-      greatest(0,ceil(extract(epoch from (r.in_at-((d.day::date + time '06:00') AT TIME ZONE 'Asia/Riyadh')))/60))::int historical_minutes,
+      greatest(0,ceil(extract(epoch from (r.in_at-((d.day::date + COALESCE(pin.start_time,time '06:00')) AT TIME ZONE 'Asia/Riyadh')))/60))::int historical_minutes,
       CASE WHEN r.id IS NOT NULL THEN CASE WHEN r.late_minutes>0 AND ${enabled}::boolean THEN 'late' WHEN r.out_at IS NULL THEN 'incomplete' ELSE 'present' END
         WHEN x.kind='leave' THEN 'leave' WHEN EXISTS(SELECT 1 FROM events e WHERE e.user_id=u.id AND e.status='review' AND
         (e.client_at AT TIME ZONE 'Asia/Riyadh')::date=d.day::date) THEN 'review'
         WHEN extract(dow from d.day)=5 AND x.kind IS DISTINCT FROM 'friday_work' THEN 'off'
-        WHEN d.day::date>${date}::date OR (d.day::date=${date}::date AND (now() AT TIME ZONE 'Asia/Riyadh')::time<time '15:00') THEN 'scheduled' ELSE 'absent' END status
+        WHEN d.day::date>${date}::date OR (d.day::date=${date}::date AND (now() AT TIME ZONE 'Asia/Riyadh')::time<COALESCE(pin.end_time,time '15:00')) THEN 'scheduled' ELSE 'absent' END status
       FROM users u CROSS JOIN generate_series($1::date,$2::date,interval '1 day') d(day)
       LEFT JOIN attendance r ON r.user_id=u.id AND r.work_day=d.day::date
       LEFT JOIN projects pin ON pin.id=r.in_project LEFT JOIN projects pout ON pout.id=r.out_project
