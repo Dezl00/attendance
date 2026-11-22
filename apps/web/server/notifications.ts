@@ -80,17 +80,20 @@ export async function registerPushToken(db:DB,userId:string,token:string,platfor
 export async function removePushToken(db:DB,userId:string,token:string) {
   await db.query("DELETE FROM push_tokens WHERE user_id=$1 AND token=$2",[userId,token]);
 }
-export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,recipientIds?:string[]) {
+export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,recipientIds?:string[],audience:"all"|"selected"=recipientIds?"selected":"all") {
   serviceAccount();
   const recipients=(await db.query("SELECT id FROM users WHERE active AND ($1::uuid[] IS NULL OR id=ANY($1::uuid[]))",[recipientIds??null])).rows;
+  if(!recipients.length)throw new Problem(422,"no_recipients");
+  const targets=(await db.query("SELECT pt.user_id,pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"],recipient:String(r.user_id)}));
+  const campaign=await one(db,`INSERT INTO notification_announcements(created_by,title,body,image_url,audience,recipient_count,device_count)
+    VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[actor,input.title,input.body,input.imageUrl||null,audience,recipients.length,targets.length]);
   const entries=new Map<string,string>();
-  let row:{id:string}|undefined;
-  for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id) VALUES($1,$2,$3,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id])).rows[0];entries.set(String(recipient.id),String(inserted.id));row??=inserted as {id:string};}
-  if(!row)throw new Problem(422,"no_recipients");
-  const targets=(await db.query("SELECT pt.user_id,pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"],recipient:String(r.user_id),notificationId:entries.get(String(r.user_id))}));
-  const result=await sendToTargets(db,targets,input);
-  await audit(db,actor,"notification_sent",row.id,result);
-  return {id:row.id,recipients:result.sent,failed:result.failed,removed:result.removed};
+  for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id,campaign_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id,campaign.id])).rows[0];entries.set(String(recipient.id),String(inserted.id));}
+  const campaignTargets=targets.map(target=>({...target,notificationId:entries.get(String(target.recipient))}));
+  const result=await sendToTargets(db,campaignTargets,input);
+  await db.query("UPDATE notification_announcements SET sent_devices=$2,failed_devices=$3,removed_devices=$4 WHERE id=$1",[campaign.id,result.sent,result.failed,result.removed]);
+  await audit(db,actor,"notification_sent",campaign.id,{...result,recipient_count:recipients.length,device_count:targets.length,audience});
+  return {id:campaign.id,recipients:result.sent,failed:result.failed,removed:result.removed,recipientCount:recipients.length,deviceCount:targets.length};
 }
 export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date()) {
   const riyadh=new Date(now.getTime()+3*60*60*1000),day=riyadh.toISOString().slice(0,10);

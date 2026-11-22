@@ -58,6 +58,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
+  if(route==="notifications/sent" && get){
+    admin(a);
+    return ok((await db.query(`SELECT id,title,body,image_url,audience,recipient_count,device_count,sent_devices,failed_devices,removed_devices,legacy,created_at
+      FROM notification_announcements WHERE created_by IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $1`,[listing(url)])).rows);
+  }
   if(route==="notifications" && get) {
     const rows=(await db.query("SELECT id,title,body,image_url,created_at,read_at,destination FROM notifications WHERE recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $2",[a.id,listing(url)])).rows;
     if(url.searchParams.get("inbox")!=="1")return ok(rows);
@@ -134,8 +139,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="notifications/send"&&post){
     admin(a);
-    const v=z.object({recipientIds:z.array(z.uuid()).min(1).max(500).optional(),title:z.string().trim().min(1).max(120),body:z.string().trim().min(1).max(1000),imageUrl:z.union([z.url().max(2048),z.literal("")]).optional().refine(value=>!value||value.startsWith("https://"))}).parse(body);
-    return ok(await sendAnnouncement(db,a.id,{title:v.title,body:v.body,imageUrl:v.imageUrl||null},v.recipientIds));
+    const v=z.object({audience:z.enum(["all","selected"]).optional(),recipientIds:z.array(z.uuid()).min(1).max(500).optional(),title:z.string().trim().min(1).max(120),body:z.string().trim().min(1).max(1000),imageUrl:z.union([z.url().max(2048),z.literal("")]).optional().refine(value=>!value||value.startsWith("https://"))}).parse(body);
+    const audience=v.audience??(v.recipientIds?"selected":"all");
+    requireThat(audience==="all"?!v.recipientIds:!!v.recipientIds,422,"invalid_fields");
+    return ok(await sendAnnouncement(db,a.id,{title:v.title,body:v.body,imageUrl:v.imageUrl||null},v.recipientIds,audience));
   }
   if(section==="projects" && !action) {
     if(get && !id) {

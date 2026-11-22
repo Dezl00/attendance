@@ -13,6 +13,7 @@ import 'service_icon.dart';
 import 'reports.dart';
 import 'employee.dart';
 import 'admin_records.dart';
+import 'admin_notifications.dart';
 import 'leave_notifications.dart';
 
 class Admin extends StatelessWidget {
@@ -129,6 +130,12 @@ class AdminMore extends StatelessWidget implements OwnPageHeader {
               'Reports',
               Icons.description_outlined,
               Reports(session: session),
+            ),
+            _go(
+              context,
+              'Notifications',
+              Icons.notifications_active_outlined,
+              AdminNotifications(session: session),
             ),
             _go(
               context,
