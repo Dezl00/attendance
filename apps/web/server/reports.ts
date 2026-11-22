@@ -9,7 +9,8 @@ export const reportTypes=["attendance","daily","weekly","monthly","employee","em
 const filters=z.object({
   from:dayInput.optional(),to:dayInput.optional(),employee:z.uuid().optional(),employee_type:z.enum(["worker","supervisor","engineer","administrative"]).optional(),
   project:z.uuid().optional(),in_project:z.uuid().optional(),out_project:z.uuid().optional(),region:z.string().max(90).optional(),
-  status:z.enum(["present","absent","late","off","leave","incomplete","review","scheduled"]).optional(),corrected:z.enum(["true","false"]).optional(),
+  status:z.enum(["present","absent","late","off","leave","incomplete","review","scheduled"]).optional(),
+  late_only:z.enum(["true","false"]).optional(),corrected:z.enum(["true","false"]).optional(),
   type:z.enum(reportTypes).default("attendance"),format:z.enum(["json","pdf","xlsx"]).default("json"),locale:z.enum(["ar","en"]).optional(),
   layout:z.enum(["default","mobile"]).default("default"),
   page:z.coerce.number().int().min(1).max(100000).default(1),
@@ -74,7 +75,9 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
     if(f.type==="late_history") predicates.push("r.in_at IS NOT NULL");
     const enabled=bind(policy.late_enabled);
     const date=bind(riyadhDay());
-    const status=f.status?" WHERE status="+bind(f.status):"";
+    const status=f.status==="present"
+      ? f.late_only==="true"?" WHERE status='late'":f.late_only==="false"?" WHERE status='present'":" WHERE status IN ('present','late')"
+      : f.status?" WHERE status="+bind(f.status):"";
     list=(await db.query(`WITH daily AS (
       SELECT u.id user_id,u.name,d.day::date::text AS day,r.id,r.in_at,r.out_at,pin.name in_project,pout.name out_project,
       r.net_minutes net,r.actual_minutes actual,r.overtime_minutes extra,r.policy_id policy,p.late_enabled enabled,

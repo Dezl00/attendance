@@ -93,7 +93,7 @@ void main(){
       await tester.binding.setSurfaceSize(null);
     });
   }
-  testWidgets('reports load automatically and reload when the period changes',(tester)async{
+  testWidgets('reports load automatically and update when the period changes',(tester)async{
     final api=_Api();
     final reportSession=_Session(api,LocalStore(_Database()));
     await tester.pumpWidget(MaterialApp(theme:appTheme(false,'en'),home:Reports(session:reportSession)));
@@ -101,9 +101,10 @@ void main(){
     expect(api.queries.single['layout'],'mobile');
     expect(find.text('Preview'),findsNothing);
     expect(find.text('Export PDF'),findsNothing);
-    await tester.tap(find.text('Last month'));await tester.pumpAndSettle();
-    await tester.tap(find.text('Last week'));await tester.pumpAndSettle();
-    expect(api.queries.last['type'],'weekly');
+    await tester.tap(find.byType(DropdownButtonFormField<String>));await tester.pumpAndSettle();
+    await tester.tap(find.text('Weekly').last);await tester.pumpAndSettle();
+    expect(api.queries.last['type'],'attendance');
+    expect(DateTime.parse(api.queries.last['to']!).difference(DateTime.parse(api.queries.last['from']!)).inDays,6);
     expect(api.queries.length,2);
     expect(find.text('Overtime hours'),findsOneWidget);
     expect(tester.takeException(),isNull);
