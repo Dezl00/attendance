@@ -88,6 +88,16 @@ jobs:
         if: ${{ inputs.operation == 'patch' }}
         run: test -n "${{ inputs.release_version }}"
 
+      - name: Reclaim runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/share/powershell
+          if [ -n "${ANDROID_HOME:-}" ]; then
+            sudo rm -rf "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images"
+          fi
+          sudo apt-get clean
+          df -h /
+
       - name: Create Shorebird release APK
         if: ${{ inputs.operation == 'release' }}
         run: shorebird release android --artifact apk --flutter-version=3.47.9
