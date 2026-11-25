@@ -24,5 +24,9 @@ export function LoginForm(){
           {busy?<span className="button-spinner" aria-hidden="true"/>:<><LogIn size={19}/>{tr("login")}</>}
         </button>
       </form>
+      <nav className="login-legal-links" aria-label="المعلومات القانونية">
+        <a href="/privacy">سياسة الخصوصية</a>
+        <a href="/terms">الشروط والأحكام</a>
+      </nav>
     </section></main>;
 }
