@@ -1,6 +1,6 @@
 import { createSign } from "node:crypto";
 import { z } from "zod";
-import { audit, migrate, Problem, type DB } from "./db";
+import { audit, migrate, one, Problem, type DB } from "./db";
 
 const fidPattern=/^[cdef][\w-]{21}$/;
 export const pushIdentifier=z.union([z.string().regex(fidPattern),z.string().min(40).max(4096)]);
