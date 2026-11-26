@@ -14,7 +14,7 @@ export function LoginForm(){
     try{const {user}=await api("auth/login","POST",Object.fromEntries(form));location.replace(user.change_required?"/account":user.role==="employee"?"/":"/admin");}
     catch(err){setError(err instanceof TypeError?"service_unavailable":(err as Error).message);setBusy(false);}
   }
-  return <main className="login-layout"><header className="topbar"><Logo showName={false}/><div className="login-controls"><button className="language-toggle" aria-label={t.language} title={t.language} onClick={switchLocale}><Globe2 size={18}/></button><button className="theme-toggle" aria-label={dark?"Light mode":"Dark mode"} title={dark?"Light mode":"Dark mode"} onClick={switchTheme}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button></div></header>
+  return <main className="login-layout"><header className="topbar"><Logo showName={false}/><div className="login-controls"><button className="language-toggle" aria-label={t.language} title={t.language} onClick={switchLocale}><Globe2 size={18}/></button><button className="theme-toggle" aria-label={dark?"Light mode":"Dark mode"} title={dark?"Light mode":"Dark mode"} onClick={event=>switchTheme({x:event.clientX,y:event.clientY})}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button></div></header>
     <section className="login-card"><h1>{tr("login")}</h1><p className="muted">{tr("attendance")}</p>
       <form onSubmit={submit} className="form">
         <label>{tr("phone")}<input name="phone" type="tel" dir="ltr" autoComplete="username" placeholder="+966 5…" required maxLength={34}/></label>

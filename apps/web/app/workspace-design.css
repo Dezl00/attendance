@@ -17,13 +17,13 @@ html:root {
   --canvas-line: #b7c9da;
 }
 html[data-theme=dark] {
-  --bg: #000; --surface: #080808; --soft: #111; --border: #242424;
+  --bg: #000; --surface: #000; --soft: #10161f; --border: #232a31;
   --text: #ecf3f9; --muted: #afc2d3; --brand: #92bafd; --brand-soft: #20374d;
   --brand-text: #a4ceff; --accent-ink: #102231; --canvas-line: #405970;
 }
 @media (prefers-color-scheme: dark) {
   html[data-theme=system] {
-    --bg: #000; --surface: #080808; --soft: #111; --border: #242424;
+    --bg: #000; --surface: #000; --soft: #10161f; --border: #232a31;
     --text: #ecf3f9; --muted: #afc2d3; --brand: #92bafd; --brand-soft: #20374d;
     --brand-text: #a4ceff; --accent-ink: #102231; --canvas-line: #405970;
   }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Activity, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
@@ -9,7 +10,7 @@ import { latinDigits } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
 import { Pane } from "./app-shell";
-import "./admin.css";
+import { Logo } from "./common";
 
 const extra: Record<string, [string,string]> = {
   management:["أقسام الإدارة","Administration sections"], add_employee:["إضافة موظف","Add employee"], add_admin:["إضافة مسؤول","Add administrator"],
@@ -63,15 +64,28 @@ export const adminSections = [
   ["","dashboard"],["employees","employees"],["projects","projects"],["attendance","attendance"],["reports","reports"],["reviews","reviews"],["leaves","leave_requests"],["complaints","complaints"],["salaries","salary"],
   ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],
 ];
+const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine];
+const adminGroups=[
+  {label:["نظرة عامة","Overview"],items:[0]},
+  {label:["إدارة العمل","Workforce"],items:[1,2,3,4]},
+  {label:["الطلبات والمتابعة","Requests"],items:[5,6,7,14]},
+  {label:["إعدادات النظام","System"],items:[8,9,10,11,12,13]},
+];
 export function AdminLayout({children}:{children:ReactNode}) {
-  const t=useLabels(),path=usePathname(),{user}=useSession();
+  const t=useLabels(),path=usePathname(),{user}=useSession(),{locale}=useWorkspace();
   if (!user) return <Busy/>;
   if (user.role==="employee") return <div className="content"><h1>{t("forbidden")}</h1><Link href="/">{t("back")}</Link></div>;
   return <section className="admin-layout">
-    <nav className="admin-tabs" aria-label={t("management")}>{adminSections.map(([slug,key])=>{
-      const href=slug?"/admin/"+slug:"/admin";
-      return <Link key={key} href={href} scroll={false} aria-current={path===href || (slug && path.startsWith(href+"/"))?"page":undefined}>{t(key)}</Link>;
-    })}</nav>
+    <aside className="admin-sidebar"><Link className="admin-brand" href="/admin" aria-label={t("dashboard")}><Logo showName={false}/><span>Beyond <small>ATTENDANCE</small></span></Link>
+      <div className="admin-workspace-label">{locale==="ar"?"مساحة الإدارة":"ADMIN WORKSPACE"}</div>
+      <nav className="admin-navigation" aria-label={t("management")}>{adminGroups.map(group=><div className="admin-navigation-group" key={group.items[0]}>
+        <span className="admin-navigation-label">{group.label[locale==="ar"?0:1]}</span>
+        {group.items.map(index=>{const [slug,key]=adminSections[index],href=slug?"/admin/"+slug:"/admin",Icon=adminIcons[index];
+          return <Link key={key} href={href} scroll={false} aria-current={path===href || (!!slug&&path.startsWith(href+"/"))?"page":undefined}><Icon size={18} strokeWidth={1.8} aria-hidden="true"/><span>{t(key)}</span></Link>;
+        })}
+      </div>)}</nav>
+      <Link className="admin-account-link" href="/account"><span className="admin-account-avatar">{user.name.trim().slice(0,1)}</span><span>{user.name}<small>{t(user.role==="owner"?"owner":"admin_role")}</small></span></Link>
+    </aside>
     <div className="admin-outlet">{children}</div>
   </section>;
 }

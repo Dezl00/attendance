@@ -28,11 +28,22 @@ function useWorkspaceState(initialLocale: Locale, initialDay: string) {
   }
 
   const switchLocale = () => applyLocale(locale === "ar" ? "en" : "ar");
-  function switchTheme(){
+  function switchTheme(origin?:{x:number;y:number}){
     const current=document.documentElement.dataset.theme??"system",next=current==="dark"?"light":"dark";
-    document.documentElement.dataset.theme=next;
-    document.cookie="ba-theme="+next+"; Path=/; Max-Age=31536000; SameSite=Lax";
-    setDark(next==="dark");
+    const root=document.documentElement;
+    if(origin){root.style.setProperty("--theme-origin-x",origin.x+"px");root.style.setProperty("--theme-origin-y",origin.y+"px");}
+    const update=()=>{
+      root.dataset.theme=next;
+      document.cookie="ba-theme="+next+"; Path=/; Max-Age=31536000; SameSite=Lax";
+      setDark(next==="dark");
+    };
+    const transition=(document as Document & {startViewTransition?:(callback:()=>void)=>{finished:Promise<void>}}).startViewTransition;
+    if(!origin||!transition){update();return;}
+    root.classList.add("theme-switching");
+    transition.call(document,update).finished.then(
+      ()=>root.classList.remove("theme-switching"),
+      ()=>root.classList.remove("theme-switching"),
+    );
   }
   return { locale, t: messages[locale], tr:(key:string)=>translate(key,locale), applyLocale, switchLocale, switchTheme,dark,today, selectedDay, setSelectedDay, scrollPositions };
 }
