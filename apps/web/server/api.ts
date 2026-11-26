@@ -154,6 +154,29 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(section==="employees") {
     admin(a);
+    if(route==="employees/bulk" && post) {
+      const input=z.object({action:z.enum(["disable","enable","revoke","delete"]),ids:z.array(z.uuid()).min(1).max(2000)}).parse(body);
+      const unique=[...new Set(input.ids)];
+      const work=async(tx:DB)=>{
+        const targets=(await tx.query<{id:string;role:string}>(`SELECT id,role FROM users WHERE id=ANY($1::uuid[]) AND deleted_at IS NULL FOR UPDATE`,[unique])).rows;
+        requireThat(targets.length===unique.length,404,"not_found");
+        const protectedCount=(input.action==="delete"||input.action==="disable")?targets.filter(row=>row.role==="owner"||row.id===a.id).length:0;
+        const ids=targets.filter(row=>!((input.action==="delete"||input.action==="disable")&&(row.role==="owner"||row.id===a.id))).map(row=>row.id);
+        requireThat(ids.length>0,403,"owner_protected");
+        if(input.action==="disable")await tx.query("UPDATE users SET active=false WHERE id=ANY($1::uuid[])",[ids]);
+        if(input.action==="enable")await tx.query("UPDATE users SET active=true WHERE id=ANY($1::uuid[]) AND account_ready",[ids]);
+        if(input.action==="revoke")await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=ANY($1::uuid[]) AND revoked_at IS NULL",[ids]);
+        if(input.action==="delete"){
+          await tx.query("UPDATE users SET deleted_at=now(),active=false WHERE id=ANY($1::uuid[])",[ids]);
+          await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=ANY($1::uuid[]) AND revoked_at IS NULL",[ids]);
+          await tx.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL WHERE user_id=ANY($1::uuid[]) AND unbound_at IS NULL",[ids]);
+        }
+        for(const id of ids)await audit(tx,a.id,"users_bulk_"+input.action,id);
+        return {updated:ids.length,skipped:protectedCount};
+      };
+      const transaction=(db as DB & {transaction?:<T>(work:(tx:DB)=>Promise<T>)=>Promise<T>}).transaction;
+      return ok(transaction?await transaction(work):await work(db));
+    }
     if(!id && get) {
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
       return ok((await db.query(`SELECT ${employeeFields},allow_multiple_devices,

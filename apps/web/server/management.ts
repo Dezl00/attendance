@@ -71,7 +71,7 @@ export async function devices(db:DB,a:Auth,user:string) {
   const account=await one(db,"SELECT role,allow_multiple_devices FROM users WHERE id=$1 AND deleted_at IS NULL",[user]);
   requireThat(account,404,"not_found");
   return {role:account.role,allow_multiple_devices:account.role!=="employee" || account.allow_multiple_devices,devices:(await db.query("SELECT id,label,platform,version,linked_at,unbound_at,last_seen,ip FROM devices WHERE user_id=$1 ORDER BY linked_at DESC",[user])).rows,
-    sessions:(await db.query("SELECT id,device_id,created_at,expires_at,revoked_at,(revoked_at IS NULL AND expires_at>now()) AS active FROM sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 120",[user])).rows};
+    sessions:(await db.query("SELECT id,device_id,created_at,expires_at,revoked_at,(revoked_at IS NULL AND expires_at>now()) AS active FROM sessions WHERE user_id=$1 ORDER BY created_at DESC",[user])).rows};
 }
 export async function dashboard(db:DB,a:Auth) {
   admin(a); const today=riyadhDay(),p=await currentPolicy(db);

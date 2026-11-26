@@ -47,13 +47,14 @@ export function People({administrators=false}:{administrators?:boolean}) {
   </AdminPage>;
 }
 export function DeviceDetails({employee,protectedOwner=false}:{employee:string;protectedOwner?:boolean}) {
-  const t=useLabels(),{locale}=useWorkspace(),query=useData<{devices:Row[];sessions:Row[]}>("employees/"+employee+"/devices");
+  const t=useLabels(),{locale}=useWorkspace(),query=useData<{devices:Row[];sessions:Row[];role:string;allow_multiple_devices:boolean}>("employees/"+employee+"/devices");
   const [action,setAction]=useState("");
   return <section className="admin-card"><div className="admin-section-head"><h2>{t("devices")}</h2>{!protectedOwner&&<div className="admin-actions">
     <button type="button" onClick={()=>setAction("revoke")}>{t("revoke")}</button><button type="button" onClick={()=>setAction("unbind")}>{t("unbind")}</button></div>}</div>
     {action&&<ActionForm button="confirm" onSave={async()=>{await api("employees/"+employee+"/"+action,"POST");setAction("");query.reload();}} after={<button type="button" onClick={()=>setAction("")}>{t("cancel")}</button>}>
       <p>{t(action)} · {t("confirm_device")}</p></ActionForm>}
     <QueryState query={query}><p>{t("active_sessions")} · {query.data?.sessions.filter(s=>s.active).length??0}</p>
+      {!protectedOwner&&query.data?.role==="employee"&&<label className="admin-checkbox"><input type="checkbox" checked={query.data.allow_multiple_devices} onChange={event=>void api("employees/"+employee+"/devices","PATCH",{allow:event.target.checked}).then(()=>query.reload())}/><span>السماح بتسجيل الدخول من أجهزة متعددة</span></label>}
       <Grid headers={["label","platform","version","linked_at","last_seen","ip","status"].map(t)} rows={(query.data?.devices??[]).map(d=>[
         d.label,d.platform,d.version||"—",formatStamp(d.linked_at,locale),formatStamp(d.last_seen,locale),<bdi key={d.id}>{d.ip||"—"}</bdi>,t(d.unbound_at?"unlinked":"linked"),
       ])}/><h3>{t("sessions")}</h3><Grid headers={["created_at","expires_at","revoked_at","status"].map(t)} rows={(query.data?.sessions??[]).map(s=>[
@@ -112,28 +113,22 @@ export function DevicesPage() {
   const rows=query.data??[];
   async function run(action:string,targets=rows.filter(row=>selected.includes(row.id))) {
     setBusy(true);setError("");
-    const results=await Promise.allSettled(targets.map(async row=>{
-      if(action==="disable"||action==="enable")return api("employees/"+row.id,"PATCH",{active:action==="enable"});
-      if(action==="devices_on"||action==="devices_off")return api("employees/"+row.id+"/devices","PATCH",{allow:action==="devices_on"});
-      if(action==="revoke")return api("employees/"+row.id+"/revoke","POST");
-      if(action==="delete")return api("employees/"+row.id,"DELETE");
-    }));
-    const failed=results.filter(result=>result.status==="rejected").length;
-    if(failed)setError("تعذر تنفيذ الإجراء على "+failed+" حسابات");
+    try { const result=await api<{updated:number;skipped:number}>("employees/bulk","POST",{action,ids:targets.map(row=>row.id)});if(result.skipped)setError("تم تجاوز "+result.skipped+" حسابات محمية"); }
+    catch(e) { setError((e as Error).message); }
     setConfirm("");setBusy(false);setSelected([]);query.reload();
   }
   return <AdminPage title={t("devices")}><section className="admin-card">
     <div className="admin-section-head"><h2>الأجهزة والجلسات لكل الحسابات</h2><input type="search" placeholder="بحث بالاسم أو الهاتف" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);setSelected([]);}}/></div>
     {error&&<p role="alert">{error}</p>}
-    <div className="admin-actions">{(["enable","disable","devices_on","devices_off","revoke","delete"] as const).map(action=><button key={action} type="button" disabled={!selected.length||busy} onClick={()=>action==="delete"||action==="revoke"?setConfirm(action):void run(action)}>{({enable:"تفعيل الحسابات",disable:"تعطيل الحسابات",devices_on:"السماح بأجهزة متعددة",devices_off:"إيقاف الأجهزة المتعددة",revoke:"إنهاء الجلسات الحالية",delete:"حذف الحسابات"} as const)[action]}</button>)}</div>
+    <div className="admin-actions">{(["enable","disable","revoke","delete"] as const).map(action=><button key={action} type="button" disabled={!selected.length||busy} onClick={()=>action==="delete"||action==="revoke"?setConfirm(action):void run(action)}>{({enable:"تفعيل الحسابات",disable:"تعطيل الحسابات",revoke:"إنهاء الجلسات الحالية",delete:"حذف الحسابات"} as const)[action]}</button>)}</div>
     {confirm&&<div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="device-action-confirm"><section className="admin-card"><h2 id="device-action-confirm">تأكيد {confirm==="delete"?"حذف الحسابات":"إنهاء الجلسات الحالية"}</h2><p>سيُطبّق الإجراء على {selected.length} حسابات محددة.</p><div className="admin-actions"><button type="button" disabled={busy} onClick={()=>void run(confirm)}>{busy?"جارٍ التنفيذ":"تأكيد"}</button><button type="button" onClick={()=>setConfirm("")}>إلغاء</button></div></section></div>}
-    <QueryState query={query}><Grid headers={["","الاسم","الهاتف","الحالة","السماح بأجهزة متعددة","الجلسات"].map(String)} rows={rows.map(row=>[
+    {selected.length>0&&<button type="button" disabled={!rows.length} onClick={()=>setSelected(current=>rows.every(row=>current.includes(row.id))?current.filter(id=>!rows.some(row=>row.id===id)):[...new Set([...current,...rows.map(row=>row.id)])])}>{rows.every(row=>selected.includes(row.id))?"إلغاء تحديد الحسابات الظاهرة":"تحديد كل الحسابات الظاهرة"}</button>}
+    <QueryState query={query}><Grid headers={["تحديد","الاسم","الهاتف","الحالة","الجلسات"]} rows={rows.map(row=>[
       <input key={"select-"+row.id} type="checkbox" aria-label={"تحديد "+row.name} checked={selected.includes(row.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,row.id]:current.filter(id=>id!==row.id))}/>,
       <Link key={"name-"+row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,row.phone||"—",
-      <button key={"active-"+row.id} type="button" disabled={!row.account_ready||busy} onClick={()=>void api("employees/"+row.id,"PATCH",{active:!row.active}).then(()=>query.reload()).catch(e=>setError((e as Error).message))}>{row.active?"نشط · تعطيل":"معطل · تفعيل"}</button>,
-      row.role==="owner"?"—":<input key={"multi-"+row.id} type="checkbox" aria-label={"السماح بأجهزة متعددة لـ "+row.name} checked={!!row.allow_multiple_devices} disabled={!row.account_ready||busy} onChange={()=>void api("employees/"+row.id+"/devices","PATCH",{allow:!row.allow_multiple_devices}).then(()=>query.reload()).catch(e=>setError((e as Error).message))}/>,
+      <label key={"active-"+row.id} className="admin-checkbox"><input type="checkbox" aria-label={row.active?"تعطيل "+row.name:"تفعيل "+row.name} checked={!!row.active} disabled={!row.account_ready||busy||row.role==="owner"} onChange={()=>void api("employees/"+row.id,"PATCH",{active:!row.active}).then(()=>query.reload()).catch(e=>setError((e as Error).message))}/></label>,
       <button key={"sessions-"+row.id} type="button" onClick={()=>setDetails(row)}>عرض {row.active_sessions??0} جلسات</button>,
-    ])}/><Pager page={page} setPage={value=>{setPage(value);setSelected([]);}} more={rows.length===80}/></QueryState>
+    ])}/><Pager page={page} setPage={setPage} more={rows.length===80}/></QueryState>
   </section>
   {details&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={"جلسات "+details.name}><section className="admin-card"><div className="admin-section-head"><h2>جلسات {details.name}</h2><button type="button" onClick={()=>setDetails(null)}>إغلاق</button></div><DeviceDetails key={details.id} employee={details.id} protectedOwner={details.role==="owner"&&details.id!==user.id}/></section></div>}</AdminPage>;
 }
