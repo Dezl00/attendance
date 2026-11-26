@@ -52,7 +52,7 @@ export async function authenticate(tx: DB, req: Request, write = false): Promise
   const row = await one(tx,`SELECT u.id,u.role,u.change_required,u.locale,d.id AS device,s.id AS session
     FROM users u JOIN sessions s ON s.user_id=u.id JOIN devices d ON d.id=s.device_id
     WHERE s.token_hash=$1 AND d.key_hash=$2 AND d.unbound_at IS NULL AND s.revoked_at IS NULL
-    AND s.expires_at>now() AND u.active ${write ? "FOR UPDATE OF u,s,d" : ""}`,[digest(token),digest(key)]);
+    AND u.active ${write ? "FOR UPDATE OF u,s,d" : ""}`,[digest(token),digest(key)]);
   requireThat(row,401,"login_required");
   await tx.query("UPDATE devices SET last_seen=now() WHERE id=$1 AND (last_seen IS NULL OR last_seen < now()-interval '5 minutes')",[row.device]);
   return row as Auth;
@@ -89,7 +89,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
     const token = secret();
     await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL"+
       (multipleDevices ? " AND device_id=$2" : ""),multipleDevices ? [u.id,d.id] : [u.id]);
-    await tx.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '12 hours')",[u.id,d.id,digest(token)]);
+    await tx.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '100 years')",[u.id,d.id,digest(token)]);
     await tx.query("UPDATE devices SET last_seen=now(),ip=$2 WHERE id=$1",[d.id,ip]);
     await tx.query("UPDATE users SET last_login=now() WHERE id=$1",[u.id]);
     await tx.query("DELETE FROM login_limits WHERE key=$1",[rateKeys[0]]);

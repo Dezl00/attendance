@@ -8,6 +8,7 @@ import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+const persistentSessionAge=2_147_000_000;
 function sessionCookie(res:Response,req:Request,name:string,val:string,age:number) {
   const secure=new URL(process.env.PUBLIC_ORIGIN??req.url).protocol==="https:" || (process.env.NODE_ENV==="production" && !process.env.LOCAL_DATABASE_DIR);
   res.headers.append("Set-Cookie",name+"="+val+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+age+(secure?"; Secure":""));
@@ -39,7 +40,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const v=z.object({old:z.string().max(128),password:passwordInput}).parse(body);
     const token=await changePassword(db,a,v.old,v.password);
     const mobile=req.headers.has("authorization"),res=ok(mobile?{token}:{ok:true});
-    if(!mobile)sessionCookie(res,req,"ba-session",token,43200);return res;
+    if(!mobile)sessionCookie(res,req,"ba-session",token,persistentSessionAge);return res;
   }
   requireThat(!a.change_required,403,"change_password");
   if(route==="me/quick-login" && del){
@@ -186,7 +187,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(!id && get) {
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
       return ok((await db.query(`SELECT ${employeeFields},allow_multiple_devices,
-        (SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at>now()) active_sessions
+        (SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY name,id LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
     }
@@ -362,17 +363,26 @@ export async function dispatch(req:Request,parts:string[]) {
         const row=await one(db,"SELECT u.id,u.role,u.allow_multiple_devices,d.id AS device FROM users u JOIN devices d ON d.user_id=u.id WHERE u.active AND d.unbound_at IS NULL AND d.quick_hash=$1 AND d.key_hash=$2 AND md5(u.password_hash)=d.quick_password_version FOR UPDATE OF u,d",[digest(credential),digest(req.headers.get("x-installation")??"")]);
         requireThat(row,401,"invalid_login"); const token=secret();
         await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND (device_id=$2 OR $3::boolean) AND revoked_at IS NULL",[row.id,row.device,row.role==="employee"&&!row.allow_multiple_devices]);
-        await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '12 hours')",[row.id,row.device,digest(token)]);
+        await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '100 years')",[row.id,row.device,digest(token)]);
         await audit(db,row.id,"login",row.device);
         return json({token,installation:req.headers.get("x-installation"),user:await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[row.id])});
       });
     }
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
-      const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,43200);sessionCookie(res,req,"ba-device",l.installation,31536000);}return res;
+      const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,persistentSessionAge);sessionCookie(res,req,"ba-device",l.installation,persistentSessionAge);}return res;
     }
     for(let attempt=0;;attempt++){
-      try{return await (await store()).transaction(async db=>data(db,await authenticate(db,req,!read),req,parts,body));}
+      try{
+        const response=await (await store()).transaction(async db=>data(db,await authenticate(db,req,!read),req,parts,body));
+        if(response.ok&&path!=="auth/logout"&&!req.headers.has("authorization")){
+          const token=req.headers.get("cookie")?.split(";").map(value=>value.trim()).find(value=>value.startsWith("ba-session="))?.slice("ba-session=".length);
+          const installation=req.headers.get("cookie")?.split(";").map(value=>value.trim()).find(value=>value.startsWith("ba-device="))?.slice("ba-device=".length);
+          if(token)sessionCookie(response,req,"ba-session",token,persistentSessionAge);
+          if(installation)sessionCookie(response,req,"ba-device",installation,persistentSessionAge);
+        }
+        return response;
+      }
       catch(error){
         const code=(error as {code?:string}).code;
         if(path!=="me/quick-login"||attempt>=2||!["40P01","40001"].includes(code??""))throw error;

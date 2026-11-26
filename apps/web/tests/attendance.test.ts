@@ -337,11 +337,11 @@ test("one database serves native and browser workflows with audited decisions",a
       assert.equal((await request("notifications/send","POST",{title:"Test",body:"Test"},browser)).data.error,"push_not_configured");
     }finally{globalThis.fetch=originalFetch;if(originalAccount===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;else process.env.FIREBASE_SERVICE_ACCOUNT_JSON=originalAccount;}
   });
-  await t.test("auto-checkout waits five hours after project end even across midnight",async()=>{
+  await t.test("auto-checkout waits six hours after project end even across midnight",async()=>{
     await db.query("UPDATE projects SET end_time='22:00' WHERE id=$1",[B.id]);
     const record=await one(db,`INSERT INTO attendance(user_id,work_day,in_at,in_project,policy_id)
       VALUES($1,'2026-12-06','2026-12-06T14:00:00+03:00',$2,(SELECT max(id) FROM policies)) RETURNING id`,[owner.id,B.id]);
-    const deadline=new Date("2026-12-07T03:00:00+03:00");
+    const deadline=new Date("2026-12-07T04:00:00+03:00");
     assert.equal((await autoCheckout(db,new Date(+deadline-1000))).closed,0);
     assert.equal((await autoCheckout(db,deadline)).closed,1);
     const closed=await one(db,"SELECT out_at,overtime_minutes FROM attendance WHERE id=$1",[record.id]);

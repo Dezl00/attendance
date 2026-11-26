@@ -57,8 +57,8 @@ export function DeviceDetails({employee,protectedOwner=false}:{employee:string;p
       {!protectedOwner&&query.data?.role==="employee"&&<label className="admin-checkbox"><input type="checkbox" checked={query.data.allow_multiple_devices} onChange={event=>void api("employees/"+employee+"/devices","PATCH",{allow:event.target.checked}).then(()=>query.reload())}/><span>السماح بتسجيل الدخول من أجهزة متعددة</span></label>}
       <Grid headers={["label","platform","version","linked_at","last_seen","ip","status"].map(t)} rows={(query.data?.devices??[]).map(d=>[
         d.label,d.platform,d.version||"—",formatStamp(d.linked_at,locale),formatStamp(d.last_seen,locale),<bdi key={d.id}>{d.ip||"—"}</bdi>,t(d.unbound_at?"unlinked":"linked"),
-      ])}/><h3>{t("sessions")}</h3><Grid headers={["created_at","expires_at","revoked_at","status"].map(t)} rows={(query.data?.sessions??[]).map(s=>[
-        formatStamp(s.created_at,locale),formatStamp(s.expires_at,locale),formatStamp(s.revoked_at,locale),t(s.active?"active":"inactive"),
+      ])}/><h3>{t("sessions")}</h3><Grid headers={["created_at","revoked_at","status"].map(t)} rows={(query.data?.sessions??[]).map(s=>[
+        formatStamp(s.created_at,locale),formatStamp(s.revoked_at,locale),t(s.active?"active":"inactive"),
       ])}/>
     </QueryState></section>;
 }
