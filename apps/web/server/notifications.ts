@@ -105,8 +105,10 @@ export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date
     : minute>=minuteOf(project.end_time)-10&&minute<=minuteOf(project.end_time));
   if(!due.length)return {sent:0,skipped:"outside_window"};
   serviceAccount();
-  const query=kind==="in"?`SELECT u.id,pt.token,pt.platform FROM users u JOIN push_tokens pt ON pt.user_id=u.id
-    WHERE u.active AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=u.id AND a.work_day=$1)
+  const query=kind==="in"?`SELECT u.id,pt.token,pt.platform FROM attendance previous
+    JOIN users u ON u.id=previous.user_id JOIN push_tokens pt ON pt.user_id=u.id
+    WHERE previous.work_day=$1::date-1 AND previous.in_project=ANY($2::uuid[]) AND u.active
+    AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=u.id AND a.work_day=$1)
     AND NOT EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='leave')
     AND (EXTRACT(DOW FROM $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='friday_work'))
     ORDER BY u.id`: `SELECT u.id,pt.token,pt.platform FROM attendance a JOIN users u ON u.id=a.user_id JOIN push_tokens pt ON pt.user_id=u.id
@@ -114,7 +116,7 @@ export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date
     AND NOT EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='leave')
     AND (EXTRACT(DOW FROM $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='friday_work'))
     ORDER BY u.id`;
-  const users=(await db.query(query,kind==="in"?[day]:[day,due.map(project=>project.id)])).rows;
+  const users=(await db.query(query,[day,due.map(project=>project.id)])).rows;
   let sent=0,failed=0,removed=0;
   for(const row of users){
     const values=[row.id,day,kind,row.token];

@@ -300,21 +300,31 @@ test("one database serves native and browser workflows with audited decisions",a
         await expect(request("push/token","DELETE",{token:employeeToken},newDevice));
       });
       sent.length=0;
+      const policyId=(await one(db,"SELECT id FROM policies ORDER BY id DESC LIMIT 1")).id;
+      await db.query("UPDATE projects SET start_time='09:00',end_time='18:00' WHERE id=$1",[B.id]);
+      await db.query(`INSERT INTO attendance(user_id,work_day,in_at,out_at,in_project,policy_id) VALUES
+        ($1,'2026-11-15','2026-11-15T06:00:00+03:00','2026-11-15T15:00:00+03:00',$2,$5),
+        ($3,'2026-11-15','2026-11-15T09:00:00+03:00','2026-11-15T18:00:00+03:00',$4,$5)`,[owner.id,A.id,alice.id,B.id,policyId]);
+      const reminderEmployeeToken="reminder:"+"c".repeat(60);
+      await db.query("INSERT INTO push_tokens(user_id,token,platform) VALUES($1,$2,'android')",[alice.id,reminderEmployeeToken]);
       const time=new Date("2026-11-16T03:15:00Z");
       const first=await sendAttendanceReminders(db,"in",time);assert.equal(first.sent,1);assert.equal(first.failed,1);
       failLegacy=false;
       const retry=await sendAttendanceReminders(db,"in",time);assert.equal(retry.sent,1);
       assert.equal(sent.filter(x=>x===fid).length,1);assert.equal(sent.filter(x=>x===legacy).length,2);
       const again=await sendAttendanceReminders(db,"in",time);assert.equal(again.sent,0);
+      sent.length=0;
+      const later=await sendAttendanceReminders(db,"in",new Date("2026-11-16T06:10:00Z"));
+      assert.equal(later.eligible,1);assert.deepEqual(sent,[reminderEmployeeToken]);
       const out=await sendAttendanceReminders(db,"out",new Date("2026-11-16T12:10:00Z"));assert.equal(out.sent,0);
       assert.equal((await sendAttendanceReminders(db,"in",new Date("2026-11-16T10:00:00Z"))).skipped,"outside_window");
-      const policyId=(await one(db,"SELECT id FROM policies ORDER BY id DESC LIMIT 1")).id;
+      await db.query("INSERT INTO attendance(user_id,work_day,in_at,out_at,in_project,policy_id) VALUES($1,'2026-11-16','2026-11-16T09:00:00+03:00','2026-11-16T18:00:00+03:00',$2,$3)",[alice.id,B.id,policyId]);
       await db.query("INSERT INTO attendance(user_id,work_day,in_at,in_project,policy_id) VALUES($1,'2026-11-17','2026-11-17T06:00:00+03:00',$2,$3)",[alice.id,A.id,policyId]);
-      const reminderEmployeeToken="reminder:"+"c".repeat(60);
-      await db.query("INSERT INTO push_tokens(user_id,token,platform) VALUES($1,$2,'android')",[alice.id,reminderEmployeeToken]);
       sent.length=0;
       const missedIn=await sendAttendanceReminders(db,"in",new Date("2026-11-17T03:15:00Z"));
-      assert.equal(missedIn.eligible,2);assert.ok(!sent.includes(reminderEmployeeToken));
+      assert.equal(missedIn.eligible,0);
+      const alreadyCheckedIn=await sendAttendanceReminders(db,"in",new Date("2026-11-17T06:10:00Z"));
+      assert.equal(alreadyCheckedIn.eligible,0);assert.equal(sent.length,0);
       sent.length=0;
       const missedOut=await sendAttendanceReminders(db,"out",new Date("2026-11-17T11:50:00Z"));
       assert.equal(missedOut.eligible,1);assert.deepEqual(sent,[reminderEmployeeToken]);
