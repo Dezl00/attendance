@@ -156,7 +156,9 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     admin(a);
     if(!id && get) {
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
-      return ok((await db.query(`SELECT ${employeeFields} FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
+      return ok((await db.query(`SELECT ${employeeFields},allow_multiple_devices,
+        (SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL AND s.expires_at>now()) active_sessions
+        FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY name,id LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
     }
     if(id && !action && del){
