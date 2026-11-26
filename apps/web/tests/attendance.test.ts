@@ -7,6 +7,7 @@ import { hashPassword } from "../server/identity";
 import { distance,hours,lateness } from "../server/attendance";
 import { riyadhDay } from "../lib/schedule";
 import { sendAttendanceReminders } from "../server/notifications";
+import { autoCheckout } from "../server/auto-checkout";
 
 test("Riyadh schedule, geofence, grace and overtime remain independent",()=>{
   const day="2026-11-11",at=(time:string)=>new Date(day+"T"+time+":00+03:00");
@@ -335,6 +336,19 @@ test("one database serves native and browser workflows with audited decisions",a
       delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
       assert.equal((await request("notifications/send","POST",{title:"Test",body:"Test"},browser)).data.error,"push_not_configured");
     }finally{globalThis.fetch=originalFetch;if(originalAccount===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;else process.env.FIREBASE_SERVICE_ACCOUNT_JSON=originalAccount;}
+  });
+  await t.test("auto-checkout waits five hours after project end even across midnight",async()=>{
+    await db.query("UPDATE projects SET end_time='22:00' WHERE id=$1",[B.id]);
+    const record=await one(db,`INSERT INTO attendance(user_id,work_day,in_at,in_project,policy_id)
+      VALUES($1,'2026-12-06','2026-12-06T14:00:00+03:00',$2,(SELECT max(id) FROM policies)) RETURNING id`,[owner.id,B.id]);
+    const deadline=new Date("2026-12-07T03:00:00+03:00");
+    assert.equal((await autoCheckout(db,new Date(+deadline-1000))).closed,0);
+    assert.equal((await autoCheckout(db,deadline)).closed,1);
+    const closed=await one(db,"SELECT out_at,overtime_minutes FROM attendance WHERE id=$1",[record.id]);
+    assert.equal(new Date(closed.out_at).toISOString(),new Date("2026-12-06T22:00:00+03:00").toISOString());
+    assert.equal(closed.overtime_minutes,0);
+    const entry=await one(db,"SELECT detail FROM audit WHERE subject=$1 AND action='attendance_auto_checked_out'",[record.id]);
+    assert.equal(entry.detail.auto_checkout_after,deadline.toISOString());
   });
   await audit(db,owner.id,"verified");await assert.rejects(db.query("DELETE FROM audit WHERE action='verified'"));
 });
