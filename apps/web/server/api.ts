@@ -169,7 +169,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
         if(input.action==="revoke")await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=ANY($1::uuid[]) AND revoked_at IS NULL",[ids]);
         if(input.action==="alternate_device"){
           await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=ANY($1::uuid[]) AND revoked_at IS NULL",[ids]);
-          await tx.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL,quick_password_version=NULL WHERE user_id=ANY($1::uuid[]) AND unbound_at IS NULL",[ids]);
+          await tx.query("UPDATE devices SET unbound_at=COALESCE(unbound_at,now()),quick_hash=NULL,quick_password_version=NULL WHERE user_id=ANY($1::uuid[])",[ids]);
           await tx.query("UPDATE users SET allow_multiple_devices=false WHERE id=ANY($1::uuid[])");
         }
         if(input.action==="delete"){
