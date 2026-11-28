@@ -19,8 +19,8 @@ function ContractBadge({row}:{row:Row}){
 
 export function ContractsPage(){
   const t=useLabels(),{locale}=useWorkspace();
-  const [search,setSearch]=useState(""),[profession,setProfession]=useState(""),[page,setPage]=useState(1);
-  const term=useDebounced(search),params=new URLSearchParams({q:term,profession,page:String(page)});
+  const [search,setSearch]=useState(""),[profession,setProfession]=useState(""),[status,setStatus]=useState(""),[page,setPage]=useState(1);
+  const term=useDebounced(search),params=new URLSearchParams({q:term,profession,status,page:String(page)});
   const query=useData<Overview>("contracts?"+params.toString());
   const data=query.data;
   const cards=[
@@ -39,6 +39,9 @@ export function ContractsPage(){
       <Field label={t("contract_search")}><span className="contract-search"><Search size={16} aria-hidden="true"/><input type="search" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder={t("contract_search")}/></span></Field>
       <Field label={t("contract_profession")}><select value={profession} onChange={event=>{setProfession(event.target.value);setPage(1);}}>
         <option value="">{t("all_professions")}</option>{(data?.professions??[]).map(value=><option key={value} value={value}>{types.includes(value)?t(value):value}</option>)}
+      </select></Field>
+      <Field label={t("contract_status_filter")}><select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}>
+        <option value="">{t("all_contract_statuses")}</option>{(["active","soon","expired","pending","missing"] as const).map(value=><option key={value} value={value}>{t(`contract_${value}`)}</option>)}
       </select></Field>
     </section>
     <section className="admin-card contract-table-card"><QueryState query={query}>

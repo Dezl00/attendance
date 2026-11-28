@@ -63,7 +63,9 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="contracts" && get){
     admin(a);
     const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")??1);
-    return ok(await contractOverview(db,{query:(url.searchParams.get("q")??"").slice(0,140),profession:(url.searchParams.get("profession")??"").slice(0,200),offset:(page-1)*80}));
+    const status=url.searchParams.get("status")??"";
+    requireThat(!status||["active","soon","expired","pending","missing"].includes(status),422,"invalid_fields");
+    return ok(await contractOverview(db,{query:(url.searchParams.get("q")??"").slice(0,140),profession:(url.searchParams.get("profession")??"").slice(0,200),status,offset:(page-1)*80}));
   }
   if(route==="notifications/sent" && get){
     admin(a);

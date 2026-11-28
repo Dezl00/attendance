@@ -286,7 +286,7 @@ html[data-theme=dark] {
 .contract-stat--active .contract-stat-icon { color: var(--good); background: var(--good-bg); }
 .contract-stat--soon .contract-stat-icon { color: var(--warn); background: var(--warn-bg); }
 .contract-stat--expired .contract-stat-icon { color: var(--bad); background: var(--bad-bg); }
-.contract-filters { display: grid; grid-template-columns: minmax(0,2fr) minmax(190px,1fr); align-items: end; gap: 12px; }
+.contract-filters { display: grid; grid-template-columns: minmax(0,2fr) repeat(2,minmax(190px,1fr)); align-items: end; gap: 12px; }
 .contract-search { position: relative; display: flex; align-items: center; }
 .contract-search svg { position: absolute; inset-inline-start: 12px; color: var(--muted); pointer-events: none; }
 .contract-search input { width: 100%; padding-inline-start: 38px !important; }

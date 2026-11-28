@@ -25,7 +25,7 @@ export function contractStatus(start: string | null, end: string | null, today: 
   return "active";
 }
 
-export async function contractOverview(db: DB, input: { query: string; profession: string; offset: number; today?: string }) {
+export async function contractOverview(db: DB, input: { query: string; profession: string; status: string; offset: number; today?: string }) {
   const today = input.today ?? riyadhDay();
   const result = await db.query<{id:string;name:string;employee_no:string;phone:string|null;national_id:string|null;employee_type:string;job_title:string|null;contract_start:string|null;contract_end:string|null}>(
     `SELECT id,name,employee_no,phone,national_id,employee_type,job_title,contract_start,contract_end
@@ -46,7 +46,7 @@ export async function contractOverview(db: DB, input: { query: string; professio
   for (const person of people) if (person.status in counts) counts[person.status as keyof typeof counts]++;
   const professions=[...new Set(people.map(person=>person.profession).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   const term=latinDigits(input.query.trim()).toLocaleLowerCase();
-  const filtered=people.filter(person=>(!term||person.searchable.some(value=>value.includes(term)))&&(!input.profession||person.profession===input.profession));
+  const filtered=people.filter(person=>(!term||person.searchable.some(value=>value.includes(term)))&&(!input.profession||person.profession===input.profession)&&(!input.status||person.status===input.status));
   const rows=filtered.slice(input.offset,input.offset+80).map(({searchable:_,...person})=>person);
   return {rows,counts,professions,more:filtered.length>input.offset+80};
 }
