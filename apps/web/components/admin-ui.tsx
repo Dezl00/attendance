@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Activity, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
@@ -45,6 +45,7 @@ const extra: Record<string, [string,string]> = {
   report_period:["نوع الفترة","Period"],report_content:["محتوى التقرير","Report content"],month:["الشهر","Month"],late_only:["التأخر","Late arrival"],
   all_present:["كل الحضور","All present"],only_late:["المتأخرون فقط","Late only"],not_late:["غير المتأخرين","On time"],filter:["تصفية","Filters"],close:["إغلاق","Close"],
   personal_email:["البريد الشخصي","Personal email"],department:["القسم","Department"],job_title:["المسمى الوظيفي","Job title"],bank_account:["الحساب البنكي","Bank account"],nationality:["الجنسية","Nationality"],national_id:["رقم الهوية / الإقامة","National ID / residence permit"],residence_expiry:["انتهاء الإقامة","Residence permit expiry"],passport_number:["رقم جواز السفر","Passport number"],passport_expiry:["انتهاء الجواز","Passport expiry"],gender:["الجنس","Gender"],birth_date:["تاريخ الميلاد","Date of birth"],residency_status:["حالة الإقامة","Residency status"],marital_status:["الحالة الاجتماعية","Marital status"],address_street:["الشارع","Street"],address_country:["الدولة","Country"],address_city:["المدينة","City"],address_state:["الولاية / المنطقة","State / region"],address_postal_code:["الرمز البريدي","Postal code"],contract_reference:["مرجع العقد","Contract reference"],contract_start:["بدء العقد","Contract start"],contract_end:["انتهاء العقد","Contract end"],contract_type:["نوع العقد","Contract type"],insurance_document_no:["رقم وثيقة التأمين","Insurance document number"],insurance_expiry:["انتهاء التأمين","Insurance expiry"],contract_file:["ملف العقد","Contract file"],contract_file_name:["العقد المرفق","Attached contract"],upload_contract:["إرفاق العقد","Attach contract"],replace_contract:["استبدال العقد","Replace contract"],
+  contracts:["العقود","Contracts"],contract_search:["البحث بالاسم أو الرقم أو الهوية","Search by name, number, or ID"],contract_profession:["المهنة","Profession"],all_professions:["كل المهن","All professions"],contract_active:["ساري","Active"],contract_soon:["قارب","Expiring soon"],contract_expired:["منتهي","Expired"],contract_pending:["لم يبدأ","Not started"],contract_missing:["غير محدد","Not set"],contracts_active:["العقود السارية","Active contracts"],contracts_soon:["تقترب من الانتهاء","Expiring soon"],contracts_expired:["العقود المنتهية","Expired contracts"],contract_expiry_hint:["تنبيه مبكر قبل انتهاء العقد بـ ٦٥ يومًا","Alert 65 days before contract expiry"],days_remaining:["متبقي","remaining"],day_count:["يوم","days"],
   account_toggle:["حالة الدخول","Account access"],disable_account:["تعطيل الحساب","Disable account"],enable_account:["تفعيل الحساب","Enable account"],no_phone:["بدون رقم هاتف","No phone"],no_login_account:["لا يوجد حساب دخول حتى إضافة هاتف","No login until a phone is added"],phone_required_to_create_account:["لن يُنشأ حساب الدخول إلا بعد إضافة رقم هاتف فريد.","A login account is created after a unique phone number is added."],
 };
 export const types = ["worker","supervisor","engineer","administrative"];
@@ -62,12 +63,12 @@ export function formatStamp(value:unknown, locale:string) {
 }
 export const adminSections = [
   ["","dashboard"],["employees","employees"],["projects","projects"],["attendance","attendance"],["reports","reports"],["reviews","reviews"],["leaves","leave_requests"],["complaints","complaints"],["salaries","salary"],
-  ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],
+  ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],["contracts","contracts"],
 ];
-const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine];
+const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine,FileText];
 const adminGroups=[
   {label:["نظرة عامة","Overview"],items:[0]},
-  {label:["إدارة العمل","Workforce"],items:[1,2,3,4]},
+  {label:["إدارة العمل","Workforce"],items:[1,2,3,4,15]},
   {label:["الطلبات والمتابعة","Requests"],items:[5,6,7,14]},
   {label:["إعدادات النظام","System"],items:[8,9,10,11,12,13]},
 ];

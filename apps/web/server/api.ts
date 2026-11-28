@@ -4,6 +4,7 @@ import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchem
 import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEvent, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
+import { contractOverview } from "./contracts";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 
@@ -59,6 +60,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a));
+  if(route==="contracts" && get){
+    admin(a);
+    const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")??1);
+    return ok(await contractOverview(db,{query:(url.searchParams.get("q")??"").slice(0,140),profession:(url.searchParams.get("profession")??"").slice(0,200),offset:(page-1)*80}));
+  }
   if(route==="notifications/sent" && get){
     admin(a);
     return ok((await db.query(`SELECT id,title,body,image_url,audience,recipient_count,device_count,sent_devices,failed_devices,removed_devices,legacy,created_at
@@ -355,7 +361,7 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
-    if(["auth","employees","projects","dashboard"].includes(parts[0])||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
+    if(["auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);

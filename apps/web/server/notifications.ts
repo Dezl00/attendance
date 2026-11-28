@@ -1,6 +1,8 @@
 import { createSign } from "node:crypto";
 import { z } from "zod";
 import { audit, migrate, one, Problem, type DB } from "./db";
+import { contractDate, contractDayDifference, contractExpiryWindow } from "./contracts";
+import { riyadhDay } from "../lib/schedule";
 
 const fidPattern=/^[cdef][\w-]{21}$/;
 export const pushIdentifier=z.union([z.string().regex(fidPattern),z.string().min(40).max(4096)]);
@@ -10,7 +12,7 @@ export const pushRegistration=z.discriminatedUnion("platform",[
 ]);
 
 type ServiceAccount={project_id:string;client_email:string;private_key:string;token_uri?:string};
-type PushMessage={title:string;body:string;imageUrl?:string|null;destination?:"leaves"|"complaints"|"corrections"|"salaries"|"attendance";recipient?:string;notificationId?:string};
+type PushMessage={title:string;body:string;imageUrl?:string|null;destination?:"leaves"|"complaints"|"corrections"|"salaries"|"attendance"|"contracts";recipient?:string;notificationId?:string};
 type PushTarget={token:string;platform:"android"|"web";recipient?:string;notificationId?:string};
 let oauth:{value:string;expires:number}|undefined;
 let schema:Promise<void>|undefined;
@@ -72,6 +74,39 @@ export async function sendUserNotification(db:DB,userId:string,input:PushMessage
 export async function sendAdminNotification(db:DB,input:PushMessage) {
   const admins=(await db.query("SELECT id FROM users WHERE active AND role IN ('admin','owner')")).rows;
   for(const admin of admins)await sendUserNotification(db,String(admin.id),input);
+}
+export async function sendContractExpiryAlerts(db:DB,now=new Date()) {
+  const today=riyadhDay(now);
+  const employees=(await db.query<{id:string;name:string;contract_start:string|null;contract_end:string|null}>(
+    "SELECT id,name,contract_start,contract_end FROM users WHERE role='employee' AND deleted_at IS NULL AND contract_end IS NOT NULL"
+  )).rows;
+  const due=employees.flatMap(employee=>{
+    const start=contractDate(employee.contract_start),end=contractDate(employee.contract_end);
+    if(!end||(start&&start>today))return [];
+    const days=contractDayDifference(end,today);
+    return days>=0&&days<=contractExpiryWindow?[{...employee,end,days}]:[];
+  });
+  if(!due.length)return {eligible:0,notifications:0,failed:0};
+  const admins=(await db.query<{id:string;locale:string}>("SELECT id,locale FROM users WHERE active AND role IN ('admin','owner') ORDER BY id")).rows;
+  let notifications=0,failed=0;
+  for(const employee of due)for(const recipient of admins){
+    const claim=await db.query("INSERT INTO contract_expiry_alerts(user_id,contract_end,admin_id) VALUES($1,$2::date,$3) ON CONFLICT(user_id,contract_end,admin_id) DO UPDATE SET claimed_at=now() WHERE contract_expiry_alerts.sent_at IS NULL AND contract_expiry_alerts.claimed_at<now()-interval '5 minutes' RETURNING admin_id",[employee.id,employee.end,recipient.id]);
+    if(!claim.rows.length)continue;
+    try{
+      const arabic=recipient.locale!=="en";
+      await sendUserNotification(db,String(recipient.id),{
+        destination:"contracts",
+        title:arabic?"اقتراب انتهاء عقد":"Contract expiring soon",
+        body:arabic?`عقد ${employee.name} ينتهي خلال ${employee.days} يومًا (${employee.end}).`:`${employee.name}'s contract ends in ${employee.days} days (${employee.end}).`,
+      });
+      await db.query("UPDATE contract_expiry_alerts SET sent_at=now() WHERE user_id=$1 AND contract_end=$2::date AND admin_id=$3",[employee.id,employee.end,recipient.id]);
+      notifications++;
+    }catch(error){
+      failed++;
+      console.error("[contract-expiry-notification]",error instanceof Error?error.message:"send_failed");
+    }
+  }
+  return {eligible:due.length,notifications,failed};
 }
 export async function registerPushToken(db:DB,userId:string,token:string,platform:"android"|"web") {
   await db.query(`INSERT INTO push_tokens(user_id,token,platform) VALUES($1,$2,$3)

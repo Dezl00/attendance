@@ -1,0 +1,22 @@
+name: Contract expiry alerts
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  send-contract-alerts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify administrators about contracts expiring within 65 days
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          test -n "$CRON_SECRET"
+          curl --fail-with-body --silent --show-error --max-time 300 \
+            -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            https://be-gro.vercel.app/api/cron/contracts

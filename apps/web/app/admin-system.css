@@ -277,6 +277,27 @@ html[data-theme=dark] {
 .admin-page .admin-pager { padding-top: 12px; border-top: 1px solid var(--admin-line); }
 .admin-dashboard-overview { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, .8fr); gap: 12px; }
 .admin-dashboard-lower { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.contract-window-note { display: inline-flex; align-items: center; min-height: 32px; padding: 5px 10px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 11px; font-weight: 500; }
+.contract-stats { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 11px; }
+.contract-stat { display: grid; grid-template-columns: 38px minmax(0,1fr) auto; align-items: center; gap: 11px; min-height: 82px; padding: 15px 17px; border-radius: 12px; background: var(--admin-panel); }
+.contract-stat-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; }
+.contract-stat-label { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.contract-stat strong { font-size: 25px; font-variant-numeric: tabular-nums; font-weight: 600; line-height: 1; }
+.contract-stat--active .contract-stat-icon { color: var(--good); background: var(--good-bg); }
+.contract-stat--soon .contract-stat-icon { color: var(--warn); background: var(--warn-bg); }
+.contract-stat--expired .contract-stat-icon { color: var(--bad); background: var(--bad-bg); }
+.contract-filters { display: grid; grid-template-columns: minmax(0,2fr) minmax(190px,1fr); align-items: end; gap: 12px; }
+.contract-search { position: relative; display: flex; align-items: center; }
+.contract-search svg { position: absolute; inset-inline-start: 12px; color: var(--muted); pointer-events: none; }
+.contract-search input { width: 100%; padding-inline-start: 38px !important; }
+.contract-table-card { min-width: 0; }
+.contract-table-card .admin-table { min-width: 760px; }
+.contract-status { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 26px; padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.contract-status small { font-size: 10px; font-weight: 500; opacity: .9; }
+.contract-status--active { color: var(--good); background: var(--good-bg); }
+.contract-status--soon { color: var(--warn); background: var(--warn-bg); }
+.contract-status--expired { color: var(--bad); background: var(--bad-bg); }
+.contract-status--pending,.contract-status--missing { color: var(--muted); background: var(--admin-panel-soft); }
 .admin-trend-panel { min-height: 252px; }
 .admin-trend-panel .admin-section-head p { margin-top: 3px; color: var(--muted); font-size: 11px; }
 .admin-trend-panel .admin-field { min-width: 145px; }
@@ -351,6 +372,11 @@ html[data-theme=dark] {
   .admin-metric strong { font-size: 24px; }
   .admin-page .admin-table { min-width: 620px; }
   .admin-page .admin-fields,.admin-page .employee-picker { grid-template-columns: minmax(0,1fr); }
+  .contract-stats,.contract-filters { grid-template-columns: minmax(0,1fr); }
+  .contract-stat { min-height: 68px; padding: 12px 14px; }
+  .contract-stat strong { font-size: 23px; }
+  .contract-table-card .admin-table { min-width: 700px; }
+  .contract-window-note { font-size: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-new(root) { animation-duration: .01ms; }
