@@ -17,18 +17,51 @@ function sessionCookie(res:Response,req:Request,name:string,val:string,age:numbe
 const review=z.object({approve:z.boolean(),reason:z.string().trim().min(1).max(800)});
 const idCheck=(s:string|undefined)=>z.uuid().parse(s);
 const listing=(u:URL)=>{const page=z.coerce.number().int().min(1).max(100000).parse(u.searchParams.get("page")??1);return (page-1)*80;};
+async function profile(db: DB, a: Auth, req: Request) {
+  const encoded=req.headers.get("x-device-model");
+  if(encoded && encoded.length<=1080 && req.headers.has("authorization")){
+    let label="";
+    try{label=decodeURIComponent(encoded).trim();}catch{/* Ignore invalid optional metadata. */}
+    if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
+      await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
+  }
+  return one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]);
+}
+
+async function today(db: DB, a: Auth) {
+  const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,pi.start_time::text start_time,pi.end_time::text end_time,r.net_minutes,
+    CASE WHEN (SELECT late_enabled FROM policies ORDER BY id DESC LIMIT 1) THEN r.late_minutes ELSE NULL END late_minutes
+    FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
+    WHERE r.user_id=$1 AND (r.work_day=$2 OR r.out_at IS NULL) ORDER BY (r.out_at IS NULL) DESC,r.work_day DESC LIMIT 1`,[a.id,riyadhDay()]);
+  const day=riyadhDay(), exception=await one(db,"SELECT kind FROM exceptions WHERE user_id=$1 AND work_day=$2",[a.id,day]);
+  const off=exception?.kind==="leave" || (new Date(day).getUTCDay()===5 && exception?.kind!=="friday_work");
+  const startTime=rec?.start_time??"06:00",endTime=rec?.end_time??"15:00";
+  return {scheduled_minutes:off?0:hours(new Date(day+`T${startTime.slice(0,5)}:00+03:00`),new Date(day+`T${endTime.slice(0,5)}:00+03:00`),day,startTime,endTime).net,record:rec??null,day,max_accuracy:(await currentPolicy(db)).max_accuracy};
+}
+
+async function history(db: DB, a: Auth, url: URL) {
+  const target=url.searchParams.get("employee")??a.id;
+  if(target!==a.id)admin(a);
+  const p=await currentPolicy(db);
+  const result=await db.query(`SELECT r.id,r.work_day::text,r.in_at,r.out_at,r.net_minutes,r.actual_minutes,r.overtime_minutes,r.corrected,
+    CASE WHEN $2::boolean THEN r.late_minutes ELSE NULL END late_minutes,
+    pi.name in_project,po.name out_project FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
+      WHERE user_id=$1 AND ($4::date IS NULL OR work_day>=$4::date) AND ($5::date IS NULL OR work_day<=$5::date)
+      ORDER BY work_day DESC LIMIT 80 OFFSET $3`,[idCheck(target),p.late_enabled,listing(url),
+        url.searchParams.has("from")?z.iso.date().parse(url.searchParams.get("from")):null,
+        url.searchParams.has("to")?z.iso.date().parse(url.searchParams.get("to")):null]);
+  return result.rows;
+}
+
+async function projects(db: DB, all: boolean) {
+  return (await db.query("SELECT * FROM projects WHERE deleted_at IS NULL "+(all?"":"AND active")+" ORDER BY name,id")).rows;
+}
+
 async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Response> {
   const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH",del=req.method==="DELETE";
   const ok=(v:unknown={ok:true})=>json(v);
   if(route==="me" && get) {
-    const encoded=req.headers.get("x-device-model");
-    if(encoded && encoded.length<=1080 && req.headers.has("authorization")){
-      let label="";
-      try{label=decodeURIComponent(encoded).trim();}catch{/* Ignore invalid optional metadata. */}
-      if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
-        await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
-    }
-    return ok(await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]));
+    return ok(await profile(db,a,req));
   }
   if(route==="me/profile" && patch){
     throw new Problem(403,"profile_read_only");
@@ -44,6 +77,16 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(!mobile)sessionCookie(res,req,"ba-session",token,persistentSessionAge);return res;
   }
   requireThat(!a.change_required,403,"change_password");
+  if(route==="session/overview" && get) {
+    const historyUrl = new URL(req.url);
+    historyUrl.search = "";
+    return ok({
+      me: await profile(db,a,req),
+      "attendance/today": await today(db,a),
+      projects: await projects(db,false),
+      "attendance/history": await history(db,a,historyUrl),
+    });
+  }
   if(route==="me/quick-login" && del){
     await db.query("UPDATE devices SET quick_hash=NULL,quick_password_version=NULL WHERE id=$1",[a.device]);
     return ok();
@@ -156,7 +199,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(section==="projects" && !action) {
     if(get && !id) {
       const all=isAdmin(a) && url.searchParams.get("all")==="1";
-      return ok((await db.query("SELECT * FROM projects WHERE deleted_at IS NULL "+(all?"":"AND active")+" ORDER BY name,id")).rows);
+      return ok(await projects(db,all));
     }
     if(id && del){admin(a);const removed=await one(db,"UPDATE projects SET deleted_at=now(),active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",[idCheck(id)]);requireThat(removed,404,"not_found");await audit(db,a.id,"project_deleted",id);return ok();}
     if((post&&!id)||(patch&&id)) return ok(await saveProject(db,a,body,id?idCheck(id):undefined));
@@ -244,14 +287,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     }
   }
   if(route==="attendance/today" && get) {
-    const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,pi.start_time::text start_time,pi.end_time::text end_time,r.net_minutes,
-      CASE WHEN (SELECT late_enabled FROM policies ORDER BY id DESC LIMIT 1) THEN r.late_minutes ELSE NULL END late_minutes
-      FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
-      WHERE r.user_id=$1 AND (r.work_day=$2 OR r.out_at IS NULL) ORDER BY (r.out_at IS NULL) DESC,r.work_day DESC LIMIT 1`,[a.id,riyadhDay()]);
-    const day=riyadhDay(), exception=await one(db,"SELECT kind FROM exceptions WHERE user_id=$1 AND work_day=$2",[a.id,day]);
-    const off=exception?.kind==="leave" || (new Date(day).getUTCDay()===5 && exception?.kind!=="friday_work");
-    const startTime=rec?.start_time??"06:00",endTime=rec?.end_time??"15:00";
-    return ok({scheduled_minutes:off?0:hours(new Date(day+`T${startTime.slice(0,5)}:00+03:00`),new Date(day+`T${endTime.slice(0,5)}:00+03:00`),day,startTime,endTime).net,record:rec??null,day,max_accuracy:(await currentPolicy(db)).max_accuracy});
+    return ok(await today(db,a));
   }
   if(route==="attendance/events" && post) {
     requireThat(!body?.user_id || body.user_id===a.id,403,"forbidden");
@@ -259,17 +295,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok(await submitEvent(db,a,eventInput.parse(body)));
   }
   if(route==="attendance/history" && get) {
-    const target=url.searchParams.get("employee")??a.id;
-    if(target!==a.id)admin(a);
-    const p=await currentPolicy(db);
-    const result=await db.query(`SELECT r.id,r.work_day::text,r.in_at,r.out_at,r.net_minutes,r.actual_minutes,r.overtime_minutes,r.corrected,
-      CASE WHEN $2::boolean THEN r.late_minutes ELSE NULL END late_minutes,
-      pi.name in_project,po.name out_project FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
-        WHERE user_id=$1 AND ($4::date IS NULL OR work_day>=$4::date) AND ($5::date IS NULL OR work_day<=$5::date)
-        ORDER BY work_day DESC LIMIT 80 OFFSET $3`,[idCheck(target),p.late_enabled,listing(url),
-          url.searchParams.has("from")?z.iso.date().parse(url.searchParams.get("from")):null,
-          url.searchParams.has("to")?z.iso.date().parse(url.searchParams.get("to")):null]);
-    return ok(result.rows);
+    return ok(await history(db,a,url));
   }
   if(route==="events" && get) {
     const all=url.searchParams.get("review")==="1";if(all)admin(a);
@@ -363,7 +389,7 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
-    if(["auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
+    if(["auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);

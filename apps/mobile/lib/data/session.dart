@@ -285,8 +285,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     try {
       if(_pendingPreferences!=null)await _savePreferences();
       final prefRevision=_preferenceRevision;
-      final profile = await api.refresh('me') as Json;
-      final results = await Future.wait([api.refresh('attendance/today'),api.refresh('projects'),api.refresh('attendance/history',query:{'page':'1'})]);
+      final overview = await api.refreshOverview();
+      final profile = overview['me'] as Json;
       if (owner != id) return;
       if (queue.any((row) => row['status'] == 'review')) {
         final remote = asRows(await api.json('events'));
@@ -300,7 +300,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       }
       if(prefRevision!=_preferenceRevision){profile['locale']=user?['locale'];profile['theme']=user?['theme'];}
       user = profile; _applyPreferences();
-      today = results[0] as Json; projects = asRows(results[1]); history = asRows(results[2]);
+      today = overview['attendance/today'] as Json; projects = asRows(overview['projects']); history = asRows(overview['attendance/history']);
       await Future.wait([local.save(id,'today',today),local.save(id,'projects',projects),local.save(id,'history',history),_persist()]);
       online = _hasLink; error = null; revision++;
       if(online && owner==id){

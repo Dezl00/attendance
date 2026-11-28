@@ -37,6 +37,11 @@ test("one database serves native and browser workflows with audited decisions",a
   const ownerMobile={authorization:"Bearer "+ownerNative.token,"x-installation":ownerNative.installation};
   assert.equal((await expect(request("me","GET",undefined,browser))).id,owner.id);
   assert.equal((await expect(request("me","GET",undefined,ownerMobile))).id,owner.id);
+  const overview = await expect(request("session/overview","GET",undefined,ownerMobile));
+  for (const path of ["me","attendance/today","projects","attendance/history"]) {
+    assert.deepEqual(overview[path],await expect(request(path,"GET",undefined,ownerMobile)));
+  }
+  await expect(request("session/overview"),401);
   const ownerAgain=await expect(request("auth/mobile","POST",{phone:ownerPhone,password},ownerMobile));
   await expect(request("me","GET",undefined,ownerMobile),401);
   ownerMobile.authorization="Bearer "+ownerAgain.token;

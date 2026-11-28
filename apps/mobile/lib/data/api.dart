@@ -101,7 +101,7 @@ class Api {
       request.followRedirects = false;
       if (installation != null) request.headers.set('x-installation', installation!);
       if (suppliedToken != null) request.headers.set('authorization', 'Bearer $suppliedToken');
-      if(path=='me' && method=='GET' && suppliedToken!=null && deviceModel!=null){
+      if((path=='me' || path=='session/overview') && method=='GET' && suppliedToken!=null && deviceModel!=null){
         request.headers.set('x-device-model',Uri.encodeComponent(deviceModel!));
       }
       if (body != null || method != 'GET') {
@@ -165,13 +165,36 @@ class Api {
     return _fetch(owner,key,memoryKey,path,query);
   }
 
-  Future<dynamic> _fetch(String owner,String key,String memoryKey,String path,Map<String,String>? query) {
+  Future<Json> refreshOverview() async {
+    final owner = cacheOwner;
+    const paths = ['me', 'attendance/today', 'projects', 'attendance/history'];
+    Future<Json>? overview;
+    Future<Json> load() async => await uncachedJson('session/overview') as Json;
+    final entries = await Future.wait(paths.map((path) async {
+      final query = path == 'attendance/history' ? {'page': '1'} : null;
+      if (owner == null) return MapEntry(path, await refresh(path, query: query));
+      final key = 'response:${endpoint(path, query)}';
+      final value = await _fetch(owner, key, '$owner:$key', path, query, load: () async {
+        try {
+          final data = await (overview ??= load());
+          return data[path];
+        } on Failure catch (error) {
+          if (error.status != 404) rethrow;
+          return uncachedJson(path, query: query);
+        }
+      });
+      return MapEntry(path, value);
+    }));
+    return Map.fromEntries(entries);
+  }
+
+  Future<dynamic> _fetch(String owner,String key,String memoryKey,String path,Map<String,String>? query, {Future<dynamic> Function()? load}) {
     final pending=_pending[memoryKey];
     if(pending!=null)return pending;
     final generation=_cacheGeneration;
     late Future<dynamic> task;
     task=() async {
-      final value=jsonDecode(utf8.decode(await request(path,query:query)));
+      final value=await (load == null ? uncachedJson(path,query:query) : load());
       if(cacheOwner!=owner || generation!=_cacheGeneration)throw const Failure('login_required');
       if(identical(_pending[memoryKey],task)){
         _memory[memoryKey]=value; _cachedAt[memoryKey]=DateTime.now(); _dirty.remove(memoryKey);

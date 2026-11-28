@@ -25,13 +25,17 @@ export function AttendanceAction(){
   const last=pending.at(-1),done=!!record?.out_at || last?.kind==="out";
   const kind=record?.in_at||last?.kind==="in"?"out":"in";
   const now = useClock();
+  const [checkInLockedUntil,setCheckInLockedUntil]=useState(0);
+  const coolingDown=checkInLockedUntil>(now?.getTime()??0);
   useEffect(() => {
     if (!completion) return;
     const timer = window.setTimeout(() => setCompletion(null), 1800);
     return () => window.clearTimeout(timer);
   }, [completion]);
   async function register(){
-    if(busy||done||!state)return;setBusy(true);setResult("");setError("");setCompletion(null);
+    if(busy||done||!state||Date.now()<checkInLockedUntil)return;
+    if(kind==="in")setCheckInLockedUntil(Date.now()+10_000);
+    setBusy(true);setResult("");setError("");setCompletion(null);
     try {
       const storage=window.attendanceStore,coords=await storage.locate();
       const event:Row={id:crypto.randomUUID(),user_id:user.id,device_id:device,kind,client_at:new Date().toISOString(),...coords,state:"waiting",offline:!online||!!last};
@@ -60,7 +64,7 @@ export function AttendanceAction(){
           <circle cx="60" cy="60" r="50" className="dial-track"/>
           <circle cx="60" cy="60" r="50" className="dial-progress" pathLength="100"/>
         </svg>
-        <button type="button" className="shift-trigger" disabled={busy || !!completion || !state || done} onClick={register}>
+        <button type="button" className="shift-trigger" disabled={busy || coolingDown || !!completion || !state || done} onClick={register}>
           {confirmed ? <Check className="shift-check"/> : <Fingerprint className="attendance-fingerprint"/>}
           <span>{tr(label)}</span>
         </button>

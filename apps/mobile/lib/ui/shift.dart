@@ -20,6 +20,7 @@ class ShiftCard extends StatefulWidget {
 
 class _ShiftCardState extends State<ShiftCard> {
   Timer? feedback;
+  Timer? checkInCooldown;
   Timer? ticker;
   @override void initState(){super.initState();ticker=Timer.periodic(const Duration(seconds:1),(_){if(mounted)setState((){});});}
   bool busy = false;
@@ -28,12 +29,18 @@ class _ShiftCardState extends State<ShiftCard> {
   @override
   void dispose() {
     feedback?.cancel();
+    checkInCooldown?.cancel();
     ticker?.cancel();
     super.dispose();
   }
 
   Future<void> register(String kind) async {
-    if (busy || success != null) return;
+    if (busy || success != null || checkInCooldown != null) return;
+    if (kind == 'in') {
+      checkInCooldown = Timer(const Duration(seconds: 10), () {
+        setState(() => checkInCooldown = null);
+      });
+    }
     setState(() => busy = true);
     try {
       final result = await widget.session.attend(kind);
@@ -195,6 +202,7 @@ class _ShiftCardState extends State<ShiftCard> {
                 FilledButton(
                   onPressed:
                       busy ||
+                          checkInCooldown != null ||
                           success != null ||
                           done ||
                           widget.sites.isEmpty ||

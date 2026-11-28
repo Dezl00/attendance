@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { Pool } from "pg";
-import { PGlite } from "@electric-sql/pglite";
 
 export interface DB {
   query<T extends Record<string, any> = Record<string, any>>(sql: string, values?: any[]): Promise<{ rows: T[] }>;
@@ -23,6 +22,7 @@ async function connect(): Promise<Store> {
     };
   }
   if (!process.env.LOCAL_DATABASE_DIR) throw new Error("Set DATABASE_URL or an explicit LOCAL_DATABASE_DIR for single-process development.");
+  const { PGlite } = await import("@electric-sql/pglite");
   const db = new PGlite(process.env.LOCAL_DATABASE_DIR);
   await db.waitReady;
   return { query: (q, v) => db.query(q, v), transaction: work => db.transaction(tx => work(tx)), close: () => db.close() };

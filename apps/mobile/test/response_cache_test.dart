@@ -15,6 +15,34 @@ class CachedApi extends Api {
   }
 }
 void main(){
+  for (final legacy in [false, true]) {
+    test('session refresh shares data with screen caches (legacy=$legacy)', () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final api = Api('http://127.0.0.1:${server.port}')..cacheOwner = 'employee';
+      final requests = <String>[];
+      final snapshot = {'me': {'id': 'employee'}, 'attendance/today': {'record': null},
+        'projects': [], 'attendance/history': []};
+      server.listen((request) async {
+        final path = request.uri.path.substring('/api/v1/'.length);
+        requests.add(path);
+        if (path == 'session/overview' && legacy) {
+          request.response.statusCode = 404;
+          request.response.write('{"error":"not_found"}');
+        } else {
+          request.response.write(jsonEncode(path == 'session/overview' ? snapshot : snapshot[path]));
+        }
+        await request.response.close();
+      });
+      try {
+        expect(await api.refreshOverview(), snapshot);
+        expect(await api.json('attendance/history', query: {'page': '1'}), []);
+        expect(requests.length, legacy ? 5 : 1);
+      } finally {
+        api.transport.close(force: true);
+        await server.close(force: true);
+      }
+    });
+  }
   test('device enrollment and removal send JSON with the installation credential',() async {
     final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);
     final api=Api('http://127.0.0.1:${server.port}')..installation='installation'..token='session';

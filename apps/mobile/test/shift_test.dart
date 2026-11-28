@@ -8,8 +8,41 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+class CheckInSession extends Fake implements Session {
+  @override
+  Json? today = {'record': null};
+  @override
+  List<Json> queue = [];
+  final attempts = <String>[];
+
+  @override
+  Future<Json> attend(String kind, {Json? project}) async {
+    attempts.add(kind);
+    today = {'record': {'in_at': DateTime.now().toIso8601String()}};
+    return {'status': 'approved'};
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('check-in starts immediately and locks checkout for ten seconds', (tester) async {
+    final session = CheckInSession();
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: SingleChildScrollView(
+      child: ShiftCard(session: session, sites: const [{}]),
+    ))));
+    final button = find.byType(FilledButton);
+    await tester.tap(button);
+    await tester.pump();
+    expect(session.attempts, ['in']);
+    await tester.pump(const Duration(seconds: 9));
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    await tester.tap(button);
+    expect(session.attempts, ['in']);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(button);
+    expect(session.attempts, ['in', 'out']);
+    await tester.pumpWidget(const SizedBox());
+  });
   for (final width in [320.0, 1024.0]) {
     testWidgets('pending shift shows capture times and elapsed hours stopped at checkout on $width', (tester) async {
       sqfliteFfiInit();
