@@ -1,3 +1,4 @@
+import { dailyVehicleAlerts } from "../../../../server/vehicles";
 import { timingSafeEqual } from "node:crypto";
 import { store } from "../../../../server/db";
 import { ensureNotificationSchema, sendAttendanceReminders } from "../../../../server/notifications";
@@ -13,6 +14,7 @@ export async function POST(request:Request) {
     if(input.kind!=="in"&&input.kind!=="out"&&input.kind!=="all")return Response.json({error:"invalid_kind"},{status:422});
     await ensureNotificationSchema();
     const db=await store();
+    if(new Date().getUTCHours()===16)await db.transaction(tx=>dailyVehicleAlerts(tx));
     let result,failed=0;
     const failureCount=(delivery:Awaited<ReturnType<typeof sendAttendanceReminders>>)=>"failed" in delivery?delivery.failed??0:0;
     if(input.kind==="all"){

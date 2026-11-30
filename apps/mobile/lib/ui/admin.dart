@@ -1,3 +1,4 @@
+import 'vehicles.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../data/api.dart';
@@ -88,6 +89,12 @@ class AdminMore extends StatelessWidget implements OwnPageHeader {
               'Administrators',
               Icons.admin_panel_settings_outlined,
               Directory(session: session, administrators: true),
+            ),
+            _go(
+              context,
+              'السيارات',
+              Icons.directions_car_outlined,
+              Vehicles(session: session),
             ),
             _go(
               context,
@@ -453,6 +460,7 @@ class _ManagementCard extends StatefulWidget {
     required this.reload,
     this.editable = true,
     this.protected = false,
+    this.trackAttendance = false,
   });
   final Session session;
   final String path, summary;
@@ -460,6 +468,7 @@ class _ManagementCard extends StatefulWidget {
   final IconData icon;
   final VoidCallback edit, reload;
   final bool editable, protected;
+  final bool trackAttendance;
   @override
   State<_ManagementCard> createState() => _ManagementCardState();
 }
@@ -467,14 +476,16 @@ class _ManagementCard extends StatefulWidget {
 class _ManagementCardState extends State<_ManagementCard> {
   bool busy = false;
   bool? pendingActive;
-  Future<void> change({bool? active}) async {
+  bool? pendingAttendance;
+  Future<void> change({bool? active,bool? attendanceEnabled}) async {
     if (busy) return;
     setState(() {
       busy = true;
       pendingActive = active;
+      pendingAttendance = attendanceEnabled;
     });
     try {
-      if (active == null) {
+      if (active == null && attendanceEnabled == null) {
         final confirmed = await showDialog<bool>(
           context: context,
           builder: (c) => AlertDialog(
@@ -496,11 +507,12 @@ class _ManagementCardState extends State<_ManagementCard> {
       }
       await widget.session.api.json(
         '${widget.path}/${widget.row['id']}',
-        method: active == null ? 'DELETE' : 'PATCH',
-        body: active == null ? {} : {'active': active},
+        method: active == null && attendanceEnabled == null ? 'DELETE' : 'PATCH',
+        body: active != null ? {'active': active} : attendanceEnabled != null ? {'attendance_enabled': attendanceEnabled} : {},
       );
       if (mounted) {
         if (active != null) widget.row['active'] = active;
+        if (attendanceEnabled != null) widget.row['attendance_enabled'] = attendanceEnabled;
         widget.reload();
       }
     } catch (e) {
@@ -510,6 +522,7 @@ class _ManagementCardState extends State<_ManagementCard> {
         setState(() {
           busy = false;
           pendingActive = null;
+          pendingAttendance = null;
         });
     }
   }
@@ -538,15 +551,14 @@ class _ManagementCardState extends State<_ManagementCard> {
       const Divider(height: 24),
       Row(
         children: [
-          Semantics(
-            label: t(c, 'Active'),
-            child: Switch(
-              value: pendingActive ?? (widget.row['active'] == true),
-              onChanged: busy || widget.protected || widget.row['account_ready']!=true
-                  ? null
-                  : (v) => change(active: v),
-            ),
-          ),
+          Semantics(label: t(c, 'Login access'), child: Switch(
+            value: pendingActive ?? (widget.row['active'] == true),
+            onChanged: busy || widget.protected || widget.row['account_ready'] != true ? null : (v) => change(active: v),
+          )),
+          if (widget.trackAttendance) Semantics(label:t(c,'Attendance tracking'),child:Switch(
+            value:pendingAttendance??(widget.row['attendance_enabled']!=false),
+            onChanged:busy||widget.protected?null:(v)=>change(attendanceEnabled:v),
+          )),
           const Spacer(),
           IconButton(
             tooltip: t(c, 'Edit'),
@@ -591,6 +603,7 @@ class Directory extends StatefulWidget implements OwnPageHeader {
 class _DirectoryState extends State<Directory> {
   int revision = 0;
   String search = '', job = '';
+  bool withoutLogin = false;
   Session get session => widget.session;
   @override
   Widget build(BuildContext c) {
@@ -659,6 +672,10 @@ class _DirectoryState extends State<Directory> {
                       ],
                       onChanged: (value) => setState(() => job = value ?? ''),
                     ),
+                    if (!widget.administrators) ...[
+                      const SizedBox(width: 6),
+                      FilterChip(selected:withoutLogin,label:Text(t(c,'Accounts without login')),onSelected:(value)=>setState(()=>withoutLogin=value)),
+                    ],
                   ],
                 ),
               ),
@@ -673,6 +690,7 @@ class _DirectoryState extends State<Directory> {
               responsiveCards: true,
               matches: (row) =>
                   (job.isEmpty || row['employee_type'] == job) &&
+                  (!withoutLogin || row['account_ready'] != true) &&
                   matchesEmployee(row, search),
               query: {'role': widget.administrators ? 'admin' : 'employee'},
               builder: (c, row, reload) => _ManagementCard(
@@ -682,12 +700,16 @@ class _DirectoryState extends State<Directory> {
                 row: row,
                 summary: [
                   if (row['employee_type'] != null) t(c, row['employee_type']),
-                  if (row['phone'] != null) row['phone'] else if(row['account_ready']!=true) t(c,'No login account'),
+                  if (row['phone'] != null)
+                    row['phone']
+                  else if (row['account_ready'] != true)
+                    t(c, 'No login account'),
                 ].whereType<String>().join(' · '),
                 icon: widget.administrators
                     ? Icons.admin_panel_settings_outlined
                     : Icons.person_outline,
                 protected: row['role'] == 'owner' || row['id'] == session.owner,
+                trackAttendance: !widget.administrators,
                 editable: row['role'] != 'owner' || row['id'] == session.owner,
                 edit: () => edit(row),
                 reload: reload,
@@ -722,7 +744,10 @@ class _PersonEditorState extends State<PersonEditor> {
       phone = TextEditingController(text: widget.person?['phone'] ?? ''),
       email = TextEditingController(text: widget.person?['email'] ?? ''),
       password = TextEditingController();
-  late final hr = {for(final key in _hrFields.keys) key:TextEditingController(text:widget.person?[key]?.toString()??'')};
+  late final hr = {
+    for (final key in _hrFields.keys)
+      key: TextEditingController(text: widget.person?[key]?.toString() ?? ''),
+  };
   late String type = (widget.person?['employee_type'] as String?) ?? 'worker',
       role =
           (widget.person?['role'] as String?) ??
@@ -734,7 +759,7 @@ class _PersonEditorState extends State<PersonEditor> {
     phone.dispose();
     email.dispose();
     password.dispose();
-    for(final controller in hr.values) controller.dispose();
+    for (final controller in hr.values) controller.dispose();
     super.dispose();
   }
 
@@ -744,9 +769,12 @@ class _PersonEditorState extends State<PersonEditor> {
     final body = <String, dynamic>{
       'name': name.text.trim(),
       'email': email.text.trim(),
-      if(widget.person==null || phone.text.trim().isNotEmpty && phone.text.trim()!=widget.person?['phone']) 'phone': phone.text.trim(),
+      if (widget.person == null ||
+          phone.text.trim().isNotEmpty &&
+              phone.text.trim() != widget.person?['phone'])
+        'phone': phone.text.trim(),
       'employee_type': type,
-      for(final key in _hrFields.keys) key:hr[key]!.text.trim(),
+      for (final key in _hrFields.keys) key: hr[key]!.text.trim(),
       if (widget.person == null ||
           (widget.person!['role'] != 'owner' &&
               widget.person!['id'] != widget.session.owner)) ...{
@@ -765,15 +793,46 @@ class _PersonEditorState extends State<PersonEditor> {
   }
 
   Future<void> attachContract() async {
-    if(widget.person==null)return;
-    final result=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const ['pdf','doc','docx'],withData:true);
-    if(result==null||result.files.isEmpty)return;
-    final file=result.files.single,bytes=file.bytes??(file.path!=null?await File(file.path!).readAsBytes():null);
-    if(bytes==null){if(mounted)notify(context,issue(context,StateError('Could not read selected file')));return;}
-    final mime=switch(file.extension?.toLowerCase()){ 'pdf'=>'application/pdf','doc'=>'application/msword','docx'=>'application/vnd.openxmlformats-officedocument.wordprocessingml.document',_=>''};
-    if(mime.isEmpty)return;
-    await widget.session.api.json('employees/${widget.person!['id']}/contract',method:'POST',body:{'file_name':file.name,'file_type':mime,'file_data':'data:$mime;base64,${base64Encode(bytes)}'});
-    if(mounted){widget.reload();notify(context,t(context,'Saved'));}
+    if (widget.person == null) return;
+    final result = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'doc', 'docx'],
+      withData: true,
+    );
+    if (result == null || result.files.isEmpty) return;
+    final file = result.files.single,
+        bytes =
+            file.bytes ??
+            (file.path != null ? await File(file.path!).readAsBytes() : null);
+    if (bytes == null) {
+      if (mounted)
+        notify(
+          context,
+          issue(context, StateError('Could not read selected file')),
+        );
+      return;
+    }
+    final mime = switch (file.extension?.toLowerCase()) {
+      'pdf' => 'application/pdf',
+      'doc' => 'application/msword',
+      'docx' =>
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      _ => '',
+    };
+    if (mime.isEmpty) return;
+    await widget.session.api.json(
+      'employees/${widget.person!['id']}/contract',
+      method: 'POST',
+      body: {
+        'file_name': file.name,
+        'file_type': mime,
+        'file_data': 'data:$mime;base64,${base64Encode(bytes)}',
+      },
+    );
+    if (mounted) {
+      widget.reload();
+      notify(context, t(context, 'Saved'));
+    }
   }
 
   @override
@@ -815,10 +874,31 @@ class _PersonEditorState extends State<PersonEditor> {
                 keyboard: TextInputType.emailAddress,
                 required: false,
               ),
-              TextFormField(key:const ValueKey('employee-phone'),controller:phone,enabled:widget.person==null||widget.person?['role']=='employee',keyboardType:TextInputType.phone,decoration:InputDecoration(labelText:t(c,'Mobile number'),helperText:widget.person?['account_ready']==false?t(c,'Phone required for login'):null),
-                validator:(value)=>(widget.person?['account_ready']==false&&(value??'').trim().isEmpty)||RegExp(r'^\+?[0-9 ()-]{8,34}$').hasMatch((value??'').trim())?null:t(c,'Required')),
-              const SizedBox(height:18),
-      for(final entry in _hrFields.entries) field(c,hr[entry.key]!,entry.value,required:false),
+              TextFormField(
+                key: const ValueKey('employee-phone'),
+                controller: phone,
+                enabled:
+                    widget.person == null ||
+                    widget.person?['role'] == 'employee',
+                keyboardType: TextInputType.phone,
+                decoration: InputDecoration(
+                  labelText: t(c, 'Mobile number'),
+                  helperText: widget.person?['account_ready'] == false
+                      ? t(c, 'Phone required for login')
+                      : null,
+                ),
+                validator: (value) =>
+                    (widget.person?['account_ready'] == false &&
+                            (value ?? '').trim().isEmpty) ||
+                        RegExp(
+                          r'^\+?[0-9 ()-]{8,34}$',
+                        ).hasMatch((value ?? '').trim())
+                    ? null
+                    : t(c, 'Required'),
+              ),
+              const SizedBox(height: 18),
+              for (final entry in _hrFields.entries)
+                field(c, hr[entry.key]!, entry.value, required: false),
               DropdownButtonFormField<String>(
                 initialValue: type,
                 decoration: InputDecoration(labelText: t(c, 'Employee type')),
@@ -856,18 +936,29 @@ class _PersonEditorState extends State<PersonEditor> {
                 title: Text(t(c, 'Active')),
                 onChanged:
                     widget.person != null &&
-                        (widget.person!['id'] == widget.session.owner || widget.person!['account_ready']!=true&&phone.text.trim().isEmpty)
+                        (widget.person!['id'] == widget.session.owner ||
+                            widget.person!['account_ready'] != true &&
+                                phone.text.trim().isEmpty)
                     ? null
                     : (x) => setState(() => active = x),
               ),
-              if(widget.person!=null||widget.adminRole) field(
-                c,
-                password,
-                'New password',
-                secret: true,
-                required: widget.person == null && widget.adminRole,
-              ),
-              if(widget.person!=null) OutlinedButton.icon(onPressed:attachContract,icon:const Icon(Icons.attach_file),label:Text(widget.person!['contract_file_name']??t(c,'Attach contract'))),
+              if (widget.person != null || widget.adminRole)
+                field(
+                  c,
+                  password,
+                  'New password',
+                  secret: true,
+                  required: widget.person == null && widget.adminRole,
+                ),
+              if (widget.person != null)
+                OutlinedButton.icon(
+                  onPressed: attachContract,
+                  icon: const Icon(Icons.attach_file),
+                  label: Text(
+                    widget.person!['contract_file_name'] ??
+                        t(c, 'Attach contract'),
+                  ),
+                ),
             ],
           ),
         ),
@@ -876,7 +967,32 @@ class _PersonEditorState extends State<PersonEditor> {
   );
 }
 
-const _hrFields={'personal_email':'Personal email','department':'Department','job_title':'Job title','bank_account':'Bank account','nationality':'Nationality','national_id':'National ID / residence permit','residence_expiry':'Residence permit expiry','passport_number':'Passport number','passport_expiry':'Passport expiry','gender':'Gender','birth_date':'Date of birth','residency_status':'Residency status','marital_status':'Marital status','address_street':'Street','address_country':'Country','address_city':'City','address_state':'State / region','address_postal_code':'Postal code','contract_reference':'Contract reference','contract_start':'Contract start','contract_end':'Contract end','contract_type':'Contract type','insurance_document_no':'Insurance document number','insurance_expiry':'Insurance expiry'};
+const _hrFields = {
+  'personal_email': 'Personal email',
+  'department': 'Department',
+  'job_title': 'Job title',
+  'bank_account': 'Bank account',
+  'nationality': 'Nationality',
+  'national_id': 'National ID / residence permit',
+  'residence_expiry': 'Residence permit expiry',
+  'passport_number': 'Passport number',
+  'passport_expiry': 'Passport expiry',
+  'gender': 'Gender',
+  'birth_date': 'Date of birth',
+  'residency_status': 'Residency status',
+  'marital_status': 'Marital status',
+  'address_street': 'Street',
+  'address_country': 'Country',
+  'address_city': 'City',
+  'address_state': 'State / region',
+  'address_postal_code': 'Postal code',
+  'contract_reference': 'Contract reference',
+  'contract_start': 'Contract start',
+  'contract_end': 'Contract end',
+  'contract_type': 'Contract type',
+  'insurance_document_no': 'Insurance document number',
+  'insurance_expiry': 'Insurance expiry',
+};
 
 class Projects extends StatefulWidget implements OwnPageHeader {
   const Projects({super.key, required this.session});
@@ -962,8 +1078,12 @@ class _ProjectEditorState extends State<ProjectEditor> {
       radius = TextEditingController(
         text: '${widget.project?['radius'] ?? 100}',
       ),
-      startTime = TextEditingController(text: '${widget.project?['start_time'] ?? '06:00'}'.substring(0,5)),
-      endTime = TextEditingController(text: '${widget.project?['end_time'] ?? '15:00'}'.substring(0,5));
+      startTime = TextEditingController(
+        text: '${widget.project?['start_time'] ?? '06:00'}'.substring(0, 5),
+      ),
+      endTime = TextEditingController(
+        text: '${widget.project?['end_time'] ?? '15:00'}'.substring(0, 5),
+      );
   late bool active = widget.project?['active'] ?? true;
   List<Json> matches = [];
   bool searching = false;
@@ -1022,18 +1142,34 @@ class _ProjectEditorState extends State<ProjectEditor> {
     }
   });
   Future<void> pickScheduleTime(TextEditingController controller) async {
-    final parts=controller.text.split(':');
-    final initial=TimeOfDay(hour:int.tryParse(parts.first)??6,minute:parts.length>1?int.tryParse(parts[1])??0:0);
-    final picked=await showLatinTimePicker(context,initialTime:initial);
-    if(picked!=null)setState(()=>controller.text='${picked.hour.toString().padLeft(2,'0')}:${picked.minute.toString().padLeft(2,'0')}');
+    final parts = controller.text.split(':');
+    final initial = TimeOfDay(
+      hour: int.tryParse(parts.first) ?? 6,
+      minute: parts.length > 1 ? int.tryParse(parts[1]) ?? 0 : 0,
+    );
+    final picked = await showLatinTimePicker(context, initialTime: initial);
+    if (picked != null)
+      setState(
+        () => controller.text =
+            '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}',
+      );
   }
-  Widget scheduleTimeField(String label,TextEditingController controller)=>Padding(
-    padding:const EdgeInsets.only(bottom:16),
-    child:InkWell(onTap:()=>pickScheduleTime(controller),child:InputDecorator(
-      decoration:InputDecoration(labelText:t(context,label),suffixIcon:const Icon(Icons.schedule_outlined),border:const OutlineInputBorder()),
-      child:Text(controller.text,textDirection:TextDirection.ltr),
-    )),
-  );
+
+  Widget scheduleTimeField(String label, TextEditingController controller) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 16),
+        child: InkWell(
+          onTap: () => pickScheduleTime(controller),
+          child: InputDecorator(
+            decoration: InputDecoration(
+              labelText: t(context, label),
+              suffixIcon: const Icon(Icons.schedule_outlined),
+              border: const OutlineInputBorder(),
+            ),
+            child: Text(controller.text, textDirection: TextDirection.ltr),
+          ),
+        ),
+      );
   @override
   void dispose() {
     for (final x in [
@@ -1062,8 +1198,11 @@ class _ProjectEditorState extends State<ProjectEditor> {
       notify(c, t(c, 'Numbers are invalid'));
       return;
     }
-    if(!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(startTime.text)||!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(endTime.text)||startTime.text.compareTo(endTime.text)>=0){
-      notify(c,t(c,'Invalid shift times'));return;
+    if (!RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(startTime.text) ||
+        !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(endTime.text) ||
+        startTime.text.compareTo(endTime.text) >= 0) {
+      notify(c, t(c, 'Invalid shift times'));
+      return;
     }
     await widget.session.api.json(
       widget.project == null ? 'projects' : 'projects/${widget.project!['id']}',
@@ -1102,8 +1241,8 @@ class _ProjectEditorState extends State<ProjectEditor> {
               field(c, name, 'Name'),
               field(c, code, 'Code'),
               field(c, region, 'Region'),
-              scheduleTimeField('Start time',startTime),
-              scheduleTimeField('End time',endTime),
+              scheduleTimeField('Start time', startTime),
+              scheduleTimeField('End time', endTime),
               TextFormField(
                 controller: address,
                 decoration: InputDecoration(

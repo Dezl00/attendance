@@ -5,7 +5,7 @@ import { audit, digest, one, Problem, requireThat, store, type DB } from "./db";
 
 const derive = promisify(scrypt);
 const dummy = "0".repeat(32) + "." + "0".repeat(128);
-export const safeFields = "id,name,phone,employee_type,role,active,account_ready,change_required,locale,theme,created_at,last_login,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry";
+export const safeFields = "id,name,phone,employee_type,role,active,attendance_enabled,account_ready,change_required,locale,theme,created_at,last_login,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry";
 export const employeeFields = safeFields + ",contract_file_name";
 export const secret = () => randomBytes(32).toString("base64url");
 export const passwordInput = z.string().min(10).max(128);

@@ -57,6 +57,12 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
     requireThat(existing.user_id===a.id && existing.evidence_hash===hash,409,"event_conflict");
     return {id:e.id,status:existing.status,reason:existing.reason,project_id:existing.project_id,distance:existing.distance};
   }
+  const user=await one(db,"SELECT role,attendance_enabled FROM users WHERE id=$1 AND deleted_at IS NULL",[a.id]);
+  const openRecord=user?.role==="employee" && !user.attendance_enabled && e.kind==="out"
+    ? await one(db,"SELECT id FROM attendance WHERE user_id=$1 AND out_at IS NULL",[a.id])
+    : null;
+  const canCloseExisting=!!openRecord;
+  requireThat(user && (user.role!=="employee" || user.attendance_enabled || canCloseExisting),403,"attendance_disabled");
   const now=new Date(), at=e.offline?new Date(e.client_at):now;
   const p=e.offline ? await one(db,"SELECT * FROM policies WHERE effective_at <= $1 ORDER BY id DESC LIMIT 1",[at]) ?? await currentPolicy(db) : await currentPolicy(db);
   const projects=(await db.query<{id:string;name:string;latitude:number;longitude:number;radius:number;start_time:string;end_time:string}>("SELECT id,name,latitude,longitude,radius,start_time::text,end_time::text FROM projects WHERE active ORDER BY id")).rows;

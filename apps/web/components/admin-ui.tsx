@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
@@ -16,7 +16,7 @@ const extra: Record<string, [string,string]> = {
   management:["أقسام الإدارة","Administration sections"], add_employee:["إضافة موظف","Add employee"], add_admin:["إضافة مسؤول","Add administrator"],
   add_project:["إضافة مشروع","Add project"], reset_password:["كلمة مرور بديلة","Replacement password"], no_change:["اتركها فارغة للاحتفاظ بكلمة المرور","Leave blank to keep the password"],
   location_map:["تحديد موقع المشروع على الخريطة","Choose the project location on the map"], project_location:["موقع المشروع","Project location"],
-  yes:["نعم","Yes"],no:["لا","No"],present:["حاضر","Present"],absent:["غائب","Absent"],late:["متأخر","Late"],off:["عطلة أسبوعية","Weekly holiday"],incomplete:["سجل مفتوح","Open attendance"],
+  yes:["نعم","Yes"],no:["لا","No"],present:["حاضر","Present"],absent:["غائب","Absent"],late:["متأخر","Late"],off:["عطلة أسبوعية","Weekly holiday"],
   scheduled:["مجدول","Scheduled"], approval_queue:["طلبات التصحيح","Correction requests"], offline_events:["حركات دون اتصال","Offline events"],
   reviewed:["تمت المراجعة","Reviewed"],created_by:["المستخدم","User"], unbound_at:["فك الارتباط","Unbound"], received_at:["وقت الاستلام","Received"],
   employee_search:["البحث بالاسم أو الجوال","Search by name or phone"], page:["صفحة","Page"], links:["روابط مرتبطة","Related actions"],
@@ -47,6 +47,8 @@ const extra: Record<string, [string,string]> = {
   personal_email:["البريد الشخصي","Personal email"],department:["القسم","Department"],job_title:["المسمى الوظيفي","Job title"],bank_account:["الحساب البنكي","Bank account"],nationality:["الجنسية","Nationality"],national_id:["رقم الهوية / الإقامة","National ID / residence permit"],residence_expiry:["انتهاء الإقامة","Residence permit expiry"],passport_number:["رقم جواز السفر","Passport number"],passport_expiry:["انتهاء الجواز","Passport expiry"],gender:["الجنس","Gender"],birth_date:["تاريخ الميلاد","Date of birth"],residency_status:["حالة الإقامة","Residency status"],marital_status:["الحالة الاجتماعية","Marital status"],address_street:["الشارع","Street"],address_country:["الدولة","Country"],address_city:["المدينة","City"],address_state:["الولاية / المنطقة","State / region"],address_postal_code:["الرمز البريدي","Postal code"],contract_reference:["مرجع العقد","Contract reference"],contract_start:["بدء العقد","Contract start"],contract_end:["انتهاء العقد","Contract end"],contract_type:["نوع العقد","Contract type"],insurance_document_no:["رقم وثيقة التأمين","Insurance document number"],insurance_expiry:["انتهاء التأمين","Insurance expiry"],contract_file:["ملف العقد","Contract file"],contract_file_name:["العقد المرفق","Attached contract"],upload_contract:["إرفاق العقد","Attach contract"],replace_contract:["استبدال العقد","Replace contract"],
   contracts:["العقود","Contracts"],contract_search:["البحث بالاسم أو الرقم أو الهوية","Search by name, number, or ID"],contract_profession:["المهنة","Profession"],all_professions:["كل المهن","All professions"],contract_status_filter:["حالة العقد","Contract status"],all_contract_statuses:["كل حالات العقود","All contract statuses"],contract_active:["ساري","Active"],contract_soon:["قارب","Expiring soon"],contract_expired:["منتهي","Expired"],contract_pending:["لم يبدأ","Not started"],contract_missing:["غير محدد","Not set"],contracts_active:["العقود السارية","Active contracts"],contracts_soon:["تقترب من الانتهاء","Expiring soon"],contracts_expired:["العقود المنتهية","Expired contracts"],contract_expiry_hint:["تنبيه مبكر قبل انتهاء العقد بـ ٦٥ يومًا","Alert 65 days before contract expiry"],days_remaining:["متبقي","remaining"],day_count:["يوم","days"],
   account_toggle:["حالة الدخول","Account access"],disable_account:["تعطيل الحساب","Disable account"],enable_account:["تفعيل الحساب","Enable account"],no_phone:["بدون رقم هاتف","No phone"],no_login_account:["لا يوجد حساب دخول حتى إضافة هاتف","No login until a phone is added"],phone_required_to_create_account:["لن يُنشأ حساب الدخول إلا بعد إضافة رقم هاتف فريد.","A login account is created after a unique phone number is added."],
+  attendance_tracking:["تسجيل الحضور","Attendance tracking"],without_login:["بدون حساب دخول","No login account"],
+  attendance_disabled:["تسجيل الحضور متوقف لهذا الحساب","Attendance tracking is disabled for this account"],
 };
 export const types = ["worker","supervisor","engineer","administrative"];
 export function useLabels() {
@@ -63,12 +65,12 @@ export function formatStamp(value:unknown, locale:string) {
 }
 export const adminSections = [
   ["","dashboard"],["employees","employees"],["projects","projects"],["attendance","attendance"],["reports","reports"],["reviews","reviews"],["leaves","leave_requests"],["complaints","complaints"],["salaries","salary"],
-  ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],["contracts","contracts"],
+  ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],["contracts","contracts"],["vehicles","vehicles"],
 ];
-const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine,FileText];
+const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine,FileText,Car];
 const adminGroups=[
   {label:["نظرة عامة","Overview"],items:[0]},
-  {label:["إدارة العمل","Workforce"],items:[1,2,3,4,15]},
+  {label:["إدارة العمل","Workforce"],items:[1,2,3,4,15,16]},
   {label:["الطلبات والمتابعة","Requests"],items:[5,6,7,14]},
   {label:["إعدادات النظام","System"],items:[8,9,10,11,12,13]},
 ];

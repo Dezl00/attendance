@@ -12,6 +12,7 @@ final pushMessengerKey = GlobalKey<ScaffoldMessengerState>();
 class PushNotifications {
   final opened=ValueNotifier<Map<String,dynamic>?>(null);
   VoidCallback? onReceived;
+  VoidCallback? onVehicleChange;
   StreamSubscription<RemoteMessage>? _openedSubscription;
   void _open(RemoteMessage message){
     if(_owner==null || (message.data['recipient']!=null && message.data['recipient']!=_owner))return;
@@ -96,6 +97,7 @@ class PushNotifications {
               body = message.notification?.body;
           if (_owner == null || (message.data['recipient']!=null && message.data['recipient']!=_owner) || (title == null && body == null)) return;
           final recipient=_owner;
+          if(message.data['destination']=='vehicles')onVehicleChange?.call();
           onReceived?.call();
           playNotificationSound();
           pushMessengerKey.currentState?.showSnackBar(

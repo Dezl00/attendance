@@ -182,7 +182,7 @@ Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Naviga
   pageBuilder:(routeContext,__,___) => child is OwnPageHeader
       ? SafeArea(top:false,child:child)
       : Scaffold(appBar:pageHeader(routeContext,title),body:SafeArea(child:child)),
-  transitionsBuilder:(_,animation,__,child)=>FadeTransition(opacity:animation,child:child),
+  transitionsBuilder:(c,animation,__,child)=>MediaQuery.disableAnimationsOf(c)?child:SlideTransition(textDirection:Directionality.of(c),position:Tween<Offset>(begin:const Offset(1,0),end:Offset.zero).animate(CurvedAnimation(parent:animation,curve:Curves.easeOutCubic)),child:child),
 ));
 
 class Panel extends StatelessWidget {

@@ -1,3 +1,4 @@
+import 'ui/vehicles.dart';
 import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
@@ -43,9 +44,14 @@ class _StartupState extends State<Startup> {
       final value = Session(Api(apiOrigin), local);
       if (!mounted) return;
       await value.initialize();
-      if(!mounted){value.dispose();return;}
-      setState(() {session=value;error=null;});
-
+      if (!mounted) {
+        value.dispose();
+        return;
+      }
+      setState(() {
+        session = value;
+        error = null;
+      });
     } catch (e) {
       if (mounted) setState(() => error = e);
     }
@@ -59,33 +65,40 @@ class _StartupState extends State<Startup> {
 
   @override
   Widget build(BuildContext context) {
-    return BrandSplash(ready:session!=null || error!=null,onFinished:(){
-      final value=session;
-      if(value!=null)unawaited(value.pushNotifications.requestFirstRunPermissions());
-    },child:session!=null?AttendanceApp(session:session!):MaterialApp(
-      debugShowCheckedModeBanner: false,
-      locale: const Locale('ar'),
-      supportedLocales: const [Locale('ar'), Locale('en')],
-      localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      home: Scaffold(
-          body: Center(
-            child: error == null
-                ? const SizedBox()
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text(
-                        'تعذر فتح التخزين المحلي / Local storage unavailable',
-                      ),
-                      TextButton(
-                        onPressed: initialize,
-                        child: const Text('إعادة المحاولة / Retry'),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
-    ));
+    return BrandSplash(
+      ready: session != null || error != null,
+      onFinished: () {
+        final value = session;
+        if (value != null)
+          unawaited(value.pushNotifications.requestFirstRunPermissions());
+      },
+      child: session != null
+          ? AttendanceApp(session: session!)
+          : MaterialApp(
+              debugShowCheckedModeBanner: false,
+              locale: const Locale('ar'),
+              supportedLocales: const [Locale('ar'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: Scaffold(
+                body: Center(
+                  child: error == null
+                      ? const SizedBox()
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'تعذر فتح التخزين المحلي / Local storage unavailable',
+                            ),
+                            TextButton(
+                              onPressed: initialize,
+                              child: const Text('إعادة المحاولة / Retry'),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            ),
+    );
   }
 }
 
@@ -100,8 +113,12 @@ ThemeData appTheme(bool dark, String locale) {
       ).copyWith(
         primary: const Color(0xff1777de),
         onPrimary: Colors.white,
-        primaryContainer: dark ? const Color(0xff1b2b40) : accents.primaryContainer,
-        onPrimaryContainer: dark ? const Color(0xffb5d6ff) : accents.onPrimaryContainer,
+        primaryContainer: dark
+            ? const Color(0xff1b2b40)
+            : accents.primaryContainer,
+        onPrimaryContainer: dark
+            ? const Color(0xffb5d6ff)
+            : accents.onPrimaryContainer,
         secondary: accents.secondary,
         onSecondary: accents.onSecondary,
         secondaryContainer: accents.secondaryContainer,
@@ -118,17 +135,23 @@ ThemeData appTheme(bool dark, String locale) {
             : const Color(0xfff1f3f6),
         onError: Colors.white,
         errorContainer: dark ? const Color(0xff382328) : accents.errorContainer,
-        onErrorContainer: dark ? const Color(0xffffb8bb) : accents.onErrorContainer,
+        onErrorContainer: dark
+            ? const Color(0xffffb8bb)
+            : accents.onErrorContainer,
         error: const Color(0xffb52c2c),
       );
   return ThemeData(
     useMaterial3: true,
     colorScheme: colors,
     switchTheme: SwitchThemeData(
-      trackColor: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.selected) ? const Color(0xff218552) : null),
-      thumbColor: WidgetStateProperty.resolveWith((states) =>
-          states.contains(WidgetState.selected) ? Colors.white : null),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? const Color(0xff218552)
+            : null,
+      ),
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected) ? Colors.white : null,
+      ),
     ),
     fontFamily: locale == 'ar' ? 'IBM Plex Sans Arabic' : 'IBM Plex Sans',
     scaffoldBackgroundColor: dark ? Colors.black : Colors.white,
@@ -202,7 +225,7 @@ class AttendanceApp extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
     builder: (_, __) => MaterialApp(
-      key:ValueKey(session.owner),
+      key: ValueKey(session.owner),
       debugShowCheckedModeBanner: false,
       title: 'Beyond Attendance',
       locale: Locale(session.locale),
@@ -213,12 +236,61 @@ class AttendanceApp extends StatelessWidget {
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
       themeAnimationDuration: Duration.zero,
-      builder:(context,child)=>AdminLayout(enabled:session.admin,child:ThemeReveal(child:Stack(children:[child!,if(!session.online)Positioned(top:8,left:16,right:16,child:SafeArea(child:IgnorePointer(child:Center(child:Material(color:const Color(0xe6ffe3e3),borderRadius:BorderRadius.circular(18),child:Padding(padding:const EdgeInsets.symmetric(horizontal:14,vertical:8),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.wifi_off_rounded,size:17,color:Color(0xffad3030)),const SizedBox(width:8),Text(t(context,'Offline'),style:const TextStyle(color:Color(0xffad3030),fontSize:12))])))))))]))),
+      builder: (context, child) => AdminLayout(
+        enabled: session.admin,
+        child: ThemeReveal(
+          child: Stack(
+            children: [
+              child!,
+              if (!session.online)
+                Positioned(
+                  top: 8,
+                  left: 16,
+                  right: 16,
+                  child: SafeArea(
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Material(
+                          color: const Color(0xe6ffe3e3),
+                          borderRadius: BorderRadius.circular(18),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.wifi_off_rounded,
+                                  size: 17,
+                                  color: Color(0xffad3030),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  t(context, 'Offline'),
+                                  style: const TextStyle(
+                                    color: Color(0xffad3030),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
       home: session.user == null
-            ? Login(session: session)
-            : session.mustChange
-            ? PasswordPage(session: session, requiredChange: true)
-            : AppShell(key: ValueKey(session.owner), session: session),
+          ? Login(session: session)
+          : session.mustChange
+          ? PasswordPage(session: session, requiredChange: true)
+          : AppShell(key: ValueKey(session.owner), session: session),
     ),
   );
 }
@@ -231,27 +303,32 @@ class AppShell extends StatefulWidget {
 }
 
 class _AppShellState extends State<AppShell> {
-  late int selected = 0;
-  late final visited = <int>{selected};
+  final pager = PageController();
+  int selected = 0;
+
   @override
   void initState() {
     super.initState();
     widget.session.pushNotifications.opened.addListener(_openPush);
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) { _openPush(); _showQuickLoginPrompt(); },
-    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _openPush();
+      _showQuickLoginPrompt();
+    });
   }
 
-  void _openPush(){
-    final source=widget.session.pushNotifications.opened;
-    final row=source.value;
-    if(!mounted || row==null || row['recipient']!=widget.session.owner)return;
-    source.value=null;
-    Navigator.of(context).popUntil((route)=>route.isFirst);
-    openNotification(context,widget.session,row);
+  void _openPush() {
+    final source = widget.session.pushNotifications.opened;
+    final row = source.value;
+    if (!mounted || row == null || row['recipient'] != widget.session.owner)
+      return;
+    source.value = null;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    openNotification(context, widget.session, row);
   }
 
-  @override void dispose(){
+  @override
+  void dispose() {
+    pager.dispose();
     widget.session.pushNotifications.opened.removeListener(_openPush);
     super.dispose();
   }
@@ -328,10 +405,26 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final s = widget.session;
     final titles = s.admin
-        ? ['Administration','Employees','Reports','Projects','More','Account']
+        ? [
+            'Attendance',
+            'Administration',
+            'Employees',
+            'Reports',
+            'Projects',
+            'More',
+            'Account',
+          ]
         : ['Attendance', 'History', 'Reports', 'Account'];
     final icons = s.admin
-        ? [Icons.admin_panel_settings_outlined,Icons.people_outline,Icons.description_outlined,Icons.apartment_outlined,Icons.more_horiz,Icons.person_outline]
+        ? [
+            Icons.fingerprint_rounded,
+            Icons.admin_panel_settings_outlined,
+            Icons.people_outline,
+            Icons.description_outlined,
+            Icons.apartment_outlined,
+            Icons.more_horiz,
+            Icons.person_outline,
+          ]
         : [
             Icons.fingerprint_rounded,
             Icons.history_rounded,
@@ -339,113 +432,175 @@ class _AppShellState extends State<AppShell> {
             Icons.person_outline,
           ];
     final pages = <Widget>[
-      if (s.admin)...[Admin(session:s),Directory(session:s),Reports(session:s),Projects(session:s),AdminMore(session:s)],
+      if (s.admin) ...[
+        Home(session: s, adminMode: true),
+        Admin(session: s),
+        Directory(session: s),
+        Reports(session: s),
+        Projects(session: s),
+        AdminMore(session: s),
+      ],
       if (!s.admin) Home(session: s),
       if (!s.admin) History(session: s),
       if (!s.admin) Reports(session: s),
       Account(session: s),
     ];
-    final accountIndex = s.admin ? 5 : 3;
-    if (selected >= pages.length) selected = 0;
+    final cars = s.admin || s.user?['has_vehicles'] == true;
+    if (s.admin) {
+      titles.insert(6, 'السيارات');
+      icons.insert(6, Icons.directions_car_outlined);
+      pages.insert(6, Vehicles(key: ValueKey(s.owner), session: s));
+    } else if (cars) {
+      titles.add('السيارات');
+      icons.add(Icons.directions_car_outlined);
+      pages.add(Vehicles(key: ValueKey(s.owner), session: s));
+    }
+    final accountIndex = s.admin ? 7 : 3;
+    if (selected >= pages.length) {
+      selected = 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && pager.hasClients) pager.jumpToPage(0);
+      });
+    }
 
-    void select(int index) {
+    void changed(int index) {
       setState(() {
         selected = index;
-        visited.add(index);
       });
+    }
+
+    void select(int index) {
+      if (!pager.hasClients) return;
+      if ((selected - index).abs() > 1 ||
+          MediaQuery.disableAnimationsOf(context)) {
+        pager.jumpToPage(index);
+        return;
+      }
+      pager.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+      );
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     final notifications = IconTheme(
-                            data: const IconThemeData(color: Colors.white),
-                            child: NotificationMenu(session: s),
-                          );
+      data: const IconThemeData(color: Colors.white),
+      child: NotificationMenu(session: s),
+    );
     final accountPage = selected == accountIndex;
     final mainHeader = selected == 0;
-    final compactHeader = !s.admin && !mainHeader && !accountPage && selected != 2;
+    final compactHeader =
+        !s.admin &&
+        !mainHeader &&
+        !accountPage &&
+        selected != 2 &&
+        titles[selected] != 'السيارات';
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: (accountPage && !lightStatusBar
-              ? SystemUiOverlayStyle.dark
-              : SystemUiOverlayStyle.light)
-          .copyWith(statusBarColor: Colors.transparent),
+      value:
+          (accountPage && !lightStatusBar
+                  ? SystemUiOverlayStyle.dark
+                  : SystemUiOverlayStyle.light)
+              .copyWith(statusBarColor: Colors.transparent),
       child: Scaffold(
         body: Column(
           children: [
-            if (mainHeader) Container(
-              width: double.infinity,
-              decoration: const BoxDecoration(
-                color: dashboardBlue,
-                borderRadius: BorderRadius.vertical(
-                  bottom: Radius.circular(34),
+            if (mainHeader)
+              Container(
+                width: double.infinity,
+                decoration: const BoxDecoration(
+                  color: dashboardBlue,
+                  borderRadius: BorderRadius.vertical(
+                    bottom: Radius.circular(34),
+                  ),
                 ),
-              ),
-              child: SafeArea(
-                bottom: false,
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 540),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                      child: Row(
-                        children: [
-                          IconButton.filled(
-                            onPressed: () => select(accountIndex),
-                            tooltip: t(context, 'Account'),
-                            style: IconButton.styleFrom(
-                              backgroundColor: const Color(0xffedf3ff),
-                              foregroundColor: dashboardBlue,
-                              fixedSize: const Size.square(44),
+                child: SafeArea(
+                  bottom: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 540),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        child: Row(
+                          children: [
+                            IconButton.filled(
+                              onPressed: () => select(accountIndex),
+                              tooltip: t(context, 'Account'),
+                              style: IconButton.styleFrom(
+                                backgroundColor: const Color(0xffedf3ff),
+                                foregroundColor: dashboardBlue,
+                                fixedSize: const Size.square(44),
+                              ),
+                              icon: const Icon(Icons.person_outline, size: 30),
                             ),
-                            icon: const Icon(Icons.person_outline, size: 30),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  ar ? 'أهلاً بك' : 'Welcome',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w300,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    ar ? 'أهلاً بك' : 'Welcome',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w300,
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  s.user?['name'] ?? '',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w400,
+                                  Text(
+                                    s.user?['name'] ?? '',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w400,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                          notifications,
-                        ],
+                            notifications,
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-            if (compactHeader) SizedBox(height:64+MediaQuery.paddingOf(context).top,child:pageHeader(context,titles[selected],actions:[HeaderAddButton(label:'Request correction',onPressed:()=>showFormDialog(context,'Request correction',CorrectionForm(session:s,day:dayKey(riyadh()))))])),
+            if (compactHeader)
+              SizedBox(
+                height: 64 + MediaQuery.paddingOf(context).top,
+                child: pageHeader(
+                  context,
+                  titles[selected],
+                  actions: [
+                    HeaderAddButton(
+                      label: 'Request correction',
+                      onPressed: () => showFormDialog(
+                        context,
+                        'Request correction',
+                        CorrectionForm(session: s, day: dayKey(riyadh())),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: SafeArea(
                 top: accountPage,
-                child: IndexedStack(
-                index: selected,
-                children: [
-                  for (var i = 0; i < pages.length; i++)
-                    TickerMode(
-                      enabled: i == selected,
-                      child: visited.contains(i) ? pages[i] : const SizedBox(),
-                    ),
-                ],
-              )),
+                child: PageView.builder(
+                  controller: pager,
+                  onPageChanged: changed,
+                  itemCount: pages.length,
+                  itemBuilder: (context, i) => _RetainedTab(
+                    key: ValueKey(titles[i]),
+                    child: TickerMode(enabled: i == selected, child: pages[i]),
+                  ),
+                ),
+              ),
             ),
           ],
         ),
@@ -481,20 +636,36 @@ class _AppShellState extends State<AppShell> {
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  if (s.admin && titles[i]=='More')
-                                    ServiceIcon(ServiceSymbol.more, size:24, color:selected==i?Colors.white:Theme.of(context).colorScheme.onSurface)
+                                  if (s.admin && titles[i] == 'More')
+                                    ServiceIcon(
+                                      ServiceSymbol.more,
+                                      size: 24,
+                                      color: selected == i
+                                          ? Colors.white
+                                          : Theme.of(
+                                              context,
+                                            ).colorScheme.onSurface,
+                                    )
                                   else
-                                    Icon(icons[i], color: selected == i ? Colors.white : null),
-                                  FittedBox(fit:BoxFit.scaleDown,child:Text(
-                                    t(context, titles[i]),
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w400,
+                                    Icon(
+                                      icons[i],
                                       color: selected == i
                                           ? Colors.white
                                           : null,
                                     ),
-                                  )),
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      t(context, titles[i]),
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w400,
+                                        color: selected == i
+                                            ? Colors.white
+                                            : null,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -539,13 +710,19 @@ class _LoginState extends State<Login> {
     icon: const Icon(Icons.language),
   );
   Widget _themeControl(BuildContext context) {
-    final dark=Theme.of(context).brightness==Brightness.dark;
+    final dark = Theme.of(context).brightness == Brightness.dark;
     return IconButton(
-      tooltip:t(context,dark?'Light':'Dark'),
-      onPressed:(){ThemeReveal.start(context);widget.session.loginPreferences(appearance:dark?ThemeMode.light:ThemeMode.dark);},
-      icon:Icon(dark?Icons.light_mode_outlined:Icons.dark_mode_outlined),
+      tooltip: t(context, dark ? 'Light' : 'Dark'),
+      onPressed: () {
+        ThemeReveal.start(context);
+        widget.session.loginPreferences(
+          appearance: dark ? ThemeMode.light : ThemeMode.dark,
+        );
+      },
+      icon: Icon(dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
     );
   }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -704,4 +881,22 @@ class _LoginState extends State<Login> {
       ),
     ),
   );
+}
+
+class _RetainedTab extends StatefulWidget {
+  const _RetainedTab({super.key, required this.child});
+  final Widget child;
+  @override
+  State<_RetainedTab> createState() => _RetainedTabState();
+}
+
+class _RetainedTabState extends State<_RetainedTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  Widget build(BuildContext c) {
+    super.build(c);
+    return widget.child;
+  }
 }

@@ -2,7 +2,7 @@ import { api } from "./client";
 
 type FirebasePush={apps:unknown[];initializeApp:(options:Record<string,string>)=>unknown;messaging:()=>{
   getToken:(options:{vapidKey:string;serviceWorkerRegistration:ServiceWorkerRegistration})=>Promise<string>;
-  onMessage:(callback:(payload:{notification?:{title?:string;body?:string;image?:string}})=>void)=>()=>void;
+  onMessage:(callback:(payload:{data?:{destination?:string};notification?:{title?:string;body?:string;image?:string}})=>void)=>()=>void;
 }};
 declare global { interface Window { firebase?:FirebasePush } }
 const sdkVersion="13.3.0";
@@ -29,6 +29,7 @@ export async function enableWebPush(){
   localStorage.setItem("beyond-push-token",token);
   foregroundUnsubscribe?.();
   foregroundUnsubscribe=firebase.messaging().onMessage(payload=>{
+    if(payload.data?.destination==="vehicles")window.dispatchEvent(new Event("vehicle-assignment"));
     const title=payload.notification?.title??"Beyond Attendance",body=payload.notification?.body??"";
     if(Notification.permission==="granted")void worker.showNotification(title,{body,icon:"/pwa-192.png"}).catch(()=>{});
   });

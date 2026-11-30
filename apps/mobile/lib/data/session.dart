@@ -203,6 +203,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _registerPush() async {
     if (owner == null || api.token == null || mustChange || !online) return;
     final id = owner;
+    pushNotifications.onVehicleChange=()=>unawaited(refresh());
     pushNotifications.onReceived=()=>unawaited(inbox.load(force:true));
     await pushNotifications.register(id!, (token) async {
       if (owner != id || api.token == null || mustChange) throw const Failure('login_required');

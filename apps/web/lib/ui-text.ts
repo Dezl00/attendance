@@ -12,6 +12,7 @@ export const text = {
   attendance_registered:["تم تسجيل الحضور","Check-in recorded"],departure_registered:["تم تسجيل الانصراف","Check-out recorded"],
   onSite:["تم تسجيل حضورك","Checked in"],done:["اكتمل دوامك المسجّل","Checked out"],online:["متصل","Online"],offline:["غير متصل","Offline"],
   saved:["تم الحفظ","Saved"],waiting:["بانتظار المزامنة","Waiting to sync"],review:["قيد المراجعة","In review"],approved:["مقبول","Approved"],rejected:["مرفوض","Rejected"],
+  attendance_disabled:["تسجيل الحضور متوقف لهذا الحساب","Attendance tracking is disabled for this account"],
   empty:["لا توجد سجلات","No records"],loading:["جارٍ التحميل","Loading"],retry:["إعادة المحاولة","Try again"],save:["حفظ","Save"],send:["إرسال","Submit"],cancel:["إلغاء","Cancel"],
   add:["إضافة","Add"],edit:["تعديل","Edit"],details:["التفاصيل","Details"],back:["رجوع","Back"],next:["التالي","Next"],previous:["السابق","Previous"],logout:["تسجيل الخروج","Sign out"],
   profile:["الملف الشخصي","Profile"],preferences:["التفضيلات","Preferences"],language:["اللغة","Language"],theme:["المظهر","Appearance"],system:["حسب الجهاز","System"],light:["فاتح","Light"],dark:["داكن","Dark"],

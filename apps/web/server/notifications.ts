@@ -12,7 +12,7 @@ export const pushRegistration=z.discriminatedUnion("platform",[
 ]);
 
 type ServiceAccount={project_id:string;client_email:string;private_key:string;token_uri?:string};
-type PushMessage={title:string;body:string;imageUrl?:string|null;destination?:"leaves"|"complaints"|"corrections"|"salaries"|"attendance"|"contracts";recipient?:string;notificationId?:string};
+type PushMessage={title:string;body:string;imageUrl?:string|null;destination?:"leaves"|"complaints"|"corrections"|"salaries"|"attendance"|"contracts"|"vehicles";recipient?:string;notificationId?:string};
 type PushTarget={token:string;platform:"android"|"web";recipient?:string;notificationId?:string};
 let oauth:{value:string;expires:number}|undefined;
 let schema:Promise<void>|undefined;
@@ -44,7 +44,7 @@ async function send(target:PushTarget,message:PushMessage) {
   const notification={title:message.title,body:message.body,...(message.imageUrl?{image:message.imageUrl}:{})};
   const response=await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`,{
     method:"POST",headers:{Authorization:"Bearer "+bearer,"Content-Type":"application/json"},
-    body:JSON.stringify({message:{...(fidPattern.test(target.token)?{fid:target.token}:{token:target.token}),notification,data:{destination:message.destination??"notifications",...(message.recipient?{recipient:message.recipient}:{}),...(message.notificationId?{notification_id:message.notificationId}:{})},android:{priority:"HIGH",notification:{channel_id:"attendance_alerts_v2",sound:"notification",...(message.imageUrl?{image:message.imageUrl}:{})}},webpush:{headers:{Urgency:"high"},notification:{icon:"/pwa-192.png",...(message.imageUrl?{image:message.imageUrl}:{})},fcm_options:{link:process.env.PUBLIC_ORIGIN??"https://be-gro.vercel.app"}}}}),
+    body:JSON.stringify({message:{...(fidPattern.test(target.token)?{fid:target.token}:{token:target.token}),notification,data:{destination:message.destination??"notifications",...(message.recipient?{recipient:message.recipient}:{}),...(message.notificationId?{notification_id:message.notificationId}:{})},android:{priority:"HIGH",notification:{channel_id:"attendance_alerts_v2",sound:"notification",...(message.imageUrl?{image:message.imageUrl}:{})}},webpush:{headers:{Urgency:"high"},notification:{icon:"/pwa-192.png",...(message.imageUrl?{image:message.imageUrl}:{})},fcm_options:{link:new URL(message.destination==="vehicles"?"/vehicles":"/",process.env.PUBLIC_ORIGIN??"https://be-gro.vercel.app").href}}}}),
     signal:AbortSignal.timeout(15000),
   });
   if(response.ok)return true;

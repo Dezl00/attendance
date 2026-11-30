@@ -119,6 +119,7 @@ class _ShiftCardState extends State<ShiftCard> {
     final done = end != null || pending?['kind'] == 'out';
     final provisional = done && record?['out_at'] == null;
     final kind = start != null || pending?['kind'] == 'in' ? 'out' : 'in';
+    final canRegister=session.user?['attendance_enabled']!=false || (kind=='out'&&!done&&recordedStart!=null);
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     final elapsed = start==null?Duration.zero:(end??DateTime.now()).difference(start);
     final seconds=math.max(0,elapsed.inSeconds);
@@ -127,8 +128,10 @@ class _ShiftCardState extends State<ShiftCard> {
         success ??
         (done
             ? provisional
-                  ? (localOut?['status'] ?? 'pending')
+                  ? 'Saved'
                   : 'Completed'
+            : !canRegister
+            ? 'Attendance disabled'
             : kind == 'in'
             ? 'Check in'
             : 'Check out');
@@ -205,6 +208,7 @@ class _ShiftCardState extends State<ShiftCard> {
                           checkInCooldown != null ||
                           success != null ||
                           done ||
+                          !canRegister ||
                           widget.sites.isEmpty ||
                           session.today == null
                       ? null
@@ -259,14 +263,6 @@ class _ShiftCardState extends State<ShiftCard> {
               ],
             ),
           ),
-          if (pending != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                t(context, pending['status']),
-                style: TextStyle(color: colors.onSurfaceVariant),
-              ),
-            ),
           const SizedBox(height: 12),
 
           Row(

@@ -22,7 +22,7 @@ export function reportFilter(params:URLSearchParams) {
   if(!f.from && f.type==="weekly") start=iso(addDays(dateOf(end),-6));
   if(!f.from && ["monthly","matrix"].includes(f.type)) start=end.slice(0,7)+"-01";
   requireThat(start<=end && +dateOf(end)- +dateOf(start)<=366*86400000,422,"invalid_range");
-  return {...f,from:start,to:end};
+  return {...f,status:f.status==="incomplete"?"present":f.status,from:start,to:end};
 }
 export type ReportFilter=ReturnType<typeof reportFilter>;
 const names:Record<string,[string,string]>={
@@ -36,7 +36,7 @@ const names:Record<string,[string,string]>={
   net:["صافي الدقائق","Net minutes"],actual:["الدقائق الفعلية","Actual minutes"],extra:["دقائق إضافية مسجلة","Recorded extra minutes"],late:["متأخر","Late"],
   historical_minutes:["دقائق بعد 6:00 AM","Minutes after 6:00 AM"],policy:["نسخة السياسة","Policy version"],enabled:["احتساب التأخر حينها","Enforcement at the time"],
   reason:["السبب","Reason"],response:["الرد","Response"],present:["حاضر","Present"],absent:["غائب","Absent"],off:["عطلة","Day off"],leave:["إجازة","Leave"],
-  incomplete:["سجل مفتوح","Incomplete"],review:["قيد المراجعة","In review"],scheduled:["مجدول","Scheduled"],approved:["مقبول","Approved"],rejected:["مرفوض","Rejected"],
+  review:["قيد المراجعة","In review"],scheduled:["مجدول","Scheduled"],approved:["مقبول","Approved"],rejected:["مرفوض","Rejected"],
   total:["أيام الحضور","Days attended"],yes:["نعم","Yes"],no:["لا","No"],in:["حضور","Check-in"],out:["انصراف","Check-out"],kind:["النوع","Type"],
   poor_accuracy:["دقة الموقع ضعيفة","Low GPS accuracy"],outside_project:["خارج نطاق المشاريع","Outside project area"],invalid_time:["توقيت غير صالح","Invalid time"],
 };
@@ -82,7 +82,7 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
       SELECT u.id user_id,u.name,d.day::date::text AS day,r.id,r.in_at,r.out_at,pin.name in_project,pout.name out_project,
       r.net_minutes net,r.actual_minutes actual,r.overtime_minutes extra,r.policy_id policy,p.late_enabled enabled,
       greatest(0,ceil(extract(epoch from (r.in_at-((d.day::date + COALESCE(pin.start_time,time '06:00')) AT TIME ZONE 'Asia/Riyadh')))/60))::int historical_minutes,
-      CASE WHEN r.id IS NOT NULL THEN CASE WHEN r.late_minutes>0 AND ${enabled}::boolean THEN 'late' WHEN r.out_at IS NULL THEN 'incomplete' ELSE 'present' END
+      CASE WHEN r.id IS NOT NULL THEN CASE WHEN r.late_minutes>0 AND ${enabled}::boolean THEN 'late' ELSE 'present' END
         WHEN x.kind='leave' THEN 'leave' WHEN EXISTS(SELECT 1 FROM events e WHERE e.user_id=u.id AND e.status='review' AND
         (e.client_at AT TIME ZONE 'Asia/Riyadh')::date=d.day::date) THEN 'review'
         WHEN extract(dow from d.day)=5 AND x.kind IS DISTINCT FROM 'friday_work' THEN 'off'
@@ -91,7 +91,7 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
       LEFT JOIN attendance r ON r.user_id=u.id AND r.work_day=d.day::date
       LEFT JOIN projects pin ON pin.id=r.in_project LEFT JOIN projects pout ON pout.id=r.out_project
       LEFT JOIN policies p ON p.id=r.policy_id LEFT JOIN exceptions x ON x.user_id=u.id AND x.work_day=d.day::date
-      WHERE (r.id IS NOT NULL OR (u.active AND d.day::date >= (u.created_at AT TIME ZONE 'Asia/Riyadh')::date)) ${where()})
+      WHERE (r.id IS NOT NULL OR (u.attendance_enabled AND u.active AND d.day::date >= (u.created_at AT TIME ZONE 'Asia/Riyadh')::date)) ${where()})
       SELECT * FROM daily${status} ORDER BY day DESC,name,user_id LIMIT 50001`,values)).rows;
     columns=f.type==="late_history"?["name","day","in_at","in_project","historical_minutes","policy","enabled"]:
       ["name","day","status","in_at","out_at","in_project","out_project","net","actual","extra"];
@@ -109,7 +109,7 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter) {
     }
     headers=[label("name"),...dates,label("total")];
     rows=Array.from(people,([,p])=>[p.name,...dates.map(d=>p.days.has(d)?label(p.days.get(d)!):null),
-      [...p.days.values()].filter(s=>["present","late","incomplete"].includes(s)).length]);
+      [...p.days.values()].filter(s=>["present","late"].includes(s)).length]);
   } else {
     if(f.layout==="mobile")columns=columns.filter(k=>!["net","actual"].includes(k));
     headers=columns.map(k=>f.layout==="mobile"&&k==="extra"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k));

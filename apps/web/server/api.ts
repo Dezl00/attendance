@@ -1,3 +1,5 @@
+import { vehicleApi } from "./vehicles";
+import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments";
 import { z } from "zod";
 import { digest, audit, one, Problem, requireThat, store, type DB } from "./db";
 import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, employeeFields, type Auth } from "./identity";
@@ -25,7 +27,7 @@ async function profile(db: DB, a: Auth, req: Request) {
     if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
       await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
   }
-  return one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]);
+  return one(db,"SELECT "+safeFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1) AS has_vehicles FROM users WHERE id=$1",[a.id]);
 }
 
 async function today(db: DB, a: Auth) {
@@ -77,6 +79,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(!mobile)sessionCookie(res,req,"ba-session",token,persistentSessionAge);return res;
   }
   requireThat(!a.change_required,403,"change_password");
+  if(section==="vehicles")return vehicleApi(db,a,req,parts,body);
   if(route==="session/overview" && get) {
     const historyUrl = new URL(req.url);
     historyUrl.search = "";
@@ -131,8 +134,17 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok();
   }
   if(route==="leaves" && get){const all=isAdmin(a)&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
-  if(section==="leaves"&&id&&!action&&get){admin(a);const attachment=await one(db,"SELECT attachment_name,attachment_type,attachment_data FROM leave_requests WHERE id=$1",[idCheck(id)]);requireThat(attachment,404,"not_found");return ok(attachment);}
-  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
+  if((section==="leaves" || section==="complaints") && id && get && (!action || action==="file")){
+    if(section==="leaves"&&!action)admin(a);
+    const table=section==="leaves"?"leave_requests":"complaints";
+    const file=await one(db,`SELECT attachment_name,attachment_type,attachment_data FROM ${table} WHERE id=$1 AND (user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
+    requireThat(file,404,"not_found");
+    if(!file.attachment_data && !action)return ok(file);
+    if(action)return serveAttachment(file.attachment_data,file.attachment_type,file.attachment_name,req);
+    const bytes=await attachmentBytes(file.attachment_data,file.attachment_type);
+    return ok({...file,attachment_data:`data:${file.attachment_type};base64,${bytes.toString("base64")}`});
+  }
+  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id)]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
   if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{destination:"leaves",title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
   if(route==="complaints"&&get){
     const all=isAdmin(a)&&url.searchParams.get("all")==="1";
@@ -140,18 +152,13 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       FROM complaints c JOIN users u ON u.id=c.user_id ${all?"":"WHERE c.user_id=$1"}
       ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
-  if(section==="complaints"&&id&&!action&&get){
-    const attachment=await one(db,"SELECT user_id,attachment_name,attachment_type,attachment_data FROM complaints WHERE id=$1",[idCheck(id)]);
-    requireThat(attachment,404,"not_found");requireThat(isAdmin(a)||String(attachment.user_id)===a.id,403,"forbidden");
-    return ok({attachment_name:attachment.attachment_name,attachment_type:attachment.attachment_type,attachment_data:attachment.attachment_data});
-  }
   if(route==="complaints"&&post){
     const v=z.object({subject:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(2000),
       attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["image/jpeg","image/png","image/webp"]).optional(),attachment_data:z.string().max(4_300_000).optional()}).parse(body);
     requireThat((!v.attachment_data&&!v.attachment_name&&!v.attachment_type)||!!v.attachment_data&&!!v.attachment_name&&!!v.attachment_type,422,"invalid_fields");
     requireThat(!v.attachment_data||v.attachment_data.startsWith(`data:${v.attachment_type};base64,`),422,"invalid_fields");
     const row=await one(db,"INSERT INTO complaints(user_id,subject,message,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
-      [a.id,v.subject,v.message,v.attachment_name??null,v.attachment_type??null,v.attachment_data??null]);
+      [a.id,v.subject,v.message,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"complaints",a.id)]);
     try{await sendAdminNotification(db,{destination:"complaints",title:"شكوى جديدة",body:v.subject});}catch(error){console.error("[complaint-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"complaint_requested",row.id,{subject:v.subject});return ok(row);
   }
@@ -236,11 +243,12 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       return ok(transaction?await transaction(work):await work(db));
     }
     if(!id && get) {
-      const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"";
+      const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       return ok((await db.query(`SELECT ${employeeFields},allow_multiple_devices,
         (SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
-        AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner')) ORDER BY name,id LIMIT 80 OFFSET $5`,["%"+search+"%",type,active,role,listing(url)])).rows);
+        AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
+        AND (NOT $5::boolean OR account_ready=false) ORDER BY name,id LIMIT 80 OFFSET $6`,["%"+search+"%",type,active,role,withoutLogin,listing(url)])).rows);
     }
     if(id && !action && del){
       const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id,403,"forbidden");
@@ -389,7 +397,7 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
-    if(["auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
+    if(["vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);

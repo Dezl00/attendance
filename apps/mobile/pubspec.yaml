@@ -20,6 +20,7 @@ dependencies:
   uuid: ^4.5.1
   flutter_svg: ^2.2.0
   file_picker: ^11.0.3
+  pdfx: ^2.11.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

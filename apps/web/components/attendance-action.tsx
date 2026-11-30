@@ -24,6 +24,7 @@ export function AttendanceAction(){
   const pending=queue.filter(e=>(e.state==="waiting"||e.state==="review") && riyadhDay(new Date(e.client_at))===today);
   const last=pending.at(-1),done=!!record?.out_at || last?.kind==="out";
   const kind=record?.in_at||last?.kind==="in"?"out":"in";
+  const canRecord=user.attendance_enabled!==false||(kind==="out"&&!done&&!!record?.in_at);
   const now = useClock();
   const [checkInLockedUntil,setCheckInLockedUntil]=useState(0);
   const coolingDown=checkInLockedUntil>(now?.getTime()??0);
@@ -33,7 +34,7 @@ export function AttendanceAction(){
     return () => window.clearTimeout(timer);
   }, [completion]);
   async function register(){
-    if(busy||done||!state||Date.now()<checkInLockedUntil)return;
+    if(busy||done||!canRecord||!state||Date.now()<checkInLockedUntil)return;
     if(kind==="in")setCheckInLockedUntil(Date.now()+10_000);
     setBusy(true);setResult("");setError("");setCompletion(null);
     try {
@@ -53,7 +54,7 @@ export function AttendanceAction(){
   }
   if(!state && !field.error)return <Skeleton variant="card"/>;
   const label = completion ? (completion === "in" ? "attendance_registered" : "departure_registered")
-    : busy ? "loading" : done ? (last ? "review" : "done") : kind;
+    : busy ? "loading" : done ? (record?.out_at ? "done" : "saved") : !canRecord?"attendance_disabled":kind;
   const confirmed = Boolean(completion || (record?.out_at && !last));
   return <section className="shift-module" aria-label={tr("attendance")}>
     <div className="shift-panel">
@@ -64,7 +65,7 @@ export function AttendanceAction(){
           <circle cx="60" cy="60" r="50" className="dial-track"/>
           <circle cx="60" cy="60" r="50" className="dial-progress" pathLength="100"/>
         </svg>
-        <button type="button" className="shift-trigger" disabled={busy || coolingDown || !!completion || !state || done} onClick={register}>
+        <button type="button" className="shift-trigger" disabled={busy || coolingDown || !!completion || !state || done || !canRecord} onClick={register}>
           {confirmed ? <Check className="shift-check"/> : <Fingerprint className="attendance-fingerprint"/>}
           <span>{tr(label)}</span>
         </button>
@@ -72,6 +73,6 @@ export function AttendanceAction(){
     </div>
     <WorkMetrics start={record?.in_at} end={record?.out_at} now={now}/>
     <div role="status" className="shift-feedback">{completion && tr(label)}</div>
-    <Notice code={error || field.error}/><Notice code={result !== "approved" ? result : ""} good/>
+    <Notice code={error || field.error}/><Notice code={result === "review" ? "saved" : result !== "approved" ? result : ""} good/>
   </section>;
 }

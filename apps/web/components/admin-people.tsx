@@ -30,20 +30,25 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
 }
 export function People({administrators=false}:{administrators?:boolean}) {
   const t=useLabels(),router=useRouter();
-  const [search,setSearch]=useState(""),[type,setType]=useState(""),[active,setActive]=useState(""),[page,setPage]=useState(1),[adding,setAdding]=useState(false);
-  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,type,active,page:String(page),role:administrators?"admin":""}));
+  const [search,setSearch]=useState(""),[type,setType]=useState(""),[active,setActive]=useState(""),[withoutLogin,setWithoutLogin]=useState(false),[page,setPage]=useState(1),[adding,setAdding]=useState(false);
+  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,type,active,without_login:withoutLogin?"true":"",page:String(page),role:administrators?"admin":""}));
   const [toggleError,setToggleError]=useState("");
-  async function toggle(row:Row){setToggleError("");try{await api("employees/"+row.id,"PATCH",{active:!row.active});query.reload();}catch(e){setToggleError((e as Error).message);}}
+  const [optimistic,setOptimistic]=useState<Record<string,boolean>>({}),[pendingToggles,setPendingToggles]=useState<string[]>([]);
+  async function toggle(row:Row,key:"active"|"attendance_enabled") {const field=row.id+":"+key;if(pendingToggles.includes(field))return;const current=optimistic[field]??(row[key]===true),next=!current;setToggleError("");setOptimistic(old=>({...old,[field]:next}));setPendingToggles(old=>[...old,field]);try{await api("employees/"+row.id,"PATCH",{[key]:next});query.reload();}catch(e){setOptimistic(old=>({...old,[field]:current}));setToggleError((e as Error).message);}finally{setPendingToggles(old=>old.filter(x=>x!==field));}}
   return <AdminPage title={t(administrators?"administrators":"employees")} actions={<button className="admin-primary" type="button" onClick={()=>setAdding(true)}>{t(administrators?"add_admin":"add_employee")}</button>}>
+    <div className="people-screen">
     {adding&&<PersonEditor administrator={administrators} onCancel={()=>setAdding(false)} onSaved={row=>router.push("/admin/employees/"+row.id)}/>}
     <div className="admin-card admin-fields"><Field label={t("employee_search")}><input type="search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></Field>
       <Field label={t("employee_type")}><Choices all values={types} value={type} onChange={v=>{setType(v);setPage(1);}}/></Field>
-      <Field label={t("status")}><select value={active} onChange={e=>{setActive(e.target.value);setPage(1);}}><option value="">{t("all")}</option><option value="true">{t("active")}</option><option value="false">{t("inactive")}</option></select></Field></div>
+      <Field label={t("status")}><select value={active} onChange={e=>{setActive(e.target.value);setPage(1);}}><option value="">{t("all")}</option><option value="true">{t("active")}</option><option value="false">{t("inactive")}</option></select></Field>
+      {!administrators&&<button type="button" className="people-filter-button" aria-pressed={withoutLogin} onClick={()=>{setWithoutLogin(value=>!value);setPage(1);}}>{t("without_login")}</button>}</div>
     {toggleError&&<p role="alert">{t(toggleError)}</p>}
-    <QueryState query={query}><Grid headers={["name","phone","employee_type","role","status",...(!administrators?["account_toggle"]:[])].map(t)} rows={(query.data??[]).map(row=>[
-      <Link key={row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,<bdi key="phone">{row.phone||t("no_phone")}</bdi>,t(row.employee_type),t(row.role==="admin"?"admin_role":row.role),t(row.active?"active":"inactive"),
-      ...(!administrators?[row.account_ready?<button key="toggle" type="button" className="admin-link-button" onClick={()=>void toggle(row)}>{t(row.active?"disable_account":"enable_account")}</button>:t("no_login_account")]:[]),
+    <QueryState query={query}><Grid headers={["name","phone","employee_type","role",...(!administrators?["attendance_tracking","account_toggle"]:["status"])].map(t)} rows={(query.data??[]).map(row=>[
+      <Link key={row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,<bdi key="phone">{row.phone||t("no_phone")}</bdi>,t(row.employee_type),t(row.role==="admin"?"admin_role":row.role),
+      ...(!administrators?[<button key="attendance" type="button" role="switch" aria-checked={optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false)} aria-label={t("attendance_tracking")+" · "+row.name} className="people-toggle" disabled={pendingToggles.includes(row.id+":attendance_enabled")} onClick={()=>void toggle(row,"attendance_enabled")}><span/></button>,
+        <button key="login" type="button" role="switch" aria-checked={optimistic[row.id+":active"]??(row.active===true)} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" disabled={!row.account_ready||pendingToggles.includes(row.id+":active")} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button>]:[t(row.active?"active":"inactive")]),
     ])}/><Pager page={page} setPage={setPage} more={query.data?.length===80}/></QueryState>
+    </div>
   </AdminPage>;
 }
 export function DeviceDetails({employee,protectedOwner=false}:{employee:string;protectedOwner?:boolean}) {

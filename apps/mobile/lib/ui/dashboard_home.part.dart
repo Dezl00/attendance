@@ -3,8 +3,9 @@ part of 'employee.dart';
 const dashboardBlue = Color(0xff0759ea), dashboardBorder = Color(0xffd5dff1);
 
 class Home extends StatefulWidget {
-  const Home({super.key, required this.session});
+  const Home({super.key, required this.session, this.adminMode=false});
   final Session session;
+  final bool adminMode;
   @override
   State<Home> createState() => _HomeState();
 }
@@ -92,7 +93,7 @@ class _HomeState extends State<Home> {
                     session: s,
                     sites: sites,
                   ),
-                  for (final i in [0, 2])
+                  if (!widget.adminMode) for (final i in [0, 2])
                     Padding(
                       padding: const EdgeInsets.only(top: 10),
                       child: Row(
@@ -103,8 +104,10 @@ class _HomeState extends State<Home> {
                         ],
                       ),
                     ),
-                  const SizedBox(height: 14),
-                  ProjectProximity(session: s),
+                  if (!widget.adminMode) ...[
+                    const SizedBox(height: 14),
+                    ProjectProximity(session: s),
+                  ],
                   if (s.error != null) Hint(s.error!, retry: s.resume),
                 ],
               ),

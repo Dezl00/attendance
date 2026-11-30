@@ -9,7 +9,7 @@ const optionalText=z.string().trim().max(500).or(z.literal(""));
 const optionalEmail=z.union([z.email().max(254),z.literal("")]);
 const optionalDate=optionalText;
 export const employeeType=z.enum(["worker","supervisor","engineer","administrative"]);
-export const person=z.object({name:label,email:optionalEmail.optional(),personal_email:optionalEmail.optional(),department:optionalText.optional(),job_title:optionalText.optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true),
+export const person=z.object({name:label,email:optionalEmail.optional(),personal_email:optionalEmail.optional(),department:optionalText.optional(),job_title:optionalText.optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true),attendance_enabled:z.boolean().default(true),
   bank_account:optionalText.optional(),nationality:optionalText.optional(),national_id:optionalText.optional(),residence_expiry:optionalDate.optional(),passport_number:optionalText.optional(),passport_expiry:optionalDate.optional(),gender:optionalText.optional(),birth_date:optionalDate.optional(),residency_status:optionalText.optional(),marital_status:optionalText.optional(),address_street:optionalText.optional(),address_country:optionalText.optional(),address_city:optionalText.optional(),address_state:optionalText.optional(),address_postal_code:optionalText.optional(),contract_reference:optionalText.optional(),contract_start:optionalDate.optional(),contract_end:optionalDate.optional(),contract_type:optionalText.optional(),insurance_document_no:optionalText.optional(),insurance_expiry:optionalDate.optional()});
 const projectFields=z.object({name:label,code:label,region:label,address:z.string().max(300).default(""),description:z.string().max(1000).default(""),
   latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),radius:z.number().int().min(1).max(100000).default(100),
@@ -75,15 +75,18 @@ export async function devices(db:DB,a:Auth,user:string) {
 }
 export async function dashboard(db:DB,a:Auth) {
   admin(a); const today=riyadhDay(),p=await currentPolicy(db);
-  const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL) employees,(SELECT count(*)::int FROM users WHERE active) active,
+  const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled) employees,
+    (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active) active,
     count(*)::int checked_in,count(out_at)::int completed,count(*) FILTER(WHERE out_at IS NULL)::int open,
-    count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM events WHERE status='review') pending,(SELECT count(*)::int FROM events) total_events,
-    (SELECT count(*)::int FROM users u WHERE active AND NOT EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1)
+    count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE e.status='review' AND eu.role='employee' AND eu.attendance_enabled AND eu.active) pending,
+    (SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE eu.role='employee' AND eu.attendance_enabled AND eu.active) total_events,
+    (SELECT count(*)::int FROM users u WHERE u.role='employee' AND u.attendance_enabled AND u.active AND NOT EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1)
       AND NOT EXISTS(SELECT 1 FROM exceptions x WHERE x.user_id=u.id AND x.work_day=$1 AND x.kind='leave')
       AND (extract(dow from $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions x WHERE x.user_id=u.id AND x.work_day=$1 AND x.kind='friday_work'))
-      AND (now() AT TIME ZONE 'Asia/Riyadh')::time >= time '15:00') absent FROM attendance WHERE work_day=$1`,[today]);
+      AND (now() AT TIME ZONE 'Asia/Riyadh')::time >= time '15:00') absent
+    FROM attendance r JOIN users u ON u.id=r.user_id WHERE r.work_day=$1 AND u.role='employee' AND u.attendance_enabled AND u.active`,[today]);
   if(!p.late_enabled)delete stats.late;
-  return {stats,types:(await db.query("SELECT employee_type,count(*)::int count FROM users WHERE deleted_at IS NULL GROUP BY employee_type")).rows,
-    projects:(await db.query("SELECT p.name,count(r.id)::int count FROM projects p LEFT JOIN attendance r ON r.in_project=p.id AND r.work_day=$1 WHERE p.active GROUP BY p.id ORDER BY count DESC,p.name",[today])).rows,
-    trend:(await db.query("SELECT d.day::date::text AS day,count(r.id)::int count FROM generate_series($1::date-29,$1::date,interval '1 day') d(day) LEFT JOIN attendance r ON r.work_day=d.day::date GROUP BY d.day ORDER BY d.day",[today])).rows};
+  return {stats,types:(await db.query("SELECT employee_type,count(*)::int count FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled GROUP BY employee_type")).rows,
+    projects:(await db.query("SELECT p.name,count(r.id)::int count FROM projects p LEFT JOIN attendance r ON r.in_project=p.id AND r.work_day=$1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.role='employee' AND u.attendance_enabled AND u.active) WHERE p.active GROUP BY p.id ORDER BY count DESC,p.name",[today])).rows,
+    trend:(await db.query("SELECT d.day::date::text AS day,count(r.id)::int count FROM generate_series($1::date-29,$1::date,interval '1 day') d(day) LEFT JOIN attendance r ON r.work_day=d.day::date AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.role='employee' AND u.attendance_enabled AND u.active) GROUP BY d.day ORDER BY d.day",[today])).rows};
 }

@@ -1,0 +1,60 @@
+import { createHash } from "node:crypto";
+import { Problem, requireThat } from "./db";
+
+const types:Record<string,string>={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png","image/webp":"webp"};
+function settings(){
+  const {CLOUDINARY_CLOUD_NAME:cloud,CLOUDINARY_API_KEY:key,CLOUDINARY_API_SECRET:secret}=process.env;
+  requireThat(cloud && key && secret,503,"attachment_storage_unavailable");
+  return {base:`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloud)}/image`,key,secret};
+}
+function signed(params:Record<string,string>,secret:string){
+  const value=Object.keys(params).sort().map(k=>`${k}=${params[k]}`).join("&");
+  return createHash("sha256").update(value+secret).digest("hex");
+}
+export async function storeAttachment(data:string|undefined,mime:string|undefined,group:string,owner:string){
+  if(!data)return null;
+  requireThat(mime && types[mime] && data.startsWith(`data:${mime};base64,`),422,"invalid_attachment");
+  if(process.env.LOCAL_DATABASE_DIR && !process.env.DATABASE_URL && !process.env.CLOUDINARY_CLOUD_NAME && !process.env.CLOUDINARY_API_KEY && !process.env.CLOUDINARY_API_SECRET)return data;
+  const {base,key,secret}=settings();
+  const params:Record<string,string>={
+    asset_folder:(process.env.CLOUDINARY_ASSET_FOLDER||"attendance-app")+"/"+group,
+    public_id:owner+"/"+createHash("sha256").update(data).digest("hex"),
+    timestamp:String(Math.floor(Date.now()/1000)),type:"authenticated",overwrite:"false",format:types[mime],
+  };
+  if(mime!=="application/pdf")params.transformation="c_limit,w_2000,h_2000,q_auto:good";
+  const form=new FormData();
+  for(const [k,v] of Object.entries({...params,api_key:key,signature:signed(params,secret),file:data}))form.set(k,v);
+  const response=await fetch(base+"/upload",{method:"POST",body:form,signal:AbortSignal.timeout(25000)});
+  if(!response.ok)throw new Problem(503,"attachment_upload_failed");
+  const asset=await response.json();
+  requireThat(asset.public_id===params.public_id && asset.format===types[mime],503,"attachment_upload_failed");
+  return "cloud:"+asset.public_id;
+}
+export async function attachmentBytes(value:string,mime:string){
+  requireThat(value && types[mime],404,"not_found");
+  if(value.startsWith("data:"))return Buffer.from(value.slice(value.indexOf(",")+1),"base64");
+  requireThat(value.startsWith("cloud:"),404,"not_found");
+  const response=await fetch(downloadUrl(value,mime),{cache:"no-store",signal:AbortSignal.timeout(20000)});
+  if(!response.ok)throw new Problem(503,"attachment_unavailable");
+  return Buffer.from(await response.arrayBuffer());
+}
+
+function downloadUrl(value:string,mime:string,filename?:string){
+  const {base,key,secret}=settings(),now=Math.floor(Date.now()/1000);
+  const params={...(filename?{attachment:"true",target_filename:filename.replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,100)}:{}),public_id:value.slice(6),format:types[mime],type:"authenticated",timestamp:String(now),expires_at:String(now+120)};
+  const query=new URLSearchParams({...params,api_key:key,signature:signed(params,secret)});
+  return base+"/download?"+query;
+}
+
+export async function serveAttachment(value:string,mime:string,name:string,req:Request){
+  requireThat(value && types[mime],404,"not_found");
+  const url=new URL(req.url),download=url.searchParams.get("download")==="1";
+  const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"};
+  if(value.startsWith("cloud:")){
+    const target=downloadUrl(value,mime,download?name:undefined);
+    if(url.searchParams.get("delivery")==="1")return Response.json({url:target},{headers});
+    return new Response(null,{status:302,headers:{...headers,Location:target}});
+  }
+  if(url.searchParams.get("delivery")==="1")return Response.json({data:value},{headers});
+  return new Response(new Uint8Array(await attachmentBytes(value,mime)),{headers:{...headers,"Content-Type":mime,"Content-Disposition":(download?"attachment":"inline")+"; filename*=UTF-8''"+encodeURIComponent(name||"attachment"),"X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox"}});
+}
