@@ -49,10 +49,17 @@ class Vehicles extends StatefulWidget {
 class _VehiclesState extends State<Vehicles> {
   int page = 1;
   String state = 'all';
+  String insurance = 'all';
+  String oil = 'all';
   late Future<dynamic> list;
   Future<dynamic> load() => widget.session.api.uncachedJson(
     'vehicles',
-    query: {'page': '$page', 'state': state},
+    query: {
+      'page': '$page',
+      'state': state,
+      'insurance': insurance,
+      'oil': oil,
+    },
   );
   @override
   void initState() {
@@ -81,13 +88,8 @@ class _VehiclesState extends State<Vehicles> {
           padding: const EdgeInsets.all(16),
           children: [
             Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
-                Expanded(
-                  child: Text(
-                    'السيارات',
-                    style: Theme.of(c).textTheme.headlineSmall,
-                  ),
-                ),
                 if (widget.session.admin)
                   IconButton(
                     tooltip: 'إضافة سيارة',
@@ -109,24 +111,169 @@ class _VehiclesState extends State<Vehicles> {
               ],
             ),
             if (widget.session.admin)
-              Wrap(
-                spacing: 6,
+              Row(
                 children: [
                   for (final k in ['ok', 'near', 'late'])
-                    ChoiceChip(
-                      label: Text(
-                        '${_states[k]} · ${data['counts'][k] ?? 0}',
-                        style: TextStyle(color: _color(k)),
+                    Expanded(
+                      child: Container(
+                        height: 58,
+                        margin: const EdgeInsetsDirectional.only(end: 7),
+                        decoration: BoxDecoration(
+                          color: _color(k),
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                _states[k]!,
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '${data['counts'][k] ?? 0}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                      selected: state == k,
-                      onSelected: (yes) {
-                        state = yes ? k : 'all';
-                        page = 1;
-                        reload();
-                      },
                     ),
                 ],
               ),
+            if (widget.session.admin) ...[
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final width = (constraints.maxWidth - 12) / 3;
+                  Widget menu(
+                    String title,
+                    String value,
+                    IconData icon,
+                    Map<String, String> choices,
+                    ValueChanged<String> changed,
+                  ) => SizedBox(
+                    width: width,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                        PopupMenuButton<String>(
+                          tooltip: title,
+                          initialValue: value,
+                          elevation: 0,
+                          color: Theme.of(context).colorScheme.surface,
+                          surfaceTintColor: Colors.transparent,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          onSelected: changed,
+                          itemBuilder: (context) => [
+                            for (final option in choices.entries)
+                              PopupMenuItem(
+                                value: option.key,
+                                child: Text(option.value),
+                              ),
+                          ],
+                          child: Container(
+                            height: 42,
+                            padding: const EdgeInsets.symmetric(horizontal: 7),
+                            decoration: BoxDecoration(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(icon, size: 17),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    choices[value] ?? 'الكل',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context).textTheme.labelSmall,
+                                  ),
+                                ),
+                                const Icon(Icons.expand_more, size: 16),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+
+                  void apply(void Function() change) {
+                    setState(() {
+                      page = 1;
+                      change();
+                      list = load();
+                    });
+                  }
+
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      menu(
+                        'حالة السيارة',
+                        state,
+                        Icons.directions_car_outlined,
+                        const {
+                          'all': 'الكل',
+                          'ok': 'سليم',
+                          'near': 'قرب',
+                          'late': 'متأخر',
+                        },
+                        (value) => apply(() => state = value),
+                      ),
+                      const SizedBox(width: 6),
+                      menu(
+                        'التأمين',
+                        insurance,
+                        Icons.verified_user_outlined,
+                        const {
+                          'all': 'الكل',
+                          'expired': 'منتهي',
+                          'near': 'قارب',
+                          'valid': 'ساري',
+                        },
+                        (value) => apply(() => insurance = value),
+                      ),
+                      const SizedBox(width: 6),
+                      menu(
+                        'تغيير الزيت',
+                        oil,
+                        Icons.oil_barrel_outlined,
+                        const {
+                          'all': 'الكل',
+                          'unknown': 'غير محدد',
+                          'late': 'متأخر',
+                          'near': 'قارب',
+                          'ok': 'سليم',
+                        },
+                        (value) => apply(() => oil = value),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
             for (final car in rows)
               Card(
                 child: ListTile(

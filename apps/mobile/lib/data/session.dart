@@ -185,7 +185,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':'1.0.0+10',
+      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':'1.0.2+14',
     }) as Json;
     await _acceptLogin(data,offerQuickLogin);
   }

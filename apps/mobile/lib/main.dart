@@ -409,8 +409,7 @@ class _AppShellState extends State<AppShell> {
             'Attendance',
             'Administration',
             'Employees',
-            'Reports',
-            'Projects',
+            'Vehicles',
             'More',
             'Account',
           ]
@@ -420,8 +419,7 @@ class _AppShellState extends State<AppShell> {
             Icons.fingerprint_rounded,
             Icons.admin_panel_settings_outlined,
             Icons.people_outline,
-            Icons.description_outlined,
-            Icons.apartment_outlined,
+            Icons.directions_car_outlined,
             Icons.more_horiz,
             Icons.person_outline,
           ]
@@ -433,11 +431,9 @@ class _AppShellState extends State<AppShell> {
           ];
     final pages = <Widget>[
       if (s.admin) ...[
-        Home(session: s, adminMode: true),
+        Home(session: s),
         Admin(session: s),
         Directory(session: s),
-        Reports(session: s),
-        Projects(session: s),
         AdminMore(session: s),
       ],
       if (!s.admin) Home(session: s),
@@ -447,15 +443,13 @@ class _AppShellState extends State<AppShell> {
     ];
     final cars = s.admin || s.user?['has_vehicles'] == true;
     if (s.admin) {
-      titles.insert(6, 'السيارات');
-      icons.insert(6, Icons.directions_car_outlined);
-      pages.insert(6, Vehicles(key: ValueKey(s.owner), session: s));
+      pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
     } else if (cars) {
       titles.add('السيارات');
       icons.add(Icons.directions_car_outlined);
       pages.add(Vehicles(key: ValueKey(s.owner), session: s));
     }
-    final accountIndex = s.admin ? 7 : 3;
+    final accountIndex = s.admin ? 5 : 3;
     if (selected >= pages.length) {
       selected = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -471,16 +465,7 @@ class _AppShellState extends State<AppShell> {
 
     void select(int index) {
       if (!pager.hasClients) return;
-      if ((selected - index).abs() > 1 ||
-          MediaQuery.disableAnimationsOf(context)) {
-        pager.jumpToPage(index);
-        return;
-      }
-      pager.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
-      );
+      pager.jumpToPage(index);
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
@@ -490,12 +475,9 @@ class _AppShellState extends State<AppShell> {
     );
     final accountPage = selected == accountIndex;
     final mainHeader = selected == 0;
-    final compactHeader =
-        !s.admin &&
-        !mainHeader &&
+    final compactHeader = !mainHeader &&
         !accountPage &&
-        selected != 2 &&
-        titles[selected] != 'السيارات';
+        pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
@@ -577,14 +559,15 @@ class _AppShellState extends State<AppShell> {
                   context,
                   titles[selected],
                   actions: [
-                    HeaderAddButton(
-                      label: 'Request correction',
-                      onPressed: () => showFormDialog(
-                        context,
-                        'Request correction',
-                        CorrectionForm(session: s, day: dayKey(riyadh())),
+                    if (!s.admin && selected != 2)
+                      HeaderAddButton(
+                        label: 'Request correction',
+                        onPressed: () => showFormDialog(
+                          context,
+                          'Request correction',
+                          CorrectionForm(session: s, day: dayKey(riyadh())),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -593,6 +576,7 @@ class _AppShellState extends State<AppShell> {
                 top: accountPage,
                 child: PageView.builder(
                   controller: pager,
+                  physics: const NeverScrollableScrollPhysics(),
                   onPageChanged: changed,
                   itemCount: pages.length,
                   itemBuilder: (context, i) => _RetainedTab(

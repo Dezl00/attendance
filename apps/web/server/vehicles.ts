@@ -43,9 +43,11 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   if(id==="people" && method==="GET"){admin(a);return ok((await db.query("SELECT id,name FROM users WHERE active AND deleted_at IS NULL AND name ILIKE $1 ORDER BY name,id LIMIT 50",["%"+(url.searchParams.get("q")||"").slice(0,100)+"%"])).rows);}
   if(!id && method==="GET"){
     const state=z.enum(["all","ok","near","late","unknown"]).parse(url.searchParams.get("state")||"all");
+    const insurance=z.enum(["all","expired","near","valid"]).parse(url.searchParams.get("insurance")||"all");
+    const oil=z.enum(["all","unknown","late","near","ok"]).parse(url.searchParams.get("oil")||"all");
     const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")||1);
     const scope="($1::boolean OR assignee=$2)";
-    const rows=await db.query(`SELECT id,make,model,plate,vin,assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,insurer,insurance_end::text,oil_interval,oil_notice,insurance_notice,oil_km,km,reading_due::text,state,contract_name FROM vehicle_status WHERE ${scope} AND ($3='all' OR state=$3) ORDER BY plate,id LIMIT 31 OFFSET $4`,[manager,a.id,state,(page-1)*30]);
+    const rows=await db.query(`SELECT id,make,model,plate,vin,assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,insurer,insurance_end::text,oil_interval,oil_notice,insurance_notice,oil_km,km,reading_due::text,state,contract_name FROM vehicle_status WHERE ${scope} AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 31 OFFSET $7`,[manager,a.id,state,insurance,oil,riyadhDay(),(page-1)*30]);
     const counts=await db.query(`SELECT state,count(*)::int n FROM vehicle_status WHERE ${scope} GROUP BY state`,[manager,a.id]);
     return ok({rows:rows.rows.slice(0,30),more:rows.rows.length>30,counts:Object.fromEntries(counts.rows.map(r=>[r.state,r.n]))});
   }

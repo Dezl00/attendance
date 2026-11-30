@@ -92,12 +92,6 @@ class AdminMore extends StatelessWidget implements OwnPageHeader {
             ),
             _go(
               context,
-              'السيارات',
-              Icons.directions_car_outlined,
-              Vehicles(session: session),
-            ),
-            _go(
-              context,
               'Projects',
               Icons.apartment_outlined,
               Projects(session: session),
