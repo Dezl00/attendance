@@ -1,5 +1,5 @@
 "use client";
-import {useState,type FormEvent} from "react";
+import {useEffect,useRef,useState,type FormEvent} from "react";
 import {api,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
 import "./vehicles.css";
@@ -22,8 +22,22 @@ function Person({initial}:{initial?:string}){
 export function Vehicles(){
  const manager=useSession().user.role!=="employee";
  const [state,filter]=useState("all"),[page,setPage]=useState(1),[id,select]=useState(""),[mode,setMode]=useState(""),[category,choose]=useState("tires"),[fault,error]=useState(""),[busy,saving]=useState(false);
+ const dialogRef=useRef<HTMLFormElement>(null);
  const list=useData("vehicles?state="+state+"&page="+page),history=useData<Row[]>(id?"vehicles/"+id+"/events":null);
  const car=list.data?.rows.find((x:Row)=>x.id===id);
+ useEffect(()=>{
+  if(!mode)return;
+  const previousOverflow=document.body.style.overflow;
+  document.body.style.overflow="hidden";
+  dialogRef.current?.querySelector<HTMLElement>('input:not([type="hidden"]),select,textarea')?.focus();
+   return()=>{document.body.style.overflow=previousOverflow};
+ },[mode]);
+ useEffect(()=>{
+  if(!mode)return;
+  const closeOnEscape=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!busy){setMode("");error("")}};
+  window.addEventListener("keydown",closeOnEscape);
+  return()=>window.removeEventListener("keydown",closeOnEscape);
+ },[mode,busy]);
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault();if(busy)return;const f=new FormData(e.currentTarget),v=Object.fromEntries(f);saving(true);error("");
   try{
@@ -46,7 +60,8 @@ export function Vehicles(){
  {car&&<section><h2>{car.make} {car.model} · {car.plate}</h2><p>رقم الهيكل {car.vin} · التأمين {car.insurer} حتى {car.insurance_end}</p><p>العداد {car.km} كم · التغيير القادم {car.oil_km==null?"غير محدد":car.oil_km+car.oil_interval} · موعد القراءة {car.reading_due}</p>
  {manager&&car.contract_name&&<a href={"/api/v1/vehicles/"+id+"/contract"} target="_blank" rel="noopener">عرض العقد</a>}
  <div className="fleet-actions">{["reading","maintenance","fault","accident",...(manager?["oil","assignment","settings"]:[])].map(k=><button key={k} onClick={()=>reset(k)}>{kinds[k]||"إعدادات السيارة"}</button>)}</div></section>}
- {mode&&(mode==="new"||car)&&<form key={mode+id} onSubmit={submit}><h2>{mode==="new"?"إضافة سيارة":kinds[mode]||"تحديث السيارة"}</h2>
+ {mode&&(mode==="new"||car)&&<div className="fleet-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)reset("")}}><form ref={dialogRef} key={mode+id} className="fleet-modal" role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>
+ <header className="fleet-modal-head"><h2 id="fleet-form-title">{mode==="new"?"إضافة سيارة":kinds[mode]||"تحديث السيارة"}</h2><button type="button" className="fleet-modal-close" aria-label="إغلاق" disabled={busy} onClick={()=>reset("")}>×</button></header>
  {mode==="new"&&<>{[["make","نوع السيارة"],["model","الموديل"],["plate","رقم اللوحة"],["vin","رقم الهيكل"]].map(([n,l])=><Field key={n} name={n} title={l}/>)}<Field name="km" title="العداد الحالي" type="number"/><Field name="oil_km" title="عداد آخر تغيير زيت" type="number" required={false}/></>}
  {["new","settings"].includes(mode)&&<><Field name="insurer" title="شركة التأمين" value={mode==="settings"?car.insurer:undefined}/><Field name="insurance_end" title="انتهاء التأمين" type="date" value={mode==="settings"?car.insurance_end:undefined}/><Field name="oil_interval" title="فترة تغيير الزيت بالكيلومتر" type="number" value={mode==="settings"?car.oil_interval:5000}/><Field name="oil_notice" title="تنبيه الزيت قبل (كم)" type="number" value={mode==="settings"?car.oil_notice:200}/><Field name="insurance_notice" title="تنبيه التأمين قبل (أيام)" type="number" value={mode==="settings"?car.insurance_notice:30}/></>}
  {["new","assignment"].includes(mode)&&<Person initial={mode==="assignment"?car.assignee:undefined}/>}
@@ -56,6 +71,6 @@ export function Vehicles(){
  {["maintenance","fault","accident"].includes(mode)&&<label>التفاصيل<textarea required name="description" maxLength={2000}/></label>}
  {mode.startsWith("review:")&&<Field name="response" title="رد الإدارة"/>}
  {["new","reading","oil","maintenance","fault","accident"].includes(mode)&&<label>{mode==="new"?"عقد السيارة (اختياري)":mode==="reading"?"صورة العداد":mode==="oil"?"فاتورة الزيت":"صور مرفقة"}<input type="file" name="files" required={["reading","oil"].includes(mode)} multiple={["fault","accident"].includes(mode)} accept={["new","oil"].includes(mode)?"application/pdf,image/jpeg,image/png,image/webp":"image/jpeg,image/png,image/webp"}/></label>}
- <input type="hidden" name="request_id" defaultValue={crypto.randomUUID()}/><div><button disabled={busy}>حفظ</button> <button type="button" onClick={()=>reset("")}>إلغاء</button></div>{fault&&<p role="alert">{fault}</p>}</form>}
+ <input type="hidden" name="request_id" defaultValue={crypto.randomUUID()}/><div className="fleet-modal-actions"><button type="submit" disabled={busy}>{busy?"جارٍ الحفظ…":"حفظ"}</button> <button type="button" disabled={busy} onClick={()=>reset("")}>إلغاء</button></div>{fault&&<p role="alert">{fault}</p>}</form></div>}
  {car&&history.data?.map(r=><article key={r.id}><b>{kinds[r.kind]} · {String(r.created_at).slice(0,10)}</b><p>{[r.details.description,r.details.category&&categories[r.details.category],r.details.other,r.details.km!=null?r.details.km+" كم":"",r.details.oil_type,r.details.cost!=null?r.details.cost+" ر.س":"",r.response].filter(Boolean).join(" · ")}</p>{r.files.map((f:string,i:number)=><a key={f} href={"/api/v1/vehicles/"+id+"/files/"+f} target="_blank" rel="noopener">مرفق {i+1} </a>)}{manager&&r.status==="open"&&<button onClick={()=>reset("review:"+r.id)}>الرد وإغلاق الطلب</button>}</article>)}</main>;
 }
