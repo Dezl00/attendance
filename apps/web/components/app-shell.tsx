@@ -24,7 +24,7 @@ export function AppShell({children}:{children:ReactNode}){
       <PushOptIn/><div className="header-date"><strong>{t.today}</strong><span>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"short",year:"numeric"})}</span></div><NotificationMenu/></header>
     <nav className="navigation" aria-label={t.menu}>{nav.map(({href,key,icon:Icon})=>{
       const active=path===href || href==="/admin" && path.startsWith("/admin/") || href==="/more" && ["/calendar","/week","/corrections","/sync","/account"].includes(path);
-      return <Link key={href} href={href} scroll={false} aria-current={active?"page":undefined}><Icon size={20} aria-hidden="true"/><span>{key==="vehicles"?(locale==="ar"?"السيارات":"Vehicles"):tr(key)}</span></Link>;
+      return <Link key={href} href={href} scroll={false} aria-current={active?"page":undefined}><Icon size={20} aria-hidden="true"/><span>{tr(key)}</span></Link>;
     })}<span className="zone"><Clock3 size={15}/>{t.zone} <bdi>UTC+3</bdi></span></nav>
     <main id="content" tabIndex={-1}>{children}</main>{locationPermissionPromptEnabled&&<LocationPermissionGate/>}</div>;
 }

@@ -5,7 +5,7 @@ export const text = {
   deviceHint:["يرتبط الحساب بهذا المتصفح عند أول دخول.","Your first sign-in enrolls this browser."], attendance:["الحضور والانصراف","Attendance"],
   today:["اليوم","Today"],history:["سجل الحضور","Attendance history"],reports:["التقارير","Reports"],more:["المزيد","More"],account:["حسابي","My account"],
   corrections:["طلبات التصحيح","Corrections"],sync:["المزامنة","Sync queue"],admin:["الإدارة","Administration"],dashboard:["لوحة الإدارة","Overview"],
-  employees:["الموظفون","Employees"],projects:["المشاريع","Projects"],audit:["سجل التدقيق","Audit log"],policy:["سياسة الحضور","Attendance policy"],
+  employees:["الموظفون","Employees"],projects:["المشاريع","Projects"],vehicles:["السيارات","Vehicles"],audit:["سجل التدقيق","Audit log"],policy:["سياسة الحضور","Attendance policy"],
   exceptions:["الاستثناءات والإجازات","Exceptions and leave"],adjustments:["الإنذارات والاستقطاعات والإضافي","Warnings, deductions and overtime"],
   devices:["الأجهزة والجلسات","Devices and sessions"],administrators:["المسؤولون","Administrators"],reviews:["مراجعة الطلبات","Review requests"],
   in:["تسجيل الحضور","Check in"],out:["تسجيل الانصراف","Check out"],noRecord:["لم تسجل حضورك اليوم","No check-in today"],
