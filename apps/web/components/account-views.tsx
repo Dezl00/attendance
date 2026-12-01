@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect,useState,type FormEvent } from "react";
+import { AdminLayout } from "./admin-ui";
 import Link from "next/link";
 import { CalendarDays,CalendarRange,CloudUpload,FilePenLine,LayoutDashboard,LogOut,MessageCircle,Settings2,UserCircle,Wallet } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -19,6 +20,11 @@ export function More(){
   </section></Pane>;
 }
 export function Account(){
+  const {user}=useSession();
+  return user.role==="employee"||user.change_required?<AccountContent/>:<AdminLayout><AccountContent/></AdminLayout>;
+}
+function AccountContent(){
+  const section=useSearchParams().get("section")??"settings";
   const {user,updateUser,online}=useSession(),{tr,locale}=useWorkspace();
   const devices=useData<Row>(user.change_required?null:"me/devices");
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
@@ -43,22 +49,22 @@ export function Account(){
   }
   return <Pane id="/account"><Heading title={tr("account")} action={!user.change_required&&<Link className="quiet-link" href="/notifications">{locale==="ar"?"كل الإشعارات":"All notifications"}</Link>}/><Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
-    <section className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
+    <section hidden={user.role!=="employee"&&section!=="settings"} className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <dl>{profileFields.map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
-    <section className="card menu-list" aria-label={tr("more")}>
+    <section hidden={user.role!=="employee"&&section!=="settings"} className="card menu-list" aria-label={tr("more")}>
       <MenuLink href={user.role==="employee"?"/leave":"/admin/leaves"} icon={<CalendarDays size={19}/>}>{tr("leave_request")}</MenuLink>
       <MenuLink href={user.role==="employee"?"/complaints":"/admin/complaints"} icon={<MessageCircle size={19}/>}>{tr("complaints")}</MenuLink>
       <MenuLink href={user.role==="employee"?"/salary":"/admin/salaries"} icon={<Wallet size={19}/>}>{tr("salary")}</MenuLink>
     </section>
-    {!user.change_required&&<section className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
+    {!user.change_required&&<section hidden={user.role!=="employee"&&section!=="appearance"} className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
       <div className="form-grid"><label>{tr("language")}<select name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></select></label>
       <label>{tr("theme")}<select name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</select></label></div>
       <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>}
-    <section className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
+    <section hidden={!user.change_required&&user.role!=="employee"&&section!=="security"} className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
       <label>{tr("old")}<input name="old" type="password" autoComplete="current-password" required maxLength={128}/></label>
       <label>{tr("new_password")}<input name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/></label></div>
       <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>
-    {!user.change_required&&<section className="card"><h2>{tr("devices")}</h2>
+    {!user.change_required&&<section hidden={user.role!=="employee"&&section!=="sessions"} className="card"><h2>{tr("devices")}</h2>
       {devices.error?<Retry code={devices.error} onRetry={devices.reload}/>:!devices.data?<Skeleton variant="profile"/>:
       <>{devices.data.devices.map((d:Row)=><details key={d.id} open={!d.unbound_at}><summary>{d.label}</summary><dl>{["platform","version","linked_at","last_seen","ip"].map(k=><div key={k}><dt>{tr(k)}</dt><dd>{k.endsWith("_at")||k==="last_seen"?stamp(d[k],locale,true):d[k]||"—"}</dd></div>)}</dl></details>)}
         <h3>{tr("sessions")}</h3>{devices.data.sessions.map((s:Row)=><div className="week-row" key={s.id}><div><strong>{stamp(s.created_at,locale,true)}</strong><small>{tr("expires_at")} {stamp(s.expires_at,locale,true)}</small></div><span className={"badge "+(s.active?"positive":"")}>{tr(s.active?"active":"closed")}</span></div>)}</>}

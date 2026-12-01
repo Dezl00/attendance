@@ -113,9 +113,12 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     requireThat(!status||["active","soon","expired","pending","missing"].includes(status),422,"invalid_fields");
     return ok(await contractOverview(db,{query:(url.searchParams.get("q")??"").slice(0,140),profession:(url.searchParams.get("profession")??"").slice(0,200),status,offset:(page-1)*80}));
   }
+  if(route==="notifications/audience" && get){
+    admin(a);return ok((await db.query("SELECT u.id,u.name,u.employee_no,u.phone,u.job_title,u.nationality,EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1) AS attended FROM users u WHERE u.role='employee' AND u.active AND u.deleted_at IS NULL ORDER BY u.name,u.id",[riyadhDay()])).rows);
+  }
   if(route==="notifications/sent" && get){
     admin(a);
-    return ok((await db.query(`SELECT id,title,body,image_url,audience,recipient_count,device_count,sent_devices,failed_devices,removed_devices,legacy,created_at
+    return ok((await db.query(`SELECT id,title,body,image_url,audience,recipient_count,accepted_people,device_count,sent_devices,failed_devices,removed_devices,legacy,created_at
       FROM notification_announcements WHERE created_by IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $1`,[listing(url)])).rows);
   }
   if(route==="notifications" && get) {

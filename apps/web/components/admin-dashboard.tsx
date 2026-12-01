@@ -4,7 +4,6 @@ import { useState } from "react";
 import { useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { AdminPage, Choices, QueryState, useLabels } from "./admin-ui";
-import { NotificationComposer } from "./admin-notifications";
 import { Activity, CalendarCheck2, CircleAlert, CircleCheck, ClipboardList, Clock3, UserRoundCheck, Users } from "lucide-react";
 
 export function Dashboard() {
@@ -29,6 +28,6 @@ export function Dashboard() {
       <section className="admin-card"><div className="admin-section-head"><h2>{t("employee_count")}</h2><Users size={17}/></div>{data.types.length?<ul className="admin-list">{data.types.map(row=><li key={row.employee_type}><span>{t(row.employee_type)}</span><strong>{row.count}</strong></li>)}</ul>:<p>{t("empty")}</p>}</section>
       <section className="admin-card admin-shortcuts"><h2>{t("links")}</h2><Link href="/admin/reviews"><ClipboardList size={17}/>{t("reviews")}</Link><Link href="/admin/reports?type=missing_checkout"><Clock3 size={17}/>{t("missing_checkout")}</Link></section>
     </div>
-    <NotificationComposer/>
+
   </>}</QueryState></AdminPage>;
 }

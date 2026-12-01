@@ -53,17 +53,18 @@ async function send(target:PushTarget,message:PushMessage) {
   throw new Error("Firebase send failed: "+response.status);
 }
 async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
+  const people=new Set<string>();
   let sent=0,removed=0,failed=0;
   for(let i=0;i<targets.length;i+=10){
     const results=await Promise.allSettled(targets.slice(i,i+10).map(target=>send(target,{...message,recipient:target.recipient??message.recipient,notificationId:target.notificationId??message.notificationId})));
     for(let j=0;j<results.length;j++){
       const result=results[j];
-      if(result.status==="fulfilled"&&result.value)sent++;
+      if(result.status==="fulfilled"&&result.value){sent++;const id=targets[i+j].recipient;if(id)people.add(id);}
       else if(result.status==="fulfilled"){removed++;await db.query("DELETE FROM push_tokens WHERE token=$1",[targets[i+j].token]);}
       else {failed++;console.error("[push-send]",result.reason instanceof Error?result.reason.message:"send_failed");}
     }
   }
-  return {sent,removed,failed};
+  return {sent,removed,failed,people:people.size};
 }
 export async function sendUserNotification(db:DB,userId:string,input:PushMessage) {
   const row=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id,destination) VALUES($1,$2,$3,NULL,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,userId,input.destination??null])).rows[0];
@@ -126,7 +127,7 @@ export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,reci
   for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id,campaign_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id,campaign.id])).rows[0];entries.set(String(recipient.id),String(inserted.id));}
   const campaignTargets=targets.map(target=>({...target,notificationId:entries.get(String(target.recipient))}));
   const result=await sendToTargets(db,campaignTargets,input);
-  await db.query("UPDATE notification_announcements SET sent_devices=$2,failed_devices=$3,removed_devices=$4 WHERE id=$1",[campaign.id,result.sent,result.failed,result.removed]);
+  await db.query("UPDATE notification_announcements SET sent_devices=$2,failed_devices=$3,removed_devices=$4,accepted_people=$5 WHERE id=$1",[campaign.id,result.sent,result.failed,result.removed,result.people]);
   await audit(db,actor,"notification_sent",campaign.id,{...result,recipient_count:recipients.length,device_count:targets.length,audience});
   return {id:campaign.id,recipients:result.sent,failed:result.failed,removed:result.removed,recipientCount:recipients.length,deviceCount:targets.length};
 }
