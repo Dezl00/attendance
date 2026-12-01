@@ -407,8 +407,6 @@ html[data-theme=dark] {
 }
 .shell .header-brand { display: inline-flex; margin-inline-end: auto; align-items: center; }
 .shell > .topbar .theme-toggle, .shell:has(.admin-layout) > .topbar .theme-toggle { position: static; transform: none; }
-.notification-popover[hidden] { display: none; }
-.notification-popover .push-optin { display: flex; gap: 8px; width: auto; padding-inline: 12px; }
 body :is(.content,main,.login-card) nav.page-breadcrumb { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; color: var(--muted); }
 body :is(.content,main,.login-card) nav.page-breadcrumb h1 { margin: 0; font: inherit; font-weight: 600; color: var(--text); }
 body :is(.content,main,.login-card) nav.page-breadcrumb, body :is(.content,main,.login-card) nav.page-breadcrumb h1, body :is(.content,main,.login-card) nav.page-breadcrumb a { font-size: .875rem; line-height: 1.5; }

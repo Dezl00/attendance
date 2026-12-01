@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect,useState,type FormEvent } from "react";
+import Link from "next/link";
 import { CalendarDays,CalendarRange,CloudUpload,FilePenLine,LayoutDashboard,LogOut,MessageCircle,Settings2,UserCircle,Wallet } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { api,useData,localDateTime,type Row } from "../lib/client";
@@ -40,7 +41,7 @@ export function Account(){
       await api("auth/logout","POST");await s.clear(user.id);location.replace("/login");
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
-  return <Pane id="/account"><Heading title={tr("account")}/><Notice code={error}/><Notice code={notice} good/>
+  return <Pane id="/account"><Heading title={tr("account")} action={!user.change_required&&<Link className="quiet-link" href="/notifications">{locale==="ar"?"كل الإشعارات":"All notifications"}</Link>}/><Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
     <section className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <dl>{profileFields.map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
