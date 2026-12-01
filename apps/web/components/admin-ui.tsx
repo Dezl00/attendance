@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, UserCircle, Users } from "lucide-react";
+import { BriefcaseBusiness, UsersRound, Settings, Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, UserCircle, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
@@ -69,24 +69,33 @@ export const adminSections = [
 ];
 const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine,FileText,Car];
 const adminGroups=[
-  {label:["نظرة عامة","Overview"],items:[0]},
-  {label:["إدارة العمل","Workforce"],items:[1,2,3,4,15,16]},
-  {label:["الطلبات والمتابعة","Requests"],items:[5,6,7,14]},
-  {label:["إعدادات النظام","System"],items:[8,9,10,11,12,13]},
+  {label:["العمل","Work"],icon:BriefcaseBusiness,items:[2,1,15,16,4]},
+  {label:["الموظفون","Employees"],icon:UsersRound,items:[3,8,5,6,7,14]},
+  {label:["النظام","System"],icon:Settings,items:[9,10,11,12,13]},
 ];
 export function AdminLayout({children}:{children:ReactNode}) {
   const t=useLabels(),path=usePathname(),{user}=useSession(),{locale}=useWorkspace();
+  const routeGroup=Math.max(0,adminGroups.findIndex(group=>group.items.some(i=>adminSections[i][0]===path.split("/")[2])));
+  const [choice,setChoice]=useState({path:"",index:0});
+  const selected=choice.path===path?choice.index:routeGroup;
+  useEffect(()=>{
+    const saved=sessionStorage.getItem("admin-nav:"+path);
+    setChoice({path,index:saved!==null && performance.getEntriesByType("navigation").some(e=>(e as PerformanceNavigationTiming).type==="reload") && [0,1,2].includes(Number(saved))?Number(saved):routeGroup});
+  },[path,routeGroup]);
+  function choose(index:number){setChoice({path,index});sessionStorage.setItem("admin-nav:"+path,String(index));}
   if (!user) return <Busy/>;
   if (user.role==="employee") return <div className="content"><h1>{t("forbidden")}</h1><Link href="/">{t("back")}</Link></div>;
   return <section className="admin-layout">
     <aside className="admin-sidebar">
-      <div className="admin-workspace-label">{locale==="ar"?"مساحة الإدارة":"ADMIN WORKSPACE"}</div>
-      <nav className="admin-navigation" aria-label={t("management")}>{adminGroups.map(group=><div className="admin-navigation-group" key={group.items[0]}>
-        <span className="admin-navigation-label">{group.label[locale==="ar"?0:1]}</span>
-        {group.items.map(index=>{const [slug,key]=adminSections[index],href=slug?"/admin/"+slug:"/admin",Icon=adminIcons[index];
-          return <Link key={key} href={href} scroll={false} aria-current={path===href || (!!slug&&path.startsWith(href+"/"))?"page":undefined}><Icon size={18} strokeWidth={1.8} aria-hidden="true"/><span>{t(key)}</span></Link>;
+      <div className="pill-tabs" aria-label={t("management")} role="group">{adminGroups.map(({label,icon:Icon},i)=>{
+        const name=label[locale==="ar"?0:1];
+        return <button key={i} type="button" title={name} aria-label={name} aria-pressed={selected===i} onClick={()=>choose(i)}><Icon size={20} strokeWidth={1.65}/><span>{name}</span></button>;
+      })}</div>
+      <nav className="pill-links" key={selected} aria-label={adminGroups[selected].label[locale==="ar"?0:1]}>
+        {adminGroups[selected].items.map(index=>{const [slug,key]=adminSections[index],href=slug?"/admin/"+slug:"/admin",Icon=adminIcons[index];
+          return <Link key={key} href={href} scroll={false} aria-current={path===href || (!!slug&&path.startsWith(href+"/"))?"page":undefined}><Icon size={20} strokeWidth={1.65} aria-hidden="true"/><span>{t(key)}</span></Link>;
         })}
-      </div>)}</nav>
+      </nav>
       <Link className="admin-account-link" href="/account" aria-label={t("account")}><UserCircle size={18}/><span>{t("account")}</span></Link>
     </aside>
     <div className="admin-outlet">{children}</div>

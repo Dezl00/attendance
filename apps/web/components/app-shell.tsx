@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Car,BarChart3,Clock3,Ellipsis,FileClock,House,LayoutDashboard,Moon,Sun,UserCircle } from "lucide-react";
+import { Bell,Car,BarChart3,Clock3,Ellipsis,FileClock,House,LayoutDashboard,Moon,Sun,UserCircle } from "lucide-react";
 import { useEffect,useLayoutEffect,useRef,type ReactNode } from "react";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
 import { LocationPermissionGate } from "./location-permission";
 import { dateOf,format } from "../lib/schedule";
 import { Logo } from "./common";
-import { PushOptIn } from "./push-opt-in";
+
 
 const primary=[{href:"/",key:"today",icon:House},{href:"/history",key:"history",icon:FileClock},{href:"/reports",key:"reports",icon:BarChart3},{href:"/more",key:"more",icon:Ellipsis}];
 // Temporarily disabled while the LAN preview is served without trusted HTTPS.
@@ -20,7 +20,7 @@ export function AppShell({children}:{children:ReactNode}){
   if(!user.change_required && (user.role!=="employee"||user.has_vehicles))nav=nav.concat({href:"/vehicles",key:"vehicles",icon:Car});
   useEffect(()=>{if(user.role!=="employee"&&!user.change_required&&!path.startsWith("/admin")&&!path.startsWith("/account")&&path!=="/vehicles"&&!path.startsWith("/notifications"))location.replace("/admin");},[user.role,user.change_required,path]);
   return <div className="shell"><a className="skip" href="#content">{t.skip}</a>
-    <header className="topbar"><Link className="header-brand" href={user.change_required?"/account":user.role==="employee"?"/":"/admin"} aria-label="Beyond Attendance"><Logo showName={false}/></Link><button className="theme-toggle" type="button" aria-label={dark?tr("light"):tr("dark")} aria-pressed={dark} title={dark?tr("light"):tr("dark")} onClick={event=>switchTheme({x:event.clientX,y:event.clientY})}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button><div className="header-date"><strong>{t.today}</strong><span>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"short",year:"numeric"})}</span></div><PushOptIn/></header>
+    <header className="topbar"><Link className="header-brand" href={user.change_required?"/account":user.role==="employee"?"/":"/admin"} aria-label="Beyond Attendance"><Logo showName={false}/></Link><button className="theme-toggle" type="button" aria-label={dark?tr("light"):tr("dark")} aria-pressed={dark} title={dark?tr("light"):tr("dark")} onClick={event=>switchTheme({x:event.clientX,y:event.clientY})}>{dark?<Sun size={19}/>:<Moon size={19}/>}</button><div className="header-date"><strong>{t.today}</strong><span>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"short",year:"numeric"})}</span></div><Link href="/notifications" className="push-optin" aria-label={locale==="ar"?"الإشعارات":"Notifications"}><Bell size={19}/></Link></header>
     <nav className="navigation" aria-label={t.menu}>{nav.map(({href,key,icon:Icon})=>{
       const active=path===href || href==="/admin" && path.startsWith("/admin/") || href==="/more" && ["/calendar","/week","/corrections","/sync","/account"].includes(path);
       return <Link key={href} href={href} scroll={false} aria-current={active?"page":undefined}><Icon size={20} aria-hidden="true"/><span>{tr(key)}</span></Link>;

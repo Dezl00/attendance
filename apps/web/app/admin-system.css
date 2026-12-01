@@ -410,3 +410,22 @@ html[data-theme=dark] {
 body :is(.content,main,.login-card) nav.page-breadcrumb { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; color: var(--muted); }
 body :is(.content,main,.login-card) nav.page-breadcrumb h1 { margin: 0; font: inherit; font-weight: 600; color: var(--text); }
 body :is(.content,main,.login-card) nav.page-breadcrumb, body :is(.content,main,.login-card) nav.page-breadcrumb h1, body :is(.content,main,.login-card) nav.page-breadcrumb a { font-size: .875rem; line-height: 1.5; }
+
+.admin-layout:has(.pill-tabs){display:grid;grid-template-columns:280px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.admin-layout .admin-sidebar:has(.pill-tabs){display:flex;flex-direction:column;align-items:stretch;gap:12px;padding:16px;max-height:none;min-height:0;overflow:hidden}
+.pill-tabs{display:flex;flex:none;align-items:center;height:48px;padding:4px;gap:4px;border-radius:9999px;background:color-mix(in srgb,var(--admin-blue) 8%,var(--surface))}
+.pill-tabs button{display:flex;align-items:center;justify-content:center;flex:0 0 40px;min-width:0;height:40px;min-height:40px;padding:0;border:0;border-radius:9999px;background:transparent;color:var(--muted);transition:flex-grow 360ms cubic-bezier(.22,1,.36,1),background-color 220ms,color 220ms}
+.pill-tabs button[aria-pressed=true]{flex-grow:1;background:var(--brand);color:var(--accent-ink)}
+.pill-tabs svg,.pill-links svg{flex:none}
+.pill-tabs span{max-width:0;overflow:hidden;opacity:0;white-space:nowrap;transition:opacity 175ms,max-width 360ms,margin-inline-start 360ms}
+.pill-tabs [aria-pressed=true] span{max-width:9em;margin-inline-start:8px;opacity:1}
+.pill-links{flex:1;min-height:0;overflow:auto;animation:pill-enter 180ms ease}
+.pill-links a{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px 10px;border-radius:11px;color:var(--muted);text-align:start;font-size:14px;line-height:1.35}
+.pill-links a:hover,.pill-links a[aria-current=page]{background:var(--admin-blue-soft);color:var(--admin-blue-ink)}
+.pill-links a[aria-current=page]{font-weight:600}
+.admin-sidebar:has(.pill-tabs) .admin-account-link{display:flex;margin-block-start:auto;flex:none;justify-content:flex-start}
+.admin-sidebar:has(.pill-tabs) .admin-account-link span{display:inline}
+.pill-tabs button:focus-visible,.pill-links a:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}
+@keyframes pill-enter{from{opacity:.35}to{opacity:1}}
+@media(max-width:680px){.admin-layout:has(.pill-tabs){grid-template-columns:minmax(0,1fr);grid-template-rows:212px minmax(0,1fr)}.admin-layout .admin-sidebar:has(.pill-tabs){padding:8px 12px;gap:4px}.pill-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}.pill-links a{font-size:13px;min-height:36px}}
+@media(prefers-reduced-motion:reduce){.pill-tabs button,.pill-tabs span{transition:none}.pill-links{animation:none}}
