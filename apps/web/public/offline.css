@@ -4,7 +4,7 @@
   color-scheme: light;
   --background: #fff;
   --surface: #fff;
-  --muted-surface: #f7f8fa;
+  --muted-surface: #fff;
   --text: #252a33;
   --secondary: #535d6b;
   --border: #e7eaee;
@@ -93,3 +93,6 @@ body { background: var(--muted-surface); }
 .saved-metrics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
 .saved-metrics > div { padding: clamp(8px,2vw,20px); border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
 .saved-metrics dd { width: fit-content; font-variant-numeric: tabular-nums; font-size: clamp(14px,3vw,27px); }
+
+.heading .offline-breadcrumb {display:flex;align-items:baseline;gap:.5rem;font-size:.875rem}
+.offline-breadcrumb h1 {margin:0;font-size:inherit}

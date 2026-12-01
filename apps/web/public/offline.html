@@ -25,22 +25,22 @@
   </header>
   <main id="main">
     <div class="heading">
-      <div><p class="eyebrow" data-copy="field">الحضور الميداني</p><h1 data-copy="offline">الوضع دون اتصال</h1></div>
+      <nav class="offline-breadcrumb"><a href="/" data-copy="field">الحضور الميداني</a><span aria-hidden="true">/</span><h1 aria-current="page" data-copy="offline">الوضع دون اتصال</h1></nav>
       <span class="status" id="connection" role="status">دون اتصال</span>
     </div>
     <p id="notice" class="notice" role="status" aria-live="polite" data-copy="loading">جارٍ فتح البيانات المحفوظة…</p>
     <div id="account" hidden>
       <section class="panel">
         <div class="panel-heading"><h2 id="name"></h2><time id="today"></time></div>
-        <p class="muted" data-copy="reviewNote">سيُحفظ الموقع ووقت الجهاز محليًا، ثم يُرسل الطلب للمراجعة عند عودة الاتصال.</p>
+        <p class="muted" data-copy="syncNote">تُحفظ الحركة على الجهاز وتُسجّل تلقائيًا عند المزامنة إذا استوفت شروط الحضور.</p>
         <dl class="summary">
           <div><dt data-copy="schedule">ساعات الدوام</dt><dd><bdi>6:00 AM – 3:00 PM</bdi></dd></div>
           <div><dt data-copy="lastRecord">آخر حالة محفوظة</dt><dd id="last-record"></dd></div>
         </dl>
         <p id="cache-date" class="muted"></p>
         <div class="actions">
-          <button class="primary" type="button" id="check-in" data-copy="checkIn">حفظ طلب حضور</button>
-          <button type="button" id="check-out" data-copy="checkOut">حفظ طلب انصراف</button>
+          <button class="primary" type="button" id="check-in" data-copy="checkIn">تسجيل حضور</button>
+          <button type="button" id="check-out" data-copy="checkOut">تسجيل انصراف</button>
         </div>
         <p id="location" class="muted" role="status"></p>
       </section>

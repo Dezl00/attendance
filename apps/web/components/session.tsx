@@ -25,7 +25,7 @@ export function SessionProvider({initial,device,expires,children}:{initial:Profi
       inFlight=true;
       try {
         const queue=await window.attendanceStore.queue(user.id);
-        if(queue.some(e=>e.state==="waiting")){
+        if(queue.some(e=>e.state==="waiting" || e.state==="review")){
           const current=await api<Profile>("me");if(current.id!==user.id)return;
           await window.attendanceStore.flush(user.id);if(!disposed)bump(v=>v+1);
         }

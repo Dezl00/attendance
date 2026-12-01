@@ -98,12 +98,6 @@ class AdminMore extends StatelessWidget implements OwnPageHeader {
             ),
             _go(
               context,
-              'Pending reviews',
-              Icons.rule_folder_outlined,
-              Reviews(session: session),
-            ),
-            _go(
-              context,
               'Leave requests',
               Icons.event_note_outlined,
               LeaveReviewsPage(session: session),
@@ -1303,51 +1297,6 @@ class _ProjectEditorState extends State<ProjectEditor> {
             ],
           ),
         ),
-      ],
-    ),
-  );
-}
-
-class Reviews extends StatelessWidget {
-  const Reviews({super.key, required this.session});
-  final Session session;
-  @override
-  Widget build(BuildContext c) => RemoteList(
-    api: session.api,
-    path: 'events?review=1',
-    builder: (c, row, reload) => Panel(
-      children: [
-        Text(
-          '${t(c, row['kind'])} · ${row['name']}',
-          style: Theme.of(c).textTheme.titleMedium,
-        ),
-        Status(row['status']),
-        detail(c, 'Location accuracy', row['accuracy']),
-        detail(c, 'Reason', row['reason']),
-        if (row['status'] == 'review')
-          Wrap(
-            spacing: 10,
-            children: [
-              for (final approve in [true, false])
-                Submit(
-                  label: approve ? 'Approve' : 'Reject',
-                  action: () async {
-                    final reason = await reviewReason(
-                      c,
-                      approve ? 'Approve' : 'Reject',
-                    );
-                    if (reason == null) return;
-                    await session.api.json(
-                      'events/${row['id']}/review',
-                      method: 'POST',
-                      body: {'approve': approve, 'reason': reason},
-                    );
-                    reload();
-                    await session.refresh();
-                  },
-                ),
-            ],
-          ),
       ],
     ),
   );

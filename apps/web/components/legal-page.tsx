@@ -1,3 +1,4 @@
+import { Breadcrumb } from "./common";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -30,7 +31,7 @@ export function LegalPage({
       <article className="legal-article">
         <header className="legal-heading">
           <span className="legal-eyebrow">{eyebrow}</span>
-          <h1>{title}</h1>
+          <Breadcrumb title={title} home="/login"/>
           <p>{description}</p>
           <small>آخر تحديث: ٢٥ نوفمبر ٢٠٢٦</small>
         </header>

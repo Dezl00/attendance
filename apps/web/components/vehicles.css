@@ -76,14 +76,14 @@
 .fleet select,
 .fleet textarea { box-sizing: border-box; width: 100%; min-height: 42px; padding: 9px 11px; border: 1px solid #d9e0e7; border-radius: 8px; color: inherit; background: #fff; }
 .fleet .fleet-field input,
-.fleet .fleet-field select { min-height: 40px; padding: 8px 10px; border-color: #dfe5ed; border-radius: 10px; background: #fbfcfe; }
+.fleet .fleet-field select { min-height: 40px; padding: 8px 10px; border-color: #dfe5ed; border-radius: 10px; background: #fff; }
 .fleet .fleet-field input:focus,
 .fleet .fleet-field select:focus,
 .fleet .fleet-field textarea:focus { border-color: #3479df; outline: 3px solid rgb(52 121 223 / 13%); background: #fff; }
 .fleet textarea { min-height: 104px; resize: vertical; }
 
 .fleet-assignee { position: relative; display: grid; gap: 5px; width: 100%; }
-.fleet-assignee-trigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; text-align: start; border-color: #dfe5ed !important; border-radius: 12px !important; background: #fbfcfe !important; }
+.fleet-assignee-trigger { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; text-align: start; border-color: #dfe5ed !important; border-radius: 12px !important; background: #fff !important; }
 .fleet-assignee-avatar { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; color: #236bd1; background: #eaf2ff; font-size: 19px; }
 .fleet-assignee-value { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fleet-assignee-chevron { color: #66758a; font-size: 20px; }
@@ -157,7 +157,7 @@
   border: 0;
   border-radius: 50%;
   color: #445267;
-  background: #f2f5f8;
+  background: #fff;
   font-size: 24px;
   line-height: 1;
 }

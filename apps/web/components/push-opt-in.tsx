@@ -1,6 +1,5 @@
 "use client";
 import { useEffect,useState } from "react";
-import { Bell, BellRing } from "lucide-react";
 import { enableWebPush } from "../lib/push";
 import { useWorkspace } from "./workspace";
 import "./push-opt-in.css";
@@ -15,5 +14,5 @@ export function PushOptIn(){
     finally{setBusy(false);}
   }
   return <div className="push-optin-wrap"><button type="button" className="push-optin" onClick={activate} disabled={busy||enabled} aria-label={enabled?(locale==="ar"?"الإشعارات مفعلة":"Notifications enabled"):(locale==="ar"?"تفعيل الإشعارات":"Enable notifications")} title={error||(enabled?(locale==="ar"?"الإشعارات مفعلة":"Notifications enabled"):(locale==="ar"?"تفعيل الإشعارات":"Enable notifications"))}>
-    {busy?<span className="push-spinner"/>:enabled?<BellRing size={19}/>:<Bell size={19}/>}</button>{error&&<span className="push-error" role="status">{error}</span>}</div>;
+    {busy&&<span className="push-spinner"/>}{enabled?(locale==="ar"?"الإشعارات مفعّلة":"Notifications enabled"):(locale==="ar"?"تفعيل إشعارات الجهاز":"Enable device notifications")}</button>{error&&<span className="push-error" role="status">{error}</span>}</div>;
 }

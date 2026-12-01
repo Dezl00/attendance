@@ -16,7 +16,7 @@ class TestApi extends Api {
     if (!connected) throw const Failure('offline');
     if (path == 'attendance/events') {
       sent.add({...body!});
-      return {'id':body['id'],'status':'review'};
+      return {'id':body['id'],'status':'approved'};
     }
     if (path == 'me') return {'id':'employee-a','role':'employee'};
     if (path == 'attendance/today') return {'max_accuracy':20,'record':null};
@@ -68,7 +68,7 @@ void main(){
       expect(api.sent.map((e)=>e['id']),pending.map((e)=>e['id']));
       expect(api.sent.every((e)=>e['offline']==true),isTrue);
       expect(await store.pending('employee-a'),isEmpty);
-      expect((await store.receipts('employee-a')).every((e)=>e['status']=='review'),isTrue);
+      expect((await store.receipts('employee-a')).every((e)=>e['status']=='approved'),isTrue);
     }finally{
       await store.db.close();api.transport.close();await dir.delete(recursive:true);
     }

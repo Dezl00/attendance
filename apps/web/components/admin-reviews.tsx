@@ -14,8 +14,8 @@ function ReviewForm({section,id,after}:{section:string;id:string;after:()=>void}
 }
 export function ReviewsPage() {
   const t=useLabels(),{locale}=useWorkspace(),params=useSearchParams(),employee=params.get("employee");
-  const [correctionPage,setCorrectionPage]=useState(1),[eventPage,setEventPage]=useState(1),[showAll,setShowAll]=useState(false);
-  const corrections=useData<Row[]>("corrections?all=1&page="+correctionPage),events=useData<Row[]>("events?review=1&page="+eventPage);
+  const [correctionPage,setCorrectionPage]=useState(1),[showAll,setShowAll]=useState(false);
+  const corrections=useData<Row[]>("corrections?all=1&page="+correctionPage);
   const list=(corrections.data??[]).filter(c=>(!employee||c.user_id===employee)&&(showAll||c.status==="review"));
   return <AdminPage title={t("reviews")}>
     <section className="admin-card"><div className="admin-section-head"><h2>{t("approval_queue")}</h2><label className="admin-checkbox"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>{t("history_all")}</label></div>
@@ -23,11 +23,6 @@ export function ReviewsPage() {
       <Link key={c.id} href={"/admin/employees/"+c.user_id}>{c.name}</Link>,c.work_day,formatStamp(c.requested_in,locale),formatStamp(c.requested_out,locale),c.reason,t(c.status),
       c.status==="review"?<ReviewForm key={c.id} section="corrections" id={c.id} after={corrections.reload}/>:c.response,
     ])}/><Pager page={correctionPage} setPage={setCorrectionPage} more={corrections.data?.length===80}/></QueryState></section>
-    <section className="admin-card"><h2>{t("offline_events")}</h2><QueryState query={events}>
-      <Grid headers={["name","kind","client_at","received_at","project","accuracy","distance","reason","decision"].map(t)} rows={(events.data??[]).map(e=>[
-        e.name,t(e.kind),formatStamp(e.client_at,locale),formatStamp(e.received_at,locale),e.project,e.accuracy,e.distance==null?"—":Math.round(e.distance),t(e.reason),
-        <ReviewForm key={e.id} section="events" id={e.id} after={events.reload}/>,
-      ])}/><Pager page={eventPage} setPage={setEventPage} more={events.data?.length===80}/></QueryState></section>
   </AdminPage>;
 }
 export function AdjustmentsPage() {

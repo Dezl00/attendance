@@ -42,7 +42,12 @@ export function AttendanceAction(){
       const event:Row={id:crypto.randomUUID(),user_id:user.id,device_id:device,kind,client_at:new Date().toISOString(),...coords,state:"waiting",offline:!online||!!last};
       // Persist evidence before dispatch so a closed tab or lost reply can be retried with the same ID.
       await storage.update(event);
-      if(online){
+      if(online && last){
+        await storage.flush(user.id);
+        const saved=(await storage.queue(user.id)).find(row=>row.id===event.id);
+        if(saved?.state==="approved")setCompletion(kind);
+        else if(saved?.state==="rejected")setError(saved.reason);
+      }else if(online){
         try{
           const res=await api("attendance/events","POST",event);
           await storage.update({...event,state:res.status,reason:res.reason,project_id:res.project_id,distance:res.distance});

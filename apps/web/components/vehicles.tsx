@@ -1,4 +1,5 @@
 "use client";
+import { Breadcrumb } from "./common";
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {api,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
@@ -77,7 +78,7 @@ export function Vehicles(){
   }catch(e){error(e instanceof Error?e.message:"تعذر الحفظ")}finally{saving(false)}
  }
  const reset=(s:string)=>{setMode(s);error("");choose("tires")};
- return <main className="fleet" dir="rtl"><header><h1>السيارات</h1>{manager&&<button onClick={()=>reset("new")}>إضافة سيارة</button>}</header>
+ return <main className="fleet" dir="rtl"><header><Breadcrumb title="السيارات" home={manager?"/admin":"/"}/>{manager&&<button onClick={()=>reset("new")}>إضافة سيارة</button>}</header>
  {manager&&<div className="fleet-stats">{["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={state===k} onClick={()=>{filter(k===state?"all":k);setPage(1);select("");reset("")}}>{states[k]} <b>{list.data?.counts[k]??"—"}</b></button>)}</div>}
  {list.error&&<p role="alert">{list.error}</p>}
  <table><thead><tr><th>السيارة</th><th>اللوحة</th><th>المسند إليه</th><th>الحالة</th></tr></thead><tbody>{list.data?.rows.map((v:Row)=><tr key={v.id}><td><button onClick={()=>{select(v.id);reset("")}}>{v.make} {v.model}</button></td><td>{v.plate}</td><td>{v.assignee_name||"—"}</td><td><span data-state={v.state}>{states[v.state]}</span></td></tr>)}</tbody></table>

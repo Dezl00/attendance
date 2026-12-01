@@ -21,8 +21,10 @@
   const update=(event)=>operation("queue","readwrite",s=>s.put(event));
   async function flush(user) {
     for(const item of await queue(user)){
-      if(item.state!=="waiting")continue;
-      const res=await fetch("/api/v1/attendance/events",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...item,offline:true})});
+      if(item.state!=="waiting" && item.state!=="review")continue;
+      const res=item.state==="review"
+        ? await fetch("/api/v1/events/"+encodeURIComponent(item.id),{cache:"no-store"})
+        : await fetch("/api/v1/attendance/events",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...item,offline:true})});
       if(!res.ok)throw Error((await res.json()).error);
       const reply=await res.json();await update({...item,state:reply.status,reason:reply.reason});
     }

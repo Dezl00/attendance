@@ -75,8 +75,8 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
     const device=await one(db,"SELECT linked_at FROM devices WHERE id=$1",[a.device]);
     if(+at > +now+60000 || +at < +new Date(device.linked_at)-60000) reason="invalid_time";
   }
-  if(!reason && !e.offline) reason=await recordProblem(db,a.id,e.kind,at);
-  const status=reason?"rejected":e.offline?"review":"approved";
+  if(!reason) reason=await recordProblem(db,a.id,e.kind,at);
+  const status=reason?"rejected":"approved";
   await db.query(`INSERT INTO events(id,user_id,device_id,session_id,kind,offline,client_at,received_at,latitude,longitude,accuracy,project_id,distance,policy_id,status,reason,evidence_hash)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
     [e.id,a.id,a.device,a.session,e.kind,e.offline,e.client_at,now,e.latitude,e.longitude,e.accuracy,nearest?.id ?? null,nearest?.meters ?? null,p.id,status,reason,hash]);
@@ -84,20 +84,20 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   await audit(db,a.id,"attendance_"+status,e.id,{reason});
   return {id:e.id,status,reason,project_id:nearest?.id ?? null,distance:nearest?.meters ?? null};
 }
-export async function reviewEvent(db:DB,a:Auth,id:string,approve:boolean,note:string) {
-  admin(a);
-  const event=await one(db,"SELECT * FROM events WHERE id=$1 FOR UPDATE",[id]);
-  requireThat(event?.status==="review",409,"already_reviewed");
-  await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[event.user_id]);
-  if(approve) {
-    const at=new Date(event.client_at);
-    const problem=await recordProblem(db,event.user_id,event.kind,at);
-    requireThat(!problem,409,problem);
-    const p=await one(db,"SELECT * FROM policies WHERE id=$1",[event.policy_id]);
-    await applyEvent(db,event.user_id,id,event.kind,at,event.project_id,p);
+export async function settlePendingOfflineEvents(db:DB) {
+  const pending = await db.query("SELECT * FROM events WHERE offline AND status='review' ORDER BY user_id,client_at,received_at,id FOR UPDATE");
+  for (const event of pending.rows) {
+    await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[event.user_id]);
+    const at = new Date(event.client_at);
+    const reason = await recordProblem(db,event.user_id,event.kind,at);
+    const status = reason ? "rejected" : "approved";
+    if (!reason) {
+      const policy = await one(db,"SELECT * FROM policies WHERE id=$1",[event.policy_id]);
+      await applyEvent(db,event.user_id,event.id,event.kind,at,event.project_id,policy);
+    }
+    await db.query("UPDATE events SET status=$2,reason=$3 WHERE id=$1",[event.id,status,reason]);
+    await audit(db,null,"attendance_"+status,event.id,{reason});
   }
-  await db.query("UPDATE events SET status=$2,reviewed_by=$3,review_note=$4 WHERE id=$1",[id,approve?"approved":"rejected",a.id,note]);
-  await audit(db,a.id,"event_reviewed",id,{approve,note});
 }
 export const correctionInput=z.object({work_day:dayInput,requested_in:z.iso.datetime({offset:true}).nullable().optional(),
   requested_out:z.iso.datetime({offset:true}).nullable().optional(),reason:z.string().trim().min(1).max(800)})

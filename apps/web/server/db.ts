@@ -43,6 +43,10 @@ export async function migrate() {
       const previous = (await tx.query("SELECT checksum FROM schema_migrations WHERE version=$1",[version])).rows[0];
       const checksum = digest(sql.replaceAll("\r\n","\n"));
       if (previous) { if (previous.checksum !== checksum) throw new Error(`Migration ${version} checksum mismatch`); continue; }
+      if (version === 20) {
+        const { settlePendingOfflineEvents } = await import("./attendance");
+        await settlePendingOfflineEvents(tx);
+      }
       // Split only at statement boundaries, preserving the PL/pgSQL function body.
       for (const statement of sql.match(/(?:\$\$[\s\S]*?\$\$|[^;$]|\$(?!\$))+;/g) ?? []) await tx.query(statement);
       await tx.query("INSERT INTO schema_migrations VALUES($1,$2)",[version,checksum]);

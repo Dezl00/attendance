@@ -3,7 +3,7 @@ import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments
 import { z } from "zod";
 import { digest, audit, one, Problem, requireThat, store, type DB } from "./db";
 import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, employeeFields, type Auth } from "./identity";
-import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, reviewEvent, submitEvent } from "./attendance";
+import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
@@ -305,13 +305,16 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="attendance/history" && get) {
     return ok(await history(db,a,url));
   }
+  if(section==="events" && id && !action && get) {
+    const event=await one(db,"SELECT status,reason FROM events WHERE id=$1 AND user_id=$2",[idCheck(id),a.id]);
+    requireThat(event,404,"not_found");return ok(event);
+  }
   if(route==="events" && get) {
     const all=url.searchParams.get("review")==="1";if(all)admin(a);
     return ok((await db.query(`SELECT e.id,u.name,e.kind,e.status,e.reason,e.client_at,e.received_at,e.offline,e.accuracy,p.name project,e.distance,
       e.review_note FROM events e JOIN users u ON u.id=e.user_id LEFT JOIN projects p ON p.id=e.project_id
       WHERE ${all?"e.status='review'":"u.id=$1"} ORDER BY e.received_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
-  if(section==="events" && action==="review" && post){const r=review.parse(body);await reviewEvent(db,a,idCheck(id),r.approve,r.reason);return ok();}
   if(route==="corrections" && post) {
     const c=correctionInput.parse(body); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)admin(a);
     const row=await one(db,"INSERT INTO corrections(user_id,work_day,requested_in,requested_out,reason) VALUES($1,$2,$3,$4,$5) RETURNING id,status",[target,c.work_day,c.requested_in??null,c.requested_out??null,c.reason]);

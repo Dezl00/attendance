@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, UserCircle, Users } from "lucide-react";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
@@ -10,7 +10,7 @@ import { latinDigits } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
 import { Pane } from "./app-shell";
-import { Logo } from "./common";
+import { Breadcrumb } from "./common";
 
 const extra: Record<string, [string,string]> = {
   management:["أقسام الإدارة","Administration sections"], add_employee:["إضافة موظف","Add employee"], add_admin:["إضافة مسؤول","Add administrator"],
@@ -79,7 +79,7 @@ export function AdminLayout({children}:{children:ReactNode}) {
   if (!user) return <Busy/>;
   if (user.role==="employee") return <div className="content"><h1>{t("forbidden")}</h1><Link href="/">{t("back")}</Link></div>;
   return <section className="admin-layout">
-    <aside className="admin-sidebar"><Link className="admin-brand" href="/admin" aria-label={t("dashboard")}><Logo showName={false}/><span>Beyond <small>ATTENDANCE</small></span></Link>
+    <aside className="admin-sidebar">
       <div className="admin-workspace-label">{locale==="ar"?"مساحة الإدارة":"ADMIN WORKSPACE"}</div>
       <nav className="admin-navigation" aria-label={t("management")}>{adminGroups.map(group=><div className="admin-navigation-group" key={group.items[0]}>
         <span className="admin-navigation-label">{group.label[locale==="ar"?0:1]}</span>
@@ -87,14 +87,14 @@ export function AdminLayout({children}:{children:ReactNode}) {
           return <Link key={key} href={href} scroll={false} aria-current={path===href || (!!slug&&path.startsWith(href+"/"))?"page":undefined}><Icon size={18} strokeWidth={1.8} aria-hidden="true"/><span>{t(key)}</span></Link>;
         })}
       </div>)}</nav>
-      <Link className="admin-account-link" href="/account"><span className="admin-account-avatar">{user.name.trim().slice(0,1)}</span><span>{user.name}<small>{t(user.role==="owner"?"owner":"admin_role")}</small></span></Link>
+      <Link className="admin-account-link" href="/account" aria-label={t("account")}><UserCircle size={18}/><span>{t("account")}</span></Link>
     </aside>
     <div className="admin-outlet">{children}</div>
   </section>;
 }
 export function AdminPage({title,children,actions,id}:{title:string;children:ReactNode;actions?:ReactNode;id?:string}) {
   const path=usePathname();
-  return <Pane id={id??path}><div className="admin-page"><header className="admin-heading"><h1>{title}</h1>{actions}</header>{children}</div></Pane>;
+  return <Pane id={id??path}><div className="admin-page"><header className="admin-heading"><Breadcrumb title={title}/>{actions}</header>{children}</div></Pane>;
 }
 export function Busy(){const t=useLabels();return <div className="admin-busy" role="status" aria-label={t("loading")}><i/><i/><i/></div>;}
 export function Notice({message,retry}:{message:string;retry?:()=>void}) {

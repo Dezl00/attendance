@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "beyond-attendance-shell-v2";
+const CACHE = "beyond-attendance-shell-v3";
 const FILES = [
   "/offline.html", "/offline.css", "/offline.js", "/attendance-store.js",
   "/icon.svg", "/logo.svg", "/logo-dark.svg",

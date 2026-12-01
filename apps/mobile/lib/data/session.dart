@@ -289,12 +289,12 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       final overview = await api.refreshOverview();
       final profile = overview['me'] as Json;
       if (owner != id) return;
-      if (queue.any((row) => row['status'] == 'review')) {
-        final remote = asRows(await api.json('events'));
-        if (owner != id) return;
-        final outstanding = queue.where((row) => row['status'] == 'review').map((row) => row['id']).toSet();
-        for (final event in remote.where((row) => outstanding.contains(row['id']) && row['status'] != 'review')) {
-          await local.acknowledge(id,event,event);
+      final legacyReceipts = queue.where((row) => row['status'] == 'review').toList();
+      if (legacyReceipts.isNotEmpty) {
+        for (final receipt in legacyReceipts) {
+          final result = await api.json('events/'+receipt['id'].toString()) as Json;
+          if (owner != id) return;
+          await local.acknowledge(id, receipt, result);
         }
         queue = await local.receipts(id);
         if (owner != id) return;
@@ -398,9 +398,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     if (owner != id) throw const Failure('login_required');
     if(project!=null && Geolocator.distanceBetween(position.latitude,position.longitude,(project['latitude'] as num).toDouble(),(project['longitude'] as num).toDouble())>(project['radius'] as num))throw const Failure('outside_project');
     final backlog = (await local.pending(id)).isNotEmpty;
-    final awaitingReview = queue.any((row) => row['status']=='review' && row['kind']=='in' &&
-      dayKey(riyadh(DateTime.parse(row['client_at'])))==dayKey(riyadh()));
-    final offline = !online || backlog || (kind=='out' && awaitingReview);
+    final offline = !online || backlog;
     if (offline) {
       final limit = today?['max_accuracy'] as num?;
       if (limit == null || projects.isEmpty) throw const Failure('missing_field_cache');

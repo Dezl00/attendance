@@ -4,7 +4,7 @@ import { randomBytes,randomUUID,generateKeyPairSync } from "node:crypto";
 import { dispatch } from "../server/api";
 import { audit,migrate,one,store } from "../server/db";
 import { hashPassword } from "../server/identity";
-import { distance,hours,lateness } from "../server/attendance";
+import { distance,hours,lateness,settlePendingOfflineEvents } from "../server/attendance";
 import { riyadhDay } from "../lib/schedule";
 import { sendAttendanceReminders } from "../server/notifications";
 import { autoCheckout } from "../server/auto-checkout";
@@ -137,9 +137,22 @@ test("one database serves native and browser workflows with audited decisions",a
   assert.equal((await send(event("in"))).reason,"already_open");
   await expect(request("attendance/events","POST",{...e,latitude:1},mobile),409);
   await expect(request("attendance/events","POST",{...e,user_id:owner.id},mobile),403);
-  const exit=event("out",B);assert.equal((await send({...exit,offline:true})).status,"review");
-  assert.equal((await expect(request("attendance/today","GET",undefined,mobile))).record.out_at,null);
-  await expect(request("events/"+exit.id+"/review","POST",{approve:true,reason:"verified by supervisor"},browser));
+  await t.test("legacy offline checkout is settled once during upgrade", async () => {
+    await db.transaction(async tx => {
+      await tx.query("SAVEPOINT legacy_fixture");
+      await tx.query("ALTER TABLE events DROP CONSTRAINT offline_events_settled");
+      const legacyId=randomUUID();
+      await tx.query(`INSERT INTO events(id,user_id,device_id,session_id,kind,offline,client_at,latitude,longitude,accuracy,project_id,policy_id,status,evidence_hash)
+        SELECT $1,user_id,device_id,session_id,'out',true,now(),latitude,longitude,accuracy,project_id,policy_id,'review',evidence_hash FROM events WHERE id=$2`,[legacyId,e.id]);
+      await settlePendingOfflineEvents(tx);
+      await settlePendingOfflineEvents(tx);
+      assert.equal((await one(tx,"SELECT status FROM events WHERE id=$1",[legacyId])).status,"approved");
+      assert.equal((await one(tx,"SELECT out_event FROM attendance WHERE in_event=$1",[e.id])).out_event,legacyId);
+      await tx.query("ROLLBACK TO SAVEPOINT legacy_fixture");
+    });
+  });
+  const exit=event("out",B);assert.equal((await send({...exit,offline:true})).status,"approved");
+  assert.ok((await expect(request("attendance/today","GET",undefined,mobile))).record.out_at);
   const row=(await expect(request("attendance/history","GET",undefined,mobile)))[0];
   assert.equal(row.in_project,"North");assert.equal(row.out_project,"South");
   assert.equal((await send(event("in"))).reason,"duplicate_day");

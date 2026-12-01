@@ -1,8 +1,8 @@
 /* A single, quiet visual system for every administration section. */
 :root {
-  --admin-canvas: #f4f7fa;
+  --admin-canvas: #fff;
   --admin-panel: #fff;
-  --admin-panel-soft: #f6f8fb;
+  --admin-panel-soft: #fff;
   --admin-line: #e1e8ef;
   --admin-blue: #2650a0;
   --admin-blue-soft: #eaf1fb;
@@ -248,8 +248,8 @@ html[data-theme=dark] {
 .admin-page .admin-table tr:last-child td { border-bottom: 0; }
 .shell:has(.people-screen) { background: #fff; }
 .shell:has(.people-screen) > .topbar { background: #fff; color: #202a38; border-color: #e6ebf1; }
-.admin-layout:has(.people-screen) { background: #fff; color: #202a38; --admin-canvas: #fff; --admin-panel: #fff; --admin-panel-soft: #f7f9fc; --admin-line: #e6ebf1; --muted: #6f7a89; --text: #202a38; --admin-blue-ink: #204988; }
-.pane:has(.people-screen) { background: #fff; color: #202a38; --admin-panel: #fff; --admin-panel-soft: #f7f9fc; --admin-line: #e6ebf1; --muted: #6f7a89; --text: #202a38; --admin-blue-ink: #204988; }
+.admin-layout:has(.people-screen) { background: #fff; color: #202a38; --admin-canvas: #fff; --admin-panel: #fff; --admin-panel-soft: #fff; --admin-line: #e6ebf1; --muted: #6f7a89; --text: #202a38; --admin-blue-ink: #204988; }
+.pane:has(.people-screen) { background: #fff; color: #202a38; --admin-panel: #fff; --admin-panel-soft: #fff; --admin-line: #e6ebf1; --muted: #6f7a89; --text: #202a38; --admin-blue-ink: #204988; }
 .pane:has(.people-screen) .admin-page { width: 100%; max-width: none; min-height: 100%; background: #fff; }
 .people-screen { display: grid; gap: 16px; }
 .people-screen .admin-card { border: 1px solid #edf0f4; border-radius: 12px; }
@@ -400,3 +400,15 @@ html[data-theme=dark] {
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-new(root) { animation-duration: .01ms; }
 }
+
+.shell > .topbar, .shell:has(.admin-layout) > .topbar {
+  display: flex; align-items: center; justify-content: flex-start;
+  gap: 12px; padding-inline: clamp(12px,3vw,40px);
+}
+.shell .header-brand { display: inline-flex; margin-inline-end: auto; align-items: center; }
+.shell > .topbar .theme-toggle, .shell:has(.admin-layout) > .topbar .theme-toggle { position: static; transform: none; }
+.notification-popover[hidden] { display: none; }
+.notification-popover .push-optin { display: flex; gap: 8px; width: auto; padding-inline: 12px; }
+body :is(.content,main,.login-card) nav.page-breadcrumb { display: flex; flex-wrap: wrap; gap: .5rem; align-items: baseline; color: var(--muted); }
+body :is(.content,main,.login-card) nav.page-breadcrumb h1 { margin: 0; font: inherit; font-weight: 600; color: var(--text); }
+body :is(.content,main,.login-card) nav.page-breadcrumb, body :is(.content,main,.login-card) nav.page-breadcrumb h1, body :is(.content,main,.login-card) nav.page-breadcrumb a { font-size: .875rem; line-height: 1.5; }

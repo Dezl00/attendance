@@ -78,7 +78,7 @@ export async function dashboard(db:DB,a:Auth) {
   const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled) employees,
     (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active) active,
     count(*)::int checked_in,count(out_at)::int completed,count(*) FILTER(WHERE out_at IS NULL)::int open,
-    count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE e.status='review' AND eu.role='employee' AND eu.attendance_enabled AND eu.active) pending,
+    count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM corrections c JOIN users eu ON eu.id=c.user_id WHERE c.status='review' AND eu.role='employee' AND eu.attendance_enabled AND eu.active) pending,
     (SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE eu.role='employee' AND eu.attendance_enabled AND eu.active) total_events,
     (SELECT count(*)::int FROM users u WHERE u.role='employee' AND u.attendance_enabled AND u.active AND NOT EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1)
       AND NOT EXISTS(SELECT 1 FROM exceptions x WHERE x.user_id=u.id AND x.work_day=$1 AND x.kind='leave')
