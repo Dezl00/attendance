@@ -25,3 +25,33 @@ workflows:
           zip -r app-unsigned.ipa Payload
     artifacts:
       - apps/mobile/build/ipa/app-unsigned.ipa
+  iphone-testflight:
+    name: Beyond Attendance iPhone TestFlight
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'iphone-testflight-*'
+          include: true
+    instance_type: mac_mini_m2
+    working_directory: apps/iphone
+    integrations:
+      app_store_connect: Codemagic
+    environment:
+      flutter: stable
+      xcode: latest
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.beyondtrack.attendance
+    scripts:
+      - name: Apply distribution profile
+        script: xcode-project use-profiles
+      - name: Install packages
+        script: flutter pub get
+      - name: Build signed IPA
+        script: flutter build ipa --release --build-number="$BUILD_NUMBER" --export-options-plist="$HOME/export_options.plist"
+    artifacts:
+      - apps/iphone/build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
