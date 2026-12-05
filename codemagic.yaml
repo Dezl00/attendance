@@ -56,6 +56,7 @@ workflows:
           work=$(mktemp -d)
           unzip -q build/ios/ipa/*.ipa -d "$work"
           app="$work/Payload/Runner.app"
+          test -f "$app/notification.wav" || { echo "Custom notification sound is missing from the app bundle"; exit 1; }
           fid=$(/usr/libexec/PlistBuddy -c 'Print :FirebaseMessagingInstallationIdEnabled' "$app/Info.plist")
           test "$fid" = true || { echo "Firebase installation ID registration must be enabled"; exit 1; }
           codesign -d --entitlements :- "$app" > "$work/entitlements.plist"
