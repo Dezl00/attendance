@@ -213,15 +213,16 @@ class Pane extends StatelessWidget {
   final List<Widget> children;
   final Future<void> Function()? onRefresh;
   @override Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     if(emptyTitle!=null){
       return CustomScrollView(primary:false,physics:const ClampingScrollPhysics(),slivers:[
         SliverToBoxAdapter(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
           child:Padding(padding:const EdgeInsets.fromLTRB(20,16,20,0),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))))),
-        SliverFillRemaining(hasScrollBody:false,child:Align(alignment:const Alignment(0,-.32),
-          child:EmptyState(title:emptyTitle!,height:null))),
+        SliverFillRemaining(hasScrollBody:false,child:Padding(padding:EdgeInsets.only(bottom:bottomInset),
+          child:Align(alignment:const Alignment(0,-.32),child:EmptyState(title:emptyTitle!,height:null)))),
       ]);
     }
-    final scroll = ListView(primary:false,padding:const EdgeInsets.all(20),physics:const AlwaysScrollableScrollPhysics(),children:[
+    final scroll = ListView(primary:false,padding:EdgeInsets.fromLTRB(20,20,20,20+bottomInset),physics:const AlwaysScrollableScrollPhysics(),children:[
       Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:960),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))),
     ]);
     return onRefresh == null ? scroll : RefreshIndicator(onRefresh:onRefresh!,child:scroll);

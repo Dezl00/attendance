@@ -81,7 +81,7 @@ class _HomeState extends State<Home> {
     return RefreshIndicator(
       onRefresh: s.resume,
       child: ListView(
-        padding: const EdgeInsets.all(13),
+        padding: EdgeInsets.fromLTRB(13, 13, 13, 13 + MediaQuery.paddingOf(context).bottom),
         children: [
           Center(
             child: ConstrainedBox(

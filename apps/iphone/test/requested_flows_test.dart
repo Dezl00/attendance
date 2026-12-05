@@ -150,6 +150,26 @@ void main(){
     expect(tester.takeException(),isNull);
   });
 
+  testWidgets('tab content extends behind the bar with room to scroll clear of it', (tester) async {
+    session.user = {'id': 'worker', 'role': 'employee', 'name': 'Worker'};
+    session.today = {'scheduled_minutes': 480};
+    tester.view.padding = const FakeViewPadding(bottom: 34);
+    tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    await render(tester, AppShell(session: session));
+    await tester.pumpAndSettle();
+
+    final bar = find.byType(NavigationBar);
+    final list = find.descendant(of: find.byType(Home), matching: find.byType(ListView)).first;
+    final viewport = tester.getRect(list);
+    expect(viewport.bottom, 800);
+    expect(viewport.contains(tester.getCenter(bar)), isTrue);
+    final padding = tester.widget<ListView>(list).padding!.resolve(TextDirection.ltr);
+    expect(padding.bottom, greaterThanOrEqualTo(viewport.bottom - tester.getTopLeft(bar).dy));
+    expect(tester.widget<NavigationBar>(bar).backgroundColor!.a, lessThan(1));
+  });
+
   testWidgets('employee opens attendance and can reach each dashboard section in RTL',(tester)async{
     session.user={'id':'worker','role':'employee','name':'موظف'};session.today={'scheduled_minutes':480};
     await render(tester,Directionality(textDirection:TextDirection.rtl,child:AppShell(session:session)));

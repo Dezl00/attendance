@@ -1,5 +1,6 @@
 import 'ui/vehicles.dart';
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -505,17 +506,26 @@ class _AppShellState extends State<AppShell> {
     };
     final fallbackBar = SafeArea(
       top: false,
-      child: NavigationBar(
-        selectedIndex: selected,
-        onDestinationSelected: select,
-        destinations: [
-          for (final title in titles)
-            NavigationDestination(
-              icon: Icon(fallbackIcons[title]!.$1),
-              selectedIcon: Icon(fallbackIcons[title]!.$2),
-              label: t(context, title),
-            ),
-        ],
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(40),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: NavigationBar(
+            backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0.35),
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            selectedIndex: selected,
+            onDestinationSelected: select,
+            destinations: [
+              for (final title in titles)
+                NavigationDestination(
+                  icon: Icon(fallbackIcons[title]!.$1),
+                  selectedIcon: Icon(fallbackIcons[title]!.$2),
+                  label: t(context, title),
+                ),
+            ],
+          ),
+        ),
       ),
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -614,6 +624,8 @@ class _AppShellState extends State<AppShell> {
             Expanded(
               child: SafeArea(
                 top: accountPage,
+                // The scroll views consume the bar inset after their last item.
+                bottom: false,
                 child: PageView.builder(
                   controller: pager,
                   physics: const NeverScrollableScrollPhysics(),
