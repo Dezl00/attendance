@@ -178,7 +178,7 @@ class _EmptyStatePainter extends CustomPainter {
 }
 
 Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(CupertinoPageRoute<T>(
-  allowSnapshotting:true,
+  allowSnapshotting:false,
   builder:(routeContext) => child is OwnPageHeader
       ? child
       : Scaffold(appBar:pageHeader(routeContext,title),body:SafeArea(child:child)),

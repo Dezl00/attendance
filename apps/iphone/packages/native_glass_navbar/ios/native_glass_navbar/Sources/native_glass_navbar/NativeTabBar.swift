@@ -63,6 +63,7 @@ struct TabBarConfig: Equatable {
 	var tintColorARGB: Int = 0xFF007AFF
 	var selectedIndex: Int = 0
 	var isDark: Bool = false
+	var isRTL: Bool = false
 
 	var standardItemCount: Int {
 		return tabs.count
@@ -92,6 +93,9 @@ struct TabBarConfig: Equatable {
 		if let isDark = dict["isDark"] as? Bool {
 			self.isDark = isDark
 		}
+		if let isRTL = dict["isRTL"] as? Bool {
+			self.isRTL = isRTL
+		}
 	}
 
 	func structuralChange(from other: TabBarConfig) -> Bool {
@@ -105,6 +109,7 @@ struct TabBarConfig: Equatable {
 			&& lhs.tintColorARGB == rhs.tintColorARGB
 			&& lhs.selectedIndex == rhs.selectedIndex
 			&& lhs.isDark == rhs.isDark
+			&& lhs.isRTL == rhs.isRTL
 	}
 
 	private static func uiColorFromARGB(_ argb: Int) -> UIColor {
@@ -145,7 +150,7 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		self.view.backgroundColor = .clear
 		self.view.isOpaque = false
 		self.delegate = self
-		tabBar.semanticContentAttribute = .forceLeftToRight
+		updateLayoutDirection()
 		overrideUserInterfaceStyle = config.isDark ? .dark : .light
 
 		configureAppearance()
@@ -162,27 +167,13 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 	}
 
 	private func configureAppearance() {
-		let appearance = UITabBarAppearance()
-		appearance.configureWithDefaultBackground()
-		appearance.backgroundColor = .clear
-		appearance.shadowColor = .clear
-		appearance.backgroundEffect = UIBlurEffect(style: config.isDark ? .dark : .light)
-
-		let itemAppearance = UITabBarItemAppearance()
-		itemAppearance.normal.iconColor = .systemGray
-		itemAppearance.selected.iconColor = config.tintColor
-
-		appearance.stackedLayoutAppearance = itemAppearance
-		appearance.inlineLayoutAppearance = itemAppearance
-		appearance.compactInlineLayoutAppearance = itemAppearance
-
-		tabBar.standardAppearance = appearance
-		if #available(iOS 15.0, *) {
-			tabBar.scrollEdgeAppearance = appearance
-		}
-
-		tabBar.isTranslucent = true
+		// Keep the system appearance so iOS can draw its native Liquid Glass tab bar.
 		tabBar.tintColor = config.tintColor
+		tabBar.unselectedItemTintColor = .secondaryLabel
+	}
+
+	private func updateLayoutDirection() {
+		tabBar.semanticContentAttribute = config.isRTL ? .forceRightToLeft : .forceLeftToRight
 	}
 
 	private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -197,10 +188,12 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 
 			if newConfig.structuralChange(from: oldConfig) {
 				self.config = newConfig
+				updateLayoutDirection()
 				performFullRebuild()  // Destructive
 			} else {
 				// 2. Light Updates (In-Place)
 				self.config = newConfig
+				updateLayoutDirection()
 
 				updateTabItemsInPlace(from: oldConfig)
 				updateSelectionAndColors()
@@ -387,6 +380,7 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 			overrideUserInterfaceStyle = config.isDark ? .dark : .light
 			configureAppearance()
 		}
+		updateLayoutDirection()
 
 		if #available(iOS 27.0, *) {
 			guard config.selectedIndex >= 0,
@@ -413,7 +407,8 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 
     private func resolveSymbol(_ name: String) -> UIImage? {
         let configuration = UIImage.SymbolConfiguration(weight: .light)
-        return UIImage(systemName: name, withConfiguration: configuration) ?? UIImage(named: name)
+        let image = UIImage(systemName: name, withConfiguration: configuration) ?? UIImage(named: name)
+        return image?.withRenderingMode(.alwaysTemplate)
     }
 
 	// MARK: - Delegate

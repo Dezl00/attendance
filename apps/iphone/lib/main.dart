@@ -638,7 +638,7 @@ class _AppShellState extends State<AppShell> {
         bottomNavigationBar: Center(
           heightFactor: 1,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
               child: NativeGlassNavBar(

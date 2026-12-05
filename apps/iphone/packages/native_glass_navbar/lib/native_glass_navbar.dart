@@ -141,6 +141,7 @@ class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
       actionButtonSymbol: widget.actionButton?.symbol ?? '',
       selectedIndex: widget.currentIndex,
       isDark: Theme.of(context).brightness == Brightness.dark,
+      isRTL: Directionality.of(context) == TextDirection.rtl,
       tintColor: widget.tintColor != null
           ? widget.tintColor!.toARGB32()
           : Theme.of(context).colorScheme.primary.toARGB32(),
@@ -240,6 +241,7 @@ class _NativeGlassNavBarParams {
     required this.actionButtonSymbol,
     required this.selectedIndex,
     required this.isDark,
+    required this.isRTL,
     required this.tintColor,
   });
 
@@ -247,6 +249,7 @@ class _NativeGlassNavBarParams {
   final String actionButtonSymbol;
   final int selectedIndex;
   final bool isDark;
+  final bool isRTL;
   final int tintColor;
 
   Map<String, dynamic> toMap() {
@@ -255,6 +258,7 @@ class _NativeGlassNavBarParams {
       actionButtonSymbol: actionButtonSymbol,
       selectedIndex: selectedIndex,
       isDark: isDark,
+      isRTL: isRTL,
       tintColor: tintColor,
     );
   }
@@ -265,6 +269,7 @@ class _NativeGlassNavBarParams {
       actionButtonSymbol: actionButtonSymbol,
       selectedIndex: selectedIndex ?? this.selectedIndex,
       isDark: isDark,
+      isRTL: isRTL,
       tintColor: tintColor,
     );
   }
@@ -277,6 +282,7 @@ class _NativeGlassNavBarParams {
             actionButtonSymbol == other.actionButtonSymbol &&
             selectedIndex == other.selectedIndex &&
             isDark == other.isDark &&
+            isRTL == other.isRTL &&
             tintColor == other.tintColor;
   }
 
@@ -296,6 +302,7 @@ class _NativeGlassNavBarParams {
       actionButtonSymbol,
       selectedIndex,
       isDark,
+      isRTL,
       tintColor,
     );
   }

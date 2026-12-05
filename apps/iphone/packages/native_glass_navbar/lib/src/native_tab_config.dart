@@ -37,6 +37,7 @@ Map<String, Object?> createNativeTabBarParams({
   required String? actionButtonSymbol,
   required int selectedIndex,
   required bool isDark,
+  required bool isRTL,
   required int tintColor,
 }) {
   return {
@@ -44,6 +45,7 @@ Map<String, Object?> createNativeTabBarParams({
     'actionButtonSymbol': actionButtonSymbol,
     'selectedIndex': selectedIndex,
     'isDark': isDark,
+    'isRTL': isRTL,
     'tintColor': tintColor,
   };
 }
