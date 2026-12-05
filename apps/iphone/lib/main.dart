@@ -306,7 +306,6 @@ class AppShell extends StatefulWidget {
 class _AppShellState extends State<AppShell> {
   final pager = PageController();
   int selected = 0;
-  int? _navTarget;
 
   @override
   void initState() {
@@ -450,35 +449,22 @@ class _AppShellState extends State<AppShell> {
     final accountIndex = s.admin ? 4 : (cars ? 4 : 3);
     if (selected >= pages.length) {
       selected = 0;
-      _navTarget = null;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && pager.hasClients) pager.jumpToPage(0);
       });
     }
 
     void changed(int index) {
+      if (selected == index) return;
       setState(() {
         selected = index;
-        if (_navTarget == index) _navTarget = null;
       });
     }
 
     void select(int index) {
-      if (!pager.hasClients || index == (_navTarget ?? selected)) return;
-      setState(() => _navTarget = index);
-      unawaited(
-        pager.animateToPage(
-          index,
-          duration: const Duration(milliseconds: 320),
-          curve: Curves.easeInOutCubic,
-        ).whenComplete(() {
-          if (!mounted || _navTarget != index) return;
-          setState(() {
-            selected = index;
-            _navTarget = null;
-          });
-        }),
-      );
+      if (!pager.hasClients || index == selected) return;
+      setState(() => selected = index);
+      pager.jumpToPage(index);
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
@@ -653,7 +639,7 @@ class _AppShellState extends State<AppShell> {
               constraints: const BoxConstraints(maxWidth: 460),
               child: NativeGlassNavBar(
                 tabs: glassTabs,
-                currentIndex: _navTarget ?? selected,
+                currentIndex: selected,
                 onTap: select,
                 tintColor: navSelectedColor,
                 fallback: fallbackBar,
