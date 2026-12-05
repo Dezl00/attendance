@@ -140,6 +140,18 @@ class PushNotifications {
         return;
       }
       if (_savedToken == null) {
+        if (Platform.isIOS) {
+          // Permission can arrive before APNs finishes registering this installation.
+          final messaging = FirebaseMessaging.instance;
+          for (var attempt = 0; await messaging.getAPNSToken() == null; attempt++) {
+            if (attempt == 10) {
+              debugPrint('APNs registration is pending; will retry on resume.');
+              return;
+            }
+            await Future<void>.delayed(const Duration(seconds: 1));
+          }
+        }
+        if (_owner == null) return;
         final event = Completer<String>();
         _registrationEvent = event;
         try {

@@ -50,6 +50,17 @@ workflows:
         script: flutter pub get
       - name: Build signed IPA
         script: flutter build ipa --release --build-number="$BUILD_NUMBER" --export-options-plist="$HOME/export_options.plist"
+      - name: Verify push registration in the signed iPhone app
+        script: |
+          set -eu
+          work=$(mktemp -d)
+          unzip -q build/ios/ipa/*.ipa -d "$work"
+          app="$work/Payload/Runner.app"
+          fid=$(/usr/libexec/PlistBuddy -c 'Print :FirebaseMessagingInstallationIdEnabled' "$app/Info.plist")
+          test "$fid" = true || { echo "Firebase installation ID registration must be enabled"; exit 1; }
+          codesign -d --entitlements :- "$app" > "$work/entitlements.plist"
+          environment=$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "$work/entitlements.plist")
+          test "$environment" = production || { echo "A production push entitlement is required for TestFlight"; exit 1; }
     artifacts:
       - '**/*.ipa'
     publishing:
