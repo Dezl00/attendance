@@ -405,11 +405,19 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		}
 	}
 
-    private func resolveSymbol(_ name: String) -> UIImage? {
-        let configuration = UIImage.SymbolConfiguration(weight: .light)
-        let image = UIImage(systemName: name, withConfiguration: configuration) ?? UIImage(named: name)
-        return image?.withRenderingMode(.alwaysTemplate)
-    }
+	private func resolveSymbol(_ name: String) -> UIImage? {
+		let configuration = UIImage.SymbolConfiguration(pointSize: 21, weight: .light)
+		guard let symbol = UIImage(systemName: name, withConfiguration: configuration) else {
+			return UIImage(named: name)?.withRenderingMode(.alwaysTemplate)
+		}
+		// A live SF Symbol can inherit the tab bar's preferred fill variant.
+		// Freeze the requested outline or fill in an alpha mask; UIKit still supplies the tint.
+		let glyph = symbol.withTintColor(.black, renderingMode: .alwaysOriginal)
+		let mask = UIGraphicsImageRenderer(size: glyph.size).image { _ in
+			glyph.draw(at: .zero)
+		}
+		return mask.withRenderingMode(.alwaysTemplate)
+	}
 
 	// MARK: - Delegate
 	func tabBarController(

@@ -415,20 +415,6 @@ class _AppShellState extends State<AppShell> {
             'Account',
           ]
         : ['Attendance', 'History', 'Reports', 'Account'];
-    final icons = s.admin
-        ? [
-            Icons.fingerprint_rounded,
-            Icons.admin_panel_settings_outlined,
-            Icons.people_outline,
-            Icons.more_horiz,
-            Icons.person_outline,
-          ]
-        : [
-            Icons.fingerprint_rounded,
-            Icons.history_rounded,
-            Icons.description_outlined,
-            Icons.person_outline,
-          ];
     final pages = <Widget>[
       if (s.admin) ...[
         Home(session: s),
@@ -444,7 +430,6 @@ class _AppShellState extends State<AppShell> {
     final cars = s.user?['has_vehicles'] == true;
     if (!s.admin && cars) {
       titles.insert(3, 'Vehicles');
-      icons.insert(3, Icons.directions_car_outlined);
       pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
     }
     final accountIndex = s.admin ? 4 : (cars ? 4 : 3);
@@ -508,16 +493,27 @@ class _AppShellState extends State<AppShell> {
           },
         ),
     ];
+    const fallbackIcons = {
+      'Attendance': (Icons.watch_later_outlined, Icons.watch_later),
+      'Administration': (Icons.admin_panel_settings_outlined, Icons.admin_panel_settings),
+      'Employees': (Icons.group_outlined, Icons.group),
+      'More': (Icons.pending_outlined, Icons.pending),
+      'Account': (Icons.person_outline, Icons.person),
+      'History': (Icons.restore_page_outlined, Icons.restore_page),
+      'Reports': (Icons.description_outlined, Icons.description),
+      'Vehicles': (Icons.directions_car_outlined, Icons.directions_car),
+    };
     final fallbackBar = SafeArea(
       top: false,
       child: NavigationBar(
         selectedIndex: selected,
         onDestinationSelected: select,
         destinations: [
-          for (var i = 0; i < titles.length; i++)
+          for (final title in titles)
             NavigationDestination(
-              icon: Icon(icons[i]),
-              label: t(context, titles[i]),
+              icon: Icon(fallbackIcons[title]!.$1),
+              selectedIcon: Icon(fallbackIcons[title]!.$2),
+              label: t(context, title),
             ),
         ],
       ),
