@@ -1,7 +1,7 @@
 name: beyond_attendance
 description: Beyond Attendance for Android and iOS
 publish_to: none
-version: 1.0.2+14
+version: 1.0.2+15
 environment:
   sdk: ">=3.8.0 <4.0.0"
 dependencies:
@@ -22,7 +22,7 @@ dependencies:
   flutter_svg: ^2.2.0
   file_picker: ^11.0.3
   pdfx: ^2.11.1
-  native_liquid_glass: ^0.3.2
+  native_glass_navbar: ^1.2.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

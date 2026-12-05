@@ -1,10 +1,9 @@
 import 'ui/vehicles.dart';
 import 'dart:async';
-import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:native_liquid_glass/native_liquid_glass.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'brand_splash.dart';
 import 'data/api.dart';
 import 'data/local_store.dart';
@@ -24,8 +23,6 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const Startup());
 }
-
-final _nativeLiquidGlassNavigatorObserver = LiquidGlassNavigatorObserver();
 
 class Startup extends StatefulWidget {
   const Startup({super.key});
@@ -234,7 +231,6 @@ class AttendanceApp extends StatelessWidget {
       title: 'Beyond Attendance',
       locale: Locale(session.locale),
       scaffoldMessengerKey: pushMessengerKey,
-      navigatorObservers: [_nativeLiquidGlassNavigatorObserver],
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: appTheme(false, session.locale),
@@ -414,7 +410,6 @@ class _AppShellState extends State<AppShell> {
             'Attendance',
             'Administration',
             'Employees',
-            'Vehicles',
             'More',
             'Account',
           ]
@@ -424,7 +419,6 @@ class _AppShellState extends State<AppShell> {
             Icons.fingerprint_rounded,
             Icons.admin_panel_settings_outlined,
             Icons.people_outline,
-            Icons.directions_car_outlined,
             Icons.more_horiz,
             Icons.person_outline,
           ]
@@ -446,15 +440,13 @@ class _AppShellState extends State<AppShell> {
       if (!s.admin) Reports(session: s),
       Account(session: s),
     ];
-    final cars = s.admin || s.user?['has_vehicles'] == true;
-    if (s.admin) {
+    final cars = s.user?['has_vehicles'] == true;
+    if (!s.admin && cars) {
+      titles.insert(3, 'Vehicles');
+      icons.insert(3, Icons.directions_car_outlined);
       pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
-    } else if (cars) {
-      titles.add('السيارات');
-      icons.add(Icons.directions_car_outlined);
-      pages.add(Vehicles(key: ValueKey(s.owner), session: s));
     }
-    final accountIndex = s.admin ? 5 : 3;
+    final accountIndex = s.admin ? 4 : (cars ? 4 : 3);
     if (selected >= pages.length) {
       selected = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -469,8 +461,14 @@ class _AppShellState extends State<AppShell> {
     }
 
     void select(int index) {
-      if (!pager.hasClients) return;
-      pager.jumpToPage(index);
+      if (!pager.hasClients || index == selected) return;
+      unawaited(
+        pager.animateToPage(
+          index,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeInOutCubic,
+        ),
+      );
     }
 
     final ar = Localizations.localeOf(context).languageCode == 'ar';
@@ -485,59 +483,47 @@ class _AppShellState extends State<AppShell> {
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final navSelectedColor = dark ? const Color(0xffb5d6ff) : dashboardBlue;
-    final nativeLiquidGlass = NativeLiquidGlassUtils.supportsLiquidGlass;
-    final navItems = Row(
-      children: [
-        for (var i = 0; i < titles.length; i++)
-          Expanded(
-            child: Semantics(
-              selected: selected == i,
-              button: true,
-              child: Material(
-                color: selected == i
-                    ? navSelectedColor.withValues(alpha: .15)
-                    : Colors.transparent,
-                borderRadius: BorderRadius.circular(20),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: () => select(i),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 9),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (s.admin && titles[i] == 'More')
-                          ServiceIcon(
-                            ServiceSymbol.more,
-                            size: 24,
-                            color: selected == i
-                                ? navSelectedColor
-                                : Theme.of(context).colorScheme.onSurface,
-                          )
-                        else
-                          Icon(
-                            icons[i],
-                            color: selected == i ? navSelectedColor : null,
-                          ),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            t(context, titles[i]),
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w400,
-                              color: selected == i ? navSelectedColor : null,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+    final glassTabs = [
+      for (final title in titles)
+        NativeGlassNavBarItem(
+          label: t(context, title),
+          symbol: switch (title) {
+            'Attendance' => 'clock',
+            'Administration' => 'slider.horizontal.3',
+            'Employees' => 'person.3',
+            'Vehicles' || 'السيارات' => 'car',
+            'More' => 'ellipsis',
+            'Account' => 'person.crop.circle',
+            'History' => 'clock.arrow.circlepath',
+            'Reports' => 'doc.text',
+            _ => 'square.grid.2x2',
+          },
+          selectedSymbol: switch (title) {
+            'Attendance' => 'clock.fill',
+            'Administration' => 'slider.horizontal.3',
+            'Employees' => 'person.3.fill',
+            'Vehicles' || 'السيارات' => 'car.fill',
+            'More' => 'ellipsis',
+            'Account' => 'person.crop.circle.fill',
+            'History' => 'clock.arrow.circlepath',
+            'Reports' => 'doc.text.fill',
+            _ => 'square.grid.2x2.fill',
+          },
+        ),
+    ];
+    final fallbackBar = SafeArea(
+      top: false,
+      child: NavigationBar(
+        selectedIndex: selected,
+        onDestinationSelected: select,
+        destinations: [
+          for (var i = 0; i < titles.length; i++)
+            NavigationDestination(
+              icon: Icon(icons[i]),
+              label: t(context, titles[i]),
             ),
-          ),
-      ],
+        ],
+      ),
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
@@ -649,66 +635,18 @@ class _AppShellState extends State<AppShell> {
             ),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Center(
-            heightFactor: 1,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 540),
-              margin: const EdgeInsets.fromLTRB(13, 4, 13, 8),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(27),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: dark ? .24 : .12),
-                    blurRadius: 24,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
+        bottomNavigationBar: Center(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: NativeGlassNavBar(
+                tabs: glassTabs,
+                currentIndex: selected,
+                onTap: select,
+                tintColor: navSelectedColor,
+                fallback: fallbackBar,
               ),
-              child: nativeLiquidGlass
-                  ? LiquidGlassContainer(
-                      config: const LiquidGlassConfig(
-                        shape: LiquidGlassEffectShape.capsule,
-                        interactive: true,
-                      ),
-                      onTap: () {},
-                      child: Padding(
-                        padding: const EdgeInsets.all(5),
-                        child: navItems,
-                      ),
-                    )
-                  : ClipRRect(
-                      borderRadius: BorderRadius.circular(27),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                        child: Container(
-                          padding: const EdgeInsets.all(5),
-                          decoration: BoxDecoration(
-                            color: dark
-                                ? const Color(0xc51b222d)
-                                : const Color(0xcaf7faff),
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: dark
-                                  ? const [Color(0xd52b3441), Color(0xb51a202a)]
-                                  : const [
-                                      Color(0xeaffffff),
-                                      Color(0xc7eef4fb),
-                                    ],
-                            ),
-                            border: Border.all(
-                              color: dark
-                                  ? Colors.white.withValues(alpha: .27)
-                                  : Colors.white.withValues(alpha: .92),
-                            ),
-                            borderRadius: BorderRadius.circular(27),
-                          ),
-                          child: navItems,
-                        ),
-                      ),
-                    ),
             ),
           ),
         ),

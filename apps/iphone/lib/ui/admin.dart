@@ -15,6 +15,7 @@ import 'employee.dart';
 import 'admin_records.dart';
 import 'admin_notifications.dart';
 import 'leave_notifications.dart';
+import 'vehicles.dart';
 
 class Admin extends StatelessWidget {
   const Admin({super.key, required this.session});
@@ -82,6 +83,12 @@ class AdminMore extends StatelessWidget implements OwnPageHeader {
               'Employees',
               Icons.people_outline,
               Directory(session: session),
+            ),
+            _go(
+              context,
+              'Vehicles',
+              Icons.directions_car_outlined,
+              Vehicles(key: ValueKey(session.owner), session: session),
             ),
             _go(
               context,
