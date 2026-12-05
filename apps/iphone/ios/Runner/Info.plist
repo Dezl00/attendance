@@ -4,6 +4,12 @@
 <dict>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Use Face ID to sign in to your attendance account.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Beyond Attendance uses the camera when you choose to capture an image to attach to a work request.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Beyond Attendance accesses your photo library when you choose an image to attach to a work request.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Beyond Attendance uses your location only when you register attendance at a project.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>
