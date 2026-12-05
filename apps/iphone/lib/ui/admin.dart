@@ -208,236 +208,798 @@ class _DashboardState extends State<_Dashboard> {
       return const SizedBox(height: 280, child: Skeleton(rows: 2));
     if (error != null) return Hint(error!, retry: load);
     final s = data!['stats'] as Json;
-    final stats = <String>[
-      'employees',
-      'checked_in',
-      'absent',
-      'pending',
-      if (s['late'] != null) 'late',
-    ];
-    final colors = [
-      const Color(0xff1765ad),
-      const Color(0xff167548),
-      const Color(0xff7054b5),
-      const Color(0xffb86d16),
-    ];
+    final active = (s['active'] as num?)?.toInt() ?? 0;
+    final present = (s['checked_in'] as num?)?.toInt() ?? 0;
+    final absent = (s['absent'] as num?)?.toInt() ?? 0;
+    final late = (s['late'] as num?)?.toInt() ?? 0;
+    final rate = active == 0
+        ? 0.0
+        : (present / active).clamp(0.0, 1.0).toDouble();
     final allTrend = (data!['trend'] as List).cast<Json>();
-    final trend = allTrend
-        .skip(allTrend.length > 7 ? allTrend.length - 7 : 0)
-        .toList();
-    final peak = trend
-        .map((row) => (row['count'] as num?)?.toInt() ?? 0)
-        .fold<int>(1, (max, count) => count > max ? count : max);
-    double fraction(String stat) {
-      final total =
-          (s[stat == 'pending'
-                  ? 'total_events'
-                  : stat == 'late'
-                  ? 'checked_in'
-                  : stat == 'employees'
-                  ? 'employees'
-                  : 'active']
-              as num?) ??
-          0;
-      return total == 0
-          ? 0
-          : (((s[stat == 'employees' ? 'active' : stat] as num?) ?? 0) / total)
-                .clamp(0, 1)
-                .toDouble();
-    }
-
+    final projects = (data!['projects'] as List).cast<Json>();
+    final projectTotal = projects.fold<int>(
+      0,
+      (sum, row) => sum + ((row['count'] as num?)?.toInt() ?? 0),
+    );
+    final ar = Localizations.localeOf(c).languageCode == 'ar';
+    final date = riyadh();
+    final dateText = latinDigits(
+      MaterialLocalizations.of(c).formatFullDate(date),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Text(
-            latinDigits(MaterialLocalizations.of(c).formatFullDate(riyadh())),
-            textAlign: TextAlign.start,
-            style: Theme.of(c).textTheme.titleMedium,
+          padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 18),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  dateText,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xff101828),
+                  ),
+                ),
+              ),
+              Text(
+                ar ? 'ملخص أداء اليوم' : 'Today at a glance',
+                style: const TextStyle(fontSize: 13, color: Color(0xff667085)),
+              ),
+            ],
           ),
         ),
-        LayoutBuilder(
-          builder: (c, constraints) {
-            final columns = constraints.maxWidth > 600 ? 4 : 2;
-            final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (var i = 0; i < stats.length; i++)
-                  Container(
-                    width: width,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: colors[i % colors.length].withValues(alpha: .09),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t(
-                            c,
-                            stats[i] == 'checked_in'
-                                ? 'Check in'
-                                : stats[i] == 'pending'
-                                ? 'Pending reviews'
-                                : stats[i] == 'late'
-                                ? 'Late employees'
-                                : stats[i],
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${s[stats[i]] ?? 0}',
-                          style: Theme.of(c).textTheme.headlineMedium?.copyWith(
-                            color: colors[i % colors.length],
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(
-                          value: fraction(stats[i]),
-                          color: colors[i % colors.length],
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        Text(
-                          '${(fraction(stats[i]) * 100).round()}% ${stats[i] == 'employees' ? t(c, 'Active') : ''}',
-                          style: Theme.of(c).textTheme.labelSmall,
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            );
-          },
+        _AdminHero(active: active, present: present, rate: rate),
+        const SizedBox(height: 18),
+        _AdminSection(
+          title: ar ? 'اتجاه الحضور' : 'Attendance trend',
+          child: _TrendChart(rows: allTrend, arabic: ar),
         ),
-        const SizedBox(height: 16),
-        Panel(
-          children: [
-            Text(
-              t(c, 'Attendance trend'),
-              style: Theme.of(c).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 112,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final row in trend)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Text(
-                              '${row['count'] ?? 0}',
-                              style: Theme.of(c).textTheme.labelSmall,
-                            ),
-                            const SizedBox(height: 4),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: FractionallySizedBox(
-                                  widthFactor: .65,
-                                  heightFactor:
-                                      (((row['count'] as num?)?.toDouble() ??
-                                                  0) /
-                                              peak)
-                                          .clamp(.025, 1.0),
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(c).colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              (row['day'] as String).substring(8),
-                              style: Theme.of(c).textTheme.labelSmall,
-                            ),
-                          ],
-                        ),
+        const SizedBox(height: 14),
+        _StatusSection(
+          active: active,
+          present: present,
+          absent: absent,
+          late: late,
+          arabic: ar,
+        ),
+        const SizedBox(height: 14),
+        _AdminSection(
+          title: ar ? 'المشاريع' : 'Projects',
+          subtitle: ar
+              ? 'توزيع المشاريع حسب المواقع'
+              : 'Project distribution by location',
+          child: Column(
+            children: [
+              for (var i = 0; i < projects.length; i++)
+                _ProjectDistributionRow(
+                  row: projects[i],
+                  total: projectTotal,
+                  leading: i == 0 && projectTotal > 0,
+                  last: i == projects.length - 1,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+const _dashBlue = Color(0xff0860e8),
+    _dashGreen = Color(0xff18a957),
+    _dashInk = Color(0xff101828),
+    _dashMuted = Color(0xff667085),
+    _dashLine = Color(0xffe7eaf0);
+
+class _AdminHero extends StatelessWidget {
+  const _AdminHero({
+    required this.active,
+    required this.present,
+    required this.rate,
+  });
+  final int active, present;
+  final double rate;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+    decoration: BoxDecoration(
+      color: _dashBlue,
+      borderRadius: BorderRadius.circular(22),
+    ),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 142,
+          height: 142,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: rate),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 850),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) => Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox.expand(
+                  child: CircularProgressIndicator(
+                    value: value,
+                    strokeWidth: 9,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: Colors.white.withValues(alpha: .24),
+                    color: Colors.white,
+                  ),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${(rate * 100).round()}%',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 34,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                ],
+                    const Text(
+                      'نسبة الحضور',
+                      style: TextStyle(color: Colors.white, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 18),
+        Expanded(
+          child: Column(
+            children: [
+              _HeroMetric(
+                value: active,
+                label: 'الموظفون',
+                icon: Icons.people_outline_rounded,
+              ),
+              Container(
+                height: 1,
+                margin: const EdgeInsets.symmetric(vertical: 9),
+                color: Colors.white.withValues(alpha: .25),
+              ),
+              _HeroMetric(
+                value: present,
+                label: 'حاضر',
+                icon: Icons.check_circle_outline_rounded,
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _HeroMetric extends StatelessWidget {
+  const _HeroMetric({
+    required this.value,
+    required this.label,
+    required this.icon,
+  });
+  final int value;
+  final String label;
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Icon(icon, color: Colors.white, size: 23),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: value.toDouble()),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 800),
+              builder: (_, n, __) => Text(
+                '${n.round()}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Text(
+              label,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: .82),
+                fontSize: 12,
               ),
             ),
           ],
         ),
-        Panel(
+      ),
+    ],
+  );
+}
+
+class _AdminSection extends StatelessWidget {
+  const _AdminSection({
+    required this.title,
+    required this.child,
+    this.subtitle,
+  });
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border.all(color: _dashLine),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Text(
-              t(c, 'Attendance overview'),
-              style: Theme.of(c).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: _dashInk,
+                ),
+              ),
             ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                SizedBox.square(
-                  dimension: 90,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      SizedBox.expand(
-                        child: CircularProgressIndicator(
-                          value:
-                              ((s['checked_in'] as num) /
-                                      ((s['active'] as num) > 0
-                                          ? s['active']
-                                          : 1))
-                                  .clamp(0, 1)
-                                  .toDouble(),
-                          strokeWidth: 9,
-                          backgroundColor: Theme.of(
-                            c,
-                          ).colorScheme.surfaceContainerHighest,
-                          color: const Color(0xff167548),
+          ],
+        ),
+        if (subtitle != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              subtitle!,
+              style: const TextStyle(color: _dashMuted, fontSize: 12),
+            ),
+          ),
+        const SizedBox(height: 14),
+        child,
+      ],
+    ),
+  );
+}
+
+class _TrendChart extends StatefulWidget {
+  const _TrendChart({required this.rows, required this.arabic});
+  final List<Json> rows;
+  final bool arabic;
+  @override
+  State<_TrendChart> createState() => _TrendChartState();
+}
+
+class _TrendChartState extends State<_TrendChart> {
+  int selected = -1;
+  int days = 7;
+  @override
+  Widget build(BuildContext context) {
+    if (widget.rows.isEmpty)
+      return const SizedBox(
+        height: 150,
+        child: Center(child: Text('لا توجد بيانات للفترة')),
+      );
+    final rows = widget.rows
+        .skip(widget.rows.length > days ? widget.rows.length - days : 0)
+        .toList();
+    if (selected >= rows.length) selected = -1;
+    final maxValue = rows
+        .map((r) => (r['count'] as num?)?.toInt() ?? 0)
+        .fold<int>(1, (max, count) => count > max ? count : max);
+    return Column(
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: SegmentedButton<int>(
+            segments: [
+              ButtonSegment(
+                value: 7,
+                label: Text(widget.arabic ? '7 أيام' : '7 days'),
+              ),
+              ButtonSegment(
+                value: 30,
+                label: Text(widget.arabic ? '30 يومًا' : '30 days'),
+              ),
+            ],
+            selected: {days},
+            showSelectedIcon: false,
+            onSelectionChanged: (value) => setState(() {
+              days = value.first;
+              selected = -1;
+            }),
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 146,
+          child: LayoutBuilder(
+            builder: (context, box) => GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => setState(
+                () => selected =
+                    (((d.localPosition.dx / box.maxWidth) * rows.length)
+                            .floor())
+                        .clamp(0, rows.length - 1)
+                        .toInt(),
+              ),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: 1),
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : const Duration(milliseconds: 800),
+                curve: Curves.easeOutCubic,
+                builder: (context, progress, _) => CustomPaint(
+                  size: Size(box.maxWidth, 146),
+                  painter: _TrendPainter(
+                    rows: rows,
+                    selected: selected,
+                    maxValue: maxValue,
+                    progress: progress,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            for (var i = 0; i < rows.length; i++)
+              Expanded(
+                child: GestureDetector(
+                  onTap: () => setState(() => selected = i),
+                  child: Text(
+                    rows[i] == rows.last || i == 0 || days == 7 && i % 2 == 0
+                        ? (rows[i]['day'] as String).substring(8)
+                        : '',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: selected == i ? _dashBlue : _dashMuted,
+                      fontWeight: selected == i
+                          ? FontWeight.w700
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        if (selected >= 0)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              '${rows[selected]['day']}  ·  ${rows[selected]['count']} ${widget.arabic ? 'حضور' : 'check-ins'}',
+              style: const TextStyle(
+                color: _dashBlue,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _TrendPainter extends CustomPainter {
+  _TrendPainter({
+    required this.rows,
+    required this.selected,
+    required this.maxValue,
+    required this.progress,
+  });
+  final List<Json> rows;
+  final int selected, maxValue;
+  final double progress;
+  @override
+  void paint(Canvas canvas, Size size) {
+    const left = 24.0, top = 8.0, bottom = 10.0;
+    final w = size.width - left - 4, h = size.height - top - bottom;
+    final grid = Paint()
+      ..color = _dashLine
+      ..strokeWidth = 1;
+    for (var i = 0; i < 4; i++) {
+      final y = top + h * i / 3;
+      canvas.drawLine(Offset(left, y), Offset(size.width, y), grid);
+    }
+    final points = <Offset>[];
+    for (var i = 0; i < rows.length; i++) {
+      final v = (rows[i]['count'] as num?)?.toDouble() ?? 0;
+      points.add(
+        Offset(
+          left + (rows.length == 1 ? w / 2 : w * i / (rows.length - 1)),
+          top + h * (1 - v / maxValue).clamp(0.04, 1.0).toDouble(),
+        ),
+      );
+    }
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 1; i < points.length; i++) {
+      final prev = points[i - 1],
+          curr = points[i],
+          mid = (prev.dx + curr.dx) / 2;
+      path.cubicTo(mid, prev.dy, mid, curr.dy, curr.dx, curr.dy);
+    }
+    final area = Path.from(path)
+      ..lineTo(points.last.dx, size.height - bottom)
+      ..lineTo(points.first.dx, size.height - bottom)
+      ..close();
+    canvas.drawPath(area, Paint()..color = const Color(0x1a0860e8));
+    final metric = path.computeMetrics().first;
+    canvas.drawPath(
+      metric.extractPath(0, metric.length * progress),
+      Paint()
+        ..color = _dashBlue
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    if (selected >= 0 && selected < points.length) {
+      final p = points[selected];
+      canvas.drawCircle(p, 7, Paint()..color = _dashBlue);
+      canvas.drawCircle(p, 3.5, Paint()..color = Colors.white);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrendPainter old) =>
+      old.rows != rows ||
+      old.selected != selected ||
+      old.maxValue != maxValue ||
+      old.progress != progress;
+}
+
+class _StatusSection extends StatefulWidget {
+  const _StatusSection({
+    required this.active,
+    required this.present,
+    required this.absent,
+    required this.late,
+    required this.arabic,
+  });
+  final int active, present, absent, late;
+  final bool arabic;
+  @override
+  State<_StatusSection> createState() => _StatusSectionState();
+}
+
+class _StatusSectionState extends State<_StatusSection> {
+  int selected = -1;
+  @override
+  Widget build(BuildContext context) {
+    final labels = widget.arabic
+        ? ['حاضر', 'غائب', 'متأخر']
+        : ['Present', 'Absent', 'Late'];
+    final counts = [widget.present, widget.absent, widget.late];
+    final colors = [_dashGreen, _dashBlue, const Color(0xff98a2b3)];
+    return _AdminSection(
+      title: widget.arabic ? 'حالة الموظفين اليوم' : 'Employee status today',
+      child: Column(
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 120,
+                height: 120,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size.square(120),
+                      painter: _DonutPainter(
+                        counts: counts,
+                        colors: colors,
+                        selected: selected,
+                      ),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${widget.active}',
+                          style: const TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w700,
+                            color: _dashInk,
+                          ),
+                        ),
+                        Text(
+                          widget.arabic ? 'الموظفون' : 'Employees',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: _dashMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < 3; i++)
+                      InkWell(
+                        onTap: () =>
+                            setState(() => selected = selected == i ? -1 : i),
+                        borderRadius: BorderRadius.circular(10),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected == i
+                                ? colors[i].withValues(alpha: .08)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: colors[i],
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  labels[i],
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: _dashInk,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${counts[i]}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: _dashInk,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors[i].withValues(alpha: .10),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  widget.active == 0
+                                      ? '—'
+                                      : '${(counts[i] / widget.active * 100).round()}%',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: colors[i],
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      Text(
-                        '${((s['checked_in'] as num) / ((s['active'] as num) > 0 ? s['active'] : 1) * 100).clamp(0, 100).round()}%',
-                        style: Theme.of(c).textTheme.titleLarge,
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 24),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t(c, 'Attendance rate'),
-                        style: Theme.of(c).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '${s['checked_in']} / ${s['active']} ${t(c, 'Employees')}',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
+            ],
+          ),
+          if (counts.fold<int>(0, (sum, v) => sum + v) != widget.active)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                widget.arabic
+                    ? 'قد تتداخل حالات التأخر مع الحضور؛ تُعرض النسب من إجمالي الموظفين الفعالين.'
+                    : 'Late check-ins can overlap with present employees; percentages use active employees.',
+                style: const TextStyle(fontSize: 10, color: _dashMuted),
+              ),
             ),
-          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DonutPainter extends CustomPainter {
+  _DonutPainter({
+    required this.counts,
+    required this.colors,
+    required this.selected,
+  });
+  final List<int> counts;
+  final List<Color> colors;
+  final int selected;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = counts.fold<int>(0, (a, b) => a + b);
+    final rect = Offset.zero & size;
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 13
+      ..strokeCap = StrokeCap.round;
+    if (total == 0) {
+      canvas.drawArc(
+        rect.deflate(8),
+        -math.pi / 2,
+        math.pi * 2,
+        false,
+        p..color = _dashLine,
+      );
+      return;
+    }
+    var start = -math.pi / 2;
+    for (var i = 0; i < counts.length; i++) {
+      final sweep = math.pi * 2 * counts[i] / total;
+      p.color = i == selected
+          ? colors[i]
+          : colors[i].withValues(alpha: selected < 0 ? 1 : .28);
+      canvas.drawArc(
+        rect.deflate(8),
+        start,
+        math.max(0, sweep - .035).toDouble(),
+        false,
+        p,
+      );
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter old) =>
+      old.selected != selected || old.counts != counts;
+}
+
+class _ProjectDistributionRow extends StatefulWidget {
+  const _ProjectDistributionRow({
+    required this.row,
+    required this.total,
+    required this.leading,
+    required this.last,
+  });
+  final Json row;
+  final int total;
+  final bool leading, last;
+  @override
+  State<_ProjectDistributionRow> createState() =>
+      _ProjectDistributionRowState();
+}
+
+class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
+  bool selected = false;
+  @override
+  Widget build(BuildContext context) {
+    final count = (widget.row['count'] as num?)?.toInt() ?? 0;
+    final percent = widget.total == 0
+        ? 0
+        : (count / widget.total * 100).round();
+    final color = count == 0
+        ? const Color(0xffc2c8d0)
+        : widget.leading
+        ? _dashGreen
+        : _dashBlue;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => setState(() => selected = !selected),
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 5),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xfff5f8ff) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: widget.last
+                ? null
+                : const Border(bottom: BorderSide(color: _dashLine)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 31,
+                height: 31,
+                decoration: BoxDecoration(
+                  color: _dashBlue.withValues(alpha: .08),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: const Icon(
+                  Icons.folder_outlined,
+                  size: 17,
+                  color: _dashBlue,
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 93,
+                child: Text(
+                  '${widget.row['name'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: count == 0 ? _dashMuted : _dashInk,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: percent / 100),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 650),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, __) => LinearProgressIndicator(
+                      value: v,
+                      minHeight: 7,
+                      backgroundColor: const Color(0xffeef1f5),
+                      color: color,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              SizedBox(
+                width: 22,
+                child: Text(
+                  '$count',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: _dashInk,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 42,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                decoration: BoxDecoration(
+                  color: count == 0
+                      ? const Color(0xfff2f3f5)
+                      : color.withValues(alpha: .1),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Text(
+                  '$percent%',
+                  style: TextStyle(
+                    color: count == 0 ? _dashMuted : color,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        Panel(
-          children: [
-            Text(t(c, 'Projects'), style: Theme.of(c).textTheme.titleMedium),
-            for (final row in (data!['projects'] as List).cast<Json>())
-              detail(c, row['name'].toString(), row['count']),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }
@@ -471,7 +1033,7 @@ class _ManagementCardState extends State<_ManagementCard> {
   bool busy = false;
   bool? pendingActive;
   bool? pendingAttendance;
-  Future<void> change({bool? active,bool? attendanceEnabled}) async {
+  Future<void> change({bool? active, bool? attendanceEnabled}) async {
     if (busy) return;
     setState(() {
       busy = true;
@@ -501,12 +1063,19 @@ class _ManagementCardState extends State<_ManagementCard> {
       }
       await widget.session.api.json(
         '${widget.path}/${widget.row['id']}',
-        method: active == null && attendanceEnabled == null ? 'DELETE' : 'PATCH',
-        body: active != null ? {'active': active} : attendanceEnabled != null ? {'attendance_enabled': attendanceEnabled} : {},
+        method: active == null && attendanceEnabled == null
+            ? 'DELETE'
+            : 'PATCH',
+        body: active != null
+            ? {'active': active}
+            : attendanceEnabled != null
+            ? {'attendance_enabled': attendanceEnabled}
+            : {},
       );
       if (mounted) {
         if (active != null) widget.row['active'] = active;
-        if (attendanceEnabled != null) widget.row['attendance_enabled'] = attendanceEnabled;
+        if (attendanceEnabled != null)
+          widget.row['attendance_enabled'] = attendanceEnabled;
         widget.reload();
       }
     } catch (e) {
@@ -545,14 +1114,30 @@ class _ManagementCardState extends State<_ManagementCard> {
       const Divider(height: 24),
       Row(
         children: [
-          Semantics(label: t(c, 'Login access'), child: Switch(
-            value: pendingActive ?? (widget.row['active'] == true),
-            onChanged: busy || widget.protected || widget.row['account_ready'] != true ? null : (v) => change(active: v),
-          )),
-          if (widget.trackAttendance) Semantics(label:t(c,'Attendance tracking'),child:Switch(
-            value:pendingAttendance??(widget.row['attendance_enabled']!=false),
-            onChanged:busy||widget.protected?null:(v)=>change(attendanceEnabled:v),
-          )),
+          Semantics(
+            label: t(c, 'Login access'),
+            child: Switch(
+              value: pendingActive ?? (widget.row['active'] == true),
+              onChanged:
+                  busy ||
+                      widget.protected ||
+                      widget.row['account_ready'] != true
+                  ? null
+                  : (v) => change(active: v),
+            ),
+          ),
+          if (widget.trackAttendance)
+            Semantics(
+              label: t(c, 'Attendance tracking'),
+              child: Switch(
+                value:
+                    pendingAttendance ??
+                    (widget.row['attendance_enabled'] != false),
+                onChanged: busy || widget.protected
+                    ? null
+                    : (v) => change(attendanceEnabled: v),
+              ),
+            ),
           const Spacer(),
           IconButton(
             tooltip: t(c, 'Edit'),
@@ -668,7 +1253,12 @@ class _DirectoryState extends State<Directory> {
                     ),
                     if (!widget.administrators) ...[
                       const SizedBox(width: 6),
-                      FilterChip(selected:withoutLogin,label:Text(t(c,'Accounts without login')),onSelected:(value)=>setState(()=>withoutLogin=value)),
+                      FilterChip(
+                        selected: withoutLogin,
+                        label: Text(t(c, 'Accounts without login')),
+                        onSelected: (value) =>
+                            setState(() => withoutLogin = value),
+                      ),
                     ],
                   ],
                 ),
