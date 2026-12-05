@@ -51,7 +51,7 @@ workflows:
       - name: Build signed IPA
         script: flutter build ipa --release --build-number="$BUILD_NUMBER" --export-options-plist="$HOME/export_options.plist"
     artifacts:
-      - apps/iphone/build/ios/ipa/*.ipa
+      - '**/*.ipa'
     publishing:
       app_store_connect:
         auth: integration
