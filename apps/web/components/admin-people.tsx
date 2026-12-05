@@ -10,11 +10,11 @@ import { ActionForm,AdminPage,AuditList,Choices,EmployeePicker,Field,Grid,Pager,
 function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row;onSaved:(row:Row)=>void;onCancel:()=>void;administrator?:boolean}) {
   const t=useLabels();
   const [values,setValues]=useState<Row>(person?{...person}:
-    {name:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true});
+    {name:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true,mobile_attendance:false});
   const [password,setPassword]=useState("");
   const set=(key:string,value:unknown)=>setValues(old=>({...old,[key]:value}));
   return <section className="admin-card"><h2>{t(person?"edit_employee":administrator?"add_admin":"add_employee")}</h2><ActionForm
-    onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(!person||(values.phone && values.phone!==person.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
+    onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(values.role==="employee")payload.mobile_attendance=values.mobile_attendance===true;if(!person||(values.phone && values.phone!==person.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
       onSaved(await api("employees"+(person?"/"+person.id:""),person?"PATCH":"POST",payload));}}
     after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
     <div className="admin-fields">
@@ -22,6 +22,7 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
       <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX أو +9665XXXXXXXX" dir="ltr" required={!person||!!person.account_ready} maxLength={34} disabled={!!person&&person.role!=="employee"} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
       {hrFields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":key.includes("email")?"email":"text"} dir="ltr" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
       <Field label={t("employee_type")}><Choices value={values.employee_type} values={types} onChange={v=>set("employee_type",v)}/></Field>
+      {values.role==="employee"&&<div><label className="admin-checkbox"><input type="checkbox" checked={values.mobile_attendance===true} onChange={e=>set("mobile_attendance",e.target.checked)}/>{t("mobile_attendance")}</label><small>{t("mobile_attendance_hint")}</small></div>}
       {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} disabled={!!person&&!person.account_ready} onChange={v=>set("role",v)}/></Field>
         <label className="admin-checkbox"><input type="checkbox" checked={values.active} disabled={!!person&&!person.account_ready} onChange={e=>set("active",e.target.checked)}/>{t("active")}</label></>}
       {(person||administrator)&&<Field label={t(person?"reset_password":"password")}><input type="password" autoComplete="new-password" value={password} minLength={10} maxLength={128} required={!person&&administrator} onChange={e=>setPassword(e.target.value)}/><small>{t(person?"no_change":"password_min")}</small></Field>}
@@ -89,7 +90,7 @@ export function PersonDetail({id}:{id:string}) {
   const person=query.data,protectedOwner=person?.role==="owner"&&person.id!==user.id;
   return <AdminPage title={person?.name??t("details")} actions={<Link className="admin-link-button" href="/admin/employees">{t("employees")}</Link>}><QueryState query={query}>{person&&<>
     <section className="admin-card"><div className="admin-section-head"><h2>{t("profile")}</h2>{!protectedOwner&&<button onClick={()=>setEditing(true)}>{t("edit_detail")}</button>}</div>
-      <dl className="admin-fields">{profileFields.map(key=><div key={key}><dt>{t(key)}</dt><dd>{dateFields.has(key)?String(person[key]??"—"):key==="employee_type"||key==="role"?t(person[key]==="admin"?"admin_role":person[key]):<bdi>{person[key]||"—"}</bdi>}</dd></div>)}
+      <dl className="admin-fields">{profileFields.map(key=><div key={key}><dt>{t(key)}</dt><dd>{dateFields.has(key)?String(person[key]??"—"):key==="mobile_attendance"?t(person[key]?"yes":"no"):key==="employee_type"||key==="role"?t(person[key]==="admin"?"admin_role":person[key]):<bdi>{person[key]||"—"}</bdi>}</dd></div>)}
         <div><dt>{t("created_at")}</dt><dd>{formatStamp(person.created_at,locale)}</dd></div><div><dt>{t("last_login")}</dt><dd>{formatStamp(person.last_login,locale)}</dd></div></dl>
       <nav className="admin-links"><Link href={"/admin/reports?type=employee&employee="+id}>{t("employee_report")}</Link><Link href={"/admin/reviews?employee="+id}>{t("corrections")}</Link></nav></section>
     {editing&&<PersonEditor person={person} onCancel={()=>setEditing(false)} onSaved={()=>{setEditing(false);query.reload();}}/>}
@@ -102,7 +103,7 @@ export function PersonDetail({id}:{id:string}) {
 
 const hrFields=["email","personal_email","department","job_title","bank_account","nationality","national_id","residence_expiry","passport_number","passport_expiry","gender","birth_date","residency_status","marital_status","address_street","address_country","address_city","address_state","address_postal_code","contract_reference","contract_start","contract_end","contract_type","insurance_document_no","insurance_expiry"];
 const dateFields=new Set(["residence_expiry","passport_expiry","birth_date","contract_start","contract_end","insurance_expiry"]);
-const profileFields=["name","phone","email",...hrFields.filter(k=>k!=="email"),"employee_type","role","active"];
+const profileFields=["name","phone","email",...hrFields.filter(k=>k!=="email"),"employee_type","role","mobile_attendance","active"];
 
 function ContractFile({person,onSaved}:{person:Row;onSaved:()=>void}){
   const t=useLabels(),[busy,setBusy]=useState(false),[error,setError]=useState("");

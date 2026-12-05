@@ -17,6 +17,7 @@ const extra: Record<string, [string,string]> = {
   add_project:["إضافة مشروع","Add project"], reset_password:["كلمة مرور بديلة","Replacement password"], no_change:["اتركها فارغة للاحتفاظ بكلمة المرور","Leave blank to keep the password"],
   location_map:["تحديد موقع المشروع على الخريطة","Choose the project location on the map"], project_location:["موقع المشروع","Project location"],
   yes:["نعم","Yes"],no:["لا","No"],present:["حاضر","Present"],absent:["غائب","Absent"],late:["متأخر","Late"],off:["عطلة أسبوعية","Weekly holiday"],
+  mobile_attendance:["السماح بالحضور من خارج نطاق المشاريع","Mobile attendance outside project zones"],mobile_attendance_hint:["للسائقين والموظفين المتنقلين المحددين فقط. يعمل هذا الخيار في التطبيق، مع حفظ موقع البصمة والتحقق من دقته.","For selected drivers and mobile staff only. Works in the mobile app while saving and validating the check-in location."],
   scheduled:["مجدول","Scheduled"], approval_queue:["طلبات التصحيح","Correction requests"], offline_events:["حركات دون اتصال","Offline events"],
   reviewed:["تمت المراجعة","Reviewed"],created_by:["المستخدم","User"], unbound_at:["فك الارتباط","Unbound"], received_at:["وقت الاستلام","Received"],
   employee_search:["البحث بالاسم أو الجوال","Search by name or phone"], page:["صفحة","Page"], links:["روابط مرتبطة","Related actions"],

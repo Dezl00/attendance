@@ -9,7 +9,7 @@ const optionalText=z.string().trim().max(500).or(z.literal(""));
 const optionalEmail=z.union([z.email().max(254),z.literal("")]);
 const optionalDate=optionalText;
 export const employeeType=z.enum(["worker","supervisor","engineer","administrative"]);
-export const person=z.object({name:label,email:optionalEmail.optional(),personal_email:optionalEmail.optional(),department:optionalText.optional(),job_title:optionalText.optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true),attendance_enabled:z.boolean().default(true),
+export const person=z.object({name:label,email:optionalEmail.optional(),personal_email:optionalEmail.optional(),department:optionalText.optional(),job_title:optionalText.optional(),phone:phoneInput,employee_type:employeeType,role:z.enum(["employee","admin"]).default("employee"),active:z.boolean().default(true),attendance_enabled:z.boolean().default(true),mobile_attendance:z.boolean().default(false),
   bank_account:optionalText.optional(),nationality:optionalText.optional(),national_id:optionalText.optional(),residence_expiry:optionalDate.optional(),passport_number:optionalText.optional(),passport_expiry:optionalDate.optional(),gender:optionalText.optional(),birth_date:optionalDate.optional(),residency_status:optionalText.optional(),marital_status:optionalText.optional(),address_street:optionalText.optional(),address_country:optionalText.optional(),address_city:optionalText.optional(),address_state:optionalText.optional(),address_postal_code:optionalText.optional(),contract_reference:optionalText.optional(),contract_start:optionalDate.optional(),contract_end:optionalDate.optional(),contract_type:optionalText.optional(),insurance_document_no:optionalText.optional(),insurance_expiry:optionalDate.optional()});
 const projectFields=z.object({name:label,code:label,region:label,address:z.string().max(300).default(""),description:z.string().max(1000).default(""),
   latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),radius:z.number().int().min(1).max(100000).default(100),
@@ -29,6 +29,7 @@ export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   if(!id) {
     const p=person.extend({password:passwordInput.optional()}).parse(body);
     requireThat(p.role==="employee"||!!p.password,422,"invalid_fields");
+    requireThat(p.role==="employee"||!p.mobile_attendance,422,"invalid_fields");
     const fields=Object.keys(p).filter(k=>!['password','name','role','active','phone','employee_type'].includes(k));
     const values=fields.map(k=>{const value=p[k as keyof typeof p];return value===""?null:value;});
     const employeeNo=await one(db,"SELECT lpad(nextval('internal_employee_number_seq')::text,8,'0') AS value");
@@ -40,9 +41,11 @@ export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   }
   const target=await protectTarget(db,a,id);
   const p=person.partial().extend({role:z.enum(["employee","admin"]).optional(),active:z.boolean().optional(),password:passwordInput.optional()}).strict().parse(body);
+  requireThat((p.role??target.role)==="employee"||p.mobile_attendance!==true,422,"invalid_fields");
   requireThat(!(target.role==="owner" && (p.role || p.active===false)),403,"owner_protected");
   requireThat(target.account_ready || !p.role || p.role==="employee",403,"phone_required");
   const changes:Record<string,unknown>=Object.fromEntries(Object.entries(p).filter(([key])=>key!=="password").map(([key,value])=>[key,value===""?null:value]));
+  if(p.role==="admin")changes.mobile_attendance=false;
   if(p.phone) requireThat(target.role==="employee",403,"phone_immutable");
   if(p.phone && !target.account_ready){
     changes.account_ready=true;changes.active=true;changes.password_hash=await hashPassword(p.password??phonePassword(p.phone));changes.change_required=false;

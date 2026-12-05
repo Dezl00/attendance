@@ -162,7 +162,9 @@ class _ShiftCardState extends State<ShiftCard> {
                         Text(ar ? 'موقع العمل' : 'Worksite'),
                       ],
                     ),
-                    Text(ar ? 'يُحدَّد تلقائيًا حسب موقعك' : 'Detected automatically from your location',style:Theme.of(context).textTheme.bodySmall),
+                    Text(session.user?['mobile_attendance']==true
+                        ? t(context,'Mobile attendance records current location')
+                        : (ar ? 'يُحدَّد تلقائيًا حسب موقعك' : 'Detected automatically from your location'),style:Theme.of(context).textTheme.bodySmall),
                   ],
                 ),
               ),
@@ -209,7 +211,7 @@ class _ShiftCardState extends State<ShiftCard> {
                           success != null ||
                           done ||
                           !canRegister ||
-                          widget.sites.isEmpty ||
+                          (widget.sites.isEmpty && session.user?['mobile_attendance']!=true) ||
                           session.today == null
                       ? null
                       : () => register(kind),

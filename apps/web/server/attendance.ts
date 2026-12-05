@@ -35,7 +35,7 @@ export async function recordProblem(db:DB,user:string,kind:string,at:Date) {
   if(new Date(day+"T12:00:00Z").getUTCDay()===5 && exception?.kind!=="friday_work") return "friday_closed";
   return "";
 }
-async function applyEvent(db:DB,user:string,id:string,kind:string,at:Date,project:string,p:Record<string,any>) {
+async function applyEvent(db:DB,user:string,id:string,kind:string,at:Date,project:string|null,p:Record<string,any>) {
   const day=riyadhDay(at);
   if(kind==="in") {
     const site=await one(db,"SELECT start_time::text FROM projects WHERE id=$1",[project]);
@@ -57,12 +57,16 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
     requireThat(existing.user_id===a.id && existing.evidence_hash===hash,409,"event_conflict");
     return {id:e.id,status:existing.status,reason:existing.reason,project_id:existing.project_id,distance:existing.distance};
   }
-  const user=await one(db,"SELECT role,attendance_enabled FROM users WHERE id=$1 AND deleted_at IS NULL",[a.id]);
+  const user=await one(db,"SELECT role,attendance_enabled,mobile_attendance FROM users WHERE id=$1 AND deleted_at IS NULL",[a.id]);
   const openRecord=user?.role==="employee" && !user.attendance_enabled && e.kind==="out"
     ? await one(db,"SELECT id FROM attendance WHERE user_id=$1 AND out_at IS NULL",[a.id])
     : null;
   const canCloseExisting=!!openRecord;
   requireThat(user && (user.role!=="employee" || user.attendance_enabled || canCloseExisting),403,"attendance_disabled");
+  const mobileDevice=user?.role==="employee"&&user.mobile_attendance===true
+    ? await one(db,"SELECT platform FROM devices WHERE id=$1",[a.device])
+    : null;
+  const canRecordOutsideProject=user?.role==="employee"&&user.mobile_attendance===true&&mobileDevice?.platform==="mobile";
   const now=new Date(), at=e.offline?new Date(e.client_at):now;
   const p=e.offline ? await one(db,"SELECT * FROM policies WHERE effective_at <= $1 ORDER BY id DESC LIMIT 1",[at]) ?? await currentPolicy(db) : await currentPolicy(db);
   const projects=(await db.query<{id:string;name:string;latitude:number;longitude:number;radius:number;start_time:string;end_time:string}>("SELECT id,name,latitude,longitude,radius,start_time::text,end_time::text FROM projects WHERE active ORDER BY id")).rows;
@@ -70,7 +74,7 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
     .filter(pr=>pr.meters<=pr.radius).sort((x,y)=>x.meters-y.meters)[0];
   let reason="";
   if(e.accuracy>p.max_accuracy) reason="poor_accuracy";
-  else if(!nearest) reason="outside_project";
+  else if(!nearest&&!canRecordOutsideProject) reason="outside_project";
   else if(e.offline) {
     const device=await one(db,"SELECT linked_at FROM devices WHERE id=$1",[a.device]);
     if(+at > +now+60000 || +at < +new Date(device.linked_at)-60000) reason="invalid_time";
@@ -80,7 +84,7 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   await db.query(`INSERT INTO events(id,user_id,device_id,session_id,kind,offline,client_at,received_at,latitude,longitude,accuracy,project_id,distance,policy_id,status,reason,evidence_hash)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
     [e.id,a.id,a.device,a.session,e.kind,e.offline,e.client_at,now,e.latitude,e.longitude,e.accuracy,nearest?.id ?? null,nearest?.meters ?? null,p.id,status,reason,hash]);
-  if(status==="approved") await applyEvent(db,a.id,e.id,e.kind,at,nearest!.id,p);
+  if(status==="approved") await applyEvent(db,a.id,e.id,e.kind,at,nearest?.id??null,p);
   await audit(db,a.id,"attendance_"+status,e.id,{reason});
   return {id:e.id,status,reason,project_id:nearest?.id ?? null,distance:nearest?.meters ?? null};
 }
