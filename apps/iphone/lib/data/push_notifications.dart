@@ -23,6 +23,7 @@ class PushNotifications {
   }
   StreamSubscription<String>? _refresh;
   StreamSubscription<RemoteMessage>? _foreground;
+  Completer<String>? _registrationEvent;
   String? _registeredToken;
   bool _ready = false;
   Future<void>? _registerTask;
@@ -37,10 +38,16 @@ class PushNotifications {
     try {
       await save(token);
       if (_owner == owner) _savedToken = token;
-    } catch (_) {
+    } catch (error) {
       // Leave unsaved so the next session resume retries registration.
-      debugPrint('Push registration could not be saved; will retry.');
+      debugPrint('Push registration could not be saved; will retry: $error');
     }
+  }
+
+  Future<void> _handleRegistered(String token) async {
+    await _save(token);
+    final event = _registrationEvent;
+    if (event != null && !event.isCompleted) event.complete(token);
   }
 
   void clearSession() {
@@ -91,8 +98,8 @@ class PushNotifications {
               .setForegroundNotificationPresentationOptions(sound: true);
         }
         _refresh = FirebaseMessaging.instance.onRegistered.listen((token) {
-          unawaited(_save(token));
-        }, onError: (Object _) { debugPrint('Push registration failed; will retry.'); });
+          unawaited(_handleRegistered(token));
+        }, onError: (Object error) { debugPrint('Push registration event failed: $error'); });
         _openedSubscription=FirebaseMessaging.onMessageOpenedApp.listen(_open);
         final initial=await FirebaseMessaging.instance.getInitialMessage();
         if(initial!=null)_open(initial);
@@ -128,10 +135,27 @@ class PushNotifications {
       if (settings.authorizationStatus != AuthorizationStatus.authorized &&
           settings.authorizationStatus != AuthorizationStatus.provisional)
         return;
-      if (_registeredToken != null) await _save(_registeredToken!);
-      if (_savedToken == null) await FirebaseMessaging.instance.register();
-    } catch (_) {
+      if (_registeredToken != null) {
+        await _save(_registeredToken!);
+        return;
+      }
+      if (_savedToken == null) {
+        final event = Completer<String>();
+        _registrationEvent = event;
+        try {
+          await FirebaseMessaging.instance
+              .register()
+              .timeout(const Duration(seconds: 20));
+          final token = await event.future.timeout(const Duration(seconds: 20));
+          if (_savedToken == null) await _save(token);
+        } finally {
+          if (identical(_registrationEvent, event)) _registrationEvent = null;
+        }
+      }
+    } catch (error, stackTrace) {
       // Push setup must never block login or attendance.
+      debugPrint('Push setup failed: $error');
+      debugPrintStack(stackTrace: stackTrace);
     }
   }
 

@@ -493,6 +493,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.0"
+  native_liquid_glass:
+    dependency: "direct main"
+    description:
+      name: native_liquid_glass
+      sha256: ed4d05da6229e53a4c414d30b03f2b0167429b4888bc3072deae434be30060f7
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.3.2"
   native_toolchain_c:
     dependency: transitive
     description:

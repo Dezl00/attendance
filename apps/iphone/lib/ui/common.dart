@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../i18n.dart';
@@ -176,13 +177,10 @@ class _EmptyStatePainter extends CustomPainter {
   @override bool shouldRepaint(covariant _EmptyStatePainter oldDelegate)=>oldDelegate.dark!=dark;
 }
 
-Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(PageRouteBuilder(
-  transitionDuration:const Duration(milliseconds:180),
-  reverseTransitionDuration:const Duration(milliseconds:160),
-  pageBuilder:(routeContext,__,___) => child is OwnPageHeader
-      ? SafeArea(top:false,child:child)
+Future<T?> showPage<T>(BuildContext context,String title,Widget child) => Navigator.of(context).push<T>(CupertinoPageRoute<T>(
+  builder:(routeContext) => child is OwnPageHeader
+      ? child
       : Scaffold(appBar:pageHeader(routeContext,title),body:SafeArea(child:child)),
-  transitionsBuilder:(c,animation,__,child)=>MediaQuery.disableAnimationsOf(c)?child:SlideTransition(textDirection:Directionality.of(c),position:Tween<Offset>(begin:const Offset(1,0),end:Offset.zero).animate(CurvedAnimation(parent:animation,curve:Curves.easeOutCubic)),child:child),
 ));
 
 class Panel extends StatelessWidget {

@@ -1,8 +1,10 @@
 import 'ui/vehicles.dart';
 import 'dart:async';
+import 'dart:ui' as ui;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:native_liquid_glass/native_liquid_glass.dart';
 import 'brand_splash.dart';
 import 'data/api.dart';
 import 'data/local_store.dart';
@@ -22,6 +24,8 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const Startup());
 }
+
+final _nativeLiquidGlassNavigatorObserver = LiquidGlassNavigatorObserver();
 
 class Startup extends StatefulWidget {
   const Startup({super.key});
@@ -230,6 +234,7 @@ class AttendanceApp extends StatelessWidget {
       title: 'Beyond Attendance',
       locale: Locale(session.locale),
       scaffoldMessengerKey: pushMessengerKey,
+      navigatorObservers: [_nativeLiquidGlassNavigatorObserver],
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: appTheme(false, session.locale),
@@ -475,10 +480,65 @@ class _AppShellState extends State<AppShell> {
     );
     final accountPage = selected == accountIndex;
     final mainHeader = selected == 0;
-    final compactHeader = !mainHeader &&
-        !accountPage &&
-        pages[selected] is! OwnPageHeader;
+    final compactHeader =
+        !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final navSelectedColor = dark ? const Color(0xffb5d6ff) : dashboardBlue;
+    final nativeLiquidGlass = NativeLiquidGlassUtils.supportsLiquidGlass;
+    final navItems = Row(
+      children: [
+        for (var i = 0; i < titles.length; i++)
+          Expanded(
+            child: Semantics(
+              selected: selected == i,
+              button: true,
+              child: Material(
+                color: selected == i
+                    ? navSelectedColor.withValues(alpha: .15)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(20),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: () => select(i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 9),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (s.admin && titles[i] == 'More')
+                          ServiceIcon(
+                            ServiceSymbol.more,
+                            size: 24,
+                            color: selected == i
+                                ? navSelectedColor
+                                : Theme.of(context).colorScheme.onSurface,
+                          )
+                        else
+                          Icon(
+                            icons[i],
+                            color: selected == i ? navSelectedColor : null,
+                          ),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            t(context, titles[i]),
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                              color: selected == i ? navSelectedColor : null,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
           (accountPage && !lightStatusBar
@@ -486,6 +546,7 @@ class _AppShellState extends State<AppShell> {
                   : SystemUiOverlayStyle.light)
               .copyWith(statusBarColor: Colors.transparent),
       child: Scaffold(
+        extendBody: true,
         body: Column(
           children: [
             if (mainHeader)
@@ -595,70 +656,59 @@ class _AppShellState extends State<AppShell> {
             child: Container(
               constraints: const BoxConstraints(maxWidth: 540),
               margin: const EdgeInsets.fromLTRB(13, 4, 13, 8),
-              padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
-                border: Border.all(color: dashboardBorder),
                 borderRadius: BorderRadius.circular(27),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? .24 : .12),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
               ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < titles.length; i++)
-                    Expanded(
-                      child: Semantics(
-                        selected: selected == i,
-                        button: true,
-                        child: Material(
-                          color: selected == i
-                              ? dashboardBlue
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(20),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(20),
-                            onTap: () => select(i),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 9),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (s.admin && titles[i] == 'More')
-                                    ServiceIcon(
-                                      ServiceSymbol.more,
-                                      size: 24,
-                                      color: selected == i
-                                          ? Colors.white
-                                          : Theme.of(
-                                              context,
-                                            ).colorScheme.onSurface,
-                                    )
-                                  else
-                                    Icon(
-                                      icons[i],
-                                      color: selected == i
-                                          ? Colors.white
-                                          : null,
-                                    ),
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      t(context, titles[i]),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w400,
-                                        color: selected == i
-                                            ? Colors.white
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
+              child: nativeLiquidGlass
+                  ? LiquidGlassContainer(
+                      config: const LiquidGlassConfig(
+                        shape: LiquidGlassEffectShape.capsule,
+                        interactive: true,
+                      ),
+                      onTap: () {},
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: navItems,
+                      ),
+                    )
+                  : ClipRRect(
+                      borderRadius: BorderRadius.circular(27),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? const Color(0xc51b222d)
+                                : const Color(0xcaf7faff),
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: dark
+                                  ? const [Color(0xd52b3441), Color(0xb51a202a)]
+                                  : const [
+                                      Color(0xeaffffff),
+                                      Color(0xc7eef4fb),
+                                    ],
                             ),
+                            border: Border.all(
+                              color: dark
+                                  ? Colors.white.withValues(alpha: .27)
+                                  : Colors.white.withValues(alpha: .92),
+                            ),
+                            borderRadius: BorderRadius.circular(27),
                           ),
+                          child: navItems,
                         ),
                       ),
                     ),
-                ],
-              ),
             ),
           ),
         ),

@@ -16,11 +16,13 @@ export function NotificationComposer(){
   async function submit(event:FormEvent){
     event.preventDefault();if(sending)return;setSending(true);setNotice("");
     try{
-      const result=await api<{recipients:number;failed:number}>("notifications/send","POST",{title,body,imageUrl,...(audience==='selected'?{recipientIds:selected}:{})});
+      const result=await api<{recipients:number;failed:number;deviceCount:number;removed:number}>("notifications/send","POST",{title,body,imageUrl,...(audience==='selected'?{recipientIds:selected}:{})});
       history.reload();
       if(result.failed){setNotice(ar?`قبلت خدمة الإشعارات الإرسال إلى ${result.recipients} جهاز، وفشل ${result.failed}. إعادة إرسال الرسالة قد تكررها للأجهزة الناجحة.`:`Accepted for ${result.recipients} devices; ${result.failed} failed. Sending again may duplicate successful messages.`);}
       else if(result.recipients){setNotice(ar?`قبلت خدمة الإشعارات الإرسال إلى ${result.recipients} جهاز`:`Notification service accepted delivery to ${result.recipients} devices`);setTitle("");setBody("");setImageUrl("");}
-      else setNotice(ar?"لا توجد أجهزة مسجلة وصالحة للإرسال. افتح التطبيق وفعّل الإشعارات ثم أعد المحاولة.":"No valid registered devices. Open the app and enable notifications, then retry.");
+      else if(result.deviceCount===0)setNotice(ar?"لم يسجل أي جهاز إشعارات لهذه الحسابات بعد. افتح التطبيق على iPhone مع اتصال بالإنترنت وسجّل الدخول. إذا استمرت المشكلة، تحقق من نشر تحديثات الخادم وترحيل قاعدة البيانات 022.":"No devices are registered for these recipients yet. Open the iPhone app while online and sign in. If this continues, verify the server update and database migration 022 are deployed.");
+      else if(result.removed>0)setNotice(ar?"عُثر على أجهزة، لكن Firebase رفض رموزها القديمة وحذفها. افتح التطبيق على الأجهزة المتأثرة مع اتصال بالإنترنت لإعادة التسجيل، ثم أعد المحاولة.":"Devices were found, but Firebase rejected and removed their stale tokens. Open the app on those devices while online to register again, then retry.");
+      else setNotice(ar?"لم يقبل Firebase الإرسال إلى أي جهاز. تحقق من تسجيل الجهاز وإعداد APNs في Firebase وملف توقيع TestFlight.":"Firebase did not accept delivery to any device. Check device registration, Firebase APNs setup, and the TestFlight signing profile.");
     }
     catch(e){setNotice(e instanceof Error&&e.message==="push_not_configured"?(ar?"إعداد خدمة إرسال الإشعارات غير مكتمل. راجع إعدادات Firebase على الخادم.":"Notification sending is not configured. Check server Firebase settings."):(ar?"تعذر إرسال الإشعار. تحقق من إعداد خدمة الإشعارات.":"Could not send the notification. Check notification service setup."));}
     finally{setSending(false);}
