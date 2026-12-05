@@ -354,6 +354,7 @@ class RemoteList extends StatefulWidget {
     this.emptyTitle = 'No records',
     this.loadAllPages = false,
     this.responsiveCards = false,
+    this.loadingPlaceholder,
     this.matches,
   });
   final Api api;
@@ -362,6 +363,7 @@ class RemoteList extends StatefulWidget {
   final Widget Function(BuildContext, Json, VoidCallback) builder;
   final bool paginate;
   final bool loadAllPages, responsiveCards;
+  final Widget? loadingPlaceholder;
   final bool Function(Json)? matches;
   final List<Widget> header;
   final bool statusFilter;
@@ -442,6 +444,8 @@ class _RemoteListState extends State<RemoteList> {
       onRefresh: () => load(force:true),
       children: [
         ...widget.header,
+        if (rows == null && loading && widget.loadingPlaceholder != null)
+          widget.loadingPlaceholder!,
         if (widget.statusFilter)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
