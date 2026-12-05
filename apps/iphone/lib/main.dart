@@ -405,6 +405,7 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
+    final isShellRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final titles = s.admin
         ? [
             'Attendance',
@@ -624,7 +625,10 @@ class _AppShellState extends State<AppShell> {
                   itemCount: pages.length,
                   itemBuilder: (context, i) => _RetainedTab(
                     key: ValueKey(titles[i]),
-                    child: TickerMode(enabled: i == selected, child: pages[i]),
+                    child: TickerMode(
+                      enabled: i == selected && isShellRouteCurrent,
+                      child: pages[i],
+                    ),
                   ),
                 ),
               ),
