@@ -40,6 +40,7 @@ class _ProximityState extends State<ProjectProximity> {
           future: reading,
           builder: (c, result) {
             final ar = Localizations.localeOf(c).languageCode == 'ar',
+                roaming=widget.session.user?['mobile_attendance']==true,
                 p = result.data, site=nearest(result.data);
             final distance = p == null || site == null
                 ? null
@@ -59,7 +60,7 @@ class _ProximityState extends State<ProjectProximity> {
             final inside = distance != null && distance <= radius;
             final good = const Color(0xff23834d), warning = const Color(0xff9a6a08),
                 errorColor = Theme.of(c).colorScheme.error;
-            final statusColor = result.hasError ? errorColor : nearBoundary ? warning : inside ? good : errorColor;
+            final statusColor = result.hasError ? errorColor : roaming&&site==null ? good : nearBoundary ? warning : inside ? good : errorColor;
             return SafeArea(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
@@ -69,7 +70,7 @@ class _ProximityState extends State<ProjectProximity> {
                   children: [
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child:_MapLabel(icon:ServiceSymbol.pin,text:site==null?(ar?'أقرب مشروع ضمن النطاق':'Nearest project in range'):locationLabel),
+                      child:_MapLabel(icon:ServiceSymbol.pin,text:site==null?(roaming?(ar?'الحضور متاح دون نطاق مشروع':'Attendance is enabled outside project zones'):(ar?'أقرب مشروع ضمن النطاق':'Nearest project in range')):locationLabel),
                     ),
                     const SizedBox(height: 14),
                     ClipRRect(
@@ -89,6 +90,8 @@ class _ProximityState extends State<ProjectProximity> {
                           child: _MapLabel(text:ar?'تعذر تحديد الموقع':'Location unavailable',icon:ServiceSymbol.alert,color:errorColor),
                         ),
                       ),
+                    if (roaming && site == null && result.connectionState == ConnectionState.done && !result.hasError)
+                      Padding(padding:const EdgeInsets.only(top:10),child:_MapLabel(text:ar?'سيُحفظ موقعك عند تسجيل الحضور':'Your location is saved when you clock in',icon:ServiceSymbol.check,color:good)),
                     if (distance != null && p != null) ...[
                       const SizedBox(height: 12),
                       Wrap(spacing: 8, runSpacing: 8, children: [

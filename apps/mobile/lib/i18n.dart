@@ -43,6 +43,7 @@ const arabic = <String, String>{
   'Keep most recent device?':'سيبقى الجهاز المستخدم مؤخرًا مرتبطًا بالحساب، وتُنهى جلسات الأجهزة الأخرى. هل تريد المتابعة؟',
   'Tap map to set location':'اضغط على الخريطة لتحديد مركز النطاق',
   'Start time':'بداية الدوام','End time':'نهاية الدوام','Invalid shift times':'وقت الدوام غير صحيح','Detected automatically from your location':'يُحدَّد تلقائيًا حسب موقعك',
+  'Mobile attendance records current location':'يمكنك تسجيل الحضور أثناء التنقل؛ وسيُحفظ موقعك عند البصمة',
   'Project schedules':'مواعيد دوام المشاريع','See project schedules above':'راجع مواعيد المشاريع أعلاه',
   'Diameter':'قطر النطاق',
   'Select location':'اختر الموقع',
