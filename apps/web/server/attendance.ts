@@ -20,7 +20,11 @@ export async function recordProblem(db:DB,user:string,kind:string,at:Date,site:s
   const day=riyadhDay(at);
   const open=await one(db,"SELECT id,in_at,work_day::text FROM attendance WHERE user_id=$1 AND out_at IS NULL",[user]);
   await assertOpen(db,kind==="out"&&open?open.work_day:day);
-  if(kind==="out") return !open ? "no_open_record" : +at < +new Date(open.in_at) ? "invalid_time" : "";
+  if(kind==="out") {
+    if(!open) return "no_open_record";
+    const checkInAt=+new Date(open.in_at), checkOutAt=+at;
+    return checkOutAt<checkInAt+15*60_000 ? "invalid_time" : "";
+  }
   if(open) return "already_open";
   if(await one(db,"SELECT id FROM attendance WHERE user_id=$1 AND work_day=$2",[user,day])) return "duplicate_day";
   const plan=await planFor(db,user,day,site,policy??await currentPolicy(db));
