@@ -1,4 +1,5 @@
 "use client";
+import { SearchSelect } from "./search-select";
 
 import { useState,type FormEvent } from "react";
 import { api,useData,type Row } from "../lib/client";
@@ -6,7 +7,7 @@ import { useSession } from "./session";
 import { useWorkspace } from "./workspace";
 import { Pane } from "./app-shell";
 import { Empty,Heading,Notice,Retry,Skeleton } from "./common";
-import { AdminPage } from "./admin-ui";
+import { AdminPage, useDebounced } from "./admin-ui";
 
 const words={
   complaints:["الشكاوى","Complaints"],salary:["الراتب","Salary"],subject:["عنوان الشكوى","Subject"],message:["تفاصيل الشكوى","Complaint details"],
@@ -50,15 +51,15 @@ function ComplaintReview({id,busy,onReview}:{id:string;busy:boolean;onReview:(id
 export function Salaries({admin=false}:{admin?:boolean}){
   const w=useWords(),{online}=useSession(),list=useData<Row[]>(admin?"salaries?all=1":"salaries");
   const [search,setSearch]=useState(""),[employee,setEmployee]=useState("");
-  const employees=useData<Row[]>(admin?"employees?q="+encodeURIComponent(search):null);
+  const term=useDebounced(search);
+  const employees=useData<Row[]>(admin?"employees?role=employee&q="+encodeURIComponent(term):null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;setBusy(true);setError("");setNotice("");
     try{await api("salaries","POST",Object.fromEntries(new FormData(form)));list.reload();setNotice("saved");}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const content=<><Notice code={error}/><Notice code={notice} good/>
     {admin&&<section className="card"><form className="form" onSubmit={submit}>
-      <label>{w("employeeSearch")}<input type="search" value={search} onChange={e=>{setSearch(e.target.value);setEmployee("");}}/></label>
-      <div className="form-grid"><label>{w("employee")}<select name="user_id" required value={employee} onChange={e=>setEmployee(e.target.value)}><option value="">—</option>{employees.data?.filter(e=>e.role==="employee").map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
+      <div className="form-grid"><label>{w("employee")}<SearchSelect onSearch={setSearch} loading={term!==search||(!employees.data&&!employees.error)} name="user_id" required value={employee} onChange={e=>setEmployee(e.target.value)}><option value="">—</option>{employees.data?.filter(e=>e.role==="employee").map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</SearchSelect></label>
       <label>{w("period")}<input name="period" type="month" required/></label><label>{w("amount")}<input name="amount" type="number" min="0" step="0.01" required dir="ltr"/></label></div>
       <label>{w("note")}<textarea name="note" maxLength={500}/></label><div><button className="primary" disabled={busy||!online}>{w("save")}</button></div>
     </form></section>}

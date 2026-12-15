@@ -1,16 +1,19 @@
 "use client";
+import { LoadingShapes } from "./loading-shapes";
+import { SearchSelect } from "./search-select";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Bell,House,Sun,Moon,Globe,BriefcaseBusiness, UsersRound, Settings, Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, UserCircle, Users } from "lucide-react";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, useData, type Row } from "../lib/client";
+import { usePathname, useRouter } from "next/navigation";
+import { Bell,Menu,Search,X,Sun,Moon,Globe, Settings, Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, ApiError, usePrefetch, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
-import { latinDigits } from "../lib/schedule";
+import { format, dateOf, latinDigits } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
-import { Pane } from "./app-shell";
-import { Breadcrumb } from "./common";
+import { HeaderTime, Pane } from "./app-shell";
+import { NotificationMenu } from "./notification-menu";
+import { Logo, Breadcrumb } from "./common";
 
 const extra: Record<string, [string,string]> = {
   management:["أقسام الإدارة","Administration sections"], add_employee:["إضافة موظف","Add employee"], add_admin:["إضافة مسؤول","Add administrator"],
@@ -49,6 +52,8 @@ const extra: Record<string, [string,string]> = {
   contracts:["العقود","Contracts"],contract_search:["البحث بالاسم أو الرقم أو الهوية","Search by name, number, or ID"],contract_profession:["المهنة","Profession"],all_professions:["كل المهن","All professions"],contract_status_filter:["حالة العقد","Contract status"],all_contract_statuses:["كل حالات العقود","All contract statuses"],contract_active:["ساري","Active"],contract_soon:["قارب","Expiring soon"],contract_expired:["منتهي","Expired"],contract_pending:["لم يبدأ","Not started"],contract_missing:["غير محدد","Not set"],contracts_active:["العقود السارية","Active contracts"],contracts_soon:["تقترب من الانتهاء","Expiring soon"],contracts_expired:["العقود المنتهية","Expired contracts"],contract_expiry_hint:["تنبيه مبكر قبل انتهاء العقد بـ ٦٥ يومًا","Alert 65 days before contract expiry"],days_remaining:["متبقي","remaining"],day_count:["يوم","days"],
   account_toggle:["حالة الدخول","Account access"],disable_account:["تعطيل الحساب","Disable account"],enable_account:["تفعيل الحساب","Enable account"],no_phone:["بدون رقم هاتف","No phone"],no_login_account:["لا يوجد حساب دخول حتى إضافة هاتف","No login until a phone is added"],phone_required_to_create_account:["لن يُنشأ حساب الدخول إلا بعد إضافة رقم هاتف فريد.","A login account is created after a unique phone number is added."],
   attendance_tracking:["تسجيل الحضور","Attendance tracking"],without_login:["بدون حساب دخول","No login account"],
+  delete_employee:["حذف الموظف","Delete employee"],delete_employee_confirm:["هل تريد حذف هذا الموظف؟ لا يمكن التراجع عن هذا الإجراء.","Delete this employee? This action cannot be undone."],
+  employees_empty:["لا يوجد موظفون لعرضهم","No employees to display"],employees_no_results:["لا توجد نتائج مطابقة","No matching employees"],
   attendance_disabled:["تسجيل الحضور متوقف لهذا الحساب","Attendance tracking is disabled for this account"],
 };
 export const types = ["worker","supervisor","engineer","administrative"];
@@ -69,57 +74,88 @@ export const adminSections = [
   ["devices","devices"],["administrators","administrators"],["audit","audit"],["policy","policy"],["exceptions","exceptions"],["adjustments","adjustments"],["contracts","contracts"],["vehicles","vehicles"],["notifications","notifications"],
 ];
 const adminIcons=[LayoutDashboard,Users,FolderKanban,Activity,ChartNoAxesCombined,ClipboardCheck,CalendarDays,MessageSquareWarning,BadgeDollarSign,MonitorSmartphone,ShieldCheck,ScrollText,Settings2,CalendarX2,ClipboardPenLine,FileText,Car,Bell];
-const adminGroups=[
-  {label:["العمل","Work"],icon:BriefcaseBusiness,items:[2,1,15,16,4]},
-  {label:["الموظفون","Employees"],icon:UsersRound,items:[3,8,5,6,7,14]},
-  {label:["النظام","System"],icon:Settings,items:[9,10,11,12,13,17]},
-  {label:["الحساب","Account"],icon:UserCircle,items:[]},
+const groups=[
+  {title:["إدارة العمل","Workspace"],items:[0,3,4,2,16]},
+  {title:["شؤون الموظفين","People"],items:[1,15,6,8,5,14,7]},
+  {title:["إدارة النظام","System"],items:[17,9,10,12,13,11]},
 ];
+const warm:Record<string,string>={
+  "":"dashboard",employees:"employees?q=&type=&active=&without_login=&page=1&role=employee",
+  administrators:"employees?q=&type=&active=&without_login=&page=1&role=admin",
+  contracts:"contracts?q=&profession=&status=&page=1",projects:"projects?all=1",devices:"employees?q=&page=1",leaves:"leaves?all=1",
+  policy:"policy",reviews:"corrections?all=1&page=1",exceptions:"exceptions?page=1",
+  adjustments:"adjustments?page=1",audit:"audit?employee=&page=1",vehicles:"vehicles?state=all&page=1",
+  complaints:"complaints?all=1",salaries:"salaries?all=1",notifications:"notifications/sent?page=1",
+};
 export function AdminLayout({children}:{children:ReactNode}) {
-  const t=useLabels(),path=usePathname(),{user,updateUser}=useSession(),{locale}=useWorkspace();
+  const t=useLabels(),path=usePathname(),{user,updateUser}=useSession(),{locale,dark,today}=useWorkspace();
   const [saving,setSaving]=useState(false),[prefError,setPrefError]=useState(false);
+  const [term,setTerm]=useState(""),[open,setOpen]=useState(false);
+  const nav=useRef<HTMLElement>(null),trigger=useRef<HTMLButtonElement>(null),prefetch=usePrefetch();
+  const router=useRouter();
+  const ar=locale==="ar", searchLabel=ar?"بحث في القائمة":"Search navigation";
   async function preference(kind:"theme"|"locale"){
     if(saving)return;setSaving(true);setPrefError(false);
-    const dark=document.documentElement.dataset.theme==="dark"||(document.documentElement.dataset.theme==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);
-    const next={theme:kind==="theme"?(dark?"light" as const:"dark" as const):user.theme,locale:kind==="locale"?(locale==="ar"?"en" as const:"ar" as const):user.locale};
+    const next={theme:kind==="theme"?(dark?"light" as const:"dark" as const):user.theme,locale:kind==="locale"?(ar?"en" as const:"ar" as const):user.locale};
     try{await api("preferences","PATCH",next);updateUser({...user,...next});}catch{setPrefError(true)}finally{setSaving(false)}
   }
-  const {dark}=useWorkspace();
-  const ar=locale==="ar";
-  const routeGroup=path==="/account"?3:Math.max(0,adminGroups.findIndex(group=>group.items.some(i=>adminSections[i][0]===path.split("/")[2])));
-  const [choice,setChoice]=useState({path:"",index:0});
-  const selected=choice.path===path?choice.index:routeGroup;
+  useEffect(()=>{setOpen(false);setTerm("");},[path]);
   useEffect(()=>{
-    const saved=sessionStorage.getItem("admin-nav:"+path);
-    setChoice({path,index:saved!==null && performance.getEntriesByType("navigation").some(e=>(e as PerformanceNavigationTiming).type==="reload") && [0,1,2,3].includes(Number(saved))?Number(saved):routeGroup});
-  },[path,routeGroup]);
-  function choose(index:number){setChoice({path,index});sessionStorage.setItem("admin-nav:"+path,String(index));}
-  if (!user) return <Busy/>;
+    if(!open)return;
+    const media=matchMedia("(max-width: 860px)");
+    const close=()=>setOpen(false);
+    media.addEventListener("change",close);
+    nav.current?.querySelector("button")?.focus();
+    return ()=>{media.removeEventListener("change",close);trigger.current?.focus({preventScroll:true});};
+  },[open]);
   if (user.role==="employee") return <div className="content"><h1>{t("forbidden")}</h1><Link href="/">{t("back")}</Link></div>;
-  return <section className="admin-layout">
-    <aside className="admin-sidebar">
-      <Link className="side-home" href="/admin" aria-current={path==="/admin"?"page":undefined}><House size={18}/>{ar?"الرئيسية":"Home"}</Link>
-      <div className="pill-tabs" aria-label={t("management")} role="group">{adminGroups.map(({label,icon:Icon},i)=>{
-        const name=label[locale==="ar"?0:1];
-        return <button key={i} type="button" title={name} aria-label={name} aria-pressed={selected===i} onClick={()=>choose(i)}><Icon size={20} strokeWidth={1.65}/><span>{name}</span></button>;
-      })}</div>
-      <nav className="pill-links" key={selected} aria-label={adminGroups[selected].label[locale==="ar"?0:1]}>
-        {selected===3&&[["settings","إعدادات الحساب","Account settings"],["security","الحماية","Security"],["appearance","المظهر","Appearance"],["sessions","الجلسات","Sessions"]].map(([key,arabic,english])=><Link key={key} href={"/account?section="+key}>{ar?arabic:english}</Link>)}
-        {adminGroups[selected].items.map(index=>{const [slug,key]=adminSections[index],href=slug?"/admin/"+slug:"/admin",Icon=adminIcons[index];
-          return <Link key={key} href={href} scroll={false} aria-current={path===href || (!!slug&&path.startsWith(href+"/"))?"page":undefined}><Icon size={20} strokeWidth={1.65} aria-hidden="true"/><span>{slug==="notifications"?(ar?"إشعارات المستخدمين":"User notifications"):t(key)}</span></Link>;
-        })}
+  const labels=adminSections.map(([slug,key])=>slug==="notifications"?(ar?"إشعارات المستخدمين":"User notifications"):t(key));
+  const matches=(index:number)=>labels[index].toLowerCase().includes(term.trim().toLowerCase());
+  return <section className="admin-layout" data-open={open} onKeyDown={e=>{if(e.key==="Escape")setOpen(false);}}>
+    {open&&<div className="nav-scrim" onClick={()=>setOpen(false)}/>}
+    <aside className="admin-sidebar" id="admin-sidebar" ref={nav} aria-label={t("management")}>
+      <div className="side-brand"><Link href="/admin" onClick={()=>setOpen(false)}><Logo showName={false}/></Link>
+        <button className="drawer-button" onClick={()=>setOpen(false)} aria-label={t("close")}><X size={20}/></button></div>
+      <label className="side-search"><Search size={16}/><input type="search" value={term} onChange={e=>setTerm(e.target.value)} aria-label={searchLabel} placeholder={searchLabel}/></label>
+      <nav className="admin-navigation" aria-label={t("management")}>
+        {groups.map(({title,items})=>items.some(matches)&&<section key={title[1]}>
+          <h2>{title[ar?0:1]}</h2>
+          {items.filter(matches).map(i=>{
+            const [slug]=adminSections[i],href=slug?"/admin/"+slug:"/admin",Icon=adminIcons[i];
+            const active=path===href||(slug&&path.startsWith(href+"/"))||(slug==="vehicles"&&path==="/vehicles");
+            const prepare=()=>{if(!active){router.prefetch(href);prefetch(warm[slug]);}};
+            return <Link key={href} href={href} scroll={false} onClick={()=>{setOpen(false);setTerm("");}}
+              onMouseEnter={prepare} onFocus={prepare} onTouchStart={prepare}
+              aria-current={active?"page":undefined}><Icon size={18} strokeWidth={1.7}/><span>{labels[i]}</span></Link>;
+          })}
+        </section>)}
+        {!labels.some((_,i)=>matches(i))&&<p>{ar?"لا توجد نتائج":"No results"}</p>}
       </nav>
-      {prefError&&<small role="alert">{ar?"تعذر حفظ التفضيل":"Could not save preference"}</small>}<div className="side-options"><button disabled={saving} onClick={()=>preference("theme")} aria-label={ar?"تغيير المظهر":"Switch theme"}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button><button disabled={saving} onClick={()=>preference("locale")} aria-label={ar?"English":"العربية"}><Globe size={17}/>{ar?"EN":"ع"}</button></div>
-      <button className="side-account" onClick={()=>choose(3)}><UserCircle size={19}/><span>{user.name}</span><Settings size={17}/></button>
+      <Link href="/account" className="side-account" aria-current={path==="/account"?"page":undefined} onClick={()=>setOpen(false)}>
+        <span>{user.name.trim().slice(0,1)}</span><div><strong>{user.name}</strong><small>{ar?"إعدادات الحساب":"Account settings"}</small></div><Settings size={17}/>
+      </Link>
     </aside>
-    <div className="admin-outlet">{children}</div>
+    <div className="admin-workspace" inert={open}>
+      <header className="admin-top">
+        <button ref={trigger} className="drawer-button" aria-label={t("management")} aria-expanded={open} aria-controls="admin-sidebar" onClick={()=>setOpen(true)}><Menu size={21}/></button>
+        <Link className="compact-brand" href="/admin"><Logo showName={false}/></Link>
+        <div className="admin-date"><CalendarDays size={17}/><time dateTime={today}>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</time><HeaderTime/></div>
+        <div className="admin-tools">
+          {prefError&&<small role="alert">{ar?"تعذر حفظ التفضيل":"Could not save preference"}</small>}
+          <button disabled={saving} onClick={()=>preference("locale")} aria-label={ar?"English":"العربية"}><Globe size={17}/>{ar?"EN":"عربي"}</button>
+          <button disabled={saving} onClick={()=>preference("theme")} aria-label={ar?"تغيير المظهر":"Switch theme"}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button>
+          <NotificationMenu/>
+        </div>
+      </header>
+      <div className="admin-outlet">{children}</div>
+    </div>
   </section>;
 }
 export function AdminPage({title,children,actions,id}:{title:string;children:ReactNode;actions?:ReactNode;id?:string}) {
   const path=usePathname();
   return <Pane id={id??path}><div className="admin-page"><header className="admin-heading"><Breadcrumb title={title}/>{actions}</header>{children}</div></Pane>;
 }
-export function Busy(){const t=useLabels();return <div className="admin-busy" role="status" aria-label={t("loading")}><i/><i/><i/></div>;}
+export function Busy(){return <LoadingShapes/>;}
 export function Notice({message,retry}:{message:string;retry?:()=>void}) {
   const t=useLabels();
   return <div className="admin-notice" role="alert">{t(message)} {retry&&<button type="button" onClick={retry}>{t("retry")}</button>}</div>;
@@ -133,7 +169,7 @@ export function Field({label,children}:{label:string;children:ReactNode}) {
 }
 export function Choices({values,value,onChange,all=false,disabled=false}:{values:string[];value:string;onChange:(val:string)=>void;all?:boolean;disabled?:boolean}) {
   const t=useLabels();
-  return <select value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>{all&&<option value="">{t("all")}</option>}{values.map(item=><option key={item} value={item}>{t(item==="admin"?"admin_role":item)}</option>)}</select>;
+  return <SearchSelect value={value} onChange={e=>onChange(e.target.value)} disabled={disabled}>{all&&<option value="">{t("all")}</option>}{values.map(item=><option key={item} value={item}>{t(item==="admin"?"admin_role":item)}</option>)}</SearchSelect>;
 }
 export function useDebounced(value:string) {
   const [query,setQuery]=useState(value);
@@ -144,10 +180,12 @@ export function EmployeePicker({value,onChange,required=false}:{value:string;onC
   const t=useLabels(),[search,setSearch]=useState(""),q=useDebounced(search);
   const users=useData<Row[]>("employees?q="+encodeURIComponent(q));
   const selected=useData<Row>(value && !users.data?.some(u=>u.id===value)?"employees/"+value:null);
-  return <div className="employee-picker"><Field label={t("employee_search")}><input type="search" value={search} onChange={e=>setSearch(e.target.value)}/></Field>
-    <Field label={t("user_id")}><select value={value} onChange={e=>onChange(e.target.value)} required={required}><option value="">{t(required?"select":"all")}</option>
+  return <div className="employee-picker"><Field label={t("user_id")}>
+    <SearchSelect value={value} onChange={e=>onChange(e.target.value)} onSearch={setSearch} loading={search!==q||(!users.data&&!users.error)} required={required}>
+      <option value="">{t(required?"select":"all")}</option>
       {value&&!users.data?.some(u=>u.id===value)&&<option value={value}>{selected.data?.name??"…"}</option>}
-      {(users.data??[]).map(u=><option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+      {(users.data??[]).map(u=><option key={u.id} value={u.id}>{u.name}</option>)}
+    </SearchSelect></Field>
     {users.error&&<Notice message={users.error} retry={users.reload}/>}</div>;
 }
 export function ActionForm({children,onSave,button="save",disabled,after}:{children:ReactNode;onSave:()=>Promise<void>;button?:string;disabled?:boolean;after?:ReactNode}) {

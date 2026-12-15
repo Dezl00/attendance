@@ -12,12 +12,16 @@ function useWorkspaceState(initialLocale: Locale, initialDay: string) {
   const scrollPositions = useRef(new Map<string, number>());
 
   useEffect(() => {
-    setDark(document.documentElement.dataset.theme==="dark");
+    const media=matchMedia("(prefers-color-scheme: dark)");
+    const update=()=>{const theme=document.documentElement.dataset.theme;setDark(theme==="dark"||(theme==="system"&&media.matches));};
+    const observer=new MutationObserver(update);
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+    media.addEventListener("change",update);update();
     function refreshDate() { setToday(riyadhDay()); }
     refreshDate();
     const timer = window.setInterval(refreshDate, 60000);
     document.addEventListener("visibilitychange", refreshDate);
-    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refreshDate); };
+    return () => { observer.disconnect();media.removeEventListener("change",update);clearInterval(timer); document.removeEventListener("visibilitychange", refreshDate); };
   }, []);
 
   function applyLocale(next:Locale) {
@@ -29,7 +33,7 @@ function useWorkspaceState(initialLocale: Locale, initialDay: string) {
 
   const switchLocale = () => applyLocale(locale === "ar" ? "en" : "ar");
   function switchTheme(origin?:{x:number;y:number}){
-    const current=document.documentElement.dataset.theme??"system",next=current==="dark"?"light":"dark";
+    const next=dark?"light":"dark";
     const root=document.documentElement;
     if(origin){root.style.setProperty("--theme-origin-x",origin.x+"px");root.style.setProperty("--theme-origin-y",origin.y+"px");}
     const update=()=>{

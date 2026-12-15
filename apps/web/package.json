@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/attendance.test.ts tests/report-files.test.ts",
+    "test": "node --import tsx --test tests/attendance.test.ts tests/report-files.test.ts tests/client-cache.test.ts",
     "db:local": "tsx scripts/prepare-local.ts",
     "db:verify": "tsx scripts/prepare-verification.ts"
   },

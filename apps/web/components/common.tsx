@@ -1,4 +1,5 @@
 "use client";
+import { LoadingShapes } from "./loading-shapes";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ChevronLeft, FileSearch, RefreshCw } from "lucide-react";
@@ -15,9 +16,9 @@ export function Breadcrumb({title,home}:{title:string;home?:string}) {
     <h1 aria-current="page">{title}</h1>
   </nav>;
 }
-export function Heading({title,sub,action}:{title:string;sub?:string;action?:ReactNode}){return <header className="page-heading"><div><Breadcrumb title={title}/>{sub&&<p>{sub}</p>}</div>{action}</header>;}
+export function Heading({title,sub,action,home}:{home?:string;title:string;sub?:string;action?:ReactNode}){return <header className="page-heading"><div><Breadcrumb title={title} home={home}/>{sub&&<p>{sub}</p>}</div>{action}</header>;}
 export function Skeleton({variant="list"}:{variant?:"list"|"card"|"form"|"chart"|"table"|"profile"|"detail"}){
-  return <div className={"skeleton sk-"+variant} aria-busy="true" aria-live="polite">{Array.from({length:variant==="card"?2:4},(_,i)=><span key={i}/>)}</div>;
+  return <LoadingShapes variant={variant}/>;
 }
 export function Empty(){const {tr}=useWorkspace();return <div className="empty"><FileSearch size={24}/><span>{tr("empty")}</span></div>;}
 export function Notice({code,good=false}:{code?:string;good?:boolean}) {const {tr}=useWorkspace();return code?<p className={"notice "+(good?"good":"bad")} role={good?"status":"alert"}>{tr(code)}</p>:null;}

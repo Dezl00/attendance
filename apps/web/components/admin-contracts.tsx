@@ -1,4 +1,5 @@
 "use client";
+import { SearchSelect } from "./search-select";
 
 import Link from "next/link";
 import { CircleAlert, CircleCheck, CircleX, FileText, Search } from "lucide-react";
@@ -37,12 +38,12 @@ export function ContractsPage(){
     </section>
     <section className="admin-card contract-filters" aria-label={t("filter")}>
       <Field label={t("contract_search")}><span className="contract-search"><Search size={16} aria-hidden="true"/><input type="search" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);}} placeholder={t("contract_search")}/></span></Field>
-      <Field label={t("contract_profession")}><select value={profession} onChange={event=>{setProfession(event.target.value);setPage(1);}}>
+      <Field label={t("contract_profession")}><SearchSelect value={profession} onChange={event=>{setProfession(event.target.value);setPage(1);}}>
         <option value="">{t("all_professions")}</option>{(data?.professions??[]).map(value=><option key={value} value={value}>{types.includes(value)?t(value):value}</option>)}
-      </select></Field>
-      <Field label={t("contract_status_filter")}><select value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}>
+      </SearchSelect></Field>
+      <Field label={t("contract_status_filter")}><SearchSelect value={status} onChange={event=>{setStatus(event.target.value);setPage(1);}}>
         <option value="">{t("all_contract_statuses")}</option>{(["active","soon","expired","pending","missing"] as const).map(value=><option key={value} value={value}>{t(`contract_${value}`)}</option>)}
-      </select></Field>
+      </SearchSelect></Field>
     </section>
     <section className="admin-card contract-table-card"><QueryState query={query}>
       <Grid headers={["name","national_id","contract_start","contract_end","status"].map(t)} rows={(data?.rows??[]).map(row=>[

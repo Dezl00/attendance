@@ -1,4 +1,5 @@
 "use client";
+import { SearchSelect } from "./search-select";
 
 import { useEffect,useState,type FormEvent } from "react";
 import { AdminLayout } from "./admin-ui";
@@ -47,7 +48,11 @@ function AccountContent(){
       await api("auth/logout","POST");await s.clear(user.id);location.replace("/login");
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
-  return <Pane id="/account"><Heading title={tr("account")} action={!user.change_required&&<Link className="quiet-link" href="/notifications">{locale==="ar"?"كل الإشعارات":"All notifications"}</Link>}/><Notice code={error}/><Notice code={notice} good/>
+  return <Pane id={"/account/"+section}><Heading home={user.role==="employee"?"/":"/admin"} title={tr("account")} action={!user.change_required&&<Link className="quiet-link" href="/notifications">{locale==="ar"?"كل الإشعارات":"All notifications"}</Link>}/>
+    {!user.change_required&&user.role!=="employee"&&<nav className="account-tabs">
+      {[["settings","الملف الشخصي","Profile"],["appearance","المظهر واللغة","Appearance and language"],["security","الحماية","Security"],["sessions","الجلسات","Sessions"]].map(([key,arabic,english])=>
+        <Link key={key} aria-current={section===key?"page":undefined} href={"/account?section="+key}>{locale==="ar"?arabic:english}</Link>)}
+    </nav>}<Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
     <section hidden={user.role!=="employee"&&section!=="settings"} className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
       <dl>{profileFields.map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
@@ -57,8 +62,8 @@ function AccountContent(){
       <MenuLink href={user.role==="employee"?"/salary":"/admin/salaries"} icon={<Wallet size={19}/>}>{tr("salary")}</MenuLink>
     </section>
     {!user.change_required&&<section hidden={user.role!=="employee"&&section!=="appearance"} className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
-      <div className="form-grid"><label>{tr("language")}<select name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></select></label>
-      <label>{tr("theme")}<select name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</select></label></div>
+      <div className="form-grid"><label>{tr("language")}<SearchSelect key={user.locale} name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></SearchSelect></label>
+      <label>{tr("theme")}<SearchSelect key={user.theme} name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</SearchSelect></label></div>
       <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>}
     <section hidden={!user.change_required&&user.role!=="employee"&&section!=="security"} className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
       <label>{tr("old")}<input name="old" type="password" autoComplete="current-password" required maxLength={128}/></label>

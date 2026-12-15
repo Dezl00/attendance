@@ -70,17 +70,7 @@ html[data-theme=dark] {
   margin: clamp(30px,8vh,96px) auto; padding: clamp(24px,4vw,40px);
 }
 .login-card .login-submit { border-radius: 10px; min-height: 50px; background: #2650a0; color: white; }
-.admin-layout .admin-tabs { background: var(--surface); gap: 6px; padding-block: 9px; }
-.admin-layout .admin-tabs a { border: 1px solid var(--border); border-radius: 24px; }
-.admin-layout .admin-tabs a[aria-current=page] { background: var(--brand); color: var(--accent-ink); border-color: var(--brand); }
-.admin-page .admin-metric { background: var(--surface); border-radius: 14px; border-block-start: 3px solid var(--canvas-line); }
-.admin-page .admin-metric:first-child { background: #193858; color: white; border-color: #34abd7; }
-.admin-metric strong { font-size: clamp(1.65rem,3vw,2.4rem); }
-.admin-page .admin-table-scroll { border-radius: 12px; background: var(--surface); }
-.admin-page .admin-table th { background: var(--soft); color: var(--muted); }
-.admin-table tbody tr:hover, .table-wrap tbody tr:hover { background: var(--soft); }
-.admin-page .admin-trend span { background: var(--brand); border-radius: 5px 5px 0 0; }
-.admin-page .admin-empty, .content .empty { background: var(--soft); border-radius: 12px; }
+.content .empty { background: var(--soft); border-radius: 12px; }
 .shift-module { margin-block-end: 22px; }
 .shift-panel {
   isolation: isolate; position: relative; overflow: hidden; display: flex;

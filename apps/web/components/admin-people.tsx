@@ -1,14 +1,16 @@
 "use client";
+import { SearchSelect } from "./search-select";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Search, SlidersHorizontal, ChevronDown, X, UserRound, Pencil, MoreVertical, Trash2, CalendarCheck, Check } from "lucide-react";
 import { api,useData,localDateTime,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
-import { ActionForm,AdminPage,AuditList,Choices,EmployeePicker,Field,Grid,Pager,QueryState,types,useDebounced,useLabels,formatStamp } from "./admin-ui";
+import { ActionForm,AdminPage,AuditList,Choices,Field,Grid,Pager,QueryState,types,useDebounced,useLabels,formatStamp } from "./admin-ui";
 
 function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row;onSaved:(row:Row)=>void;onCancel:()=>void;administrator?:boolean}) {
-  const t=useLabels();
+  const t=useLabels(),ar=useWorkspace().locale==="ar";
   const [values,setValues]=useState<Row>(person?{...person}:
     {name:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true,mobile_attendance:false});
   const [password,setPassword]=useState("");
@@ -17,50 +19,77 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
     onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(values.role==="employee")payload.mobile_attendance=values.mobile_attendance===true;if(!person||(values.phone && values.phone!==person.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
       onSaved(await api("employees"+(person?"/"+person.id:""),person?"PATCH":"POST",payload));}}
     after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
-    <div className="admin-fields">
-      <Field label={t("name")}><input required maxLength={160} value={values.name??""} onChange={e=>set("name",e.target.value)}/></Field>
-      <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX أو +9665XXXXXXXX" dir="ltr" required={!person||!!person.account_ready} maxLength={34} disabled={!!person&&person.role!=="employee"} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
-      {hrFields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":key.includes("email")?"email":"text"} dir="ltr" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
+    <fieldset><legend>{ar?"البيانات الأساسية":"Basic information"}</legend><div className="admin-fields">
+      <Field label={t("name")}><input autoFocus required maxLength={160} value={values.name??""} onChange={e=>set("name",e.target.value)}/></Field>
+      <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX / +9665XXXXXXXX" dir="ltr" required={!person||!!person.account_ready} maxLength={34} disabled={!!person&&person.role!=="employee"} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
+    </div></fieldset>
+    {[
+      {title:ar?"التواصل والعمل":"Contact and employment",fields:hrFields.slice(0,5)},
+      {title:ar?"البيانات الشخصية":"Personal information",fields:hrFields.slice(5,14)},
+      {title:ar?"العنوان":"Address",fields:hrFields.slice(14,19)},
+      {title:ar?"العقد والتأمين":"Contract and insurance",fields:hrFields.slice(19)}
+    ].map(({title,fields})=><fieldset key={fields[0]}><legend>{title}</legend><div className="admin-fields">
+      {fields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":key.includes("email")?"email":"text"} dir="auto" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
+    </div></fieldset>)}
+    <fieldset><legend>{ar?"الوصول والدوام":"Access and attendance"}</legend><div className="admin-fields">
       <Field label={t("employee_type")}><Choices value={values.employee_type} values={types} onChange={v=>set("employee_type",v)}/></Field>
       {values.role==="employee"&&<div><label className="admin-checkbox"><input type="checkbox" checked={values.mobile_attendance===true} onChange={e=>set("mobile_attendance",e.target.checked)}/>{t("mobile_attendance")}</label><small>{t("mobile_attendance_hint")}</small></div>}
       {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} disabled={!!person&&!person.account_ready} onChange={v=>set("role",v)}/></Field>
         <label className="admin-checkbox"><input type="checkbox" checked={values.active} disabled={!!person&&!person.account_ready} onChange={e=>set("active",e.target.checked)}/>{t("active")}</label></>}
       {(person||administrator)&&<Field label={t(person?"reset_password":"password")}><input type="password" autoComplete="new-password" value={password} minLength={10} maxLength={128} required={!person&&administrator} onChange={e=>setPassword(e.target.value)}/><small>{t(person?"no_change":"password_min")}</small></Field>}
-    </div>
+    </div></fieldset>
   </ActionForm></section>;
 }
 export function People({administrators=false}:{administrators?:boolean}) {
-  const t=useLabels(),router=useRouter();
+  const t=useLabels(),router=useRouter(),{user}=useSession();
+  const [removing,setRemoving]=useState<Row|null>(null),[deleting,setDeleting]=useState(false);
   const [search,setSearch]=useState(""),[type,setType]=useState(""),[active,setActive]=useState(""),[withoutLogin,setWithoutLogin]=useState(false),[page,setPage]=useState(1),[adding,setAdding]=useState(false);
-  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,type,active,without_login:withoutLogin?"true":"",page:String(page),role:administrators?"admin":""}));
+  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,type,active,without_login:withoutLogin?"true":"",page:String(page),role:administrators?"admin":"employee"}));
   const [toggleError,setToggleError]=useState("");
   const [optimistic,setOptimistic]=useState<Record<string,boolean>>({}),[pendingToggles,setPendingToggles]=useState<string[]>([]);
-  async function toggle(row:Row,key:"active"|"attendance_enabled") {const field=row.id+":"+key;if(pendingToggles.includes(field))return;const current=optimistic[field]??(row[key]===true),next=!current;setToggleError("");setOptimistic(old=>({...old,[field]:next}));setPendingToggles(old=>[...old,field]);try{await api("employees/"+row.id,"PATCH",{[key]:next});query.reload();}catch(e){setOptimistic(old=>({...old,[field]:current}));setToggleError((e as Error).message);}finally{setPendingToggles(old=>old.filter(x=>x!==field));}}
+  const mutations=useRef<Record<string,Promise<unknown>>>({});
+  const [filtersOpen,setFiltersOpen]=useState(false),[menu,setMenu]=useState<string|undefined>(),[editing,setEditing]=useState<Row|undefined>();
+  const filterRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
+  useEffect(()=>{function outside(e:PointerEvent){if(!filterRef.current?.contains(e.target as Node))setFiltersOpen(false);if(!menuRef.current?.contains(e.target as Node))setMenu(undefined)};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside)},[]);
+  async function toggle(row:Row,key:"active"|"attendance_enabled") {const field=row.id+":"+key,current=optimistic[field]??(key==="attendance_enabled"?row[key]!==false:row[key]===true),next=!current;setToggleError("");setOptimistic(old=>({...old,[field]:next}));setPendingToggles(old=>old.includes(field)?old:[...old,field]);const prior=mutations.current[field]??Promise.resolve();const request=prior.catch(()=>undefined).then(()=>api("employees/"+row.id,"PATCH",{[key]:next}));mutations.current[field]=request;try{await request;if(mutations.current[field]===request)query.reload();}catch(e){if(mutations.current[field]===request){setOptimistic(old=>({...old,[field]:current}));setToggleError((e as Error).message);}}finally{if(mutations.current[field]===request){delete mutations.current[field];setPendingToggles(old=>old.filter(x=>x!==field));}}}
   return <AdminPage title={t(administrators?"administrators":"employees")} actions={<button className="admin-primary" type="button" onClick={()=>setAdding(true)}>{t(administrators?"add_admin":"add_employee")}</button>}>
-    <div className="people-screen">
-    {adding&&<PersonEditor administrator={administrators} onCancel={()=>setAdding(false)} onSaved={row=>router.push("/admin/employees/"+row.id)}/>}
-    <div className="admin-card admin-fields"><Field label={t("employee_search")}><input type="search" value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/></Field>
-      <Field label={t("employee_type")}><Choices all values={types} value={type} onChange={v=>{setType(v);setPage(1);}}/></Field>
-      <Field label={t("status")}><select value={active} onChange={e=>{setActive(e.target.value);setPage(1);}}><option value="">{t("all")}</option><option value="true">{t("active")}</option><option value="false">{t("inactive")}</option></select></Field>
-      {!administrators&&<button type="button" className="people-filter-button" aria-pressed={withoutLogin} onClick={()=>{setWithoutLogin(value=>!value);setPage(1);}}>{t("without_login")}</button>}</div>
+    <div className="people-screen" onKeyDown={e=>{if(e.key==="Escape"){setMenu(undefined);setFiltersOpen(false);}}}>
+    {removing&&<div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="remove-person"
+      onKeyDown={e=>{if(e.key==="Escape"&&!deleting)setRemoving(null);}}>
+      <section className="admin-card"><h2 id="remove-person">{t("delete_employee")} · {removing.name}</h2><p>{t("delete_employee_confirm")}</p>
+        <div className="admin-actions">
+          <button className="danger-button" disabled={deleting} type="button" onClick={async()=>{
+            setDeleting(true);setToggleError("");
+            try{await api("employees/"+removing.id,"DELETE");query.reload();}
+            catch(e){setToggleError((e as Error).message);}
+            finally{setDeleting(false);setRemoving(null);}
+          }}>{t("delete_employee")}</button>
+          <button autoFocus type="button" disabled={deleting} onClick={()=>setRemoving(null)}>{t("cancel")}</button>
+        </div>
+      </section>
+    </div>}
+    {adding&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t(administrators?"add_admin":"add_employee")} onKeyDown={e=>{if(e.key==="Escape")setAdding(false)}}><PersonEditor administrator={administrators} onCancel={()=>setAdding(false)} onSaved={row=>router.push("/admin/employees/"+row.id)}/></div>}
+    {editing&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t("edit_employee")} onKeyDown={e=>{if(e.key==="Escape")setEditing(undefined)}}><PersonEditor key={editing.id} person={editing} onCancel={()=>setEditing(undefined)} onSaved={()=>{setEditing(undefined);query.reload()}}/></div>}
+    <div className="people-toolbar"><label className="people-search"><Search size={19} aria-hidden="true"/><input type="search" aria-label={t("employee_search")} placeholder={t("employee_search")} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>{search&&<button type="button" aria-label={t("clear_filters")} onClick={()=>setSearch("")}><X size={17}/></button>}</label>
+      <div className="people-popover-anchor" ref={filterRef}><button type="button" className="people-filter-button" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}><SlidersHorizontal size={18}/><span>{t("filter")}</span><ChevronDown size={15}/>{(type||active||withoutLogin)&&<i/>}</button>
+      {filtersOpen&&<div className="people-popover people-filter-popover"><Field label={t("employee_type")}><SearchSelect value={type} onChange={e=>{setType(e.target.value);setPage(1)}}><option value="">{t("all")}</option>{types.map(v=><option key={v} value={v}>{t(v)}</option>)}</SearchSelect></Field><Field label={t("status")}><SearchSelect value={active} onChange={e=>{setActive(e.target.value);setPage(1)}}><option value="">{t("all")}</option><option value="true">{t("active")}</option><option value="false">{t("inactive")}</option></SearchSelect></Field>{!administrators&&<button className="people-menu-action" type="button" aria-pressed={withoutLogin} onClick={()=>{setWithoutLogin(v=>!v);setPage(1)}}><span>{t("without_login")}</span>{withoutLogin&&<Check size={16}/>}</button>}
+        {(type||active||withoutLogin)&&<button type="button" onClick={()=>{setType("");setActive("");setWithoutLogin(false);setPage(1);}}>{t("clear_filters")}</button>}
+      </div>}</div></div>
     {toggleError&&<p role="alert">{t(toggleError)}</p>}
-    <QueryState query={query}><Grid headers={["name","phone","employee_type","role",...(!administrators?["attendance_tracking","account_toggle"]:["status"])].map(t)} rows={(query.data??[]).map(row=>[
-      <Link key={row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,<bdi key="phone">{row.phone||t("no_phone")}</bdi>,t(row.employee_type),t(row.role==="admin"?"admin_role":row.role),
-      ...(!administrators?[<button key="attendance" type="button" role="switch" aria-checked={optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false)} aria-label={t("attendance_tracking")+" · "+row.name} className="people-toggle" disabled={pendingToggles.includes(row.id+":attendance_enabled")} onClick={()=>void toggle(row,"attendance_enabled")}><span/></button>,
-        <button key="login" type="button" role="switch" aria-checked={optimistic[row.id+":active"]??(row.active===true)} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" disabled={!row.account_ready||pendingToggles.includes(row.id+":active")} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button>]:[t(row.active?"active":"inactive")]),
-    ])}/><Pager page={page} setPage={setPage} more={query.data?.length===80}/></QueryState>
+    <QueryState query={query}><div className="people-table-wrap"><table className="people-table"><thead><tr><th>{t("name")}</th><th>{t("status")}</th><th>{t("procedure")}</th></tr></thead><tbody>{query.data?.length===0?<tr><td className="people-empty" colSpan={3}>{search?<>{t("employees_no_results")} <button type="button" onClick={()=>setSearch("")}>{t("clear_filters")}</button></>:t("employees_empty")}</td></tr>:(query.data??[]).map(row=><tr key={row.id}><td><div className="people-identity"><span className="people-avatar"><UserRound size={19}/></span><span className="people-details"><Link className="people-name" dir="auto" title={row.name} href={"/admin/employees/"+row.id}>{row.name}</Link><span className="people-meta">{t(row.employee_type)} <span aria-hidden="true">·</span> <bdi dir="ltr">{row.phone||t("no_phone")}</bdi></span></span></div></td><td><button type="button" role="switch" aria-checked={optimistic[row.id+":active"]??(row.active===true)} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":active")} disabled={!row.account_ready||row.role==="owner"||row.id===user.id} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button></td><td><div className="people-actions"><button type="button" className="people-icon-button" aria-label={t("edit_employee")} title={t("edit_employee")} disabled={row.role==="owner"&&row.id!==user.id} onClick={()=>setEditing(row)}><Pencil size={17}/></button><div className="people-popover-anchor" ref={menu===row.id?menuRef:null}><button type="button" className="people-icon-button" aria-label={t("procedure")} aria-expanded={menu===row.id} onClick={()=>setMenu(menu===row.id?undefined:row.id)}><MoreVertical size={19}/></button>{menu===row.id&&<div className="people-popover people-row-menu"><button className="people-menu-action" disabled={row.role!=="employee"} type="button" role="switch" aria-checked={optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false)} onClick={()=>{setMenu(undefined);void toggle(row,"attendance_enabled")}}><CalendarCheck size={17}/><span>{t("attendance_tracking")}</span><span className="people-menu-state">{t((optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false))?"disable_account":"enable_account")}</span></button><button className="people-menu-action" type="button" disabled={row.role==="owner"||row.id===user.id} onClick={()=>{setMenu(undefined);setRemoving(row)}}><Trash2 size={17}/><span>{t("delete_employee")}</span></button></div>}</div></div></td></tr>)}</tbody></table></div><Pager page={page} setPage={setPage} more={query.data?.length===80}/></QueryState>
     </div>
   </AdminPage>;
 }
 export function DeviceDetails({employee,protectedOwner=false}:{employee:string;protectedOwner?:boolean}) {
   const t=useLabels(),{locale}=useWorkspace(),query=useData<{devices:Row[];sessions:Row[];role:string;allow_multiple_devices:boolean}>("employees/"+employee+"/devices");
-  const [action,setAction]=useState("");
+  const [action,setAction]=useState(""),[deviceError,setDeviceError]=useState("");
   return <section className="admin-card"><div className="admin-section-head"><h2>{t("devices")}</h2>{!protectedOwner&&<div className="admin-actions">
     <button type="button" onClick={()=>setAction("revoke")}>{t("revoke")}</button><button type="button" onClick={()=>setAction("unbind")}>{t("unbind")}</button></div>}</div>
     {action&&<ActionForm button="confirm" onSave={async()=>{await api("employees/"+employee+"/"+action,"POST");setAction("");query.reload();}} after={<button type="button" onClick={()=>setAction("")}>{t("cancel")}</button>}>
       <p>{t(action)} · {t("confirm_device")}</p></ActionForm>}
+    {deviceError&&<p role="alert">{t(deviceError)}</p>}
     <QueryState query={query}><p>{t("active_sessions")} · {query.data?.sessions.filter(s=>s.active).length??0}</p>
-      {!protectedOwner&&query.data?.role==="employee"&&<label className="admin-checkbox"><input type="checkbox" checked={query.data.allow_multiple_devices} onChange={event=>void api("employees/"+employee+"/devices","PATCH",{allow:event.target.checked}).then(()=>query.reload())}/><span>السماح بتسجيل الدخول من أجهزة متعددة</span></label>}
+      {!protectedOwner&&query.data?.role==="employee"&&<label className="admin-checkbox"><input type="checkbox" checked={query.data.allow_multiple_devices} onChange={event=>void api("employees/"+employee+"/devices","PATCH",{allow:event.target.checked}).then(()=>{setDeviceError("");query.reload()}).catch(e=>setDeviceError(e.message))}/><span>{locale==="ar"?"السماح بتسجيل الدخول من أجهزة متعددة":"Allow sign-in from multiple devices"}</span></label>}
       <Grid headers={["label","platform","version","linked_at","last_seen","ip","status"].map(t)} rows={(query.data?.devices??[]).map(d=>[
         d.label,d.platform,d.version||"—",formatStamp(d.linked_at,locale),formatStamp(d.last_seen,locale),<bdi key={d.id}>{d.ip||"—"}</bdi>,t(d.unbound_at?"unlinked":"linked"),
       ])}/><h3>{t("sessions")}</h3><Grid headers={["created_at","revoked_at","status"].map(t)} rows={(query.data?.sessions??[]).map(s=>[
@@ -90,10 +119,10 @@ export function PersonDetail({id}:{id:string}) {
   const person=query.data,protectedOwner=person?.role==="owner"&&person.id!==user.id;
   return <AdminPage title={person?.name??t("details")} actions={<Link className="admin-link-button" href="/admin/employees">{t("employees")}</Link>}><QueryState query={query}>{person&&<>
     <section className="admin-card"><div className="admin-section-head"><h2>{t("profile")}</h2>{!protectedOwner&&<button onClick={()=>setEditing(true)}>{t("edit_detail")}</button>}</div>
-      <dl className="admin-fields">{profileFields.map(key=><div key={key}><dt>{t(key)}</dt><dd>{dateFields.has(key)?String(person[key]??"—"):key==="mobile_attendance"?t(person[key]?"yes":"no"):key==="employee_type"||key==="role"?t(person[key]==="admin"?"admin_role":person[key]):<bdi>{person[key]||"—"}</bdi>}</dd></div>)}
+      <dl className="admin-fields">{profileFields.map(key=><div key={key}><dt>{t(key)}</dt><dd>{dateFields.has(key)?String(person[key]??"—"):key==="mobile_attendance"||key==="active"?t(person[key]?"yes":"no"):key==="employee_type"||key==="role"?t(person[key]==="admin"?"admin_role":person[key]):<bdi>{person[key]||"—"}</bdi>}</dd></div>)}
         <div><dt>{t("created_at")}</dt><dd>{formatStamp(person.created_at,locale)}</dd></div><div><dt>{t("last_login")}</dt><dd>{formatStamp(person.last_login,locale)}</dd></div></dl>
       <nav className="admin-links"><Link href={"/admin/reports?type=employee&employee="+id}>{t("employee_report")}</Link><Link href={"/admin/reviews?employee="+id}>{t("corrections")}</Link></nav></section>
-    {editing&&<PersonEditor person={person} onCancel={()=>setEditing(false)} onSaved={()=>{setEditing(false);query.reload();}}/>}
+    {editing&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t("edit_employee")} onKeyDown={e=>{if(e.key==="Escape")setEditing(false)}}><PersonEditor person={person} onCancel={()=>setEditing(false)} onSaved={()=>{setEditing(false);query.reload();}}/></div>}
     <ContractFile person={person} onSaved={query.reload}/>
     <DeviceDetails employee={id} protectedOwner={protectedOwner}/>
     <section className="admin-card"><h2>{t("history")}</h2><AttendanceHistory employee={id}/><details><summary>{t("attendance_adjust")}</summary><CorrectAttendance employee={id}/></details></section>
@@ -114,27 +143,50 @@ function ContractFile({person,onSaved}:{person:Row;onSaved:()=>void}){
       <label className="admin-link-button">{busy?t("loading"):t(person.contract_file_name?"replace_contract":"upload_contract")}<input hidden type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={e=>void upload(e.currentTarget.files?.[0])}/></label></div>{error&&<p role="alert">{error}</p>}</section>;
 }
 export function DevicesPage() {
-  const t=useLabels(),params=useSearchParams(),[page,setPage]=useState(Number(params.get("page")||1)),[search,setSearch]=useState(""),[selected,setSelected]=useState<string[]>([]),[details,setDetails]=useState<Row|null>(null),[confirm,setConfirm]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),{user}=useSession();
-  const query=useData<Row[]>("employees?"+new URLSearchParams({q:search,page:String(page)}));
-  const rows=query.data??[];
-  async function run(action:string,targets=rows.filter(row=>selected.includes(row.id))) {
+  const t=useLabels(),ar=useWorkspace().locale==="ar",{user}=useSession(),params=useSearchParams();
+  const [page,setPage]=useState(Number(params.get("page")||1)),[search,setSearch]=useState(""),[selected,setSelected]=useState<string[]>([]);
+  const [details,setDetails]=useState<Row|null>(null),[confirm,setConfirm]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,page:String(page)}));
+  const rows=query.data??[],eligible=rows.filter(row=>row.role!=="owner"&&row.id!==user.id);
+  const actions:Record<string,string>=ar?
+    {enable:"تفعيل الحسابات",disable:"تعطيل الحسابات",alternate_device:"السماح بجهاز بديل",revoke:"إنهاء الجلسات الحالية",delete:"حذف الحسابات"}:
+    {enable:"Enable accounts",disable:"Disable accounts",alternate_device:"Allow replacement device",revoke:"End active sessions",delete:"Delete accounts"};
+  function changePage(value:number){setPage(value);setSelected([]);}
+  async function run(action:string) {
     setBusy(true);setError("");
-    try { const result=await api<{updated:number;skipped:number}>("employees/bulk","POST",{action,ids:targets.map(row=>row.id)});if(result.skipped)setError("تم تجاوز "+result.skipped+" حسابات محمية"); }
-    catch(e) { setError((e as Error).message); }
+    try {
+      const result=await api<{updated:number;skipped:number}>("employees/bulk","POST",{action,ids:selected});
+      if(result.skipped)setError((ar?"عدد الحسابات المحمية التي تم تجاوزها ":"Protected accounts skipped ")+result.skipped);
+    }catch(e){setError(t((e as Error).message));}
     setConfirm("");setBusy(false);setSelected([]);query.reload();
   }
+  const all=eligible.length>0&&eligible.every(row=>selected.includes(row.id));
   return <AdminPage title={t("devices")}><section className="admin-card">
-    <div className="admin-section-head"><h2>الأجهزة والجلسات لكل الحسابات</h2><input type="search" placeholder="بحث بالاسم أو الهاتف" value={search} onChange={event=>{setSearch(event.target.value);setPage(1);setSelected([]);}}/></div>
+    <div className="admin-section-head"><h2>{ar?"الأجهزة والجلسات لكل الحسابات":"Devices and sessions across accounts"}</h2>
+      <input type="search" aria-label={t("employee_search")} placeholder={t("employee_search")} value={search} onChange={event=>{setSearch(event.target.value);changePage(1);}}/></div>
     {error&&<p role="alert">{error}</p>}
-    <div className="admin-actions">{(["enable","disable","alternate_device","revoke","delete"] as const).map(action=><button key={action} type="button" disabled={!selected.length||busy} onClick={()=>action==="delete"||action==="revoke"||action==="alternate_device"?setConfirm(action):void run(action)}>{({enable:"تفعيل الحسابات",disable:"تعطيل الحسابات",alternate_device:"السماح بجهاز بديل",revoke:"إنهاء الجلسات الحالية",delete:"حذف الحسابات"} as const)[action]}</button>)}</div>
-    {confirm&&<div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="device-action-confirm"><section className="admin-card"><h2 id="device-action-confirm">تأكيد {confirm==="delete"?"حذف الحسابات":confirm==="alternate_device"?"السماح بجهاز بديل":"إنهاء الجلسات الحالية"}</h2><p>{confirm==="alternate_device"?"سيتم إنهاء الجلسات الحالية وإلغاء ربط الأجهزة القديمة، ثم يُسمح لكل حساب بجهاز واحد بديل.":""} سيُطبّق الإجراء على {selected.length} حسابات محددة.</p><div className="admin-actions"><button type="button" disabled={busy} onClick={()=>void run(confirm)}>{busy?"جارٍ التنفيذ":"تأكيد"}</button><button type="button" onClick={()=>setConfirm("")}>إلغاء</button></div></section></div>}
-    {selected.length>0&&<button type="button" disabled={!rows.length} onClick={()=>setSelected(current=>rows.every(row=>current.includes(row.id))?current.filter(id=>!rows.some(row=>row.id===id)):[...new Set([...current,...rows.map(row=>row.id)])])}>{rows.every(row=>selected.includes(row.id))?"إلغاء تحديد الحسابات الظاهرة":"تحديد كل الحسابات الظاهرة"}</button>}
-    <QueryState query={query}><Grid headers={["تحديد","الاسم","الهاتف","الحالة","الجلسات"]} rows={rows.map(row=>[
-      <input key={"select-"+row.id} type="checkbox" aria-label={"تحديد "+row.name} checked={selected.includes(row.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,row.id]:current.filter(id=>id!==row.id))}/>,
-      <Link key={"name-"+row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,row.phone||"—",
-      <label key={"active-"+row.id} className="admin-checkbox"><input type="checkbox" aria-label={row.active?"تعطيل "+row.name:"تفعيل "+row.name} checked={!!row.active} disabled={!row.account_ready||busy||row.role==="owner"} onChange={()=>void api("employees/"+row.id,"PATCH",{active:!row.active}).then(()=>query.reload()).catch(e=>setError((e as Error).message))}/></label>,
-      <button key={"sessions-"+row.id} type="button" onClick={()=>setDetails(row)}>عرض {row.active_sessions??0} جلسات</button>,
-    ])}/><Pager page={page} setPage={setPage} more={rows.length===80}/></QueryState>
+    <div className="admin-actions">
+      <button type="button" disabled={!eligible.length||busy} onClick={()=>setSelected(all?[]:eligible.map(row=>row.id))}>
+        {all?(ar?"إلغاء تحديد الكل":"Clear selection"):(ar?"تحديد الحسابات الظاهرة":"Select visible accounts")}
+      </button>
+      {selected.length>0&&<><strong>{selected.length}</strong>{Object.entries(actions).map(([key,label])=>
+        <button key={key} type="button" disabled={busy} onClick={()=>["delete","revoke","alternate_device"].includes(key)?setConfirm(key):void run(key)}>{label}</button>)}</>}
+    </div>
+    {confirm&&<div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="device-action-confirm" onKeyDown={e=>{if(e.key==="Escape"&&!busy)setConfirm("")}}>
+      <section className="admin-card"><h2 id="device-action-confirm">{actions[confirm]}</h2>
+        {confirm==="alternate_device"&&<p>{ar?"سيتم إنهاء الجلسات الحالية وإلغاء ربط الأجهزة القديمة، ثم يُسمح لكل حساب بجهاز واحد بديل.":"Active sessions will end and old devices will be unlinked. Each account can then link one replacement device."}</p>}
+        <p>{ar?"عدد الحسابات المحددة":"Selected accounts"} · {selected.length}</p>
+        <div className="admin-actions"><button type="button" className="admin-primary" disabled={busy} onClick={()=>void run(confirm)}>{t("confirm")}</button>
+          <button type="button" autoFocus disabled={busy} onClick={()=>setConfirm("")}>{t("cancel")}</button></div>
+      </section></div>}
+    <QueryState query={query}><Grid headers={["select","name","phone","status","sessions"].map(t)} rows={rows.map(row=>[
+      <input key={"select-"+row.id} type="checkbox" aria-label={t("select")+" "+row.name} disabled={busy||row.role==="owner"||row.id===user.id} checked={selected.includes(row.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,row.id]:current.filter(id=>id!==row.id))}/>,
+      <Link key={"name-"+row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,<bdi dir="ltr" key="phone">{row.phone||"—"}</bdi>,
+      <label key={"active-"+row.id} className="admin-checkbox"><input type="checkbox" aria-label={t(row.active?"disable_account":"enable_account")+" "+row.name} checked={!!row.active} disabled={!row.account_ready||busy||row.role==="owner"||row.id===user.id} onChange={()=>void api("employees/"+row.id,"PATCH",{active:!row.active}).then(()=>query.reload()).catch(e=>setError(t(e.message)))}/></label>,
+      <button key={"sessions-"+row.id} type="button" onClick={()=>setDetails(row)}>{t("sessions")} · {row.active_sessions??0}</button>,
+    ])}/><Pager page={page} setPage={changePage} more={rows.length===80}/></QueryState>
   </section>
-  {details&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={"جلسات "+details.name}><section className="admin-card"><div className="admin-section-head"><h2>جلسات {details.name}</h2><button type="button" onClick={()=>setDetails(null)}>إغلاق</button></div><DeviceDetails key={details.id} employee={details.id} protectedOwner={details.role==="owner"&&details.id!==user.id}/></section></div>}</AdminPage>;
+  {details&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t("sessions")+" "+details.name} onKeyDown={e=>{if(e.key==="Escape")setDetails(null)}}>
+    <section className="admin-card"><div className="admin-section-head"><h2>{t("sessions")} · {details.name}</h2><button type="button" autoFocus onClick={()=>setDetails(null)}>{t("close")}</button></div>
+    <DeviceDetails key={details.id} employee={details.id} protectedOwner={details.role==="owner"&&details.id!==user.id}/></section></div>}</AdminPage>;
 }

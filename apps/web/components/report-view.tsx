@@ -1,6 +1,7 @@
 "use client";
+import { SearchSelect } from "./search-select";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Download, FileSpreadsheet, Filter, X } from "lucide-react";
 import { useData, type Row } from "../lib/client";
 import { addDays,dateOf,iso } from "../lib/schedule";
@@ -73,8 +74,13 @@ function ReportScreen({initial,admin,attendance}:{initial:string;admin:boolean;a
     if(key==="type"&&statuslessKinds.includes(value)){delete next.status;delete next.late_only;}
     if(key==="type"&&value==="corrections"){delete next.project;delete next.region;}
     setDraft(next);
-    if(immediate||!mobileViewport()){setSecondaryDraft(next);applyFilters(next);}
+    if(immediate||(!mobileViewport()&&key!=="region")){setSecondaryDraft(next);applyFilters(next);}
   }
+  useEffect(()=>{
+    if(mobileViewport()||draft.region===selected.region)return;
+    const timer=setTimeout(()=>applyFilters(draft),350);
+    return ()=>clearTimeout(timer);
+  },[draft.region,selected.region]);
   function changePeriod(value:string) {
     const currentMonth=draft.month||today.slice(0,7);
     const next:Filters={...draft,period:value,month:currentMonth};
@@ -140,8 +146,8 @@ function ReportScreen({initial,admin,attendance}:{initial:string;admin:boolean;a
       <Field label={t("report_content")}><Choices value={source.type??"attendance"} values={reportKinds} onChange={v=>updateExtra("type",v,dialog)}/></Field>
       <EmployeePicker value={source.employee??""} onChange={id=>updateExtra("employee",id,dialog)}/>
       <Field label={t("employee_type")}><Choices all values={types} value={source.employee_type??""} onChange={v=>updateExtra("employee_type",v,dialog)}/></Field>
-      {admin&&source.type!=="corrections"&&<Field label={t("project")}><select value={source.project??""} onChange={e=>updateExtra("project",e.target.value,dialog)}>
-        <option value="">{t("all")}</option>{(projects.data??[]).map(p=><option value={p.id} key={p.id}>{p.name} · {p.code}</option>)}</select></Field>}
+      {admin&&source.type!=="corrections"&&<Field label={t("project")}><SearchSelect value={source.project??""} onChange={e=>updateExtra("project",e.target.value,dialog)}>
+        <option value="">{t("all")}</option>{(projects.data??[]).map(p=><option value={p.id} key={p.id}>{p.name} · {p.code}</option>)}</SearchSelect></Field>}
       {source.type!=="corrections"&&<Field label={t("region")}><input value={source.region??""} maxLength={90} onChange={e=>updateExtra("region",e.target.value,dialog)}/></Field>}
     </>;
   };
@@ -149,10 +155,10 @@ function ReportScreen({initial,admin,attendance}:{initial:string;admin:boolean;a
   const activeExtra=["employee","employee_type","project","region"].filter(k=>!!secondaryDraft[k]).length+(secondaryDraft.type&&secondaryDraft.type!=="attendance"?1:0);
   const attendanceKind=!statuslessKinds.includes(draft.type);
   const filterFields=<div className="report-filter-primary">
-    {attendanceKind&&<Field label={t("status")}><select value={draft.status??""} onChange={e=>update("status",e.target.value,true)}>
+    {attendanceKind&&<Field label={t("status")}><SearchSelect value={draft.status??""} onChange={e=>update("status",e.target.value,true)}>
       <option value="">{t("all")}</option><option value="present">{t("present")}</option><option value="absent">{t("absent")}</option>
-    </select></Field>}
-    {attendanceKind&&draft.status==="present"&&<Field label={t("late_only")}><select value={draft.late_only??""} onChange={e=>update("late_only",e.target.value,true)}>{lateChoices}</select></Field>}
+    </SearchSelect></Field>}
+    {attendanceKind&&draft.status==="present"&&<Field label={t("late_only")}><SearchSelect value={draft.late_only??""} onChange={e=>update("late_only",e.target.value,true)}>{lateChoices}</SearchSelect></Field>}
     <Field label={t("report_period")}><Choices values={periods} value={draft.period??"daily"} onChange={changePeriod}/></Field>
     {draft.period==="monthly"&&<Field label={t("month")}><input lang="en" dir="ltr" type="month" required value={draft.month??month} max={today.slice(0,7)} onChange={e=>changeMonth(e.target.value)}/></Field>}
     {draft.period==="custom"&&<div className="report-custom-range">
@@ -170,15 +176,15 @@ function ReportScreen({initial,admin,attendance}:{initial:string;admin:boolean;a
       {initial&&<div className="report-filter-actions"><button type="button" onClick={clearFilters}>{t("clear_filters")}</button></div>}
     </section>
     {filtersOpen&&<div className="report-filter-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)closeFilters();}}>
-      <section className="report-filter-dialog" role="dialog" aria-modal="true" aria-labelledby="report-filter-title">
-        <header><div><h2 id="report-filter-title">{t("field_filters")}</h2><p>{t("report_filter_hint")}</p></div><button type="button" aria-label={t("close")} onClick={closeFilters}><X size={18}/></button></header>
+      <section className="report-filter-dialog" onKeyDown={e=>{if(e.key==="Escape")closeFilters()}} role="dialog" aria-modal="true" aria-labelledby="report-filter-title">
+        <header><div><h2 id="report-filter-title">{t("field_filters")}</h2><p>{t("report_filter_hint")}</p></div><button autoFocus type="button" aria-label={t("close")} onClick={closeFilters}><X size={18}/></button></header>
         <form onSubmit={submitPreview}><div className="report-filter-secondary">{extraFilters(true)}</div>
           <div className="report-filter-actions"><button className="admin-primary" type="submit">{t("preview")}</button>{initial&&<button type="button" onClick={clearFilters}>{t("clear_filters")}</button>}</div>
         </form>
       </section>
     </div>}
     <div className="admin-card report-grid"><QueryState query={query}>{query.data&&<>
-      <header className="admin-section-head"><div><h2>{query.data.title}</h2><bdi>{query.data.range}</bdi> · {query.data.total} {t("rows")}</div><div className="admin-actions">
+      <header className="admin-section-head"><div><h2>{query.data.title}</h2><span><bdi>{query.data.range}</bdi> · {query.data.total} {t("rows")}</span></div><div className="admin-actions">
         <button type="button" onClick={()=>download("pdf")} disabled={!!exporting}><Download size={15}/>{t("export_pdf")}</button>
         {admin&&<button type="button" onClick={()=>download("xlsx")} disabled={!!exporting}><FileSpreadsheet size={15}/>{t("export_xlsx")}</button>}</div></header>
       {fault&&<Notice message={fault}/>}<Grid headers={query.data.columns} rows={query.data.rows}/><Pager page={page} setPage={setPage} more={page*80<query.data.total}/>

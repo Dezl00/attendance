@@ -2,9 +2,11 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./brand-splash.css";
+import { usePathname } from "next/navigation";
 
 export function BrandSplash({ children, ready = true }: { children: ReactNode; ready?: boolean }) {
-  const [phase, setPhase] = useState<"starting" | "exiting" | "done">("starting");
+  const path=usePathname();
+  const [phase, setPhase] = useState<"starting" | "exiting" | "done">(path.startsWith("/admin")?"done":"starting");
   const mark = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
