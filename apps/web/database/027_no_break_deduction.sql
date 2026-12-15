@@ -12,15 +12,21 @@ ORDER BY id DESC
 LIMIT 1;
 
 UPDATE site_rules
-SET break_rules=jsonb_set(break_rules,'{break_mode}','"none"'::jsonb,true)
-WHERE break_rules IS NOT NULL AND break_rules->>'break_mode' IS DISTINCT FROM 'none';
+SET break_rules=CASE WHEN jsonb_typeof(break_rules)='object'
+ THEN jsonb_set(break_rules,'{break_mode}','"none"'::jsonb,true)
+ ELSE '{"break_mode":"none"}'::jsonb END
+WHERE break_rules IS NOT NULL
+ AND (jsonb_typeof(break_rules) IS DISTINCT FROM 'object' OR break_rules->>'break_mode' IS DISTINCT FROM 'none');
 
 UPDATE attendance
 SET schedule=jsonb_set(
  schedule,
  '{break_rules}',
- jsonb_set(coalesce(schedule->'break_rules','{}'::jsonb),'{break_mode}','"none"'::jsonb,true),
+ CASE WHEN jsonb_typeof(schedule->'break_rules')='object'
+  THEN jsonb_set(schedule->'break_rules','{break_mode}','"none"'::jsonb,true)
+  ELSE '{"break_mode":"none"}'::jsonb END,
  true
 )
-WHERE out_at IS NULL AND schedule IS NOT NULL
- AND coalesce(schedule->'break_rules','{}'::jsonb)->>'break_mode' IS DISTINCT FROM 'none';
+WHERE out_at IS NULL AND jsonb_typeof(schedule)='object'
+ AND (jsonb_typeof(schedule->'break_rules') IS DISTINCT FROM 'object'
+  OR schedule->'break_rules'->>'break_mode' IS DISTINCT FROM 'none');
