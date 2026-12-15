@@ -142,16 +142,16 @@ export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date
     : minute>=minuteOf(project.end_time)-10&&minute<=minuteOf(project.end_time));
   if(!due.length)return {sent:0,skipped:"outside_window"};
   serviceAccount();
-  const query=kind==="in"?`SELECT u.id,pt.token,pt.platform FROM attendance previous
-    JOIN users u ON u.id=previous.user_id JOIN push_tokens pt ON pt.user_id=u.id
-    WHERE previous.work_day=$1::date-1 AND previous.in_project=ANY($2::uuid[]) AND u.active
+  const query=kind==="in"?`SELECT u.id,pt.token,pt.platform FROM users u JOIN push_tokens pt ON pt.user_id=u.id
+    LEFT JOIN attendance previous ON u.id=previous.user_id AND previous.work_day=$1::date-1
+    LEFT JOIN project_assignments pa ON pa.user_id=u.id AND $1::date BETWEEN pa.starts AND coalesce(pa.ends,'infinity'::date)
+    WHERE coalesce(pa.project_id,previous.in_project)=ANY($2::uuid[]) AND u.active AND u.attendance_enabled
+    AND (u.hired_on IS NULL OR u.hired_on<=$1) AND (u.left_on IS NULL OR u.left_on>=$1)
     AND NOT EXISTS(SELECT 1 FROM attendance a WHERE a.user_id=u.id AND a.work_day=$1)
-    AND NOT EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='leave')
-    AND (EXTRACT(DOW FROM $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='friday_work'))
+    AND EXISTS(SELECT FROM work_plan(u.id,$1,coalesce(pa.project_id,previous.in_project),(SELECT max(id) FROM policies)) WHERE NOT rest AND leave_type IS NULL)
     ORDER BY u.id`: `SELECT u.id,pt.token,pt.platform FROM attendance a JOIN users u ON u.id=a.user_id JOIN push_tokens pt ON pt.user_id=u.id
     WHERE a.work_day=$1 AND a.out_at IS NULL AND a.in_project=ANY($2::uuid[]) AND u.active
-    AND NOT EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='leave')
-    AND (EXTRACT(DOW FROM $1::date)<>5 OR EXISTS(SELECT 1 FROM exceptions e WHERE e.user_id=u.id AND e.work_day=$1 AND e.kind='friday_work'))
+    AND EXISTS(SELECT FROM work_plan(u.id,$1,a.in_project,(SELECT max(id) FROM policies)) WHERE NOT rest AND leave_type IS NULL)
     ORDER BY u.id`;
   const users=(await db.query(query,[day,due.map(project=>project.id)])).rows;
   let sent=0,failed=0,removed=0;

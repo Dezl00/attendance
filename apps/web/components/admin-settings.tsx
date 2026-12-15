@@ -1,4 +1,5 @@
 "use client";
+import {RuleFields,PlanningPanel} from "./work-settings";
 import Link from "next/link";
 import { useState } from "react";
 import { api,useData,type Row } from "../lib/client";
@@ -9,19 +10,21 @@ function PolicyForm({initial,onSaved}:{initial:Row;onSaved:()=>void}) {
   const t=useLabels(),[value,setValue]=useState<Row>({...initial,reason:""});
   const set=(key:string,v:unknown)=>setValue(prev=>({...prev,[key]:v}));
   return <ActionForm onSave={async()=>{
-    const payload=Object.fromEntries(["late_enabled","grace_enabled","grace_minutes","max_accuracy","overtime","warnings","deductions","reason"].map(k=>[k,value[k]]));
+    const payload=value;
     await api("policy","PATCH",payload);onSaved();
   }}><div className="admin-fields">
     {["late_enabled","grace_enabled","warnings","deductions"].map(key=><label key={key} className="admin-checkbox"><input type="checkbox" checked={value[key]} disabled={key!=="late_enabled"&&!value.late_enabled} onChange={e=>set(key,e.target.checked)}/>{t(key)}</label>)}
     <Field label={t("grace_minutes")}><input lang="en" type="number" min={0} max={540} required disabled={!value.late_enabled||!value.grace_enabled} value={value.grace_minutes} onChange={e=>set("grace_minutes",Number(e.target.value))}/></Field>
     <Field label={t("max_accuracy")}><input lang="en" type="number" min={1} max={1000} required value={value.max_accuracy} onChange={e=>set("max_accuracy",Number(e.target.value))}/></Field>
     <Field label={t("overtime")}><Choices values={["record","automatic","approval"]} value={value.overtime} onChange={v=>set("overtime",v)}/></Field></div>
+    <RuleFields value={value} set={set}/>
     <Field label={t("reason")}><textarea value={value.reason} required maxLength={160} onChange={e=>set("reason",e.target.value)}/></Field></ActionForm>;
 }
 export function PolicyPage() {
   const t=useLabels(),{locale}=useWorkspace(),query=useData<Row>("policy"),[page,setPage]=useState(1),history=useData<Row[]>("policy/history?page="+page);
   return <AdminPage title={t("policy")} actions={<Link className="admin-link-button" href="/admin/reports?type=late_history">{t("late_history")}</Link>}>
     <section className="admin-card"><h2>{t("current_policy")}</h2><QueryState query={query}>{query.data&&<PolicyForm key={query.data.id} initial={query.data} onSaved={()=>{query.reload();history.reload();}}/>}</QueryState></section>
+    {query.data&&<PlanningPanel policy={query.data}/>}
     <section className="admin-card"><h2>{t("history_policy")}</h2><QueryState query={history}>
       <Grid headers={["version","effective_at","late_enabled","grace_enabled","grace_minutes","overtime","reason"].map(t)} rows={(history.data??[]).map(p=>[
         p.id,formatStamp(p.effective_at,locale),t(p.late_enabled?"yes":"no"),t(p.grace_enabled?"yes":"no"),p.grace_minutes,t(p.overtime),p.reason,

@@ -4,6 +4,9 @@ import ExcelJS from "exceljs";
 import createBidi from "bidi-js";
 
 export interface ReportDocument {
+  metadata?: string;
+  signature?: boolean;
+  sheets?: ReportDocument[];
   title: string;
   locale: "ar" | "en";
   range: string;
@@ -134,7 +137,7 @@ async function toPdf(report: ReportDocument) {
   for (const band of columnBands(report.columns)) {
     pdf.addPage();
     const width = pdf.page.width - 2 * margin;
-    const bottom = pdf.page.height - 48;
+    const bottom = pdf.page.height - (report.signature?72:48);
     pdf.font("body").fontSize(9);
     const weights = band.map(i => {
       const sample = [report.columns[i], ...report.rows.slice(0, 80).map(row => display(row[i]))];
@@ -175,7 +178,7 @@ async function toPdf(report: ReportDocument) {
         y += 28;
       }
       pdf.font("body").fontSize(10).fillColor(muted);
-      for (const value of [report.range, generated]) {
+      for (const value of [report.range, generated,...(report.metadata?[report.metadata]:[])]) {
         for (const line of wrap(pdf, value, width)) {
           lineAt(pdf, line, margin, y, width, rtl);
           y += 16;
@@ -216,6 +219,7 @@ async function toPdf(report: ReportDocument) {
   for (let i = 0; i < pages.count; i++) {
     pdf.switchToPage(i + pages.start);
     pdf.font("body").fontSize(8).fillColor(muted);
+    if(report.signature&&i===pages.count-1)lineAt(pdf,rtl?"اعتماد المسؤول  ____________________        التوقيع  ____________________":"Approved by  ____________________        Signature  ____________________",margin,pdf.page.height-52,pdf.page.width-2*margin,rtl);
     lineAt(pdf, [labels.page, i + 1, labels.of, pages.count].join(" "), margin, pdf.page.height - 29,
       pdf.page.width - 2 * margin, rtl);
   }
@@ -223,15 +227,16 @@ async function toPdf(report: ReportDocument) {
   return result;
 }
 
-async function toXlsx(report: ReportDocument) {
+async function toXlsx(root: ReportDocument) {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = brand;
-  workbook.created = new Date(report.generatedAt);
-  workbook.title = report.title;
+  workbook.created = new Date(root.generatedAt);
+  workbook.title = root.title;
+  for(const [index,report] of (root.sheets??[root]).entries()){
   const rtl = report.locale === "ar";
   const labels = copy[report.locale];
   const header = 7;
-  const sheet = workbook.addWorksheet(labels.sheet, {
+  const sheet = workbook.addWorksheet(root.sheets?report.title.slice(0,31):labels.sheet, {
     views: [{ state: "frozen", xSplit: report.columns.length > 6 ? 1 : 0, ySplit: header, rightToLeft: rtl, showGridLines: false }],
     pageSetup: { paperSize: 9, orientation: report.columns.length > 4 ? "landscape" : "portrait",
       fitToPage: true, fitToWidth: Math.ceil(report.columns.length / 8), fitToHeight: 0,
@@ -246,18 +251,18 @@ async function toXlsx(report: ReportDocument) {
   const image = workbook.addImage({ filename: logo, extension: "png" });
   sheet.addImage(image, { tl: { col: 0.1, row: 0.12 }, ext: { width: 84, height: 28 }, editAs: "oneCell" });
   sheet.getRow(1).height = 33;
-  [brand, report.title, report.range, issuedAt(report)].forEach((text, i) => {
+  [brand, report.title, report.range, issuedAt(report),report.metadata??""].forEach((text, i) => {
     const row = i + 2;
     sheet.mergeCells(row, 1, row, metadataColumns);
     const cell = sheet.getCell(row, 1);
     cell.value = text;
     cell.alignment = { horizontal: rtl ? "right" : "left", vertical: "middle", wrapText: true };
     cell.font = { name: fontName, size: i === 1 ? 16 : 11, bold: i < 2, color: { argb: i < 2 ? "FF252A33" : "FF535D6B" } };
-    sheet.getRow(row).height = i === 1 ? 36 : 24;
+    sheet.getRow(row).height = i === 1 ? 36 : i===4&&report.metadata?54:24;
   });
   if (report.rows.length) {
     sheet.addTable({
-      name: "AttendanceReport", ref: "A" + header, headerRow: true, totalsRow: false,
+      name: "AttendanceReport"+(index||""), ref: "A" + header, headerRow: true, totalsRow: false,
       style: { theme: "TableStyleLight9", showRowStripes: false },
       columns: report.columns.map(name => ({ name, filterButton: true })),
       rows: report.rows,
@@ -280,6 +285,7 @@ async function toXlsx(report: ReportDocument) {
       cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
     });
     row.height = Math.min(409, Math.max(26, 18 * lines + 5));
+  }
   }
   return new Uint8Array(await workbook.xlsx.writeBuffer());
 }

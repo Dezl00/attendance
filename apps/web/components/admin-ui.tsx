@@ -16,6 +16,7 @@ import { NotificationMenu } from "./notification-menu";
 import { Logo, Breadcrumb } from "./common";
 
 const extra: Record<string, [string,string]> = {
+  invalid_payroll_start:["يجب أن يبدأ الراتب من أول يوم في دورة الرواتب المحددة","Choose the first day of a configured payroll cycle"],overlap:["تتداخل المدة مع سجل موجود","The dates overlap an existing entry"],payroll_closed:["الفترة مقفلة، يلزم فتحها أولًا","Reopen the locked period first"],payroll_pending:["الفترة لم تنته أو هناك طلبات معلقة","Period incomplete or pending reviews"],invalid_state:["تغيّرت حالة الفترة. حدّث الصفحة","Period changed. Refresh the page"],
   management:["أقسام الإدارة","Administration sections"], add_employee:["إضافة موظف","Add employee"], add_admin:["إضافة مسؤول","Add administrator"],
   add_project:["إضافة مشروع","Add project"], reset_password:["كلمة مرور بديلة","Replacement password"], no_change:["اتركها فارغة للاحتفاظ بكلمة المرور","Leave blank to keep the password"],
   location_map:["تحديد موقع المشروع على الخريطة","Choose the project location on the map"], project_location:["موقع المشروع","Project location"],

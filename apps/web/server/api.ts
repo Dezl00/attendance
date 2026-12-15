@@ -1,3 +1,6 @@
+import {periodRange} from "../lib/periods";
+import {planning,payroll,savedReports} from "./planning";
+import {assertOpen,planFor} from "./work-rules";
 import { vehicleApi } from "./vehicles";
 import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments";
 import { z } from "zod";
@@ -31,25 +34,27 @@ async function profile(db: DB, a: Auth, req: Request) {
 }
 
 async function today(db: DB, a: Auth) {
-  const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,pi.start_time::text start_time,pi.end_time::text end_time,r.net_minutes,
-    CASE WHEN (SELECT late_enabled FROM policies ORDER BY id DESC LIMIT 1) THEN r.late_minutes ELSE NULL END late_minutes
+  const rec=await one(db,`SELECT r.id,r.work_day::text,r.in_at,r.out_at,pi.name in_project,po.name out_project,r.schedule,r.policy_id,r.in_project site,r.net_minutes,
+    CASE WHEN (SELECT late_enabled FROM policies WHERE id=r.policy_id) THEN r.late_minutes ELSE NULL END late_minutes
     FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
     WHERE r.user_id=$1 AND (r.work_day=$2 OR r.out_at IS NULL) ORDER BY (r.out_at IS NULL) DESC,r.work_day DESC LIMIT 1`,[a.id,riyadhDay()]);
-  const day=riyadhDay(), exception=await one(db,"SELECT kind FROM exceptions WHERE user_id=$1 AND work_day=$2",[a.id,day]);
-  const off=exception?.kind==="leave" || (new Date(day).getUTCDay()===5 && exception?.kind!=="friday_work");
-  const startTime=rec?.start_time??"06:00",endTime=rec?.end_time??"15:00";
-  return {scheduled_minutes:off?0:hours(new Date(day+`T${startTime.slice(0,5)}:00+03:00`),new Date(day+`T${endTime.slice(0,5)}:00+03:00`),day,startTime,endTime).net,record:rec??null,day,max_accuracy:(await currentPolicy(db)).max_accuracy};
+  const day=riyadhDay(),current=await currentPolicy(db);
+  const pol=rec?await one(db,"SELECT * FROM policies WHERE id=$1",[rec.policy_id]):current;
+  const plan=rec?.schedule??await planFor(db,a.id,day,rec?.site??null,pol);
+  const off=plan.rest||plan.leave_type;
+  const startTime=plan.shift_start,endTime=plan.shift_end;
+  if(rec){rec.start_time=startTime;rec.end_time=endTime;delete rec.schedule;}
+  return {break_mode:plan.break_rules?.break_mode??pol.break_mode,break_minutes:plan.break_rules?.break_minutes??pol.break_minutes,break_start:plan.break_rules?.break_start??pol.break_start,break_end:plan.break_rules?.break_end??pol.break_end,week_start:current.week_start,shift_start:startTime,shift_end:endTime,rest:!!off,scheduled_minutes:off?0:hours(new Date(day+`T${startTime.slice(0,5)}:00+03:00`),new Date(day+`T${endTime.slice(0,5)}:00+03:00`),day,startTime,endTime,{...pol,...plan.break_rules}).net,record:rec??null,day,max_accuracy:current.max_accuracy};
 }
 
 async function history(db: DB, a: Auth, url: URL) {
   const target=url.searchParams.get("employee")??a.id;
   if(target!==a.id)admin(a);
-  const p=await currentPolicy(db);
   const result=await db.query(`SELECT r.id,r.work_day::text,r.in_at,r.out_at,r.net_minutes,r.actual_minutes,r.overtime_minutes,r.corrected,
-    CASE WHEN $2::boolean THEN r.late_minutes ELSE NULL END late_minutes,
+    CASE WHEN (SELECT late_enabled FROM policies WHERE id=r.policy_id) THEN r.late_minutes ELSE NULL END late_minutes,
     pi.name in_project,po.name out_project FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
-      WHERE user_id=$1 AND ($4::date IS NULL OR work_day>=$4::date) AND ($5::date IS NULL OR work_day<=$5::date)
-      ORDER BY work_day DESC LIMIT 80 OFFSET $3`,[idCheck(target),p.late_enabled,listing(url),
+      WHERE user_id=$1 AND ($3::date IS NULL OR work_day>=$3::date) AND ($4::date IS NULL OR work_day<=$4::date)
+      ORDER BY work_day DESC LIMIT 80 OFFSET $2`,[idCheck(target),listing(url),
         url.searchParams.has("from")?z.iso.date().parse(url.searchParams.get("from")):null,
         url.searchParams.has("to")?z.iso.date().parse(url.searchParams.get("to")):null]);
   return result.rows;
@@ -136,6 +141,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     await db.query("DELETE FROM notifications WHERE recipient_id=$1 AND id=$2",[a.id,idCheck(id)]);
     return ok();
   }
+  if(route==="leave-rules"&&get)return ok(await one(db,"SELECT ordinary_enabled,sick_enabled,sick_proof FROM policies ORDER BY id DESC LIMIT 1"));
   if(route==="leaves" && get){const all=isAdmin(a)&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
   if((section==="leaves" || section==="complaints") && id && get && (!action || action==="file")){
     if(section==="leaves"&&!action)admin(a);
@@ -147,8 +153,13 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const bytes=await attachmentBytes(file.attachment_data,file.attachment_type);
     return ok({...file,attachment_data:`data:${file.attachment_type};base64,${bytes.toString("base64")}`});
   }
-  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");requireThat(v.kind!=="sick"||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id)]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
-  if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{destination:"leaves",title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
+  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
+  if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await assertOpen(db,leave.start_day,leave.end_day);
+    if(v.approve){
+      await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[leave.user_id]);
+      requireThat(!await one(db,"SELECT id FROM leave_requests WHERE user_id=$1 AND status='approved' AND start_day<=$3 AND end_day>=$2",[leave.user_id,leave.start_day,leave.end_day]),409,"overlap");
+    }
+    await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{destination:"leaves",title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
   if(route==="complaints"&&get){
     const all=isAdmin(a)&&url.searchParams.get("all")==="1";
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.attachment_name,c.attachment_type,c.status,c.response,c.created_at,c.reviewed_at
@@ -178,19 +189,22 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const conditions=all?(employee?"WHERE s.user_id=$1":""):"WHERE s.user_id=$1";
     const values=all?(employee?[idCheck(employee),listing(url)]:[listing(url)]):[a.id,listing(url)];
     const offset=all&&!employee?"$1":"$2";
-    return ok((await db.query(`SELECT s.id,s.user_id,u.name,s.period::text,s.amount::text,s.currency,s.note,s.created_at,s.updated_at
+    return ok((await db.query(`SELECT s.id,s.user_id,u.name,s.period::text,s.period_end::text,s.amount::text,s.currency,s.note,s.created_at,s.updated_at
       FROM salary_records s JOIN users u ON u.id=s.user_id ${conditions}
       ORDER BY s.period DESC,s.created_at DESC LIMIT 80 OFFSET ${offset}`,values)).rows);
   }
   if(route==="salaries"&&post){
-    admin(a);const v=z.object({user_id:z.uuid(),period:z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),amount:z.string().regex(/^\d{1,10}(\.\d{1,2})?$/),note:z.string().trim().max(500).default("")}).parse(body);
+    admin(a);const v=z.object({user_id:z.uuid(),period:z.union([z.iso.date(),z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)]),amount:z.string().regex(/^\d{1,10}(\.\d{1,2})?$/),note:z.string().trim().max(500).default("")}).parse(body);
     requireThat(await one(db,"SELECT id FROM users WHERE id=$1 AND role='employee'",[v.user_id]),404,"not_found");
-    const row=await one(db,`INSERT INTO salary_records(user_id,period,amount,note,created_by)
-      VALUES($1,$2::date,$3,$4,$5)
-      ON CONFLICT(user_id,period) DO UPDATE SET amount=excluded.amount,note=excluded.note,updated_at=now()
-      RETURNING id`,[v.user_id,v.period+"-01",v.amount,v.note,a.id]);
+    const p=await currentPolicy(db),selected=v.period.length===7?(()=>{const [year,month]=v.period.split("-").map(Number);return new Date(Date.UTC(year,month-1,Math.min(p.payroll_day,new Date(Date.UTC(year,month,0)).getUTCDate()))).toISOString().slice(0,10);})():v.period;
+    const [starts,ends]=periodRange("cycle",selected,p.payroll_day,p.week_start);
+    requireThat(starts===selected,422,"invalid_payroll_start");await assertOpen(db,starts,ends);
+    const row=await one(db,`INSERT INTO salary_records(user_id,period,period_end,amount,note,created_by)
+      VALUES($1,$2::date,$3::date,$4,$5,$6)
+      ON CONFLICT(user_id,period) DO UPDATE SET period_end=excluded.period_end,amount=excluded.amount,note=excluded.note,updated_at=now()
+      RETURNING id`,[v.user_id,starts,ends,v.amount,v.note,a.id]);
     try{await sendUserNotification(db,v.user_id,{destination:"salaries",title:"تحديث سجل الراتب",body:"أصبح سجل راتبك الشهري متاحًا للعرض."});}catch(error){console.error("[salary-notification]",error instanceof Error?error.message:"send_failed");}
-    await audit(db,a.id,"salary_recorded",row.id,{user_id:v.user_id,period:v.period});return ok(row);
+    await audit(db,a.id,"salary_recorded",row.id,{user_id:v.user_id,period:starts,period_end:ends});return ok(row);
   }
   if(route==="push/token"&&post){
     const v=pushRegistration.parse(body);
@@ -297,6 +311,12 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       await audit(db,a.id,"device_"+action,id);return ok();
     }
   }
+  if(route==="attendance/week"&&get){
+    const p=await currentPolicy(db),day=riyadhDay();
+    return ok((await db.query(`SELECT d::date::text day,w.shift_start,w.shift_end,w.rest,w.leave_type,w.holiday
+      FROM generate_series($1::date-((extract(dow from $1::date)::int+7-$2::int)%7),$1::date+6-((extract(dow from $1::date)::int+7-$2::int)%7),interval '1 day') d
+      CROSS JOIN LATERAL work_plan($3,d::date,null,$4) w ORDER BY d`,[day,p.week_start,a.id,p.id])).rows);
+  }
   if(route==="attendance/today" && get) {
     return ok(await today(db,a));
   }
@@ -319,7 +339,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       WHERE ${all?"e.status='review'":"u.id=$1"} ORDER BY e.received_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
   if(route==="corrections" && post) {
-    const c=correctionInput.parse(body); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)admin(a);
+    const c=correctionInput.parse(body);await assertOpen(db,c.work_day); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)admin(a);
     const row=await one(db,"INSERT INTO corrections(user_id,work_day,requested_in,requested_out,reason) VALUES($1,$2,$3,$4,$5) RETURNING id,status",[target,c.work_day,c.requested_in??null,c.requested_out??null,c.reason]);
     try{await sendAdminNotification(db,{destination:"corrections",title:"طلب تصحيح جديد",body:`يوجد طلب تصحيح حضور ليوم ${c.work_day} بانتظار المراجعة.`});}
     catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
@@ -337,36 +357,45 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
     return ok();
   }
+  if(route==="planning"&&(get||post))return ok(await planning(db,a,get?undefined:body));
+  if(route==="payroll"&&(get||post))return ok(await payroll(db,a,Object.fromEntries(url.searchParams),get?undefined:body));
+  if(route==="saved-reports"&&(get||post))return ok(await savedReports(db,a,get?undefined:body));
   if(route==="policy") {
     admin(a);if(get)return ok(await currentPolicy(db));
-    if(patch){const p=policy.parse(body),keys=Object.keys(p);await db.query("LOCK TABLE policies IN EXCLUSIVE MODE");
-      const previous=await currentPolicy(db),row=await one(db,"INSERT INTO policies("+keys.join(",")+",actor) VALUES("+keys.map((_,i)=>"$"+(i+1)).join(",")+",$"+(keys.length+1)+") RETURNING *",[...Object.values(p),a.id]);
+    if(patch){await db.query("LOCK TABLE policies IN EXCLUSIVE MODE");
+      const previous=await currentPolicy(db),p=policy.parse({...previous,...body,reason:body.reason}),keys=Object.keys(p),row=await one(db,"INSERT INTO policies("+keys.join(",")+",actor) VALUES("+keys.map((_,i)=>"$"+(i+1)).join(",")+",$"+(keys.length+1)+") RETURNING *",[...Object.values(p),a.id]);
       await audit(db,a.id,"policy_changed",String(row.id),{previous,current:row});return ok(row);}
   }
   if(route==="policy/history" && get){admin(a);return ok((await db.query("SELECT * FROM policies ORDER BY id DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);}
   if(route==="exceptions") {
     admin(a);
     if(get)return ok((await db.query("SELECT x.*,u.name FROM exceptions x JOIN users u ON u.id=x.user_id ORDER BY work_day DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);
-    if(post){const x=exceptionInput.parse(body);requireThat(x.kind!=="friday_work"||new Date(x.work_day+"T12:00Z").getUTCDay()===5,422,"invalid_time");
+    if(post){const x=exceptionInput.parse(body);await assertOpen(db,x.work_day);
       await db.query("INSERT INTO exceptions(user_id,work_day,kind,reason,actor) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,work_day) DO UPDATE SET kind=excluded.kind,reason=excluded.reason,actor=excluded.actor",[x.user_id,x.work_day,x.kind,x.reason,a.id]);await audit(db,a.id,"exception_set",x.user_id,x);return ok();}
   }
   if(section==="adjustments") {
     const p=await currentPolicy(db);
-    if(!id && get)return ok((await db.query(`SELECT j.*,u.name FROM adjustments j JOIN users u ON u.id=j.user_id WHERE
-      ($1::boolean OR j.user_id=$2) AND ($3::boolean OR j.kind='overtime') ORDER BY j.created_at DESC LIMIT 80 OFFSET $4`,[isAdmin(a),a.id,p.late_enabled,listing(url)])).rows);
+    if(!id && get)return ok((await db.query(`SELECT j.*,u.name FROM adjustments j JOIN users u ON u.id=j.user_id WHERE NOT j.superseded AND
+      ($1::boolean OR j.user_id=$2) ORDER BY j.created_at DESC LIMIT 80 OFFSET $3`,[isAdmin(a),a.id,listing(url)])).rows);
     admin(a);
     if(!id && post){const j=adjustmentInput.parse(body);requireThat(j.kind==="overtime"?p.overtime!=="record":p.late_enabled && (j.kind==="warning"?p.warnings:p.deductions),409,"policy_disabled");
-      const rec=await one(db,"SELECT user_id FROM attendance WHERE id=$1",[j.record_id]);requireThat(rec,404,"not_found");
+      const rec=await one(db,"SELECT user_id,work_day::text FROM attendance WHERE id=$1",[j.record_id]);requireThat(rec,404,"not_found");
+      await assertOpen(db,rec.work_day);
+      if(j.kind==="overtime"){
+        const available=await one(db,"SELECT overtime_minutes FROM attendance WHERE id=$1 FOR UPDATE",[j.record_id]);
+        const booked=await one(db,"SELECT coalesce(sum(amount),0) minutes FROM adjustments WHERE record_id=$1 AND kind='overtime' AND status<>'rejected' AND NOT superseded",[j.record_id]);
+        requireThat(Number.isInteger(j.amount)&&j.amount>0&&Number(booked.minutes)+j.amount<=available.overtime_minutes,422,"invalid_fields");
+      }
       const saved=await one(db,"INSERT INTO adjustments(user_id,record_id,kind,amount,reason,status,actor) VALUES($1,$2,$3,$4,$5,'review',$6) RETURNING id",[rec.user_id,j.record_id,j.kind,j.amount,j.reason,a.id]);
       await audit(db,a.id,"adjustment_requested",saved.id,j);return ok(saved);}
-    if(action==="review"&&post){const r=review.parse(body);const j=await one(db,"SELECT kind,status FROM adjustments WHERE id=$1 FOR UPDATE",[idCheck(id)]);
-      requireThat(j?.status==="review",409,"already_reviewed");requireThat(!r.approve || (j.kind==="overtime"?p.overtime!=="record":p.late_enabled && (j.kind==="warning"?p.warnings:p.deductions)),409,"policy_disabled");
-      await db.query("UPDATE adjustments SET status=$2,reviewer=$3 WHERE id=$1",[id,r.approve?"approved":"rejected",a.id]);await audit(db,a.id,"adjustment_reviewed",id,r);return ok();}
+    if(action==="review"&&post){const r=review.parse(body);const j=await one(db,"SELECT j.kind,j.status,r.work_day::text,pol.late_enabled,pol.overtime,pol.warnings,pol.deductions FROM adjustments j JOIN attendance r ON r.id=j.record_id JOIN policies pol ON pol.id=r.policy_id WHERE j.id=$1 AND NOT j.superseded FOR UPDATE OF j",[idCheck(id)]);
+      requireThat(j?.status==="review",409,"already_reviewed");requireThat(!r.approve || (j.kind==="overtime"?j.overtime!=="record":j.late_enabled && (j.kind==="warning"?j.warnings:j.deductions)),409,"policy_disabled");
+      await assertOpen(db,j.work_day);await db.query("UPDATE adjustments SET status=$2,reviewer=$3 WHERE id=$1",[id,r.approve?"approved":"rejected",a.id]);await audit(db,a.id,"adjustment_reviewed",id,r);return ok();}
   }
   if(route==="audit" && get){admin(a);return ok((await db.query("SELECT a.id,a.action,a.subject,a.detail,a.created_at,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE ($1='' OR a.subject=$1 OR a.actor::text=$1) ORDER BY a.id DESC LIMIT 80 OFFSET $2",[url.searchParams.get("employee")??"",listing(url)])).rows);}
   if(route==="reports" && get) {
     const f=reportFilter(url.searchParams),doc=await reporting(db,a,f);
-    if(f.format==="json")return ok({...doc,total:doc.rows.length,rows:doc.rows.slice((f.page-1)*80,f.page*80)});
+    if(f.format==="json")return ok(doc);
     const {renderReportFile}=await import("./report-files");const bytes=await renderReportFile(doc,f.format);
     await audit(db,a.id,"report_export",f.type,{format:f.format,from:f.from,to:f.to});
     return new Response(new Uint8Array(bytes),{headers:{"Cache-Control":"no-store","Content-Type":f.format==="pdf"?"application/pdf":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -403,7 +432,7 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
-    if(["vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
+    if(["policy","planning","payroll","saved-reports","attendance","exceptions","reports","adjustments","leave-rules","vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);

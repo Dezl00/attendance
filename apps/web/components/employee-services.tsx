@@ -1,4 +1,5 @@
 "use client";
+import {periodRange} from "../lib/periods";
 import { SearchSelect } from "./search-select";
 
 import { useState,type FormEvent } from "react";
@@ -49,7 +50,9 @@ function ComplaintReview({id,busy,onReview}:{id:string;busy:boolean;onReview:(id
 }
 
 export function Salaries({admin=false}:{admin?:boolean}){
-  const w=useWords(),{online}=useSession(),list=useData<Row[]>(admin?"salaries?all=1":"salaries");
+  const w=useWords(),{online}=useSession(),{today,locale}=useWorkspace(),list=useData<Row[]>(admin?"salaries?all=1":"salaries"),policy=useData<Row>(admin?"policy":null);
+  const [period,setPeriod]=useState("");
+  const [cycleStart]=periodRange("cycle",today,policy.data?.payroll_day??1,policy.data?.week_start??6);
   const [search,setSearch]=useState(""),[employee,setEmployee]=useState("");
   const term=useDebounced(search);
   const employees=useData<Row[]>(admin?"employees?role=employee&q="+encodeURIComponent(term):null);
@@ -60,11 +63,11 @@ export function Salaries({admin=false}:{admin?:boolean}){
   const content=<><Notice code={error}/><Notice code={notice} good/>
     {admin&&<section className="card"><form className="form" onSubmit={submit}>
       <div className="form-grid"><label>{w("employee")}<SearchSelect onSearch={setSearch} loading={term!==search||(!employees.data&&!employees.error)} name="user_id" required value={employee} onChange={e=>setEmployee(e.target.value)}><option value="">—</option>{employees.data?.filter(e=>e.role==="employee").map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</SearchSelect></label>
-      <label>{w("period")}<input name="period" type="month" required/></label><label>{w("amount")}<input name="amount" type="number" min="0" step="0.01" required dir="ltr"/></label></div>
+      <label>{w("period")}<input name="period" type="date" dir="ltr" min="2000-01-01" max="2100-12-31" required value={period||cycleStart} onChange={e=>setPeriod(e.target.value)}/><small>{locale==="ar"?"نهاية دورة الرواتب ":"Payroll cycle ends "}<bdi>{periodRange("cycle",period||cycleStart,policy.data?.payroll_day??1,policy.data?.week_start??6)[1]}</bdi></small></label><label>{w("amount")}<input name="amount" type="number" min="0" step="0.01" required dir="ltr"/></label></div>
       <label>{w("note")}<textarea name="note" maxLength={500}/></label><div><button className="primary" disabled={busy||!online}>{w("save")}</button></div>
     </form></section>}
     {list.error?<Retry code={list.error} onRetry={list.reload}/>:!list.data?<Skeleton/>:!list.data.length?<Empty/>:list.data.map(row=><article className="card" key={row.id}>
-      <div className="section-title"><h2><bdi>{row.period?.slice(0,7)}</bdi></h2><strong><bdi>{Number(row.amount).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})} {row.currency}</bdi></strong></div>
+      <div className="section-title"><h2><bdi>{row.period?.slice(0,10)+" — "+row.period_end?.slice(0,10)}</bdi></h2><strong><bdi>{Number(row.amount).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})} {row.currency}</bdi></strong></div>
       {admin&&<p>{row.name}</p>}{row.note&&<p className="muted">{row.note}</p>}
     </article>)}</>;
   return admin?<AdminPage title={w("salary")}>{content}</AdminPage>:<Pane id="/salary"><Heading title={w("salary")}/>{content}</Pane>;

@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/attendance.test.ts tests/report-files.test.ts tests/client-cache.test.ts",
+    "test": "node --import tsx --test tests/attendance.test.ts tests/report-files.test.ts tests/client-cache.test.ts tests/reporting.test.ts",
     "db:local": "tsx scripts/prepare-local.ts",
     "db:verify": "tsx scripts/prepare-verification.ts"
   },
@@ -24,7 +24,7 @@
     "exceljs": "^4.4.0",
     "leaflet": "^1.9.4",
     "lucide-react": "0.468.0",
-    "next": "16.4.4",
+    "next": "16.5.1",
     "pdfkit": "^0.20.2",
     "pg": "^8.23.1",
     "react": "19.3.1",

@@ -9,13 +9,13 @@ import { Pane } from "./app-shell";
 import { AttendanceAction } from "./attendance-action";
 import { ProjectProximity } from "./project-proximity";
 import { Empty,Heading,MenuLink,Retry,Skeleton,stamp } from "./common";
-import { addDays,dateOf,format,iso,isFriday,latinDigits,weekOf } from "../lib/schedule";
+import { addDays,dateOf,format,iso,latinDigits,weekOf } from "../lib/schedule";
 import { useData,type Row } from "../lib/client";
 
 function ScheduleCard(){
-  const {t}=useWorkspace();return <section className="card"><div className="section-title"><h2>{t.schedule}</h2><Clock3 size={18}/></div>
-    <div className="time-row"><div><span>{t.starts}</span><strong>{t.six}</strong></div><span className="time-separator">—</span><div><span>{t.ends}</span><strong>{t.three}</strong></div></div>
-    <footer className="card-footer"><span>{t.breakValue}</span><span>{t.zone}</span></footer></section>;
+  const {t,locale}=useWorkspace(),{data:v}=useData("attendance/today");return <section className="card"><div className="section-title"><h2>{t.schedule}</h2><Clock3 size={18}/></div>
+    <div className="time-row"><div><span>{t.starts}</span><strong>{v?.shift_start?.slice(0,5)??"—"}</strong></div><span className="time-separator">—</span><div><span>{t.ends}</span><strong>{v?.shift_end?.slice(0,5)??"—"}</strong></div></div>
+    <footer className="card-footer"><span>{v?.rest?t.rest:v&&v.break_mode!=="none"?t.break+" · "+(v.break_mode==="window"?v.break_start+" – "+v.break_end:v.break_minutes+(locale==="ar"?" دقيقة":" min")):"—"}</span><span>{t.zone}</span></footer></section>;
 }
 export function Today(){
   const {tr}=useWorkspace(),{user}=useSession();
@@ -27,10 +27,10 @@ export function Today(){
   </div></Pane>;
 }
 export function Week(){
-  const {tr,t,today,locale}=useWorkspace();
-  return <Pane id="/week"><Heading title={tr("week")}/><section className="card week-card">{weekOf(dateOf(today)).map(day=><div className="week-row" key={iso(day)} data-current={iso(day)===today}>
+  const {tr,t,today,locale}=useWorkspace(),week=useData<Row[]>("attendance/week");
+  return <Pane id="/week"><Heading title={tr("week")}/><section className="card week-card">{week.data?.map(r=>{const day=dateOf(r.day);return <div className="week-row" key={iso(day)} data-current={iso(day)===today}>
     <div><strong>{format(day,locale,{weekday:"long"})}</strong><span className="muted">{format(day,locale,{day:"numeric",month:"short"})}</span></div>
-    <span>{isFriday(day)?t.rest:t.hours}</span></div>)}</section><ScheduleCard/></Pane>;
+    <span>{r.leave_type?tr('leave'):r.rest?r.holiday||t.rest:r.shift_start.slice(0,5)+' – '+r.shift_end.slice(0,5)}</span></div>})}</section><ScheduleCard/></Pane>;
 }
 export function Calendar(){
   const {tr,t,locale,today,selectedDay,setSelectedDay}=useWorkspace();
@@ -39,7 +39,7 @@ export function Calendar(){
   const {user}=useSession();
   const result=useData("reports?type=matrix&from="+iso(first)+"&to="+iso(last)+"&employee="+user.id+"&locale="+locale);
   const start=addDays(first,-((first.getUTCDay()+1)%7)),days=Array.from({length:42},(_,i)=>addDays(start,i));
-  const dayStatus=(day:Date)=>latinDigits(String(result.data?.rows?.[0]?.[day.getUTCDate()+1]??""));
+  const dayStatus=(day:Date)=>latinDigits(String(result.data?.rows?.[0]?.[day.getUTCDate()]??""));
   function changeMonth(delta:number){setSelectedDay(iso(new Date(Date.UTC(year,month+delta,1))));}
   return <Pane id="/calendar"><Heading title={tr("calendar")} action={<button onClick={()=>setSelectedDay(today)}>{t.jump}</button>}/>
     <section className="card calendar-card"><header className="calendar-controls"><button className="icon-button" aria-label={t.previous} onClick={()=>changeMonth(-1)}><ChevronRight/></button>
@@ -47,7 +47,7 @@ export function Calendar(){
     <div className="calendar-grid">{weekOf(first).map(d=><span className="weekday" key={iso(d)}>{format(d,locale,{weekday:"short"})}</span>)}
       {days.map(d=><button type="button" key={iso(d)} className={"calendar-day "+(d.getUTCMonth()!==month?"outside-month":"")} data-selected={iso(d)===selectedDay} data-today={iso(d)===today}
       onClick={()=>setSelectedDay(iso(d))}><span>{format(d,locale,{day:"numeric"})}</span><small>{d.getUTCMonth()===month?dayStatus(d):""}</small></button>)}</div>
-    <div className="calendar-selected"><strong>{format(selected,locale,{weekday:"long",day:"numeric",month:"long"})}</strong><span>{dayStatus(selected)||(isFriday(selected)?t.rest:t.hours)}</span></div>
+    <div className="calendar-selected"><strong>{format(selected,locale,{weekday:"long",day:"numeric",month:"long"})}</strong><span>{dayStatus(selected)||"—"}</span></div>
     {result.error&&<Retry code={result.error} onRetry={result.reload}/>}</section></Pane>;
 }
 export function History(){

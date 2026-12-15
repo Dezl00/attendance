@@ -35,6 +35,8 @@ export async function migrate() {
   const migrations = await Promise.all(files.map(async name => ({
     version:Number(name.split("_")[0]),sql:await readFile(path.join(directory,name),"utf8"),
   })));
+  // Settling the legacy offline queue now needs the schedule tables before the v20 constraint.
+  migrations.sort((a,b)=>(a.version===20?24.5:a.version)-(b.version===20?24.5:b.version));
   const db = await store();
   await db.transaction(async tx => {
     await tx.query("CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, checksum text NOT NULL)");

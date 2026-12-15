@@ -1,121 +1,197 @@
 import { z } from "zod";
-import { admin, isAdmin, type Auth } from "./identity";
-import { currentPolicy, dayInput } from "./attendance";
-import { requireThat, type DB } from "./db";
-import { addDays, dateOf, iso, riyadhDay } from "../lib/schedule";
+import { admin,isAdmin,type Auth } from "./identity";
+import { one,requireThat,type DB } from "./db";
+import { addDays,dateOf,iso,riyadhDay } from "../lib/schedule";
+import { duration,durationKeys,reportLabel,reportTypes } from "../lib/report-labels";
+import { dailyFacts,type Fact } from "./facts";
 import type { ReportDocument } from "./report-files";
+export { reportTypes };
 
-export const reportTypes=["attendance","daily","weekly","monthly","employee","employee_type","project","region","missing_checkout","corrections","late_history","anomalies","hours","matrix"] as const;
+const ids=z.string().transform(s=>s.split(",")).pipe(z.array(z.uuid()).max(100)).default([]);
+const flag=z.enum(["true","false"]).optional(),term=z.string().max(120).optional();
 const filters=z.object({
-  from:dayInput.optional(),to:dayInput.optional(),employee:z.uuid().optional(),employee_type:z.enum(["worker","supervisor","engineer","administrative"]).optional(),
-  project:z.uuid().optional(),in_project:z.uuid().optional(),out_project:z.uuid().optional(),region:z.string().max(90).optional(),
-  status:z.enum(["present","absent","late","off","leave","incomplete","review","scheduled"]).optional(),
-  late_only:z.enum(["true","false"]).optional(),corrected:z.enum(["true","false"]).optional(),
+  from:z.iso.date().optional(),to:z.iso.date().optional(),employee:ids,project:ids,
+  in_project:z.uuid().optional(),out_project:z.uuid().optional(),employee_type:term,region:term,
+  department:term,job_title:term,nationality:term,query:term,active:flag,auto_closed:flag,corrected:flag,outside:flag,late_only:flag,
+  min_late:z.coerce.number().int().min(0).max(1440).optional(),source:z.enum(["auto","offline","online","corrected"]).optional(),
+  status:z.enum(["present","absent","late","off","leave","incomplete","open","review","scheduled","waiting","early","missing","approved","rejected","outside"]).optional(),
   type:z.enum(reportTypes).default("attendance"),format:z.enum(["json","pdf","xlsx"]).default("json"),locale:z.enum(["ar","en"]).optional(),
-  layout:z.enum(["default","mobile"]).default("default"),
-  page:z.coerce.number().int().min(1).max(100000).default(1),
+  layout:z.enum(["default","mobile","brief","bundle"]).default("default"),signature:flag,
+  sort:term,order:z.enum(["asc","desc"]).default("asc"),columns:z.string().max(5000).optional(),
+  page:z.coerce.number().int().min(1).max(100000).default(1),size:z.coerce.number().int().min(1).max(200).default(80)
 });
-export function reportFilter(params:URLSearchParams) {
-  const f=filters.parse(Object.fromEntries(params)), today=riyadhDay();
-  const end=f.to ?? today;
-  let start=f.from ?? end;
-  if(!f.from && f.type==="weekly") start=iso(addDays(dateOf(end),-6));
-  if(!f.from && ["monthly","matrix"].includes(f.type)) start=end.slice(0,7)+"-01";
-  requireThat(start<=end && +dateOf(end)- +dateOf(start)<=366*86400000,422,"invalid_range");
-  return {...f,status:f.status==="incomplete"?"present":f.status,from:start,to:end};
+export function reportFilter(params:URLSearchParams){
+  const f=filters.parse(Object.fromEntries(params)),to=f.to??riyadhDay();
+  const from=f.from??(f.type==="weekly"?iso(addDays(dateOf(to),-6)):["monthly","matrix"].includes(f.type)?to.slice(0,7)+"-01":to);
+  requireThat(from<=to&&+dateOf(to)- +dateOf(from)<=366*86400000,422,"invalid_range");
+  if(f.type==="matrix"||f.layout==="bundle")requireThat(+dateOf(to)- +dateOf(from)<=30*86400000,422,"matrix_month");
+  return {...f,from,to};
 }
 export type ReportFilter=ReturnType<typeof reportFilter>;
-const names:Record<string,[string,string]>={
-  attendance:["سجل الحضور","Attendance"],daily:["التقرير اليومي","Daily report"],weekly:["التقرير الأسبوعي","Weekly report"],
-  monthly:["التقرير الشهري","Monthly report"],matrix:["مصفوفة الحضور","Attendance matrix"],employee:["تقرير الموظف","Employee report"],
-  employee_type:["تقرير فئة الموظف","Employee type report"],project:["تقرير المشروع","Project report"],region:["تقرير المنطقة","Regional report"],
-  missing_checkout:["سجلات دون انصراف","Missing check-outs"],corrections:["تاريخ التصحيحات","Correction history"],
-  late_history:["التحليل التاريخي للتأخر","Historical lateness"],anomalies:["محاولات تحتاج انتباهًا","Attendance anomalies"],hours:["ساعات العمل","Working hours"],
-  name:["الموظف","Employee"],day:["التاريخ","Date"],status:["الحالة","Status"],in_at:["وقت الحضور","Check-in"],
-  out_at:["وقت الانصراف","Check-out"],in_project:["مشروع الحضور","Check-in project"],out_project:["مشروع الانصراف","Check-out project"],
-  net:["صافي الدقائق","Net minutes"],actual:["الدقائق الفعلية","Actual minutes"],extra:["دقائق إضافية مسجلة","Recorded extra minutes"],late:["متأخر","Late"],
-  historical_minutes:["دقائق بعد 6:00 AM","Minutes after 6:00 AM"],policy:["نسخة السياسة","Policy version"],enabled:["احتساب التأخر حينها","Enforcement at the time"],
-  reason:["السبب","Reason"],response:["الرد","Response"],present:["حاضر","Present"],absent:["غائب","Absent"],off:["عطلة","Day off"],leave:["إجازة","Leave"],
-  review:["قيد المراجعة","In review"],scheduled:["مجدول","Scheduled"],approved:["مقبول","Approved"],rejected:["مرفوض","Rejected"],
-  total:["أيام الحضور","Days attended"],yes:["نعم","Yes"],no:["لا","No"],in:["حضور","Check-in"],out:["انصراف","Check-out"],kind:["النوع","Type"],
-  poor_accuracy:["دقة الموقع ضعيفة","Low GPS accuracy"],outside_project:["خارج نطاق المشاريع","Outside project area"],invalid_time:["توقيت غير صالح","Invalid time"],
+const summary=["required","total","absences","leave","late_count","charged","early_count","early","planned","actual","net","balance","extra","approved_ot","pending","rejected_ot","missing","auto_closed","rate"];
+const detail=["name","day","status","in_at","out_at","in_project","out_project","assignment","charged","early","net","actual","extra","approved_ot","source","outside"];
+const grouped=["monthly","weekly","hours","absence","project","region","employee_type","matrix"];
+const columns:Record<string,string[]>={
+  monthly:["name",...summary],weekly:["name",...summary],hours:["name","total","planned","actual","net","balance","extra","approved_ot"],
+  absence:["name","assignment","required","total","absences","streak","rate"],
+  late:["name","day","shift_start","in_at","raw","charged","in_project","policy"],
+  late_history:["name","day","shift_start","in_at","in_project","raw","charged","policy","enabled"],
+  early:["name","day","shift_end","out_at","early","in_project","out_project"],
+  overtime:["name","day","in_at","out_at","extra","approved_ot","pending","rejected_ot","in_project","out_project"],
+  leaves:["name","day","leave_type","holiday","assignment","status"],
+  missing_checkout:["name","day","in_at","shift_end","out_at","missing","auto_closed","in_project","out_project"],
+  employee:[...detail,"planned","raw","pending","rejected_ot","leave_type","holiday","shift_start","shift_end","policy","corrected","auto_closed"],
+  corrections:["name","day","status","before_in","before_out","requested_in","requested_out","after_in","after_out","reason","response"],
+  anomalies:["name","day","status","kind","reason","project","offline"]
 };
-export async function reporting(db:DB,a:Auth,f:ReportFilter) {
-  if(["late_history","anomalies"].includes(f.type) || f.format==="xlsx") admin(a);
-  if(!isAdmin(a)) requireThat(!f.employee || f.employee===a.id,403,"forbidden");
-  const values:any[]=[f.from,f.to];
-  const bind=(value:any)=>{values.push(value);return "$"+values.length;};
-  const predicates:string[]=[];
-  const employee=isAdmin(a)?f.employee:a.id;
-  if(employee) predicates.push("u.id="+bind(employee));
-  if(f.employee_type) predicates.push("u.employee_type="+bind(f.employee_type));
-  const policy=await currentPolicy(db);
-  const locale=f.locale??a.locale;
-  const label=(key:string)=>names[key]?.[locale==="ar"?0:1]??key;
-  const where=()=>predicates.length?" AND "+predicates.join(" AND "):"";
-  let columns:string[],list:Record<string,any>[];
-  if(f.type==="corrections" || f.type==="anomalies") {
-    const corr=f.type==="corrections", d=corr?"s.work_day":"(s.client_at AT TIME ZONE 'Asia/Riyadh')::date";
-    columns=["name","day","status","reason",corr?"response":"kind"];
-    const table=corr?"corrections":"events";
-    if(!corr) {
-      predicates.push("s.status IN ('review','rejected')");
-      if(f.project) predicates.push("s.project_id="+bind(f.project));
-      if(f.region) predicates.push("s.project_id IN (SELECT id FROM projects WHERE region="+bind(f.region)+")");
-    }
-    list=(await db.query(`SELECT u.id user_id,u.name,${d}::text AS day,s.status,s.reason,${corr?"s.response":"s.kind"}
-      FROM ${table} s JOIN users u ON u.id=s.user_id WHERE ${d} BETWEEN $1 AND $2 ${where()} ORDER BY day DESC,u.name LIMIT 50001`,values)).rows;
-  } else {
-    if(f.project) {const p=bind(f.project); predicates.push("(r.in_project="+p+" OR r.out_project="+p+")");}
-    if(f.in_project) predicates.push("r.in_project="+bind(f.in_project));
-    if(f.out_project) predicates.push("r.out_project="+bind(f.out_project));
-    if(f.region) {const p=bind(f.region);predicates.push("(pin.region="+p+" OR pout.region="+p+")");}
-    if(f.corrected) predicates.push("r.corrected="+bind(f.corrected==="true"));
-    if(f.type==="missing_checkout") predicates.push("r.id IS NOT NULL AND r.out_at IS NULL");
-    if(f.type==="late_history") predicates.push("r.in_at IS NOT NULL");
-    const enabled=bind(policy.late_enabled);
-    const date=bind(riyadhDay());
-    const status=f.status==="present"
-      ? f.late_only==="true"?" WHERE status='late'":f.late_only==="false"?" WHERE status='present'":" WHERE status IN ('present','late')"
-      : f.status?" WHERE status="+bind(f.status):"";
-    list=(await db.query(`WITH daily AS (
-      SELECT u.id user_id,u.name,d.day::date::text AS day,r.id,r.in_at,r.out_at,pin.name in_project,pout.name out_project,
-      r.net_minutes net,r.actual_minutes actual,r.overtime_minutes extra,r.policy_id policy,p.late_enabled enabled,
-      greatest(0,ceil(extract(epoch from (r.in_at-((d.day::date + COALESCE(pin.start_time,time '06:00')) AT TIME ZONE 'Asia/Riyadh')))/60))::int historical_minutes,
-      CASE WHEN r.id IS NOT NULL THEN CASE WHEN r.late_minutes>0 AND ${enabled}::boolean THEN 'late' ELSE 'present' END
-        WHEN x.kind='leave' THEN 'leave' WHEN EXISTS(SELECT 1 FROM events e WHERE e.user_id=u.id AND e.status='review' AND
-        (e.client_at AT TIME ZONE 'Asia/Riyadh')::date=d.day::date) THEN 'review'
-        WHEN extract(dow from d.day)=5 AND x.kind IS DISTINCT FROM 'friday_work' THEN 'off'
-        WHEN d.day::date>${date}::date OR (d.day::date=${date}::date AND (now() AT TIME ZONE 'Asia/Riyadh')::time<COALESCE(pin.end_time,time '15:00')) THEN 'scheduled' ELSE 'absent' END status
-      FROM users u CROSS JOIN generate_series($1::date,$2::date,interval '1 day') d(day)
-      LEFT JOIN attendance r ON r.user_id=u.id AND r.work_day=d.day::date
-      LEFT JOIN projects pin ON pin.id=r.in_project LEFT JOIN projects pout ON pout.id=r.out_project
-      LEFT JOIN policies p ON p.id=r.policy_id LEFT JOIN exceptions x ON x.user_id=u.id AND x.work_day=d.day::date
-      WHERE (r.id IS NOT NULL OR (u.attendance_enabled AND u.active AND d.day::date >= (u.created_at AT TIME ZONE 'Asia/Riyadh')::date)) ${where()})
-      SELECT * FROM daily${status} ORDER BY day DESC,name,user_id LIMIT 50001`,values)).rows;
-    columns=f.type==="late_history"?["name","day","in_at","in_project","historical_minutes","policy","enabled"]:
-      ["name","day","status","in_at","out_at","in_project","out_project","net","actual","extra"];
+function matches(r:Fact,f:ReportFilter){
+  if(f.employee.length&&!f.employee.includes(r.user_id))return false;
+  if(f.project.length&&![r.assigned,r.pin,r.pout,r.event_site].some(id=>f.project.includes(id)))return false;
+  if(f.in_project&&r.pin!==f.in_project||f.out_project&&r.pout!==f.out_project)return false;
+  if(f.region&&![r.region,r.out_region,r.assigned_region,r.event_region].includes(f.region))return false;
+  if(f.query&&!r.name.toLowerCase().includes(f.query.toLowerCase()))return false;
+  for(const k of ["employee_type","department","job_title","nationality"] as const)if(f[k]&&f[k]!==r[k])return false;
+  for(const k of ["active","corrected","outside","auto_closed"] as const)if(f[k]&&!!r[k]!== (f[k]==="true"))return false;
+  if(f.source&&!(f.source==="offline"?r.offline:f.source==="corrected"?r.corrected:r.source===f.source))return false;
+  if(f.min_late&&(r.charged??0)<f.min_late||f.late_only&&!!r.charged!==(f.late_only==="true"))return false;
+  switch(f.status){
+    case "present":return !!r.id;
+    case "incomplete":case "open":return r.id&&!r.out_at;
+    case "waiting":return ["scheduled","absent"].includes(r.status);
+    case "outside":return r.outside;
+    case "missing":return r.missing;
+    case "early":return r.early>0;
+    default:return !f.status||f.status===r.status;
   }
-  requireThat(list.length<=50000,422,"narrow_range");
-  const time=(v:any)=>v?new Intl.DateTimeFormat(locale==="ar"?"ar-SA-u-ca-gregory-nu-latn":"en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h12"}).format(new Date(v)):null;
-  let rows:(string|number|null)[][],headers:string[];
-  if(f.type==="matrix") {
-    const dates:string[]=[]; for(let d=dateOf(f.from);iso(d)<=f.to;d=addDays(d,1)) dates.push(iso(d));
-    requireThat(dates.length<=31,422,"matrix_month");
-    const people=new Map<string,{name:string;days:Map<string,string>}>();
-    for(const row of list) {
-      if(!people.has(row.user_id)) people.set(row.user_id,{name:row.name,days:new Map()});
-      people.get(row.user_id)!.days.set(row.day,row.status);
-    }
-    headers=[label("name"),...dates,label("total")];
-    rows=Array.from(people,([,p])=>[p.name,...dates.map(d=>p.days.has(d)?label(p.days.get(d)!):null),
-      [...p.days.values()].filter(s=>["present","late"].includes(s)).length]);
-  } else {
-    if(f.layout==="mobile")columns=columns.filter(k=>!["net","actual"].includes(k));
-    headers=columns.map(k=>f.layout==="mobile"&&k==="extra"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k));
-    rows=list.map(row=>columns.map(k=>f.layout==="mobile"&&k==="extra"?Math.round(Number(row[k]??0)/60*100)/100:["in_at","out_at"].includes(k)?time(row[k]):k==="enabled"?label(row[k]?"yes":"no"):
-      ["status","kind","reason"].includes(k)?label(row[k]??""):row[k]??null));
+}
+function restrict(r:Fact,kind:string){
+  switch(kind){
+    case "late":return !!r.charged;
+    case "late_history":return !!r.in_at;
+    case "early":return !!r.early;
+    case "overtime":return r.extra||r.approved||r.pending||r.rejected;
+    case "leaves":return r.leave_type||r.holiday;
+    case "missing_checkout":return r.id&&!r.out_at||r.auto_closed;
+    default:return true;
   }
-  const doc:ReportDocument={title:label(f.type),locale,range:f.from+" — "+f.to,generatedAt:new Date().toISOString(),columns:headers,rows};
-  return doc;
+}
+function group(rows:Fact[],key:(r:Fact)=>string){
+  const buckets=new Map<string,Fact[]>();
+  for(const r of rows){const k=key(r);if(!buckets.has(k))buckets.set(k,[]);buckets.get(k)!.push(r);}
+  return buckets;
+}
+function totals(rows:Fact[]){
+  const out:Fact=Object.fromEntries(summary.map(k=>[k,0]));
+  out.waiting=rows.filter(r=>r.status==="scheduled"||r.status==="absent").length;
+  out.open=rows.filter(r=>r.in_at&&!r.out_at).length;
+  out.outside=rows.filter(r=>r.outside).length;
+  out.people=new Set(rows.map(r=>r.user_id)).size;
+  for(const r of rows){
+    out.total+=Number(!!r.in_at);out.absences+=Number(r.status==="absent");out.leave+=Number(r.status==="leave");
+    out.late_count+=Number(!!r.charged);out.early_count+=Number(!!r.early);
+    for(const k of ["required","planned","actual","net","charged","early","extra","pending","missing","auto_closed"])out[k]+=Number(r[k]??0);
+    out.approved_ot+=Number(r.approved??0);out.rejected_ot+=Number(r.rejected??0);
+  }
+  out.balance=out.net-out.planned;
+  out.rate=out.required?Math.round((out.required-out.absences)*1000/out.required)/10:null;
+  return out;
+}
+function build(rows:Fact[],kind:string,f:ReportFilter,label:(key:string)=>string){
+  let keys=columns[kind]??detail,list=rows;
+  if(grouped.includes(kind)){
+    const site=["project","region","employee_type"].includes(kind);
+    if(site)keys=[kind,"people",...summary];
+    if(kind==="matrix"){
+      keys=["name"];
+      for(let d=dateOf(f.from);iso(d)<=f.to;d=addDays(d,1))keys.push(iso(d));
+      keys.push("total");
+    }
+    list=Array.from(group(rows,r=>kind==="project"?r.pin??r.assigned:site?r[kind]:r.user_id),([,items])=>{
+      items.sort((a,b)=>a.day.localeCompare(b.day));
+      const first=items[0],item:Fact={...totals(items),name:first.name,user_id:site?null:first.user_id,assignment:[...new Set(items.map(r=>r.assignment).filter(Boolean))].join("، ")};
+      if(site)item[kind]=kind==="project"?first.in_project??first.assignment??label("unassigned"):first[kind]??label("unassigned");
+      if(kind==="matrix")for(const r of items)item[r.day]=label(r.auto_closed?"auto_closed":r.missing?"missing":r.status);
+      if(kind==="absence"){
+        let streak=0;item.streak=0;
+        for(const r of items){if(r.required)streak=r.status==="absent"?streak+1:0;item.streak=Math.max(streak,item.streak);}
+      }
+      return item;
+    });
+    if(kind==="absence")list=list.filter(r=>r.absences>0);
+  }
+  if(f.layout==="mobile")keys=keys.filter(k=>!["actual","net"].includes(k));
+  return {keys,list};
+}
+export async function reporting(db:DB,a:Auth,f:ReportFilter){
+  if(["late_history","anomalies"].includes(f.type)||f.format==="xlsx")admin(a);
+  if(!isAdmin(a))requireThat(!f.employee.length||f.employee.every(id=>id===a.id),403,"forbidden");
+  const locale=f.locale??a.locale,label=(key:string)=>reportLabel(key,locale);
+  const people=isAdmin(a)?f.employee:[a.id];
+  await db.query("LOCK TABLE payroll_periods IN SHARE MODE");
+  const facts=await dailyFacts(db,f.from,f.to,people);
+  const special=["corrections","anomalies"].includes(f.type);
+  let base=facts;
+  if(special){
+    const corr=f.type==="corrections";
+    const day=corr?"s.work_day":"(s.client_at AT TIME ZONE 'Asia/Riyadh')::date";
+    const entries=await db.query(`SELECT s.user_id,u.name,u.active,u.employee_type,u.department,u.nationality,u.job_title,${day}::text day,s.status,s.reason,
+      ${corr?"s.response,s.before_in,s.before_out,s.requested_in,s.requested_out,s.after_in,s.after_out":"s.kind,s.project_id event_site,p.name project,p.region event_region,s.offline"}
+      FROM ${corr?"corrections s":"events s LEFT JOIN projects p ON p.id=s.project_id"} JOIN users u ON u.id=s.user_id
+      WHERE ${day} BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR s.user_id=ANY($3)) ${corr?"":"AND s.status IN ('review','rejected')"} ORDER BY s.id LIMIT 50001`,[f.from,f.to,people.length?people:null]);
+    requireThat(entries.rows.length<=50000,422,"narrow_range");
+    const index=new Map(facts.map(r=>[r.day+r.user_id,r]));
+    base=entries.rows.map(r=>({...index.get(r.day+r.user_id),...r}));
+  }
+  const filtered=base.filter(r=>matches(r,f)).sort((a,b)=>b.day.localeCompare(a.day)||a.name.localeCompare(b.name)||a.user_id.localeCompare(b.user_id));
+  const rows=filtered.filter(r=>restrict(r,f.type)),stats=totals(rows);
+  const fmt=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  function cell(row:Fact,k:string):string|number|null{
+    const v=k==="approved_ot"?row.approved_ot??row.approved:k==="rejected_ot"?row.rejected_ot??row.rejected:row[k];
+    if(v==null)return null;
+    if(f.layout==="mobile"&&k==="extra")return Math.round(v/60*100)/100;
+    if(durationKeys.includes(k))return duration(v);
+    if(k==="rate")return v+"%";
+    if(k==="shift_start"||k==="shift_end")return v.slice(0,5);
+    if(["in_at","out_at","before_in","before_out","requested_in","requested_out","after_in","after_out"].includes(k))return fmt.format(new Date(v));
+    if(typeof v==="boolean")return label(v?"yes":"no");
+    if(["status","source","kind","employee_type","leave_type"].includes(k)||k==="reason"&&f.type==="anomalies")return label(v);
+    return v;
+  }
+  const generatedAt=new Date().toISOString(),range=f.from+" — "+f.to;
+  let metadata="";
+  if(f.format!=="json"){
+    const issuer=await one(db,"SELECT name FROM users WHERE id=$1",[a.id]);
+    const info=[(locale==="ar"?"أصدره ":"Issued by ")+issuer.name];
+    for(const [k,v] of Object.entries(f)){
+      if(!v||!String(v)||["page","size","type","format","from","to","columns","layout","locale","sort","order","signature"].includes(k))continue;
+      const names=["employee","project","in_project","out_project"].includes(k)?(await db.query("SELECT name FROM "+(k==="employee"?"users":"projects")+" WHERE id=ANY($1::uuid[])",[Array.isArray(v)?v:[v]])).rows.map(r=>r.name).join(", "):label(String(v)==="true"?"yes":String(v)==="false"?"no":String(v));
+      info.push(label(["employee","project"].includes(k)?k+"_filter":k)+" · "+names);
+    }
+    metadata=info.join("    |    ").slice(0,500);
+  }
+  const header=(k:string)=>k==="extra"&&f.layout==="mobile"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k);
+  function document(kind:string,input:Fact[],custom:boolean){
+    const {keys,list}=build(input,kind,f,label);
+    const chosen=custom&&f.columns?Array.from(new Set(f.columns.split(",").filter(k=>keys.includes(k)))):[];
+    const visible=chosen.length?chosen:keys;
+    if(custom&&f.sort&&keys.includes(f.sort)){
+      const key=f.sort==="approved_ot"&&!grouped.includes(kind)?"approved":f.sort==="rejected_ot"&&!grouped.includes(kind)?"rejected":f.sort;
+      list.sort((a,b)=>((a[key]??"")<(b[key]??"")?-1:(a[key]??"")>(b[key]??"")?1:0)*(f.order==="desc"?-1:1));
+    }
+    const portion=f.format==="json"?list.slice((f.page-1)*f.size,f.page*f.size):list;
+    return {title:label(kind),locale,range,generatedAt,metadata,columns:visible.map(header),keys:visible,available:keys,total:list.length,
+      rows:portion.map(row=>visible.map(k=>cell(row,k))),ids:portion.map(row=>row.user_id),signature:f.signature==="true"};
+  }
+  const doc=document(f.type,rows,true);
+  const executive:ReportDocument={title:label("summary"),locale,range,generatedAt,metadata,signature:doc.signature,columns:[label("metric"),label("value")],rows:["people",...summary].map(k=>[label(k),cell(stats,k)])};
+  const chart=(key:string)=>Array.from(group(rows,r=>r[key]??label("unassigned")),([name,items])=>({name,count:items.length,present:items.filter(r=>r.in_at).length,hours:items.reduce((sum,r)=>sum+(r.net??0),0)}));
+  let sheets:ReportDocument[]|undefined;
+  if(f.format==="xlsx"&&f.layout==="bundle"){
+    requireThat(!special,422,"invalid_fields");
+    const overall=totals(filtered);
+    sheets=[{...executive,rows:["people",...summary].map(k=>[label(k),cell(overall,k)])},...["monthly","matrix","attendance","absence","late","overtime","missing_checkout"].map(k=>document(k,filtered.filter(r=>restrict(r,k)),false))];
+  }
+  const brief=f.layout==="brief"&&f.format==="pdf";
+  return {...doc,...(brief?executive:{}),sheets,stats,locked:rows.some(r=>r.locked),
+    charts:{days:chart("day").reverse(),projects:chart("project").sort((a,b)=>b.count-a.count).slice(0,12),status:chart("status")}};
 }
