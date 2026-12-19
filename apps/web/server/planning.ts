@@ -8,15 +8,13 @@ import {riyadhDay,dateOf} from "../lib/schedule";
 const day=z.iso.date(),id=z.uuid();
 const change=z.discriminatedUnion("action",[
   z.object({action:z.literal("employment"),user_id:id,hired_on:day.nullable(),left_on:day.nullable()}),
-  z.object({action:z.literal("assign"),user_id:id,project_id:id,starts:day,ends:day.nullable(),days_off:daysOff.nullable()}),
   z.object({action:z.literal("holiday"),title:z.string().trim().min(1).max(100),starts:day,ends:day,project_id:id.nullable()}),
   z.object({action:z.literal("site"),project_id:id,break_rules:z.object(breakFields).refine(validBreak).nullable(),days_off:daysOff.nullable()}),
-  z.object({action:z.enum(["remove_holiday","remove_assignment","end_assignment"]),id,ends:day.optional()})
+  z.object({action:z.literal("remove_holiday"),id})
 ]);
 export async function planning(db:DB,a:Auth,body?:unknown){
   admin(a);
   if(body===undefined)return {
-    assignments:(await db.query("SELECT a.id,a.user_id,a.project_id,a.starts::text,a.ends::text,a.days_off,u.name,p.name project FROM project_assignments a JOIN users u ON u.id=a.user_id JOIN projects p ON p.id=a.project_id ORDER BY starts DESC,u.name")).rows,
     holidays:(await db.query("SELECT h.id,h.starts::text,h.ends::text,h.title,p.name project FROM work_holidays h LEFT JOIN projects p ON p.id=h.project_id ORDER BY starts DESC")).rows,
     sites:(await db.query("SELECT p.id,p.name,s.days_off,s.break_rules FROM projects p JOIN LATERAL (SELECT * FROM site_rules WHERE project_id=p.id ORDER BY since DESC LIMIT 1) s ON true ORDER BY p.name")).rows,
     employees:(await db.query("SELECT id,name,hired_on::text,left_on::text,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name")).rows
@@ -27,10 +25,7 @@ export async function planning(db:DB,a:Auth,body?:unknown){
     await assertOpen(db,v.starts,v.ends??"9999-12-31");
   }
   if("user_id" in v)requireThat(await one(db,"SELECT id FROM users WHERE id=$1 AND role='employee' FOR UPDATE",[v.user_id]),404,"not_found");
-  if(v.action==="assign"){
-    requireThat(!await one(db,"SELECT id FROM project_assignments WHERE user_id=$1 AND starts<=coalesce($3::date,'infinity') AND coalesce(ends,'infinity')>=$2",[v.user_id,v.starts,v.ends]),409,"overlap");
-    await db.query("INSERT INTO project_assignments(user_id,project_id,starts,ends,days_off) VALUES($1,$2,$3,$4,$5)",[v.user_id,v.project_id,v.starts,v.ends,v.days_off]);
-  }else if(v.action==="employment"){
+  if(v.action==="employment"){
     requireThat(!v.hired_on||!v.left_on||v.hired_on<=v.left_on,422,"invalid_range");
     const old=await one(db,"SELECT hired_on::text,left_on::text FROM users WHERE id=$1",[v.user_id]);
     await assertOpen(db,old.hired_on??v.hired_on??"0001-01-01",old.left_on??v.left_on??"9999-12-31");
@@ -43,17 +38,10 @@ export async function planning(db:DB,a:Auth,body?:unknown){
       SELECT id,$2,start_time,end_time,$3,$4 FROM projects WHERE id=$1
       ON CONFLICT(project_id,since) DO UPDATE SET days_off=excluded.days_off,break_rules=excluded.break_rules`,[v.project_id,riyadhDay(),v.days_off,v.break_rules?JSON.stringify(v.break_rules):null]);
   }else{
-    const table=v.action==="remove_holiday"?"work_holidays":"project_assignments";
-    const old=await one(db,"SELECT starts::text,ends::text FROM "+table+" WHERE id=$1 FOR UPDATE",[v.id]);
+    const old=await one(db,"SELECT starts::text,ends::text FROM work_holidays WHERE id=$1 FOR UPDATE",[v.id]);
     requireThat(old,404,"not_found");
-    if(v.action==="end_assignment"){
-      requireThat(v.ends&&v.ends>=old.starts&&!old.ends,422,"invalid_range");
-      await assertOpen(db,new Date(+dateOf(v.ends)+86400000).toISOString().slice(0,10),"9999-12-31");
-      await db.query("UPDATE project_assignments SET ends=$2 WHERE id=$1",[v.id,v.ends]);
-    }else{
-      await assertOpen(db,old.starts,old.ends??"9999-12-31");
-      await db.query("DELETE FROM "+table+" WHERE id=$1",[v.id]);
-    }
+    await assertOpen(db,old.starts,old.ends??"9999-12-31");
+    await db.query("DELETE FROM work_holidays WHERE id=$1",[v.id]);
   }
   await audit(db,a.id,"planning_"+v.action,"user_id" in v?v.user_id:"project_id" in v?v.project_id??undefined:v.id,v);
   return {saved:true};

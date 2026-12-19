@@ -52,16 +52,16 @@ export function RuleFields({value:v,set}:FormProps){
 
 export function PlanningPanel({policy}:{policy:Row}){
   const q=useData<Row>("planning"),l=useText();
-  const tabs={assign:l("تكليفات الموظفين","Assignments"),site:l("قواعد المشروع","Project rules"),holiday:l("العطلات الرسمية","Public holidays"),employment:l("فترة التوظيف","Employment dates")};
-  const [tab,select]=useState("assign");
+  const tabs={site:l("قواعد المشروع","Project rules"),holiday:l("العطلات الرسمية","Public holidays"),employment:l("فترة التوظيف","Employment dates")};
+  const [tab,select]=useState("site");
   return <section className="admin-card"><div className="rule-tabs">{Object.entries(tabs).map(([k,v])=><button key={k} aria-pressed={tab===k} onClick={()=>select(k)}>{v}</button>)}</div>
     <QueryState query={q}>{q.data&&<PlanForm key={tab} action={tab} policy={policy} data={q.data} reload={q.reload}/>}</QueryState></section>;
 }
 function PlanForm({action,data,policy,reload}:{action:string;data:Row;policy:Row;reload:()=>void}){
-  const l=useText(),t=useLabels(),{today}=useWorkspace(),week=useWeekdays();
+  const l=useText(),t=useLabels(),{today}=useWorkspace();
   const [v,change]=useState<Row>({starts:today,days_off:null}),[revision,setRevision]=useState(0);
   const set=(k:string,value:any)=>change(old=>({...old,[k]:value}));
-  const assign=action==="assign",holiday=action==="holiday",site=action==="site",employment=action==="employment";
+  const holiday=action==="holiday",site=action==="site",employment=action==="employment";
   function picker(k:string,options:Row[],label:string,optional=false){
     return <Field label={label}><SearchSelect required={!optional} value={v[k]??""} onChange={e=>{
       const id=e.target.value,row=options.find(r=>r.id===id);
@@ -74,28 +74,27 @@ function PlanForm({action,data,policy,reload}:{action:string;data:Row;policy:Row
     reload();change({starts:today,days_off:null});setRevision(n=>n+1);
   }
   return <>
-    {assign&&<p className="muted">{l("التكليف يحدد جدول الغياب. يظل الدخول والخروج متاحين من مشروعين مختلفين، ويُحسب الدوام حسب مشروع الدخول.","Assignments determine absence schedules. Entry and exit can use different sites. Entry sets the shift.")}</p>}
-    <ActionForm onSave={save} disabled={((assign||employment)&&!v.user_id)||((assign||site)&&!v.project_id)}>
+    <ActionForm onSave={save} disabled={(employment&&!v.user_id)||(site&&!v.project_id)}>
       <div className="admin-fields" key={revision}>
-        {(assign||employment)&&picker("user_id",data.employees,l("الموظف","Employee"))}
+        {employment&&picker("user_id",data.employees,l("الموظف","Employee"))}
         {holiday&&<Field label={l("اسم العطلة","Holiday name")}><input required maxLength={100} value={v.title??""} onChange={e=>set("title",e.target.value)}/></Field>}
         {!employment&&picker("project_id",data.sites,l("المشروع","Project"),holiday)}
-        {(assign||holiday)&&<>{date("starts",l("من","From"),true)}{date("ends",l("إلى","To"),holiday)}</>}
+        {holiday&&<>{date("starts",l("من","From"),true)}{date("ends",l("إلى","To"),true)}</>}
         {employment&&<>{date("hired_on",l("تاريخ المباشرة","First day"))}{date("left_on",l("آخر يوم عمل","Last day"))}</>}
       </div>
-      {(assign||site)&&<><label className="admin-checkbox"><input type="checkbox" checked={!!v.days_off} onChange={e=>set("days_off",e.target.checked?policy.days_off:null)}/>{l("تخصيص أيام الراحة","Override days off")}</label>{v.days_off&&<RestDays days={v.days_off} change={d=>set("days_off",d)}/>}</>}
       {site&&<><label className="admin-checkbox"><input type="checkbox" checked={!!v.break_rules} onChange={e=>set("break_rules",e.target.checked?policy:null)}/>{l("تخصيص الاستراحة لهذا المشروع","Override break rules")}</label>
         {v.break_rules&&<BreakFields value={v.break_rules} set={(k,b)=>set("break_rules",{...v.break_rules,[k]:b})}/>}</>}
+      {site&&<><label className="admin-checkbox"><input type="checkbox" checked={!!v.days_off} onChange={e=>set("days_off",e.target.checked?policy.days_off:null)}/>{l("تخصيص أيام الراحة","Override days off")}</label>{v.days_off&&<RestDays days={v.days_off} change={d=>set("days_off",d)}/>}</>}
     </ActionForm>
-    {(assign||holiday)&&<Grid headers={[assign?t("name"):l("العطلة","Holiday"),l("المشروع","Project"),l("من","From"),l("إلى","To"),...(assign?[l("الراحة","Days off")]:[]),t("procedure")]} rows={(assign?data.assignments:data.holidays).map((r:Row)=>[
-      r.name??r.title,r.project??t("all"),r.starts,r.ends??"—",...(assign?[r.days_off?.map((d:number)=>week[d]).join(" · ")??"—"]:[]),<PlanActions key={r.id} row={r} assign={assign} reload={reload}/>
+    {holiday&&<Grid headers={[l("العطلة","Holiday"),l("المشروع","Project"),l("من","From"),l("إلى","To"),t("procedure")]} rows={data.holidays.map((r:Row)=>[
+      r.title,r.project??t("all"),r.starts,r.ends,<PlanActions key={r.id} row={r} reload={reload}/>
     ])}/>}
   </>;
 }
-function PlanActions({row,assign,reload}:{row:Row;assign:boolean;reload:()=>void}){
-  const l=useText(),[ends,setEnd]=useState("");
-  return <details><summary>{l("تعديل","Edit")}</summary><ActionForm button={ends?l("إنهاء","End"):l("حذف","Delete")} onSave={async()=>{
-    if(!ends&&!window.confirm(l("تأكيد الحذف؟","Confirm deletion?")))return;
-    await api("planning","POST",{action:ends?"end_assignment":assign?"remove_assignment":"remove_holiday",id:row.id,ends:ends||undefined});reload();
-  }}>{assign&&!row.ends&&<Field label={l("آخر يوم للتكليف","Last assigned day")}><input type="date" min={row.starts} value={ends} onChange={e=>setEnd(e.target.value)}/></Field>}</ActionForm></details>;
+function PlanActions({row,reload}:{row:Row;reload:()=>void}){
+  const l=useText();
+  return <details><summary>{l("تعديل","Edit")}</summary><ActionForm children={null} button={l("حذف","Delete")} onSave={async()=>{
+    if(!window.confirm(l("تأكيد الحذف؟","Confirm deletion?")))return;
+    await api("planning","POST",{action:"remove_holiday",id:row.id});reload();
+  }}/></details>;
 }

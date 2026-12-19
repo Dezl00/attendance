@@ -85,7 +85,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
         {pick("status",statuses)}
       </div>
       {!live&&f.period==="custom"&&<div className="admin-fields">{date("from",l("من","From"))}{date("to",l("إلى","To"))}</div>}
-      {f.project&&<p className="muted">{l("يشمل الفلتر التكليف ومشروعي الدخول والخروج. تُنسب الساعات مرة واحدة لمشروع الدخول.","Matches assignments, check-ins and check-outs. Hours count once against the entry project.")}</p>}
+      {f.project&&<p className="muted">{l("يشمل الفلتر مشروعي الدخول والخروج. تُنسب الساعات مرة واحدة لمشروع الدخول.","Matches check-in and check-out projects. Hours count once against the entry project.")}</p>}
       {advanced&&<div className="admin-fields rp-advanced">
         {admin&&<>{pick("employee_type",types,label("category"))}
           {["department","job_title","nationality"].map(k=>pick(k,Array.from(new Set<string>(employees.map(r=>r[k]).filter(Boolean)))))}
