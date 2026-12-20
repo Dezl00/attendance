@@ -30,14 +30,63 @@ test("late responses never refill an invalidated admin cache",async t=>{
   assert.deepEqual(cache.read("dashboard")?.value,{active:2});
 });
 
-test("admin results are bounded and expire after thirty seconds",async t=>{
+test("results are bounded and expire after the stale window",async t=>{
   let now=1000;
   t.mock.method(Date,"now",()=>now);
   t.mock.method(globalThis,"fetch",async()=>Response.json([]));
   const cache=createQueryCache();
-  for(let i=1;i<=33;i++)await cache.load("audit?page="+i);
+  for(let i=1;i<=49;i++)await cache.load("audit?page="+i);
   assert.equal(cache.read("audit?page=1"),undefined);
   assert.deepEqual(cache.read("audit?page=2")?.value,[]);
+  now+=120000;
+  assert.equal(cache.read("audit?page=49"),undefined);
+});
+
+test("returning to a page uses fresh data, refreshes stale data once and honours manual refresh",async t=>{
+  let now=0,count=0;
+  t.mock.method(Date,"now",()=>now);
+  t.mock.method(globalThis,"fetch",async()=>Response.json({revision:++count}));
+  const cache=createQueryCache();
+  await cache.load("projects");
+  await cache.load("attendance/today");
+  now+=4500;
+  await cache.load("attendance/today");
+  assert.equal(count,2);
+  now+=600;
+  const background=cache.load("attendance/today");
+  assert.equal(background,cache.load("attendance/today"));
+  assert.deepEqual(cache.read("attendance/today")?.value,{revision:2});
+  assert.deepEqual(await background,{revision:3});
+  await cache.load("projects");
+  assert.equal(count,3);
+  await cache.load("projects",true);
+  assert.equal(count,4);
   now+=30000;
-  assert.equal(cache.read("audit?page=33"),undefined);
+  assert.equal(cache.read("attendance/today"),undefined);
+  assert.ok(cache.read("projects"));
+});
+
+test("narrow writes keep unrelated results, attendance changes invalidate all dependent screens",async t=>{
+  t.mock.method(globalThis,"fetch",async()=>Response.json([]));
+  const cache=createQueryCache();
+  for(const path of ["reports?locale=ar","notifications","notifications?inbox=1","saved-reports"])await cache.load(path);
+  cache.invalidate("preferences");
+  cache.invalidate("notifications/read-all");
+  assert.equal(cache.read("notifications"),undefined);
+  assert.equal(cache.read("notifications?inbox=1"),undefined);
+  assert.ok(cache.read("saved-reports"));
+  cache.invalidate("saved-reports");
+  assert.equal(cache.read("saved-reports"),undefined);
+  assert.ok(cache.read("reports?locale=ar"));
+  cache.invalidate("attendance/events");
+  assert.equal(cache.read("reports?locale=ar"),undefined);
+});
+
+test("failed reads are retryable and never cached as data",async t=>{
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async()=>++calls===1?Response.json({error:"unavailable"},{status:503}):Response.json({ok:true}));
+  const cache=createQueryCache();
+  await assert.rejects(cache.load("attendance/history"),/unavailable/);
+  assert.equal(cache.read("attendance/history"),undefined);
+  assert.deepEqual(await cache.load("attendance/history"),{ok:true});
 });

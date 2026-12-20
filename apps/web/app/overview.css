@@ -68,7 +68,7 @@
   .dash-metrics>a>i svg{width:17px}
   .dash-metrics>a span{font-size:12px}
   .dash-metrics>a strong{font-size:24px}
-  .admin-page .period-switch button{padding-inline:7px}
+  .admin-page .period-switch button{padding-inline:7px;min-height:38px}
   .plot{margin-inline:26px 13px;height:155px}
   .plot-dates span:nth-child(2),.plot-dates span:nth-child(5){display:none}
 }

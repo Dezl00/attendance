@@ -25,7 +25,7 @@ test("delay, short shifts, windows, and rounded overtime",()=>{
   assert.deepEqual(calc("05:46","15:17",{break_mode:"none",count_early:true,overtime_step:15}),{actual:571,net:540,extra:30});
   assert.equal(calc("06:00","15:14",{overtime_min:15}).extra,0);
 });
-test("dated assignments, reports and audited payroll snapshots",async t=>{
+test("site-based schedules, reports and audited payroll snapshots",async t=>{
   delete process.env.DATABASE_URL;process.env.LOCAL_DATABASE_DIR="memory://";
   await migrate();const db=await store();t.after(()=>db.close());
   const users=(await db.query(`INSERT INTO users(employee_no,name,phone,role,password_hash,employee_type,created_at)
@@ -38,9 +38,9 @@ test("dated assignments, reports and audited payroll snapshots",async t=>{
   const project_id=sites[0].id,starts="2025-02-02",ends="2025-02-05";
   const assignment={action:"assign",user_id,project_id,starts,ends,days_off:[]};
   const plan=(body:unknown)=>db.transaction(tx=>planning(tx,a,body));
-  await plan(assignment);
-  await assert.rejects(plan(assignment),/overlap/);
-  await plan({action:"holiday",starts:ends,ends,title:"Site holiday",project_id});
+  // Migration 028 removed pre-assignment. A site is resolved from the actual punch.
+  await assert.rejects(plan(assignment),/discriminator/);
+  await plan({action:"holiday",starts:ends,ends,title:"Public holiday",project_id:null});
   await db.query("INSERT INTO leave_requests(user_id,kind,reason,start_day,end_day,status,proof_required) VALUES($1,'sick','test',$2,$2,'approved',false)",[user_id,starts]);
   await db.query("INSERT INTO work_holidays(title,starts,ends,project_id) VALUES('Public holiday','2025-02-07','2025-02-07',$1)",[project_id]);
   await db.query("INSERT INTO exceptions(user_id,work_day,kind,reason,actor) VALUES($1,'2025-02-07','friday_work','approved',$2)",[user_id,users[0].id]);
@@ -54,7 +54,10 @@ test("dated assignments, reports and audited payroll snapshots",async t=>{
   assert.deepEqual(days.map(d=>d.status),["leave","late","absent","off"]);
   assert.deepEqual([days[1].raw,days[1].charged,days[1].early],[21,21,5]);
   const report=(opts:Record<string,string>)=>db.transaction(tx=>reporting(tx,a,reportFilter(new URLSearchParams({from:starts,to:ends,...opts}))));
-  const monthly=await report({type:"monthly",project:project_id});
+  assert.ok(days.every(d=>d.assigned===null));
+  const site=await report({type:"monthly",project:project_id});
+  assert.equal(site.total,1);assert.equal(site.stats.required,1);assert.equal(site.stats.rate,100);
+  const monthly=await report({type:"monthly",employee:user_id});
   assert.equal(monthly.total,1);assert.equal(monthly.stats.required,2);assert.equal(monthly.stats.rate,50);
   assert.equal((await report({type:"attendance",in_project:project_id,out_project:sites[1].id})).total,1);
   assert.equal((await report({type:"monthly",size:"1",page:"2"})).rows.length,1);
@@ -71,7 +74,8 @@ test("dated assignments, reports and audited payroll snapshots",async t=>{
   await change("close");
   await assert.rejects(db.transaction(tx=>assertOpen(tx,starts)),/payroll_closed/);
   await db.query("UPDATE users SET name='Renamed' WHERE id=$1",[user_id]);
-  assert.deepEqual((await report({type:"monthly",project:project_id})).rows,monthly.rows);
+  assert.deepEqual((await report({type:"monthly",project:project_id})).rows,site.rows);
+  assert.deepEqual((await report({type:"monthly",employee:user_id})).rows,monthly.rows);
   await assert.rejects(change("reopen",{...a,role:"admin"}),/forbidden/);
   await change("reopen");
   assert.equal((await report({type:"monthly",project:project_id})).rows[0][0],"Renamed");

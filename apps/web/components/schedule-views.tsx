@@ -28,9 +28,9 @@ export function Today(){
 }
 export function Week(){
   const {tr,t,today,locale}=useWorkspace(),week=useData<Row[]>("attendance/week");
-  return <Pane id="/week"><Heading title={tr("week")}/><section className="card week-card">{week.data?.map(r=>{const day=dateOf(r.day);return <div className="week-row" key={iso(day)} data-current={iso(day)===today}>
+  return <Pane id="/week"><Heading title={tr("week")}/>{week.error?<Retry code={week.error} onRetry={week.reload}/>:!week.data?<Skeleton/>:<section className="card week-card">{week.data.map(r=>{const day=dateOf(r.day);return <div className="week-row" key={iso(day)} data-current={iso(day)===today}>
     <div><strong>{format(day,locale,{weekday:"long"})}</strong><span className="muted">{format(day,locale,{day:"numeric",month:"short"})}</span></div>
-    <span>{r.leave_type?tr('leave'):r.rest?r.holiday||t.rest:r.shift_start.slice(0,5)+' – '+r.shift_end.slice(0,5)}</span></div>})}</section><ScheduleCard/></Pane>;
+    <span>{r.leave_type?tr('leave'):r.rest?r.holiday||t.rest:r.shift_start.slice(0,5)+' – '+r.shift_end.slice(0,5)}</span></div>})}</section>}<ScheduleCard/></Pane>;
 }
 export function Calendar(){
   const {tr,t,locale,today,selectedDay,setSelectedDay}=useWorkspace();

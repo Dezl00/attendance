@@ -1,5 +1,5 @@
 "use client";
-import { useEffect,useState } from "react";
+import { useEffect,useRef,useState } from "react";
 import { Fingerprint,Check } from "lucide-react";
 import { api,useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
@@ -18,7 +18,12 @@ export function AttendanceAction(){
   useEffect(()=>{if(!field.data||!projects.data||!window.attendanceStore)return;
     const v={...field.data,projects:projects.data};setCached(v);void window.attendanceStore.put("field:"+user.id,v).catch(()=>{});
   },[field.data,projects.data,user.id]);
-  useEffect(()=>{field.reload();},[syncVersion,field.reload,today]);
+  // useData already loads on mount. Force a read only after sync or a day change.
+  const previous=useRef({syncVersion,today});
+  useEffect(()=>{
+    if(previous.current.syncVersion!==syncVersion||previous.current.today!==today)field.reload();
+    previous.current={syncVersion,today};
+  },[syncVersion,field.reload,today]);
   const state=field.data??cached;
   const record=state?.record && (state.day===today || !state.record.out_at)?state.record:null;
   const pending=queue.filter(e=>(e.state==="waiting"||e.state==="review") && riyadhDay(new Date(e.client_at))===today);

@@ -134,7 +134,7 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
   if(special){
     const corr=f.type==="corrections";
     const day=corr?"s.work_day":"(s.client_at AT TIME ZONE 'Asia/Riyadh')::date";
-    const entries=await db.query(`SELECT s.user_id,u.name,u.active,u.employee_type,u.department,u.nationality,u.job_title,${day}::text day,s.status,s.reason,
+    const entries=await db.query(`SELECT s.user_id,u.name,u.active,u.employee_type,u.department,u.nationality,u.job_title,${day}::text AS day,s.status,s.reason,
       ${corr?"s.response,s.before_in,s.before_out,s.requested_in,s.requested_out,s.after_in,s.after_out":"s.kind,s.project_id event_site,p.name project,p.region event_region,s.offline"}
       FROM ${corr?"corrections s":"events s LEFT JOIN projects p ON p.id=s.project_id"} JOIN users u ON u.id=s.user_id
       WHERE ${day} BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR s.user_id=ANY($3)) ${corr?"":"AND s.status IN ('review','rejected')"} ORDER BY s.id LIMIT 50001`,[f.from,f.to,people.length?people:null]);

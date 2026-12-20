@@ -26,24 +26,24 @@ export function Multi({name,value,items,change}:{name:string;value:string;items:
   </div>;
 }
 export function Saved({parameters,apply}:{parameters:Record<string,string>;apply:(p:Record<string,string>)=>void}){
-  const {l}=useReportText(),q=useData<Row[]>("saved-reports"),[name,setName]=useState("");
-  return <details className="admin-card"><summary>{l("حفظ الفلاتر والتقارير المفضلة","Save filters and favourites")}</summary>
+  const {l}=useReportText(),[open,toggle]=useState(false),q=useData<Row[]>(open?"saved-reports":null),[name,setName]=useState("");
+  return <details className="admin-card" onToggle={e=>toggle(e.currentTarget.open)}><summary>{l("حفظ الفلاتر والتقارير المفضلة","Save filters and favourites")}</summary>
     <ActionForm disabled={!name.trim()} onSave={async()=>{await api("saved-reports","POST",{name,parameters});setName("");q.reload();}}>
       <Field label={l("اسم الفلتر الحالي","Current filter name")}><input required maxLength={80} value={name} onChange={e=>setName(e.target.value)}/></Field>
-    </ActionForm><QueryState query={q}>{q.data?.map(r=><div className="admin-actions" key={r.id}>
+    </ActionForm>{open&&<QueryState query={q}>{q.data?.map(r=><div className="admin-actions" key={r.id}>
       <button onClick={()=>apply(r.parameters)}>{r.name}</button>
       <ActionForm children={null} button={l("حذف","Delete")} onSave={async()=>{await api("saved-reports","POST",{remove:r.id});q.reload();}}/>
-    </div>)}</QueryState>
+    </div>)}</QueryState>}
   </details>;
 }
 export function Payroll({from,to,select}:{from:string;to:string;select:(v:Row)=>void}){
   const {l}=useReportText(),{user}=useSession(),{today}=useWorkspace(),[reason,setReason]=useState("");
-  const q=useData<Row>("payroll?starts="+from+"&ends="+to),p=q.data;
+  const [open,toggle]=useState(false),q=useData<Row>(open?"payroll?starts="+from+"&ends="+to:null),p=q.data;
   const states:Record<string,string>={review:l("قيد المراجعة","In review"),open:l("مفتوحة","Open"),closed:l("مقفلة","Closed"),reopened:l("أعيد فتحها","Reopened")};
   const checks:Record<string,string>={missing:l("دون انصراف","Open shifts"),automatic:l("انصراف تلقائي","Automatic exits"),corrections:l("تصحيحات","Corrections"),adjustments:l("تسويات","Adjustments"),leaves:l("إجازات","Leave"),events:l("بصمات","Punches")};
   const action=p?.state==="closed"?"reopen":p?.state==="review"?"close":"review";
-  return <details className="admin-card"><summary>{l("مراجعة وإغلاق فترة الرواتب","Review and close payroll")} · {states[p?.state]??"…"}</summary>
-    <QueryState query={q}>{p&&<>
+  return <details className="admin-card" onToggle={e=>toggle(e.currentTarget.open)}><summary>{l("مراجعة وإغلاق فترة الرواتب","Review and close payroll")}{open&&" · "+(states[p?.state]??"…")}</summary>
+    {open&&<QueryState query={q}>{p&&<>
       <strong dir="ltr">{from} — {to}</strong>
       <div className="rp-checks">{Object.entries(checks).map(([k,label])=><span key={k}>{label} <b>{p.issues[k]}</b></span>)}</div>
       <p className="muted">{l("الإغلاق يثبّت سجلات جميع الموظفين في الفترة بصرف النظر عن الفلاتر. راجع الانصراف التلقائي قبل الإغلاق.","Closing freezes all employees in the period regardless of filters. Review automatic exits first.")}</p>
@@ -53,7 +53,7 @@ export function Payroll({from,to,select}:{from:string;to:string;select:(v:Row)=>
           await api("payroll","POST",{starts:from,ends:to,action,reason});setReason("");q.reload();select({from,to});
         }}><Field label={l("سبب الإجراء","Reason for change")}><input required value={reason} maxLength={300} onChange={e=>setReason(e.target.value)}/></Field></ActionForm>}
       {p.history.length>0&&<Grid headers={[l("الفترة","Period"),l("الحالة","State"),l("المسؤول","Actor"),l("السبب","Reason")]} rows={p.history.map((r:Row)=>[<button dir="ltr" key={r.starts} onClick={()=>select({from:r.starts,to:r.ends})}>{r.starts} — {r.ends}</button>,states[r.state],r.name,r.reason])}/>}
-    </>}</QueryState></details>;
+    </>}</QueryState>}</details>;
 }
 
 export function ReportCharts({charts,select}:{charts:Row;select:(patch:Row)=>void}){

@@ -1,5 +1,5 @@
 "use client";
-import {useSearchParams} from "next/navigation";
+import {useRouter,useSearchParams} from "next/navigation";
 import {useState,useEffect} from "react";
 import {ArrowDown,ArrowUp,Columns3,Download,FileSpreadsheet,RefreshCw,SlidersHorizontal} from "lucide-react";
 import {useData,type Row} from "../lib/client";
@@ -18,18 +18,21 @@ export function ReportsView({admin=false,attendance=false}:{admin?:boolean;atten
 }
 function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:boolean}){
   const {today,locale}=useWorkspace(),{l,label}=useReportText(),t=useLabels();
-  const policy=useData<Row>(admin?"policy":null),planning=useData<Row>(admin?"planning":null);
+  const router=useRouter();
+  const planning=useData<Row>(admin?"planning?view=filters":null);
   const sites:Row[]=planning.data?.sites??[],employees:Row[]=planning.data?.employees??[];
   const periods:Filters={daily:l("اليوم","Today"),yesterday:l("أمس","Yesterday"),week:l("هذا الأسبوع","This week"),previous_week:l("الأسبوع السابق","Previous week"),weekly:l("آخر ٧ أيام","Last 7 days"),monthly:l("هذا الشهر","This month"),previous_month:l("الشهر السابق","Previous month"),thirty:l("آخر ٣٠ يوم","Last 30 days"),...(admin?{cycle:l("دورة الرواتب الحالية","Payroll cycle"),previous_cycle:l("الدورة السابقة","Previous cycle")} : {}),custom:l("فترة محددة","Custom dates")};
   const start:Filters=live?{type:"attendance",period:"daily"}:{type:admin?"monthly":"employee",period:"monthly"};
   const [f,set]=useState<Filters>(()=>clean({...start,...initial,period:live?"daily":initial.from?"custom":initial.period??(initial.type==="daily"||initial.type==="weekly"?initial.type:start.period),type:live?start.type:["daily","weekly"].includes(initial.type)?"attendance":initial.type??start.type,status:initial.late_only==="true"?"late":initial.status,late_only:"",format:"",layout:"",page:""}));
   const [page,setPage]=useState(1),[size,setSize]=useState(40),[busy,exporting]=useState(""),[fault,error]=useState(""),[sign,signature]=useState(false);
   const [advanced,expand]=useState(false),[custom,customize]=useState(false),[search,searchFor]=useState(f.query??"");
+  const usesPolicy=admin&&["week","previous_week","cycle","previous_cycle"].includes(f.period);
+  const policy=useData<Row>(usesPolicy?"policy":null);
   const [from,to]=f.period==="custom"?[f.from||today,f.to||today]:periodRange(f.period,today,policy.data?.payroll_day,policy.data?.week_start);
   const within=Date.parse(to)-Date.parse(from)<=30*86400000&&to>=from;
   const exceptional=["anomalies","corrections"].includes(f.type);
   const filter=new URLSearchParams(clean({...f,from,to,locale,size:String(size),page:String(page)}));
-  const q=useData<Row>(admin&&!policy.data&&!policy.error?null:"reports?"+filter),doc=q.data;
+  const q=useData<Row>(usesPolicy&&!policy.data?null:"reports?"+filter),doc=q.data;
   function update(p:Filters){
     if(p.projectName){p.project=sites.find(s=>s.name===p.projectName)?.id??"";delete p.projectName;}
     set(old=>{
@@ -69,7 +72,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
     if(k==="net")patch.type="hours";
     if(k==="extra")patch.type="overtime";
     if(k==="people")patch.type="monthly";
-    if(live&&["people","extra","net"].includes(k))window.location.assign("/admin/reports?"+new URLSearchParams(clean({...f,...patch,period:"daily"})));
+    if(live&&["people","extra","net"].includes(k))router.push("/admin/reports?"+new URLSearchParams(clean({...f,...patch,period:"daily"})));
     else update(patch);
   }
   const title=live?l("الحضور اليوم","Attendance today"):l("مركز التقارير","Reports");
@@ -99,8 +102,8 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
       <div className="rp-line"><div className="admin-actions"><button aria-expanded={advanced} onClick={()=>expand(!advanced)}><SlidersHorizontal size={16}/>{t("field_filters")}</button><button onClick={()=>reset(start)}>{t("clear_filters")}</button></div>
         <bdi dir="ltr">{live?today:from+" — "+to}</bdi></div>
     </section>
-    {(fault||planning.error||policy.error)&&<Notice message={fault||planning.error||policy.error}/>}
-    <QueryState query={q}>{doc&&<>
+    {(fault||planning.error||policy.error)&&<Notice message={fault||planning.error||policy.error} retry={policy.error?policy.reload:planning.error?planning.reload:undefined}/>}
+    {!policy.error&&<QueryState query={q}>{doc&&<>
       {!exceptional&&<div className={"rp-metrics"+(live?" rp-live":"")}>{(live?["total","waiting","open","late_count","early_count","missing","outside","absences"]:["people","total","absences","late_count","net","extra"]).map(k=><button key={k} onClick={()=>drill(k)}>
         <span>{k==="total"&&live?label("present"):k==="absences"&&live?label("absent"):label(k)}</span>
         <strong dir="ltr">{durationKeys.includes(k)?duration(doc.stats[k]):doc.stats[k]}</strong></button>)}</div>}
@@ -116,7 +119,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
             {checked&&<><button aria-label={l("تقديم","Earlier")} disabled={!i} onClick={()=>move(-1)}><ArrowUp size={13}/></button><button aria-label={l("تأخير","Later")} disabled={i===doc.keys.length-1} onClick={()=>move(1)}><ArrowDown size={13}/></button></>}</div>;
         })}<button onClick={()=>update({columns:""})}>{l("الافتراضي","Reset")}</button></div>}
         <div className="admin-table-scroll rp-scroll"><table className="admin-table"><thead><tr>{doc.columns.map((v:string,i:number)=><th key={i}><button onClick={()=>update({sort:doc.keys[i],order:f.sort===doc.keys[i]&&f.order==="asc"?"desc":"asc"})}>{v}{f.sort===doc.keys[i]&&(f.order==="asc"?" ↑":" ↓")}</button></th>)}</tr></thead>
-          <tbody>{doc.rows.map((row:any[],i:number)=><tr key={i}>{row.map((v,j)=><td key={j}>{doc.keys[j]==="name"&&doc.ids[i]&&admin?<button className="rp-name" onClick={()=>live?window.location.assign("/admin/reports?type=employee&employee="+doc.ids[i]):update({employee:doc.ids[i],type:"employee",status:f.type==="absence"?"absent":""})}>{v}</button>:<bdi>{v??"—"}</bdi>}</td>)}</tr>)}</tbody>
+          <tbody>{doc.rows.map((row:any[],i:number)=><tr key={i}>{row.map((v,j)=><td key={j}>{doc.keys[j]==="name"&&doc.ids[i]&&admin?<button className="rp-name" onClick={()=>live?router.push("/admin/reports?type=employee&employee="+doc.ids[i]):update({employee:doc.ids[i],type:"employee",status:f.type==="absence"?"absent":""})}>{v}</button>:<bdi>{v??"—"}</bdi>}</td>)}</tr>)}</tbody>
           {!!doc.total&&!exceptional&&<tfoot><tr>{doc.keys.map((k:string,i:number)=><td key={k}>{!i?l("الإجمالي","Totals"):doc.stats[k]==null?"":durationKeys.includes(k)?duration(doc.stats[k]):doc.stats[k]+(k==="rate"?"%":"")}</td>)}</tr></tfoot>}
         </table></div>
         {!doc.total&&<p>{l("لا توجد سجلات مطابقة","No matching records")}</p>}
@@ -129,7 +132,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
         {admin&&!exceptional&&within&&<button disabled={!!busy} onClick={()=>download("xlsx","bundle")}>{l("ملف الشهر · ٨ أوراق","Monthly workbook · 8 sheets")}</button>}</div>
         <label className="admin-checkbox"><input type="checkbox" checked={sign} onChange={e=>signature(e.target.checked)}/>{l("توقيع الاعتماد","Signature line")}</label>
       </section>
-    </>}</QueryState>
+    </>}</QueryState>}
     <Saved parameters={f} apply={reset}/>
     {admin&&!live&&within&&<Payroll key={from+to} from={from} to={to} select={r=>{update({...r,period:"custom"});q.reload();}}/>}
   </AdminPage>;

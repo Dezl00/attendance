@@ -110,7 +110,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const v=prefs.parse(body);await db.query("UPDATE users SET locale=$2,theme=$3 WHERE id=$1",[a.id,v.locale,v.theme]);return ok(v);
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
-  if(route==="dashboard" && get)return ok(await dashboard(db,a));
+  if(route==="dashboard" && get)return ok(await dashboard(db,a,url.searchParams.get("view")==="overview"));
   if(route==="contracts" && get){
     admin(a);
     const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")??1);
@@ -127,7 +127,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       FROM notification_announcements WHERE created_by IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $1`,[listing(url)])).rows);
   }
   if(route==="notifications" && get) {
-    const rows=(await db.query("SELECT id,title,body,image_url,created_at,read_at,destination FROM notifications WHERE recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $2",[a.id,listing(url)])).rows;
+    const preview=url.searchParams.get("inbox")==="1"&&url.searchParams.get("view")==="preview";
+    const rows=(await db.query("SELECT id,title,body,image_url,created_at,read_at,destination FROM notifications WHERE recipient_id=$1 ORDER BY created_at DESC,id DESC LIMIT $3 OFFSET $2",[a.id,listing(url),preview?5:80])).rows;
     if(url.searchParams.get("inbox")!=="1")return ok(rows);
     const {unread}=await one(db,"SELECT count(*)::int AS unread FROM notifications WHERE recipient_id=$1 AND read_at IS NULL",[a.id]);
     return ok({rows,unread});
@@ -261,8 +262,13 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     }
     if(!id && get) {
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
-      return ok((await db.query(`SELECT ${employeeFields},allow_multiple_devices,
-        (SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions
+      const view=url.searchParams.get("view");
+      const sessions="(SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions";
+      const list="id,name,role,phone,employee_type,active,attendance_enabled,account_ready";
+      // Keep the original full response for mobile and existing API clients.
+      const fields=view==="options"?"id,name,role":view==="list"?list:
+        view==="devices"?list+","+sessions:employeeFields+",allow_multiple_devices,"+sessions;
+      return ok((await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
         AND (NOT $5::boolean OR account_ready=false) ORDER BY name,id LIMIT 80 OFFSET $6`,["%"+search+"%",type,active,role,withoutLogin,listing(url)])).rows);
@@ -313,7 +319,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(route==="attendance/week"&&get){
     const p=await currentPolicy(db),day=riyadhDay();
-    return ok((await db.query(`SELECT d::date::text day,w.shift_start,w.shift_end,w.rest,w.leave_type,w.holiday
+    return ok((await db.query(`SELECT d::date::text AS day,w.shift_start,w.shift_end,w.rest,w.leave_type,w.holiday
       FROM generate_series($1::date-((extract(dow from $1::date)::int+7-$2::int)%7),$1::date+6-((extract(dow from $1::date)::int+7-$2::int)%7),interval '1 day') d
       CROSS JOIN LATERAL work_plan($3,d::date,null,$4) w ORDER BY d`,[day,p.week_start,a.id,p.id])).rows);
   }
@@ -356,6 +362,13 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     try{await sendUserNotification(db,recipient,{destination:"corrections",title:r.approve?"تمت الموافقة على طلب التصحيح":"تم رفض طلب التصحيح",body:r.reason});}
     catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
     return ok();
+  }
+  if(route==="planning"&&get&&url.searchParams.get("view")==="filters"){
+    admin(a);
+    return ok({
+      sites:(await db.query("SELECT p.id,p.name FROM projects p WHERE EXISTS(SELECT 1 FROM site_rules WHERE project_id=p.id) ORDER BY p.name")).rows,
+      employees:(await db.query("SELECT id,name,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name")).rows
+    });
   }
   if(route==="planning"&&(get||post))return ok(await planning(db,a,get?undefined:body));
   if(route==="payroll"&&(get||post))return ok(await payroll(db,a,Object.fromEntries(url.searchParams),get?undefined:body));

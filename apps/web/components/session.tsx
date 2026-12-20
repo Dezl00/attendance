@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createQueryCache, QueryContext, api, type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 
@@ -10,10 +10,13 @@ const SessionContext=createContext<Session|null>(null);
 export function useSession(){const s=useContext(SessionContext);if(!s)throw Error("Session required");return s;}
 export function SessionProvider({initial,device,expires,children}:{initial:Profile;device:string;expires:number;children:ReactNode}) {
   const [user,updateUser]=useState(initial),[online,setOnline]=useState(true),[syncVersion,bump]=useState(0);
-  const [cache]=useState(createQueryCache);
+  const cache=useMemo(()=>createQueryCache(),[user.id,user.role]);
   useEffect(()=>{
-    window.addEventListener("attendance:changed",cache.clear);
-    return ()=>{window.removeEventListener("attendance:changed",cache.clear);cache.clear();};
+    const changed=(event:Event)=>cache.invalidate((event as CustomEvent<string>).detail);
+    const channel=typeof BroadcastChannel!=="undefined"?new BroadcastChannel("attendance-session"):null;
+    if(channel)channel.onmessage=()=>{cache.clear();location.reload();};
+    window.addEventListener("attendance:changed",changed);
+    return ()=>{channel?.close();window.removeEventListener("attendance:changed",changed);cache.clear();};
   },[cache,user.id,user.role]);
   const {applyLocale}=useWorkspace();
   useEffect(()=>{
@@ -32,7 +35,8 @@ export function SessionProvider({initial,device,expires,children}:{initial:Profi
         const queue=await window.attendanceStore.queue(user.id);
         if(queue.some(e=>e.state==="waiting" || e.state==="review")){
           const current=await api<Profile>("me");if(current.id!==user.id)return;
-          await window.attendanceStore.flush(user.id);if(!disposed)bump(v=>v+1);
+          try{await window.attendanceStore.flush(user.id);}
+          finally{if(!disposed){cache.clear();bump(v=>v+1);}}
         }
       }catch{/* Each saved item remains available for the next attempt. */}
       finally{inFlight=false;}
@@ -40,7 +44,7 @@ export function SessionProvider({initial,device,expires,children}:{initial:Profi
     const visible=()=>{if(!document.hidden)void sync();};
     void sync();window.addEventListener("online",sync);window.addEventListener("offline",sync);document.addEventListener("visibilitychange",visible);
     return()=>{disposed=true;window.removeEventListener("online",sync);window.removeEventListener("offline",sync);document.removeEventListener("visibilitychange",visible);};
-  },[user.id,user.change_required]);
+  },[cache,user.id,user.change_required]);
   useEffect(()=>{
     let active=true;
     const reconcile=async()=>{try{const profile=await api<Profile>("me");if(active && profile.id===user.id){updateUser(profile);if(!profile.has_vehicles&&profile.role==="employee"&&location.pathname==="/vehicles")location.replace("/");}}catch{/* Retry on the next foreground event. */}};
@@ -48,5 +52,5 @@ export function SessionProvider({initial,device,expires,children}:{initial:Profi
     window.addEventListener("vehicle-assignment",reconcile);document.addEventListener("visibilitychange",visible);
     return()=>{active=false;window.removeEventListener("vehicle-assignment",reconcile);document.removeEventListener("visibilitychange",visible);};
   },[user.id]);
-  return <SessionContext.Provider value={{user,device,online,updateUser,syncVersion,refresh:()=>bump(v=>v+1)}}><QueryContext.Provider value={user.role==="employee"?null:cache}>{children}</QueryContext.Provider></SessionContext.Provider>;
+  return <SessionContext.Provider value={{user,device,online,updateUser,syncVersion,refresh:()=>{cache.clear();bump(v=>v+1);}}}><QueryContext.Provider value={cache}>{children}</QueryContext.Provider></SessionContext.Provider>;
 }

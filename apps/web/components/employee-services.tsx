@@ -55,7 +55,7 @@ export function Salaries({admin=false}:{admin?:boolean}){
   const [cycleStart]=periodRange("cycle",today,policy.data?.payroll_day??1,policy.data?.week_start??6);
   const [search,setSearch]=useState(""),[employee,setEmployee]=useState("");
   const term=useDebounced(search);
-  const employees=useData<Row[]>(admin?"employees?role=employee&q="+encodeURIComponent(term):null);
+  const employees=useData<Row[]>(admin?"employees?view=options&role=employee&q="+encodeURIComponent(term):null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;setBusy(true);setError("");setNotice("");
     try{await api("salaries","POST",Object.fromEntries(new FormData(form)));list.reload();setNotice("saved");}

@@ -9,7 +9,7 @@ import { LoadingShapes } from "./loading-shapes";
 export function NotificationMenu(){
   const [open,setOpen]=useState(false),[error,setError]=useState(false),[busy,setBusy]=useState(false);
   const root=useRef<HTMLDivElement>(null);
-  const query=useData<{rows:Row[];unread:number}>("notifications?inbox=1"),{locale,tr}=useWorkspace(),ar=locale==="ar";
+  const query=useData<{rows:Row[];unread:number}>("notifications?inbox=1&view=preview"),{locale,tr}=useWorkspace(),ar=locale==="ar";
   const title=ar?"الإشعارات":"Notifications";
   useEffect(()=>{
     if(!open)return;

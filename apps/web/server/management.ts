@@ -78,13 +78,13 @@ export async function devices(db:DB,a:Auth,user:string) {
   return {role:account.role,allow_multiple_devices:account.role!=="employee" || account.allow_multiple_devices,devices:(await db.query("SELECT id,label,platform,version,linked_at,unbound_at,last_seen,ip FROM devices WHERE user_id=$1 ORDER BY linked_at DESC",[user])).rows,
     sessions:(await db.query("SELECT id,device_id,created_at,revoked_at,(revoked_at IS NULL) AS active FROM sessions WHERE user_id=$1 ORDER BY created_at DESC",[user])).rows};
 }
-export async function dashboard(db:DB,a:Auth) {
+export async function dashboard(db:DB,a:Auth,overview=false) {
   admin(a); const today=riyadhDay();
   const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled) employees,
     (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active) active,
     count(*)::int checked_in,count(out_at)::int completed,count(*) FILTER(WHERE out_at IS NULL)::int open,
     count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM corrections c JOIN users eu ON eu.id=c.user_id WHERE c.status='review' AND eu.role='employee' AND eu.attendance_enabled AND eu.active) pending,
-    (SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE eu.role='employee' AND eu.attendance_enabled AND eu.active) total_events,
+    ${overview?"":"(SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE eu.role='employee' AND eu.attendance_enabled AND eu.active) total_events,"}
     0 absent
     FROM attendance r JOIN users u ON u.id=r.user_id WHERE r.work_day=$1 AND u.role='employee' AND u.attendance_enabled AND u.active`,[today]);
   stats.absent=(await dailyFacts(db,today,today)).filter(r=>r.status==="absent").length;

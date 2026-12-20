@@ -26,7 +26,7 @@ export function AppShell({children}:{children:ReactNode}){
     {!(user.role!=="employee"&&!user.change_required&&(path.startsWith("/admin")||path==="/account"||path==="/notifications"||path==="/vehicles"))&&<><header className="topbar"><Link className="header-brand" href={user.change_required?"/account":user.role==="employee"?"/":"/admin"} aria-label="Beyond Attendance"><Logo showName={false}/></Link><div className="header-date"><HeaderTime/><span>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"short",year:"numeric"})}</span></div><NotificationMenu/></header>
     <nav className="navigation" aria-label={t.menu}>{nav.map(({href,key,icon:Icon})=>{
       const active=path===href || href==="/admin" && path.startsWith("/admin/") || href==="/more" && ["/calendar","/week","/corrections","/sync","/account"].includes(path);
-      return <Link key={href} href={href} scroll={false} aria-current={active?"page":undefined}><Icon size={20} aria-hidden="true"/><span>{tr(key)}</span></Link>;
+      return <Link key={href} href={href} prefetch={user.role==="employee"&&path!==href} scroll={false} aria-current={active?"page":undefined}><Icon size={20} aria-hidden="true"/><span>{tr(key)}</span></Link>;
     })}<span className="zone"><Clock3 size={15}/>{t.zone} <bdi>UTC+3</bdi></span></nav></>}
     <main id="content" tabIndex={-1}>{children}</main>{locationPermissionPromptEnabled&&<LocationPermissionGate/>}</div>;
 }

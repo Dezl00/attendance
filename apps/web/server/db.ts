@@ -41,10 +41,11 @@ export async function migrate() {
   await db.transaction(async tx => {
     await tx.query("CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY, checksum text NOT NULL)");
     await tx.query("LOCK TABLE schema_migrations IN EXCLUSIVE MODE");
+    const applied = new Map((await tx.query("SELECT version,checksum FROM schema_migrations")).rows.map(row=>[row.version,row.checksum]));
     for (const {version,sql} of migrations) {
-      const previous = (await tx.query("SELECT checksum FROM schema_migrations WHERE version=$1",[version])).rows[0];
+      const previous = applied.get(version);
       const checksum = digest(sql.replaceAll("\r\n","\n"));
-      if (previous) { if (previous.checksum !== checksum) throw new Error(`Migration ${version} checksum mismatch`); continue; }
+      if (previous !== undefined) { if (previous !== checksum) throw new Error(`Migration ${version} checksum mismatch`); continue; }
       if (version === 20) {
         const { settlePendingOfflineEvents } = await import("./attendance");
         await settlePendingOfflineEvents(tx);

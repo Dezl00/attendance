@@ -81,9 +81,9 @@ const groups=[
   {title:["إدارة النظام","System"],items:[17,9,10,12,13,11]},
 ];
 const warm:Record<string,string>={
-  "":"dashboard",employees:"employees?q=&type=&active=&without_login=&page=1&role=employee",
-  administrators:"employees?q=&type=&active=&without_login=&page=1&role=admin",
-  contracts:"contracts?q=&profession=&status=&page=1",projects:"projects?all=1",devices:"employees?q=&page=1",leaves:"leaves?all=1",
+  "":"dashboard?view=overview",employees:"employees?q=&type=&active=&without_login=&page=1&role=employee&view=list",
+  administrators:"employees?q=&type=&active=&without_login=&page=1&role=admin&view=list",
+  contracts:"contracts?q=&profession=&status=&page=1",projects:"projects?all=1",devices:"employees?q=&page=1&view=devices",leaves:"leaves?all=1",
   policy:"policy",reviews:"corrections?all=1&page=1",exceptions:"exceptions?page=1",
   adjustments:"adjustments?page=1",audit:"audit?employee=&page=1",vehicles:"vehicles?state=all&page=1",
   complaints:"complaints?all=1",salaries:"salaries?all=1",notifications:"notifications/sent?page=1",
@@ -94,6 +94,9 @@ export function AdminLayout({children}:{children:ReactNode}) {
   const [term,setTerm]=useState(""),[open,setOpen]=useState(false);
   const nav=useRef<HTMLElement>(null),trigger=useRef<HTMLButtonElement>(null),prefetch=usePrefetch();
   const router=useRouter();
+  const hover=useRef<number|undefined>(undefined);
+  const cancelWarm=()=>window.clearTimeout(hover.current);
+  useEffect(()=>()=>window.clearTimeout(hover.current),[]);
   const ar=locale==="ar", searchLabel=ar?"بحث في القائمة":"Search navigation";
   async function preference(kind:"theme"|"locale"){
     if(saving)return;setSaving(true);setPrefError(false);
@@ -124,9 +127,15 @@ export function AdminLayout({children}:{children:ReactNode}) {
           {items.filter(matches).map(i=>{
             const [slug]=adminSections[i],href=slug?"/admin/"+slug:"/admin",Icon=adminIcons[i];
             const active=path===href||(slug&&path.startsWith(href+"/"))||(slug==="vehicles"&&path==="/vehicles");
-            const prepare=()=>{if(!active){router.prefetch(href);prefetch(warm[slug]);}};
+            const prepare=()=>{
+              cancelWarm();
+              if(active)return;
+              router.prefetch(href);
+              prefetch(warm[slug]);
+            };
             return <Link key={href} href={href} scroll={false} onClick={()=>{setOpen(false);setTerm("");}}
-              onMouseEnter={prepare} onFocus={prepare} onTouchStart={prepare}
+              prefetch={["attendance","reports","employees","projects"].includes(slug)} onMouseEnter={()=>{cancelWarm();hover.current=window.setTimeout(prepare,120);}}
+              onMouseLeave={cancelWarm} onFocus={prepare} onTouchStart={prepare}
               aria-current={active?"page":undefined}><Icon size={18} strokeWidth={1.7}/><span>{labels[i]}</span></Link>;
           })}
         </section>)}
@@ -179,7 +188,7 @@ export function useDebounced(value:string) {
 }
 export function EmployeePicker({value,onChange,required=false}:{value:string;onChange:(id:string)=>void;required?:boolean}) {
   const t=useLabels(),[search,setSearch]=useState(""),q=useDebounced(search);
-  const users=useData<Row[]>("employees?q="+encodeURIComponent(q));
+  const users=useData<Row[]>("employees?view=options&q="+encodeURIComponent(q));
   const selected=useData<Row>(value && !users.data?.some(u=>u.id===value)?"employees/"+value:null);
   return <div className="employee-picker"><Field label={t("user_id")}>
     <SearchSelect value={value} onChange={e=>onChange(e.target.value)} onSearch={setSearch} loading={search!==q||(!users.data&&!users.error)} required={required}>

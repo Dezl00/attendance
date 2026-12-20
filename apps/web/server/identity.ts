@@ -44,12 +44,12 @@ export async function protectTarget(db: DB, a: Auth, id: string) {
 const cookie = (r: Request, name: string) => r.headers.get("cookie")?.split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1);
 export const deviceKey = (r: Request, mobile: boolean) => mobile ? r.headers.get("x-installation") : cookie(r,"ba-device");
 const ipOf = (r: Request) => process.env.TRUST_PROXY === "1" ? (r.headers.get("x-real-ip") ?? r.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim().slice(0,70) : "";
-export async function authenticate(tx: DB, req: Request, write = false): Promise<Auth> {
+export async function authenticate(tx: DB, req: Request, write = false): Promise<Auth & {expires_at:Date}> {
   const mobile = req.headers.has("authorization");
   const token = mobile ? req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1] : cookie(req,"ba-session");
   const key = deviceKey(req,mobile);
   requireThat(token && key && key.length===43,401,"login_required");
-  const row = await one(tx,`SELECT u.id,u.role,u.change_required,u.locale,d.id AS device,s.id AS session,
+  const row = await one(tx,`SELECT u.id,u.role,u.change_required,u.locale,d.id AS device,s.id AS session,s.expires_at,
     (d.last_seen IS NULL OR d.last_seen < now()-interval '5 minutes') AS touch_device
     FROM users u JOIN sessions s ON s.user_id=u.id JOIN devices d ON d.id=s.device_id
     WHERE s.token_hash=$1 AND d.key_hash=$2 AND d.unbound_at IS NULL AND s.revoked_at IS NULL
@@ -57,7 +57,7 @@ export async function authenticate(tx: DB, req: Request, write = false): Promise
   requireThat(row,401,"login_required");
   const {touch_device, ...auth} = row;
   if (touch_device) await tx.query("UPDATE devices SET last_seen=now() WHERE id=$1 AND (last_seen IS NULL OR last_seen < now()-interval '5 minutes')",[row.device]);
-  return auth as Auth;
+  return auth as Auth & {expires_at:Date};
 }
 export const loginSchema = z.object({phone:phoneInput,password:z.string().min(1).max(128),label:z.string().trim().max(120).optional(),version:z.string().max(40).optional()});
 export async function login(req: Request, input: z.infer<typeof loginSchema>, mobile: boolean) {

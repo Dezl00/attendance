@@ -14,7 +14,7 @@ export default async function WorkspaceLayout({ children }: { children: React.Re
     const db=await store(),auth=await authenticate(db,request);
     await ensureNotificationSchema();
     profile=await one(db,"SELECT "+safeFields+",EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1) AS has_vehicles FROM users WHERE id=$1",[auth.id]) as Profile;
-    device=auth.device;expires=+new Date((await one(db,"SELECT expires_at FROM sessions WHERE id=$1",[auth.session])).expires_at);
+    device=auth.device;expires=+new Date(auth.expires_at);
   }catch(err){if(err instanceof Problem && err.status===401)redirect("/login");throw err;}
   return <SessionProvider initial={profile} device={device} expires={expires}><AppShell>{children}</AppShell></SessionProvider>;
 }

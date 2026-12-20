@@ -124,8 +124,10 @@ export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,reci
   const targets=(await db.query("SELECT pt.user_id,pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"],recipient:String(r.user_id)}));
   const campaign=await one(db,`INSERT INTO notification_announcements(created_by,title,body,image_url,audience,recipient_count,device_count)
     VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[actor,input.title,input.body,input.imageUrl||null,audience,recipients.length,targets.length]);
-  const entries=new Map<string,string>();
-  for(const recipient of recipients){const inserted=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id,campaign_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",[input.title,input.body,input.imageUrl||null,actor,recipient.id,campaign.id])).rows[0];entries.set(String(recipient.id),String(inserted.id));}
+  const inserted=await db.query(`INSERT INTO notifications(title,body,image_url,created_by,recipient_id,campaign_id)
+    SELECT $1,$2,$3,$4,recipient,$6 FROM unnest($5::uuid[]) AS r(recipient)
+    RETURNING id,recipient_id`,[input.title,input.body,input.imageUrl||null,actor,recipients.map(r=>r.id),campaign.id]);
+  const entries=new Map(inserted.rows.map(row=>[String(row.recipient_id),String(row.id)]));
   const campaignTargets=targets.map(target=>({...target,notificationId:entries.get(String(target.recipient))}));
   const result=await sendToTargets(db,campaignTargets,input);
   await db.query("UPDATE notification_announcements SET sent_devices=$2,failed_devices=$3,removed_devices=$4,accepted_people=$5 WHERE id=$1",[campaign.id,result.sent,result.failed,result.removed,result.people]);

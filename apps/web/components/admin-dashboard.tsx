@@ -83,7 +83,7 @@ function DistributionChart({rows}:{rows:Distribution[]}){
 
 export function Dashboard(){
   const {locale}=useWorkspace(),t=useLabels(),ar=locale==="ar";
-  const query=useData<Summary>("dashboard"),data=query.data,s=data?.stats;
+  const query=useData<Summary>("dashboard?view=overview"),data=query.data,s=data?.stats;
   const metrics:[string,number,LucideIcon,string,string][] = !s?[]:[
     [t("stat_active"),s.active,UsersRound,"blue","employees"],
     [t("checked_in"),s.checked_in,UserCheck,"teal","attendance?status=present"],

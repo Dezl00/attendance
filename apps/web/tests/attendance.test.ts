@@ -42,6 +42,15 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.deepEqual(overview[path],await expect(request(path,"GET",undefined,ownerMobile)));
   }
   await expect(request("session/overview"),401);
+  await t.test("weekly schedule and exception reports return usable dates",async()=>{
+    const week=await expect(request("attendance/week","GET",undefined,browser));
+    assert.equal(week.length,7);
+    assert.ok(week.some((row:any)=>row.day===riyadhDay()));
+    for(const type of ["corrections","anomalies"]){
+      const report=await expect(request("reports?type="+type,"GET",undefined,browser));
+      assert.deepEqual(report.rows,[]);
+    }
+  });
   const ownerAgain=await expect(request("auth/mobile","POST",{phone:ownerPhone,password},ownerMobile));
   await expect(request("me","GET",undefined,ownerMobile),401);
   ownerMobile.authorization="Bearer "+ownerAgain.token;
@@ -60,6 +69,23 @@ test("one database serves native and browser workflows with audited decisions",a
   assert.equal(alice.change_required,false);assert.ok(!("employee_no" in alice));
   const adminEmployees=await expect(request("employees","GET",undefined,browser));
   assert.ok(!("employee_no" in adminEmployees[0]));
+  await t.test("web projections preserve API defaults and omit unused personal data",async()=>{
+    const get=(path:string)=>expect(request(path,"GET",undefined,browser));
+    const list=await get("employees?role=employee&view=list");
+    const row=list.find((person:any)=>person.id===alice.id);
+    assert.equal(row.name,alice.name);
+    assert.ok(!("bank_account" in row)&&!("active_sessions" in row));
+    assert.ok("bank_account" in adminEmployees[0]);
+    assert.ok("active_sessions" in (await get("employees?view=devices"))[0]);
+    assert.deepEqual(Object.keys((await get("employees?view=options"))[0]).sort(),["id","name","role"]);
+    const full=await get("dashboard"),overview=await get("dashboard?view=overview");
+    assert.ok("total_events" in full.stats);
+    delete full.stats.total_events;
+    assert.deepEqual(overview,full);
+    const filters=await get("planning?view=filters");
+    assert.deepEqual(Object.keys(filters).sort(),["employees","sites"]);
+    assert.equal(filters.employees.find((u:any)=>u.id===alice.id).department,alice.department);
+  });
   const waitingId=randomUUID();
   await db.query("INSERT INTO users(id,employee_no,name,phone,employee_type,role,active,account_ready,password_hash,change_required) VALUES($1,'00000009','No Phone',NULL,'worker','employee',false,false,$2,false)",[waitingId,await hashPassword(randomBytes(24).toString("hex"))]);
   const waiting=await expect(request(`employees/${waitingId}`,"GET",undefined,browser));
@@ -128,7 +154,7 @@ test("one database serves native and browser workflows with audited decisions",a
   await expect(request("projects/"+editable.id,"PATCH",{active:true},browser),404);
   const day=riyadhDay();
   if(new Date(day+"T12:00:00Z").getUTCDay()===5)await expect(request("exceptions","POST",{user_id:alice.id,work_day:day,kind:"friday_work",reason:"approved shift"},browser));
-  await expect(request("planning","POST",{action:"assign",user_id:alice.id,project_id:B.id,starts:day,ends:day,days_off:[]},browser));
+  await expect(request("planning","POST",{action:"assign",user_id:alice.id,project_id:B.id,starts:day,ends:day,days_off:[]},browser),422);
   await expect(request("planning","GET",undefined,mobile),403);
   const event=(kind:string,p=A)=>({id:randomUUID(),kind,latitude:p.latitude,longitude:p.longitude,accuracy:5,client_at:new Date().toISOString()});
   const send=(body:any)=>expect(request("attendance/events","POST",body,mobile));
@@ -139,6 +165,9 @@ test("one database serves native and browser workflows with audited decisions",a
   assert.equal((await send(event("in"))).reason,"already_open");
   await expect(request("attendance/events","POST",{...e,latitude:1},mobile),409);
   await expect(request("attendance/events","POST",{...e,user_id:owner.id},mobile),403);
+  assert.equal((await send(event("out",B))).reason,"invalid_time");
+  // Simulate a shift that has already passed the minimum 15-minute checkout delay.
+  await db.query("UPDATE attendance SET in_at=in_at-interval '16 minutes' WHERE in_event=$1",[e.id]);
   await t.test("legacy offline checkout is settled once during upgrade", async () => {
     await db.transaction(async tx => {
       await tx.query("SAVEPOINT legacy_fixture");
@@ -160,14 +189,15 @@ test("one database serves native and browser workflows with audited decisions",a
   assert.equal((await send(event("in"))).reason,"duplicate_day");
   assert.equal((await send({...exit,offline:true})).status,"approved");
   const snapshot=await one(db,"SELECT schedule,raw_late_minutes FROM attendance WHERE user_id=$1 AND work_day=$2",[alice.id,day]);
-  assert.equal(snapshot.schedule.assigned,B.id);
+  assert.equal(snapshot.schedule.assigned,null);
   assert.equal(snapshot.schedule.shift_start.slice(0,5),A.start_time.slice(0,5));
   const report=await expect(request("reports?from="+day+"&employee="+alice.id,"GET",undefined,browser));assert.equal(report.total,1);
   await expect(request("reports?employee="+owner.id,"GET",undefined,mobile),403);
   await expect(request("reports?format=xlsx","GET",undefined,mobile),403);
   let pol=await expect(request("policy","GET",undefined,browser));
+  const policyCount=(await expect(request("policy/history","GET",undefined,browser))).length;
   for(const late_enabled of [false,true]) await expect(request("policy","PATCH",{...pol,late_enabled,reason:"QA policy transition"},browser));
-  assert.equal((await expect(request("policy/history","GET",undefined,browser))).length,3);
+  assert.equal((await expect(request("policy/history","GET",undefined,browser))).length,policyCount+2);
   const customized=await expect(request("policy","PATCH",{payroll_day:26,break_threshold:180,late_mode:"excess",days_off:[4,5],sick_proof:false,reason:"Test policy fields"},browser));
   assert.equal(customized.payroll_day,26);assert.deepEqual(customized.days_off,[4,5]);
   await expect(request("salaries","POST",{user_id:alice.id,period:"2026-11-26",amount:"5000",note:"Payroll-cycle test"},browser));
@@ -285,6 +315,9 @@ test("one database serves native and browser workflows with audited decisions",a
     try{
       const manual=await expect(request("notifications/send","POST",{title:"Test",body:"Test",imageUrl:"https://example.com/image.png"},browser));
       assert.equal(manual.recipients,1);assert.equal(manual.failed,1);
+      const inbox=await expect(request("notifications?inbox=1","GET",undefined,browser));
+      const preview=await expect(request("notifications?inbox=1&view=preview","GET",undefined,browser));
+      assert.deepEqual(preview.rows,inbox.rows.slice(0,5));assert.equal(preview.unread,inbox.unread);
       await pushTest.test("leave requests validate proof, notify administrators, and send private decisions to employees",async()=>{
         const employeeToken="employee:"+"b".repeat(60);
         await expect(request("push/token","POST",{token:employeeToken,platform:"android"},newDevice));

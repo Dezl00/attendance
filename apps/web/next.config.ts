@@ -3,6 +3,8 @@ import path from "node:path";
 
 const config:NextConfig={
   poweredByHeader:false,
+  // Workspace pages are shells. Their API data has independent, shorter lifetimes.
+  experimental:{staleTimes:{dynamic:120}},
   turbopack:{root:path.resolve(process.cwd())},
   serverExternalPackages:["pg","@electric-sql/pglite","pdfkit","exceljs"],
   outputFileTracingIncludes:{"/api/**":["./server/report-assets/**/*","./database/**/*.sql","./node_modules/pdfkit/js/data/**/*"]},

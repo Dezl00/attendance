@@ -47,7 +47,7 @@ export function ContractsPage(){
     </section>
     <section className="admin-card contract-table-card"><QueryState query={query}>
       <Grid headers={["name","national_id","contract_start","contract_end","status"].map(t)} rows={(data?.rows??[]).map(row=>[
-        <Link key={row.id} href={`/admin/employees/${row.id}`}>{row.name}</Link>,
+        <Link prefetch={false} key={row.id} href={`/admin/employees/${row.id}`}>{row.name}</Link>,
         row.national_id?<bdi key="national-id">{row.national_id}</bdi>:"—",
         <time key="start" dateTime={row.contract_start||undefined}>{dateLabel(row.contract_start)}</time>,
         <time key="end" dateTime={row.contract_end||undefined}>{dateLabel(row.contract_end)}</time>,
