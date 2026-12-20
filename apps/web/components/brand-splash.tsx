@@ -16,13 +16,14 @@ export function BrandSplash({ children, ready = true }: { children: ReactNode; r
     const finish = () => {
       if (current) setPhase(window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "done" : "exiting");
     };
+    const deadline=window.setTimeout(finish,450);
     void Promise.allSettled([document.fonts.ready, image?.decode()]).then(finish);
-    return () => { current = false; };
+    return () => { current = false; window.clearTimeout(deadline); };
   }, [ready, phase]);
 
   useEffect(() => {
     if (phase !== "exiting") return;
-    const timer = window.setTimeout(() => setPhase("done"), 180);
+    const timer = window.setTimeout(() => setPhase("done"), 120);
     return () => window.clearTimeout(timer);
   }, [phase]);
 

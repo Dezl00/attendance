@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { useViewState } from "./session";
 import { useState } from "react";
 import { ArrowUpRight, ChartSpline, Clock3, ClipboardCheck, UsersRound, UserCheck, UserX, type LucideIcon } from "lucide-react";
 import { useData } from "../lib/client";
@@ -83,9 +84,10 @@ function DistributionChart({rows}:{rows:Distribution[]}){
 
 export function Dashboard(){
   const {locale}=useWorkspace(),t=useLabels(),ar=locale==="ar";
+  const [analysis,showAnalysis]=useViewState("dashboard.analysis",false);
   const query=useData<Summary>("dashboard?view=overview"),data=query.data,s=data?.stats;
   const metrics:[string,number,LucideIcon,string,string][] = !s?[]:[
-    [t("stat_active"),s.active,UsersRound,"blue","employees"],
+    [t("stat_active"),s.active,UsersRound,"blue","employees?scope=attendance"],
     [t("checked_in"),s.checked_in,UserCheck,"teal","attendance?status=present"],
     [ar?"الغياب":"Absent",s.absent,UserX,"red","attendance?status=absent"],
     [t("pending"),s.pending,ClipboardCheck,"amber","reviews"],
@@ -94,8 +96,12 @@ export function Dashboard(){
     <QueryState query={query}>{data&&s&&<>
       <section className="dash-metrics" aria-label={t("metrics")}>{metrics.map(([name,value,Icon,color,slug])=>
         <Link href={"/admin/"+slug} key={slug}><i style={{color:"var(--"+color+")"}}><Icon size={21}/></i><div><span>{name}</span><strong>{value}</strong></div><ArrowUpRight size={16}/></Link>)}</section>
-      <div className="dash-grid"><Trend days={data.trend}/><DistributionChart rows={data.types}/></div>
-      <div className="dash-grid">
+      <div className="view-tabs" role="group" aria-label={t("dashboard")}>
+        <button aria-pressed={!analysis} onClick={()=>showAnalysis(false)}>{ar?"متابعة اليوم":"Today"}</button>
+        <button aria-pressed={analysis} onClick={()=>showAnalysis(true)}>{ar?"التحليل":"Analysis"}</button>
+      </div>
+      {analysis?<div className="dash-grid"><Trend days={data.trend}/><DistributionChart rows={data.types}/></div>:
+      <div className="dash-grid today-grid">
         <section className="dash-panel projects-panel">
           <header><h2>{t("project_summary")}</h2><Link href="/admin/projects">{t("projects")} <ArrowUpRight size={15}/></Link></header>
           {!data.projects.length?<p>{t("empty")}</p>:data.projects.slice(0,6).map(({name,count},i)=>
@@ -104,12 +110,12 @@ export function Dashboard(){
         <section className="dash-panel">
           <header><h2>{t("for_day")}</h2><Clock3 size={17}/></header>
           <ul className="dash-list">
-            <li><Link href="/admin/reports?type=missing_checkout">{t("open")}</Link><strong>{s.open}</strong></li>
+            <li><Link href="/admin/attendance?status=open">{t("open")}</Link><strong>{s.open}</strong></li>
             <li>{t("completed")}<strong>{s.completed}</strong></li>
             {s.late!=null&&<li><Link href="/admin/attendance?status=present&late_only=true">{t("late")}</Link><strong>{s.late}</strong></li>}
           </ul>
         </section>
-      </div>
+      </div>}
     </>}</QueryState>
   </AdminPage>;
 }

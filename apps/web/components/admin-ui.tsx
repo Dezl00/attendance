@@ -4,13 +4,13 @@ import { SearchSelect } from "./search-select";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bell,Menu,Search,X,Sun,Moon,Globe, Settings, Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
+import { Bell,PanelLeftClose,PanelLeftOpen,Menu,Search,X,Sun,Moon,Globe, Settings, Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, ApiError, usePrefetch, useData, type Row } from "../lib/client";
 import { translate } from "../lib/ui-text";
 import { format, dateOf, latinDigits } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
-import { useSession } from "./session";
+import { useSession,useViewState } from "./session";
 import { HeaderTime, Pane } from "./app-shell";
 import { NotificationMenu } from "./notification-menu";
 import { Logo, Breadcrumb } from "./common";
@@ -91,6 +91,7 @@ const warm:Record<string,string>={
 export function AdminLayout({children}:{children:ReactNode}) {
   const t=useLabels(),path=usePathname(),{user,updateUser}=useSession(),{locale,dark,today}=useWorkspace();
   const [saving,setSaving]=useState(false),[prefError,setPrefError]=useState(false);
+  const [folded,fold]=useViewState("navigation.folded",false);
   const [term,setTerm]=useState(""),[open,setOpen]=useState(false);
   const nav=useRef<HTMLElement>(null),trigger=useRef<HTMLButtonElement>(null),prefetch=usePrefetch();
   const router=useRouter();
@@ -115,10 +116,13 @@ export function AdminLayout({children}:{children:ReactNode}) {
   if (user.role==="employee") return <div className="content"><h1>{t("forbidden")}</h1><Link href="/">{t("back")}</Link></div>;
   const labels=adminSections.map(([slug,key])=>slug==="notifications"?(ar?"إشعارات المستخدمين":"User notifications"):t(key));
   const matches=(index:number)=>labels[index].toLowerCase().includes(term.trim().toLowerCase());
-  return <section className="admin-layout" data-open={open} onKeyDown={e=>{if(e.key==="Escape")setOpen(false);}}>
+  return <section className="admin-layout" data-open={open} data-folded={folded} onKeyDown={e=>{if(e.key==="Escape")setOpen(false);}}>
     {open&&<div className="nav-scrim" onClick={()=>setOpen(false)}/>}
     <aside className="admin-sidebar" id="admin-sidebar" ref={nav} aria-label={t("management")}>
       <div className="side-brand"><Link href="/admin" onClick={()=>setOpen(false)}><Logo showName={false}/></Link>
+        <button className="side-fold" aria-controls="admin-sidebar" aria-expanded={!folded}
+          aria-label={folded?(ar?"توسيع القائمة":"Expand navigation"):(ar?"اختصار القائمة":"Collapse navigation")}
+          onClick={()=>{setTerm("");fold(!folded)}}>{folded?<PanelLeftOpen size={20}/>:<PanelLeftClose size={20}/>}</button>
         <button className="drawer-button" onClick={()=>setOpen(false)} aria-label={t("close")}><X size={20}/></button></div>
       <label className="side-search"><Search size={16}/><input type="search" value={term} onChange={e=>setTerm(e.target.value)} aria-label={searchLabel} placeholder={searchLabel}/></label>
       <nav className="admin-navigation" aria-label={t("management")}>
@@ -133,7 +137,7 @@ export function AdminLayout({children}:{children:ReactNode}) {
               router.prefetch(href);
               prefetch(warm[slug]);
             };
-            return <Link key={href} href={href} scroll={false} onClick={()=>{setOpen(false);setTerm("");}}
+            return <Link key={href} href={href} title={folded?labels[i]:undefined} aria-label={labels[i]} scroll={false} onClick={()=>{setOpen(false);setTerm("");}}
               prefetch={["attendance","reports","employees","projects"].includes(slug)} onMouseEnter={()=>{cancelWarm();hover.current=window.setTimeout(prepare,120);}}
               onMouseLeave={cancelWarm} onFocus={prepare} onTouchStart={prepare}
               aria-current={active?"page":undefined}><Icon size={18} strokeWidth={1.7}/><span>{labels[i]}</span></Link>;
@@ -141,7 +145,7 @@ export function AdminLayout({children}:{children:ReactNode}) {
         </section>)}
         {!labels.some((_,i)=>matches(i))&&<p>{ar?"لا توجد نتائج":"No results"}</p>}
       </nav>
-      <Link href="/account" className="side-account" aria-current={path==="/account"?"page":undefined} onClick={()=>setOpen(false)}>
+      <Link href="/account" className="side-account" title={user.name} aria-label={ar?"إعدادات الحساب":"Account settings"} aria-current={path==="/account"?"page":undefined} onClick={()=>setOpen(false)}>
         <span>{user.name.trim().slice(0,1)}</span><div><strong>{user.name}</strong><small>{ar?"إعدادات الحساب":"Account settings"}</small></div><Settings size={17}/>
       </Link>
     </aside>
@@ -213,10 +217,10 @@ export function Pager({page,setPage,more}:{page:number;setPage:(n:number)=>void;
   return <div className="admin-pager"><button type="button" disabled={page<=1} onClick={()=>setPage(page-1)}>{t("previous")}</button>
     <span>{t("page")} {page}</span><button type="button" disabled={!more} onClick={()=>setPage(page+1)}>{t("next")}</button></div>;
 }
-export function Grid({headers,rows}:{headers:string[];rows:ReactNode[][]}) {
+export function Grid({headers,rows,variant}:{headers:string[];rows:ReactNode[][];variant?:"devices"|"contracts"}) {
   const t=useLabels();
   if(!rows.length)return <div className="admin-empty">{t("empty")}</div>;
-  return <div className="admin-table-scroll"><table className="admin-table"><thead><tr>{headers.map((h,i)=><th scope="col" key={i}>{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} data-title={headers[j]}>{typeof cell==="string"?latinDigits(cell):typeof cell==="number"?latinDigits(String(cell)):cell??"—"}</td>)}</tr>)}</tbody></table></div>;
+  return <div className="admin-table-scroll" data-variant={variant}><table className="admin-table"><thead><tr>{headers.map((h,i)=><th scope="col" key={i}>{h}</th>)}</tr></thead><tbody>{rows.map((row,i)=><tr key={i}>{row.map((cell,j)=><td key={j} data-title={headers[j]}>{typeof cell==="string"?latinDigits(cell):typeof cell==="number"?latinDigits(String(cell)):cell??"—"}</td>)}</tr>)}</tbody></table></div>;
 }
 export function AuditList({employee=""}:{employee?:string}) {
   const t=useLabels(),{locale}=useWorkspace(),[page,setPage]=useState(1);

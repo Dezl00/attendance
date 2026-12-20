@@ -3,7 +3,7 @@ import { SearchSelect } from "./search-select";
 
 import Link from "next/link";
 import { CircleAlert, CircleCheck, CircleX, FileText, Search } from "lucide-react";
-import { useState } from "react";
+import { useViewState } from "./session";
 import { useData, type Row } from "../lib/client";
 import { dateOf, format } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
@@ -20,7 +20,7 @@ function ContractBadge({row}:{row:Row}){
 
 export function ContractsPage(){
   const t=useLabels(),{locale}=useWorkspace();
-  const [search,setSearch]=useState(""),[profession,setProfession]=useState(""),[status,setStatus]=useState(""),[page,setPage]=useState(1);
+  const [search,setSearch]=useViewState("contracts.search",""),[profession,setProfession]=useViewState("contracts.profession",""),[status,setStatus]=useViewState("contracts.status",""),[page,setPage]=useViewState("contracts.page",1);
   const term=useDebounced(search),params=new URLSearchParams({q:term,profession,status,page:String(page)});
   const query=useData<Overview>("contracts?"+params.toString());
   const data=query.data;
@@ -46,7 +46,7 @@ export function ContractsPage(){
       </SearchSelect></Field>
     </section>
     <section className="admin-card contract-table-card"><QueryState query={query}>
-      <Grid headers={["name","national_id","contract_start","contract_end","status"].map(t)} rows={(data?.rows??[]).map(row=>[
+      <Grid variant="contracts" headers={["name","national_id","contract_start","contract_end","status"].map(t)} rows={(data?.rows??[]).map(row=>[
         <Link prefetch={false} key={row.id} href={`/admin/employees/${row.id}`}>{row.name}</Link>,
         row.national_id?<bdi key="national-id">{row.national_id}</bdi>:"—",
         <time key="start" dateTime={row.contract_start||undefined}>{dateLabel(row.contract_start)}</time>,

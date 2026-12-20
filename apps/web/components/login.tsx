@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Breadcrumb } from "./common";
 import { useState, type FormEvent } from "react";
 import { Eye, EyeOff, Globe2, LogIn, Moon, Sun } from "lucide-react";
@@ -8,7 +9,7 @@ import { Logo, Notice } from "./common";
 import { useWorkspace } from "./workspace";
 
 export function LoginForm(){
-  const {tr,t,switchLocale,switchTheme,dark}=useWorkspace();const [busy,setBusy]=useState(false),[error,setError]=useState(""),[visible,show]=useState(false);
+  const {tr,t,locale,switchLocale,switchTheme,dark}=useWorkspace();const [busy,setBusy]=useState(false),[error,setError]=useState(""),[visible,show]=useState(false);
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();if(busy)return;setBusy(true);setError("");
     const form=new FormData(e.currentTarget);
@@ -25,9 +26,9 @@ export function LoginForm(){
           {busy?<span className="button-spinner" aria-hidden="true"/>:<><LogIn size={19}/>{tr("login")}</>}
         </button>
       </form>
-      <nav className="login-legal-links" aria-label="المعلومات القانونية">
-        <a href="/privacy">سياسة الخصوصية</a>
-        <a href="/terms">الشروط والأحكام</a>
+      <nav className="login-legal-links" aria-label={locale==="ar"?"المعلومات القانونية":"Legal"}>
+        <Link href="/privacy">{locale==="ar"?"سياسة الخصوصية":"Privacy policy"}</Link>
+        <Link href="/terms">{locale==="ar"?"الشروط والأحكام":"Terms of use"}</Link>
       </nav>
     </section></main>;
 }

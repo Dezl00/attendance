@@ -86,7 +86,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  }
  const reset=(s:string)=>{setMode(s);error("");choose("tires")};
  const view=<div className="fleet"><header><Breadcrumb title={t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>{manager&&<button onClick={()=>reset("new")}>{t("إضافة سيارة","Add vehicle")}</button>}</header>
- {manager&&<div className="fleet-stats">{["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={state===k} onClick={()=>{filter(k===state?"all":k);setPage(1);select("");reset("")}}>{states[k]} <b>{list.data?.counts[k]??"—"}</b></button>)}</div>}
+ {manager&&<div className="fleet-stats">{["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={state===k} onClick={()=>{filter(k===state?"all":k);setPage(1);select("");reset("")}}>{states[k]} <b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}</div>}
  {list.error&&<p role="alert">{list.error}</p>}
  {!list.data&&!list.error?<Busy/>:<div className="fleet-table"><table><thead><tr><th>{t("السيارة","Vehicle")}</th><th>{t("اللوحة","Plate")}</th><th>{t("المسند إليه","Assigned to")}</th><th>{t("الحالة","Status")}</th></tr></thead><tbody>{list.data?.rows.map((v:Row)=><tr key={v.id}><td><button onClick={()=>{select(v.id);reset("")}}>{v.make} {v.model}</button></td><td>{v.plate}</td><td>{v.assignee_name||"—"}</td><td><span data-state={v.state}>{states[v.state]}</span></td></tr>)}</tbody></table></div>}
  {list.data?.rows.length===0&&<p>{t("لا توجد سيارات مطابقة","No matching vehicles")}</p>}

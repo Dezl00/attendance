@@ -271,7 +271,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       return ok((await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
-        AND (NOT $5::boolean OR account_ready=false) ORDER BY name,id LIMIT 80 OFFSET $6`,["%"+search+"%",type,active,role,withoutLogin,listing(url)])).rows);
+        AND (NOT $5::boolean OR account_ready=false) AND (NOT $7::boolean OR attendance_enabled)
+        ORDER BY name,id LIMIT 80 OFFSET $6`,["%"+search+"%",type,active,role,withoutLogin,listing(url),url.searchParams.get("tracked")==="true"])).rows);
     }
     if(id && !action && del){
       const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id,403,"forbidden");

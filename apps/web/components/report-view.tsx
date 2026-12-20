@@ -8,6 +8,8 @@ import {periodRange} from "../lib/periods";
 import {useWorkspace} from "./workspace";
 import {AdminPage,Field,Notice,QueryState,types,useLabels} from "./admin-ui";
 import {Pick,Multi,Payroll,ReportCharts,Saved,useReportText} from "./report-tools";
+import {ReportList} from "./report-list";
+import {useViewState} from "./session";
 import "./report-view.css";
 
 type Filters=Record<string,string>;
@@ -23,8 +25,11 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
   const sites:Row[]=planning.data?.sites??[],employees:Row[]=planning.data?.employees??[];
   const periods:Filters={daily:l("اليوم","Today"),yesterday:l("أمس","Yesterday"),week:l("هذا الأسبوع","This week"),previous_week:l("الأسبوع السابق","Previous week"),weekly:l("آخر ٧ أيام","Last 7 days"),monthly:l("هذا الشهر","This month"),previous_month:l("الشهر السابق","Previous month"),thirty:l("آخر ٣٠ يوم","Last 30 days"),...(admin?{cycle:l("دورة الرواتب الحالية","Payroll cycle"),previous_cycle:l("الدورة السابقة","Previous cycle")} : {}),custom:l("فترة محددة","Custom dates")};
   const start:Filters=live?{type:"attendance",period:"daily"}:{type:admin?"monthly":"employee",period:"monthly"};
-  const [f,set]=useState<Filters>(()=>clean({...start,...initial,period:live?"daily":initial.from?"custom":initial.period??(initial.type==="daily"||initial.type==="weekly"?initial.type:start.period),type:live?start.type:["daily","weekly"].includes(initial.type)?"attendance":initial.type??start.type,status:initial.late_only==="true"?"late":initial.status,late_only:"",format:"",layout:"",page:""}));
-  const [page,setPage]=useState(1),[size,setSize]=useState(40),[busy,exporting]=useState(""),[fault,error]=useState(""),[sign,signature]=useState(false);
+  const view=(live?"today":admin?"reports":"personal")+JSON.stringify(initial);
+  const [mode,changeMode]=useViewState(view+".mode","list");
+  const [filters,showFilters]=useState(false);
+  const [f,set]=useViewState<Filters>(view+".filters",()=>clean({...start,...initial,period:live?"daily":initial.from?"custom":initial.period??(initial.type==="daily"||initial.type==="weekly"?initial.type:start.period),type:live?start.type:["daily","weekly"].includes(initial.type)?"attendance":initial.type??start.type,status:initial.late_only==="true"?"late":initial.status,late_only:"",format:"",layout:"",page:""}));
+  const [page,setPage]=useViewState(view+".page",1),[size,setSize]=useViewState(view+".size",40),[busy,exporting]=useState(""),[fault,error]=useState(""),[sign,signature]=useState(false);
   const [advanced,expand]=useState(false),[custom,customize]=useState(false),[search,searchFor]=useState(f.query??"");
   const usesPolicy=admin&&["week","previous_week","cycle","previous_cycle"].includes(f.period);
   const policy=useData<Row>(usesPolicy?"policy":null);
@@ -73,13 +78,28 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
     if(k==="extra")patch.type="overtime";
     if(k==="people")patch.type="monthly";
     if(live&&["people","extra","net"].includes(k))router.push("/admin/reports?"+new URLSearchParams(clean({...f,...patch,period:"daily"})));
-    else update(patch);
+    else {update(patch);changeMode("list");}
   }
   const title=live?l("الحضور اليوم","Attendance today"):l("مركز التقارير","Reports");
+  const analysis=mode==="analysis"&&!exceptional;
+  const additional=Object.keys(f).filter(k=>!["type","period","from","to","query","sort","order","columns","status"].includes(k));
+  const filterText=[!live&&label(f.type),periods[f.period],f.status&&label(f.status),additional.length>0&&"+"+additional.length].filter(Boolean).join(" · ");
+  const employeeReport=(id:string)=>live?router.push("/admin/reports?type=employee&employee="+id):update({employee:id,type:"employee",status:f.type==="absence"?"absent":""});
   return <AdminPage title={title} actions={<div className="admin-actions"><button onClick={q.reload}><RefreshCw size={15}/>{l("تحديث","Refresh")}</button>
     <button disabled={!doc||!!busy} onClick={()=>download("pdf")}><Download size={15}/>PDF</button>
     {admin&&<button className="admin-primary" disabled={!doc||!!busy} onClick={()=>download("xlsx")}><FileSpreadsheet size={16}/>Excel</button>}</div>}>
-    <section className="admin-card rp-filters">
+    <div className="report-head">
+      <div className="view-tabs" role="group" aria-label={title}>
+        <button aria-pressed={!analysis&&mode!=="table"} onClick={()=>changeMode("list")}>{l("السجل","List")}</button>
+        <button aria-pressed={mode==="table"} onClick={()=>changeMode("table")}>{l("الجدول","Table")}</button>
+        {!exceptional&&<button aria-pressed={analysis} onClick={()=>changeMode("analysis")}>{live?l("المؤشرات","Metrics"):l("التحليل","Analysis")}</button>}
+      </div>
+      <button className="filter-summary" aria-expanded={filters} onClick={()=>showFilters(!filters)}>
+        <SlidersHorizontal size={17}/>{l("الفلاتر","Filters")} · {filterText}
+      </button>
+      {!filters&&<bdi>{live?today:from+" — "+to}</bdi>}
+    </div>
+    {filters&&<section className="admin-card rp-filters">
       <div className="admin-fields">
         {!live&&<><Pick name={l("التقرير","Report")} value={f.type} items={kinds.filter(k=>admin||!["late_history","anomalies","project","employee_type","region"].includes(k)).map(k=>[k,k==="late"?l("تحليل التأخير","Lateness"):label(k)])} change={type=>update({type})}/>
           <Pick name={t("date_range")} value={f.period} items={Object.entries(periods)} change={period=>update({period,from,to})}/></>}
@@ -99,15 +119,17 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
         {["corrected","outside","auto_closed"].map(k=>pick(k,["true","false"]))}
         <Field label={label("min_late")}><input type="number" min={0} max={1440} value={f.min_late??""} onChange={e=>update({min_late:e.target.value})}/></Field>
       </div>}
-      <div className="rp-line"><div className="admin-actions"><button aria-expanded={advanced} onClick={()=>expand(!advanced)}><SlidersHorizontal size={16}/>{t("field_filters")}</button><button onClick={()=>reset(start)}>{t("clear_filters")}</button></div>
+      <div className="rp-line"><div className="admin-actions"><button aria-expanded={advanced} onClick={()=>expand(!advanced)}><SlidersHorizontal size={16}/>{t("field_filters")}</button><button onClick={()=>reset(start)}>{t("clear_filters")}</button>
+          <button className="admin-primary" onClick={()=>showFilters(false)}>{l("عرض النتائج","Show results")}</button></div>
         <bdi dir="ltr">{live?today:from+" — "+to}</bdi></div>
-    </section>
+    </section>}
     {(fault||planning.error||policy.error)&&<Notice message={fault||planning.error||policy.error} retry={policy.error?policy.reload:planning.error?planning.reload:undefined}/>}
     {!policy.error&&<QueryState query={q}>{doc&&<>
-      {!exceptional&&<div className={"rp-metrics"+(live?" rp-live":"")}>{(live?["total","waiting","open","late_count","early_count","missing","outside","absences"]:["people","total","absences","late_count","net","extra"]).map(k=><button key={k} onClick={()=>drill(k)}>
+      {analysis&&<div className={"rp-metrics"+(live?" rp-live":"")}>{(live?["total","waiting","open","late_count","early_count","missing","outside","absences"]:["people","total","absences","late_count","net","extra"]).map(k=><button key={k} onClick={()=>drill(k)}>
         <span>{k==="total"&&live?label("present"):k==="absences"&&live?label("absent"):label(k)}</span>
         <strong dir="ltr">{durationKeys.includes(k)?duration(doc.stats[k]):doc.stats[k]}</strong></button>)}</div>}
-      {!live&&doc.total>0&&!exceptional&&<ReportCharts charts={doc.charts} select={update}/>}
+      {analysis&&!live&&doc.total>0&&<ReportCharts charts={doc.charts} select={patch=>{update(patch);changeMode("list")}}/>}
+      {!analysis&&
       <section className="admin-card report-grid">
         <div className="rp-line"><h2>{doc.title} · {doc.total} {doc.locked&&" · "+label("locked")}</h2><div className="admin-actions">
           {admin&&<input aria-label={label("query")} placeholder={l("بحث باسم الموظف","Search by employee")} value={search} onChange={e=>searchFor(e.target.value)}/>}
@@ -118,20 +140,21 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
           return <div key={k}><label className="admin-checkbox"><input type="checkbox" checked={checked} disabled={checked&&doc.keys.length===1} onChange={()=>update({columns:(checked?doc.keys.filter((x:string)=>x!==k):[...doc.keys,k]).join(",")})}/>{label(k)}</label>
             {checked&&<><button aria-label={l("تقديم","Earlier")} disabled={!i} onClick={()=>move(-1)}><ArrowUp size={13}/></button><button aria-label={l("تأخير","Later")} disabled={i===doc.keys.length-1} onClick={()=>move(1)}><ArrowDown size={13}/></button></>}</div>;
         })}<button onClick={()=>update({columns:""})}>{l("الافتراضي","Reset")}</button></div>}
+        {mode!=="table"?<ReportList key={filter.toString()} doc={doc} live={live} admin={admin} drill={employeeReport}/>:
         <div className="admin-table-scroll rp-scroll"><table className="admin-table"><thead><tr>{doc.columns.map((v:string,i:number)=><th key={i}><button onClick={()=>update({sort:doc.keys[i],order:f.sort===doc.keys[i]&&f.order==="asc"?"desc":"asc"})}>{v}{f.sort===doc.keys[i]&&(f.order==="asc"?" ↑":" ↓")}</button></th>)}</tr></thead>
-          <tbody>{doc.rows.map((row:any[],i:number)=><tr key={i}>{row.map((v,j)=><td key={j}>{doc.keys[j]==="name"&&doc.ids[i]&&admin?<button className="rp-name" onClick={()=>live?router.push("/admin/reports?type=employee&employee="+doc.ids[i]):update({employee:doc.ids[i],type:"employee",status:f.type==="absence"?"absent":""})}>{v}</button>:<bdi>{v??"—"}</bdi>}</td>)}</tr>)}</tbody>
+          <tbody>{doc.rows.map((row:any[],i:number)=><tr key={i}>{row.map((v,j)=><td key={j}>{doc.keys[j]==="name"&&doc.ids[i]&&admin?<button className="rp-name" onClick={()=>employeeReport(doc.ids[i])}>{v}</button>:<bdi>{v??"—"}</bdi>}</td>)}</tr>)}</tbody>
           {!!doc.total&&!exceptional&&<tfoot><tr>{doc.keys.map((k:string,i:number)=><td key={k}>{!i?l("الإجمالي","Totals"):doc.stats[k]==null?"":durationKeys.includes(k)?duration(doc.stats[k]):doc.stats[k]+(k==="rate"?"%":"")}</td>)}</tr></tfoot>}
-        </table></div>
+        </table></div>}
         {!doc.total&&<p>{l("لا توجد سجلات مطابقة","No matching records")}</p>}
         <div className="rp-line"><div className="admin-actions"><button disabled={page<=1} onClick={()=>setPage(page-1)}>{l("السابق","Previous")}</button><bdi>{page} / {Math.max(1,Math.ceil(doc.total/size))}</bdi><button disabled={page*size>=doc.total} onClick={()=>setPage(page+1)}>{l("التالي","Next")}</button></div>
         <Pick name={l("صفوف الصفحة","Rows per page")} items={["20","40","80","150"].map(k=>[k,k])} value={String(size)} change={n=>{setSize(+n);setPage(1);}}/></div>
-      </section>
-      <section className="admin-card rp-line"><div className="admin-actions">
+      </section>}
+      <details className="admin-card rp-exports"><summary>{l("خيارات التصدير","Export options")}</summary><div className="rp-line"><div className="admin-actions">
         {!exceptional&&<button disabled={!!busy} onClick={()=>download("pdf","brief")}>{l("ملخص تنفيذي","Executive PDF")} · PDF</button>}
         <button disabled={!!busy} onClick={()=>download("pdf")}>{l("تقرير تفصيلي","Detailed report")} · PDF</button>
         {admin&&!exceptional&&within&&<button disabled={!!busy} onClick={()=>download("xlsx","bundle")}>{l("ملف الشهر · ٨ أوراق","Monthly workbook · 8 sheets")}</button>}</div>
         <label className="admin-checkbox"><input type="checkbox" checked={sign} onChange={e=>signature(e.target.checked)}/>{l("توقيع الاعتماد","Signature line")}</label>
-      </section>
+      </div></details>
     </>}</QueryState>}
     <Saved parameters={f} apply={reset}/>
     {admin&&!live&&within&&<Payroll key={from+to} from={from} to={to} select={r=>{update({...r,period:"custom"});q.reload();}}/>}

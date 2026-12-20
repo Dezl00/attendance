@@ -10,6 +10,7 @@ import "./workspace-design.css";
 import "../components/admin.css";
 import "./admin-system.css";
 import "./overview.css";
+import "./flat.css";
 
 export const metadata:Metadata={title:"Beyond Attendance",applicationName:"Beyond Attendance",manifest:"/manifest.webmanifest",
   icons:{icon:"/icon.svg",apple:"/apple-touch-icon.png"},robots:{index:false,follow:false},appleWebApp:{capable:true,title:"Beyond Attendance"}};

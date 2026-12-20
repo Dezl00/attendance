@@ -4,7 +4,7 @@ import Link from "next/link";
 import { CalendarDays,Check,ChevronLeft,ChevronRight,Clock3,FileClock,MapPin } from "lucide-react";
 import { useEffect,useRef,useState } from "react";
 import { useWorkspace } from "./workspace";
-import { useSession } from "./session";
+import { useSession,useViewState } from "./session";
 import { Pane } from "./app-shell";
 import { AttendanceAction } from "./attendance-action";
 import { ProjectProximity } from "./project-proximity";
@@ -51,7 +51,7 @@ export function Calendar(){
     {result.error&&<Retry code={result.error} onRetry={result.reload}/>}</section></Pane>;
 }
 export function History(){
-  const {tr,locale,today}=useWorkspace(),{user,online}=useSession(),[page,setPage]=useState(1),[selected,setSelected]=useState(today),[all,setAll]=useState(false);
+  const {tr,locale,today}=useWorkspace(),{user,online}=useSession(),[page,setPage]=useViewState("history.page",1),[selected,setSelected]=useViewState("history.day",today),[all,setAll]=useViewState("history.all",false);
   const daysRef=useRef<HTMLDivElement>(null);
   const day=dateOf(selected),first=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth(),1)),last=new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,0));
   const result=useData<Row[]>(online?`attendance/history?page=${page}&from=${iso(first)}&to=${iso(last)}`:null);
@@ -59,10 +59,12 @@ export function History(){
   // Keep only a small recent history snapshot for the same account.
   const rows=(result.data??cached)?.filter(r=>all?r.work_day>=iso(first)&&r.work_day<=iso(last):r.work_day===selected);
   ReactUseHistoryCache(user.id,result.data,setCached);
-  useEffect(()=>{daysRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest",inline:"center",behavior:"smooth"});},[selected]);
+  useEffect(()=>{daysRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({block:"nearest",inline:"center",behavior:"instant"});},[selected]);
   return <Pane id="/history"><Heading title={tr("history")} action={<Link className="button" href="/calendar" scroll={false}><CalendarDays size={17}/>{tr("calendar")}</Link>}/>
     <section className="card"><header className="calendar-controls"><button aria-label={tr("previous")} onClick={()=>{setSelected(iso(new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()-1,1))));setPage(1);}}><ChevronRight/></button><h2>{format(first,locale,{month:"long",year:"numeric"})}</h2><button aria-label={tr("next")} onClick={()=>{setSelected(iso(new Date(Date.UTC(day.getUTCFullYear(),day.getUTCMonth()+1,1))));setPage(1);}}><ChevronLeft/></button></header>
-    <div className="history-days" role="tablist" ref={daysRef}>{Array.from({length:last.getUTCDate()},(_,i)=>addDays(first,i)).map(d=><button role="tab" aria-selected={!all&&iso(d)===selected} key={iso(d)} onClick={()=>{setSelected(iso(d));setAll(false);}}><small>{format(d,locale,{weekday:"long"})}</small><strong>{latinDigits(String(d.getUTCDate()))}</strong></button>)}</div><button onClick={()=>setAll(!all)}>{all?(locale==="ar"?"عرض اليوم":"Show day"):(locale==="ar"?"عرض الشهر كاملًا":"Show month")}</button></section>
+    <div className="history-days" role="tablist" ref={daysRef}>{Array.from({length:last.getUTCDate()},(_,i)=>addDays(first,i)).map(d=><button role="tab" aria-selected={!all&&iso(d)===selected} key={iso(d)} onClick={()=>{setSelected(iso(d));setAll(false);}}><small>{format(d,locale,{weekday:"short"})}</small><strong>{latinDigits(String(d.getUTCDate()))}</strong></button>)}</div><div className="history-tools"><button onClick={()=>{setSelected(today);setPage(1);setAll(false)}}>{tr("today")}</button>
+      <input aria-label={tr("history")} type="date" dir="ltr" value={selected} onChange={e=>{if(e.target.value){setSelected(e.target.value);setPage(1);setAll(false)}}}/>
+      <button onClick={()=>{setAll(!all);setPage(1)}}>{all?(locale==="ar"?"عرض اليوم":"Show day"):(locale==="ar"?"عرض الشهر كاملًا":"Show month")}</button></div></section>
     {result.error?<Retry code={result.error} onRetry={result.reload}/>:!rows?<Skeleton/>:!rows.length?<Empty/>:
       <div className="record-list">{rows.map(r=><article className="card timeline-card" key={r.id}>
         <header className="timeline-summary"><strong>{format(dateOf(r.work_day),locale,{weekday:"long",day:"numeric",month:"long"})}</strong><span className={"badge "+(r.late_minutes?"warn":r.out_at?"positive":"")}>{tr(r.late_minutes?"late":r.out_at?"completed":"open")}</span></header>
@@ -72,7 +74,7 @@ export function History(){
         </div>)}</div>
         <footer className="timeline-footer"><span>{tr("net_minutes")}: <bdi>{latinDigits(String(r.net_minutes??"—"))}</bdi></span><Link className="quiet-link" href={"/corrections?day="+r.work_day} scroll={false}>{tr("corrections")}</Link></footer>
       </article>)}</div>}
-    <div className="pagination"><button disabled={page===1} onClick={()=>setPage(page-1)}>{tr("previous")}</button><span>{page}</span><button disabled={!result.data||result.data.length<80} onClick={()=>setPage(page+1)}>{tr("next")}</button></div></Pane>;
+    {(page>1||Number(result.data?.length)>=80)&&<div className="pagination"><button disabled={page===1} onClick={()=>setPage(page-1)}>{tr("previous")}</button><span>{page}</span><button disabled={!result.data||result.data.length<80} onClick={()=>setPage(page+1)}>{tr("next")}</button></div>}</Pane>;
 }
 function ReactUseHistoryCache(id:string,rows:Row[]|undefined,setCached:(r:Row[])=>void){
   useEffect(()=>{if(window.attendanceStore)void window.attendanceStore.cache("history:"+id).then(setCached).catch(()=>{});},[id,setCached]);

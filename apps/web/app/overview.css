@@ -73,8 +73,7 @@
   .plot-dates span:nth-child(2),.plot-dates span:nth-child(5){display:none}
 }
 .loading-shapes{display:grid;gap:16px;align-content:start}
-.loading-shapes i{display:block;background:linear-gradient(105deg,var(--bone) 28%,var(--glint) 48%,var(--bone) 68%);background-size:240% 100%;animation:skeleton-sweep 1.65s linear infinite;border-radius:7px;height:13px}
-@keyframes skeleton-sweep{from{background-position:180% 50%}to{background-position:-60% 50%}}
+.loading-shapes i{display:block;background:var(--bone);border-radius:7px;height:13px}
 .loading-shapes .dash-metrics>div>i,.shape-people .shape-row>i:first-child{width:40px;height:40px;border-radius:13px}
 .loading-shapes .dash-metrics span{flex:1}
 .loading-shapes span>i+i{margin-top:9px;width:64%;height:10px}
@@ -82,7 +81,7 @@
 .loading-shapes .dash-panel>i:first-child{width:40%}
 .shape-chart{height:240px;display:flex;align-items:end;gap:3%}
 .shape-chart i{flex:1}
-.loading-shapes .shape-ring{width:168px;height:168px;margin:32px auto;border-radius:50%;mask:radial-gradient(transparent 50%,black 51%)}
+.loading-shapes .shape-ring{width:168px;height:168px;margin:32px auto;border-radius:50%;border:14px solid var(--bone);border-radius:50%;background:transparent}
 .loading-shapes:has(.shape-row){gap:0}
 .shape-row{display:grid;grid-template-columns:2fr 1fr 1fr 1fr .7fr;align-items:center;gap:6%;padding:20px 8px;border-bottom:1px solid var(--line)}
 .shape-people .shape-row{grid-template-columns:40px 1fr 10% 12%;gap:3%}

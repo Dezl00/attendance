@@ -4,12 +4,13 @@ import { Fingerprint,Check } from "lucide-react";
 import { api,useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { useSession } from "./session";
-import { Notice,Skeleton } from "./common";
+import Link from "next/link";
+import { Notice,Skeleton,stamp } from "./common";
 import { riyadhDay } from "../lib/schedule";
 import { WorkMetrics, RiyadhClock, useClock } from "./work-clock";
 
 export function AttendanceAction(){
-  const {user,device,online,syncVersion,refresh}=useSession(),{tr,today}=useWorkspace();
+  const {user,device,online,syncVersion,refresh}=useSession(),{tr,today,locale}=useWorkspace();
   const field=useData(online?"attendance/today":null),projects=useData(online?"projects":null);
   const [cached,setCached]=useState<Row|null>(null),[queue,setQueue]=useState<Row[]>([]),[busy,setBusy]=useState(false),[result,setResult]=useState(""),[error,setError]=useState(""),[completion,setCompletion]=useState<"in"|"out"|null>(null);
   useEffect(()=>{const s=window.attendanceStore;if(!s)return;let live=true;
@@ -32,14 +33,17 @@ export function AttendanceAction(){
   const canRecord=user.attendance_enabled!==false||(kind==="out"&&!done&&!!record?.in_at);
   const now = useClock();
   const [checkInLockedUntil,setCheckInLockedUntil]=useState(0);
-  const coolingDown=checkInLockedUntil>(now?.getTime()??0);
+  const entry=record?.in_at??(last?.kind==="in"?last.client_at:null);
+  const departureTime=entry&&!done?Date.parse(entry)+15*60_000:0;
+  const waiting=departureTime>(now?.getTime()??0);
+  const coolingDown=waiting||checkInLockedUntil>(now?.getTime()??0);
   useEffect(() => {
     if (!completion) return;
     const timer = window.setTimeout(() => setCompletion(null), 1800);
     return () => window.clearTimeout(timer);
   }, [completion]);
   async function register(){
-    if(busy||done||!canRecord||!state||Date.now()<checkInLockedUntil)return;
+    if(busy||done||!canRecord||!state||Date.now()<departureTime||Date.now()<checkInLockedUntil)return;
     if(kind==="in")setCheckInLockedUntil(Date.now()+10_000);
     setBusy(true);setResult("");setError("");setCompletion(null);
     try {
@@ -68,7 +72,12 @@ export function AttendanceAction(){
   const confirmed = Boolean(completion || (record?.out_at && !last));
   return <section className="shift-module" aria-label={tr("attendance")}>
     <div className="shift-panel">
-      <RiyadhClock now={now}/>
+      <div className="shift-info">
+        <h1>{locale==="ar"?"دوام اليوم":"Today's shift"}</h1>
+        <RiyadhClock now={now}/>
+        {waiting&&<p>{locale==="ar"?"الانصراف متاح من ":"Check-out available from "}<bdi>{stamp(new Date(departureTime).toISOString(),locale)}</bdi></p>}
+        {(!online||last)&&<Link className="quiet-link" href="/sync">{!online?(locale==="ar"?"دون اتصال":"Offline"):tr("sync")} · {pending.length} {locale==="ar"?"قيد المزامنة":"pending"}</Link>}
+      </div>
       <div className="shift-dial" data-phase={completion ? "success" : busy ? "working" : "idle"}>
         <svg viewBox="0 0 120 120" className="shift-ring" aria-hidden="true">
           <circle cx="60" cy="60" r="55" className="dial-ticks"/>

@@ -25,7 +25,7 @@ export function AppShell({children}:{children:ReactNode}){
   return <div className="shell"><a className="skip" href="#content">{t.skip}</a>
     {!(user.role!=="employee"&&!user.change_required&&(path.startsWith("/admin")||path==="/account"||path==="/notifications"||path==="/vehicles"))&&<><header className="topbar"><Link className="header-brand" href={user.change_required?"/account":user.role==="employee"?"/":"/admin"} aria-label="Beyond Attendance"><Logo showName={false}/></Link><div className="header-date"><HeaderTime/><span>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"short",year:"numeric"})}</span></div><NotificationMenu/></header>
     <nav className="navigation" aria-label={t.menu}>{nav.map(({href,key,icon:Icon})=>{
-      const active=path===href || href==="/admin" && path.startsWith("/admin/") || href==="/more" && ["/calendar","/week","/corrections","/sync","/account"].includes(path);
+      const active=path===href || href==="/admin" && path.startsWith("/admin/") || href==="/more" && ["/calendar","/week","/corrections","/sync","/account","/leave","/salary","/complaints","/notifications"].includes(path);
       return <Link key={href} href={href} prefetch={user.role==="employee"&&path!==href} scroll={false} aria-current={active?"page":undefined}><Icon size={20} aria-hidden="true"/><span>{tr(key)}</span></Link>;
     })}<span className="zone"><Clock3 size={15}/>{t.zone} <bdi>UTC+3</bdi></span></nav></>}
     <main id="content" tabIndex={-1}>{children}</main>{locationPermissionPromptEnabled&&<LocationPermissionGate/>}</div>;
@@ -41,5 +41,5 @@ export function Pane({id,children}:{id:string;children:ReactNode}){
     const cancel=()=>observer.disconnect();el.addEventListener("wheel",cancel);el.addEventListener("touchstart",cancel);
     return()=>{observer.disconnect();el.removeEventListener("wheel",cancel);el.removeEventListener("touchstart",cancel);};
   },[id,scrollPositions]);
-  return <div className="pane" ref={pane} onScroll={e=>scrollPositions.current.set(id,e.currentTarget.scrollTop)}><div className="content">{children}</div></div>;
+  return <div className="pane" data-page={id} ref={pane} onScroll={e=>scrollPositions.current.set(id,e.currentTarget.scrollTop)}><div className="content">{children}</div></div>;
 }

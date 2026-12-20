@@ -16,7 +16,7 @@ import { format,dateOf } from "../lib/schedule";
 export function More(){
   const {tr}=useWorkspace(),{user}=useSession();
   return <Pane id="/more"><Heading title={tr("more")}/><section className="card menu-list">
-    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role==="employee"?[["/leave","leave_request",CalendarDays],["/complaints","complaints",MessageCircle],["/salary","salary",Wallet]]:[["/admin/leaves","leave_requests",CalendarDays],["/admin/complaints","complaints",MessageCircle],["/admin/salaries","salary",Wallet],["/sync","sync",CloudUpload]]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
+    {[["/account","account",UserCircle],["/corrections","corrections",FilePenLine],...(user.role==="employee"?[["/sync","sync",CloudUpload],["/leave","leave_request",CalendarDays],["/complaints","complaints",MessageCircle],["/salary","salary",Wallet]]:[["/admin/leaves","leave_requests",CalendarDays],["/admin/complaints","complaints",MessageCircle],["/admin/salaries","salary",Wallet],["/sync","sync",CloudUpload]]),["/calendar","calendar",CalendarDays],["/week","week",CalendarRange],
       ...(user.role!=="employee"?[["/admin","dashboard",LayoutDashboard]]:[])].map(([href,key,Icon])=><MenuLink key={String(href)} href={String(href)} icon={<Icon size={19}/>}>{tr(String(key))}</MenuLink>)}
   </section></Pane>;
 }
@@ -25,9 +25,10 @@ export function Account(){
   return user.role==="employee"||user.change_required?<AccountContent/>:<AdminLayout><AccountContent/></AdminLayout>;
 }
 function AccountContent(){
-  const section=useSearchParams().get("section")??"settings";
+  const requested=useSearchParams().get("section")??"settings";
   const {user,updateUser,online}=useSession(),{tr,locale}=useWorkspace();
-  const devices=useData<Row>(user.change_required?null:"me/devices");
+  const section=user.change_required?"security":(["settings","appearance","security","sessions"].includes(requested)?requested:"settings");
+  const devices=useData<Row>(section==="sessions"?"me/devices":null);
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function preferences(e:FormEvent<HTMLFormElement>){
     e.preventDefault();setBusy(true);setError("");setNotice("");
@@ -49,30 +50,30 @@ function AccountContent(){
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
   }
   return <Pane id={"/account/"+section}><Heading home={user.role==="employee"?"/":"/admin"} title={tr("account")} action={!user.change_required&&<Link className="quiet-link" href="/notifications">{locale==="ar"?"كل الإشعارات":"All notifications"}</Link>}/>
-    {!user.change_required&&user.role!=="employee"&&<nav className="account-tabs">
+    {!user.change_required&&<nav className="account-tabs">
       {[["settings","الملف الشخصي","Profile"],["appearance","المظهر واللغة","Appearance and language"],["security","الحماية","Security"],["sessions","الجلسات","Sessions"]].map(([key,arabic,english])=>
-        <Link key={key} aria-current={section===key?"page":undefined} href={"/account?section="+key}>{locale==="ar"?arabic:english}</Link>)}
+        <Link key={key} scroll={false} aria-current={section===key?"page":undefined} href={"/account?section="+key}>{locale==="ar"?arabic:english}</Link>)}
     </nav>}<Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
-    <section hidden={user.role!=="employee"&&section!=="settings"} className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
-      <dl>{profileFields.map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
-    <section hidden={user.role!=="employee"&&section!=="settings"} className="card menu-list" aria-label={tr("more")}>
+    <section hidden={section!=="settings"} className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
+      <dl>{profileFields.filter(key=>user[key]).map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
+    <section hidden={section!=="settings"} className="card menu-list" aria-label={tr("more")}>
       <MenuLink href={user.role==="employee"?"/leave":"/admin/leaves"} icon={<CalendarDays size={19}/>}>{tr("leave_request")}</MenuLink>
       <MenuLink href={user.role==="employee"?"/complaints":"/admin/complaints"} icon={<MessageCircle size={19}/>}>{tr("complaints")}</MenuLink>
       <MenuLink href={user.role==="employee"?"/salary":"/admin/salaries"} icon={<Wallet size={19}/>}>{tr("salary")}</MenuLink>
     </section>
-    {!user.change_required&&<section hidden={user.role!=="employee"&&section!=="appearance"} className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
+    {!user.change_required&&<section hidden={section!=="appearance"} className="card"><h2>{tr("preferences")}</h2><form className="form" onSubmit={preferences}>
       <div className="form-grid"><label>{tr("language")}<SearchSelect key={user.locale} name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></SearchSelect></label>
       <label>{tr("theme")}<SearchSelect key={user.theme} name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</SearchSelect></label></div>
       <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>}
-    <section hidden={!user.change_required&&user.role!=="employee"&&section!=="security"} className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
+    <section hidden={section!=="security"} className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
       <label>{tr("old")}<input name="old" type="password" autoComplete="current-password" required maxLength={128}/></label>
       <label>{tr("new_password")}<input name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/></label></div>
       <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>
-    {!user.change_required&&<section hidden={user.role!=="employee"&&section!=="sessions"} className="card"><h2>{tr("devices")}</h2>
+    {!user.change_required&&<section hidden={section!=="sessions"} className="card"><h2>{tr("devices")}</h2>
       {devices.error?<Retry code={devices.error} onRetry={devices.reload}/>:!devices.data?<Skeleton variant="profile"/>:
       <>{devices.data.devices.map((d:Row)=><details key={d.id} open={!d.unbound_at}><summary>{d.label}</summary><dl>{["platform","version","linked_at","last_seen","ip"].map(k=><div key={k}><dt>{tr(k)}</dt><dd>{k.endsWith("_at")||k==="last_seen"?stamp(d[k],locale,true):d[k]||"—"}</dd></div>)}</dl></details>)}
-        <h3>{tr("sessions")}</h3>{devices.data.sessions.map((s:Row)=><div className="week-row" key={s.id}><div><strong>{stamp(s.created_at,locale,true)}</strong><small>{tr("expires_at")} {stamp(s.expires_at,locale,true)}</small></div><span className={"badge "+(s.active?"positive":"")}>{tr(s.active?"active":"closed")}</span></div>)}</>}
+        <h3>{tr("sessions")}</h3>{devices.data.sessions.map((s:Row)=><div className="week-row" key={s.id}><div><strong>{stamp(s.created_at,locale,true)}</strong>{s.expires_at&&<small>{tr("expires_at")} {stamp(s.expires_at,locale,true)}</small>}</div><span className={"badge "+(s.active?"positive":"")}>{tr(s.active?"active":"closed")}</span></div>)}</>}
       </section>}
     <button disabled={busy||!online} onClick={logout}><LogOut size={17}/>{tr("logout")}</button>
   </Pane>;
@@ -86,6 +87,11 @@ export function Corrections(){
     e.preventDefault();setBusy(true);setError("");setNotice("");
     const form=e.currentTarget,f=Object.fromEntries(new FormData(form)) as Record<string,string>;
     try{
+      if(!f.requested_in&&!f.requested_out){
+        setError("correction_time_required");
+        form.querySelector<HTMLInputElement>("[name=requested_in]")?.focus();
+        return;
+      }
       await api("corrections","POST",{work_day:f.work_day,requested_in:localDateTime(f.requested_in),requested_out:localDateTime(f.requested_out),reason:f.reason});
       setNotice("saved");form.reset();result.reload();
     }catch(e){setError((e as Error).message);}finally{setBusy(false);}
