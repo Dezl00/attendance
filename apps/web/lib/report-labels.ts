@@ -1,7 +1,12 @@
 export const reportTypes=["attendance","daily","weekly","monthly","employee","employee_type","project","region","missing_checkout","corrections","late_history","anomalies","hours","matrix","absence","late","early","overtime","leaves"] as const;
 const names:Record<string,[string,string]>={
   attendance:["سجل الحضور","Attendance"],daily:["التقرير اليومي","Daily report"],weekly:["التقرير الأسبوعي","Weekly report"],
-  monthly:["ملخص الموظفين","Employee summary"],matrix:["مصفوفة الحضور","Attendance matrix"],employee:["تقرير الموظف","Employee report"],
+  monthly:["ملخص الموظفين","Employee summary"],matrix:["كشف الحضور الشهري","Monthly attendance register"],employee:["تقرير الموظف","Employee report"],
+  days_off:["أيام العطلات","Days off"],
+  weekday:["اليوم","Day"],attendance_total:["إجمالي أيام الحضور","Total days attended"],
+  report_type:["نوع التقرير","Report type"],period:["الفترة","Period"],month:["الشهر","Month"],
+  filter_details:["التصفية","Filters"],lateness_report:["تقرير التأخير","Late arrivals"],
+  early_report:["تقرير الخروج المبكر","Early departures"],
   employee_type:["تقرير فئة الموظف","Employee type report"],project:["تقرير المشروع","Project report"],region:["تقرير المنطقة","Regional report"],
   missing_checkout:["الانصراف الناقص والتلقائي","Missing and auto check-outs"],corrections:["تاريخ التصحيحات","Correction history"],
   late_history:["التحليل التاريخي للتأخر","Historical lateness"],anomalies:["محاولات تحتاج انتباهًا","Attendance anomalies"],hours:["ساعات العمل","Working hours"],

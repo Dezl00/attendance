@@ -4,7 +4,7 @@ import {useState,useEffect} from "react";
 import {ArrowDown,ArrowUp,Columns3,Download,FileSpreadsheet,RefreshCw,SlidersHorizontal} from "lucide-react";
 import {useData,type Row} from "../lib/client";
 import {duration,durationKeys} from "../lib/report-labels";
-import {periodRange} from "../lib/periods";
+import {monthName,periodRange,reportMonth} from "../lib/periods";
 import {useWorkspace} from "./workspace";
 import {AdminPage,Field,Notice,QueryState,types,useLabels} from "./admin-ui";
 import {Pick,Multi,Payroll,ReportCharts,Saved,useReportText} from "./report-tools";
@@ -23,7 +23,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
   const router=useRouter();
   const planning=useData<Row>(admin?"planning?view=filters":null);
   const sites:Row[]=planning.data?.sites??[],employees:Row[]=planning.data?.employees??[];
-  const periods:Filters={daily:l("اليوم","Today"),yesterday:l("أمس","Yesterday"),week:l("هذا الأسبوع","This week"),previous_week:l("الأسبوع السابق","Previous week"),weekly:l("آخر ٧ أيام","Last 7 days"),monthly:l("هذا الشهر","This month"),previous_month:l("الشهر السابق","Previous month"),thirty:l("آخر ٣٠ يوم","Last 30 days"),...(admin?{cycle:l("دورة الرواتب الحالية","Payroll cycle"),previous_cycle:l("الدورة السابقة","Previous cycle")} : {}),custom:l("فترة محددة","Custom dates")};
+  const periods:Filters={daily:l("اليوم","Today"),yesterday:l("أمس","Yesterday"),week:l("هذا الأسبوع","This week"),previous_week:l("الأسبوع السابق","Previous week"),weekly:l("آخر ٧ أيام","Last 7 days"),monthly:l("شهري","Monthly"),previous_month:l("الشهر السابق","Previous month"),thirty:l("آخر ٣٠ يوم","Last 30 days"),...(admin?{cycle:l("دورة الرواتب الحالية","Payroll cycle"),previous_cycle:l("الدورة السابقة","Previous cycle")} : {}),custom:l("فترة محددة","Custom dates")};
   const start:Filters=live?{type:"attendance",period:"daily"}:{type:admin?"monthly":"employee",period:"monthly"};
   const view=(live?"today":admin?"reports":"personal")+JSON.stringify(initial);
   const [mode,changeMode]=useViewState(view+".mode","list");
@@ -33,17 +33,25 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
   const [advanced,expand]=useState(false),[custom,customize]=useState(false),[search,searchFor]=useState(f.query??"");
   const usesPolicy=admin&&["week","previous_week","cycle","previous_cycle"].includes(f.period);
   const policy=useData<Row>(usesPolicy?"policy":null);
-  const [from,to]=f.period==="custom"?[f.from||today,f.to||today]:periodRange(f.period,today,policy.data?.payroll_day,policy.data?.week_start);
+  const monthly=f.period==="monthly";
+  const calendar=reportMonth(today,f.month);
+  const year=calendar.month.slice(0,4),thisYear=today.slice(0,4);
+  const [from,to]=monthly?[calendar.from,calendar.to]:f.period==="custom"?[f.from||today,f.to||today]:periodRange(f.period,today,policy.data?.payroll_day,policy.data?.week_start);
+  const periodText=monthly?monthName(calendar.month,locale,true):live?today:from+" — "+to;
   const within=Date.parse(to)-Date.parse(from)<=30*86400000&&to>=from;
   const exceptional=["anomalies","corrections"].includes(f.type);
-  const filter=new URLSearchParams(clean({...f,from,to,locale,size:String(size),page:String(page)}));
+  const filter=new URLSearchParams(clean({...f,month:monthly?calendar.month:"",from,to,locale,size:String(size),page:String(page)}));
   const q=useData<Row>(usesPolicy&&!policy.data?null:"reports?"+filter),doc=q.data;
   function update(p:Filters){
     if(p.projectName){p.project=sites.find(s=>s.name===p.projectName)?.id??"";delete p.projectName;}
     set(old=>{
       const changed=!!p.type&&p.type!==old.type;
-      const defaultPeriod=changed&&["daily","weekly"].includes(p.type)?p.type:changed&&["daily","weekly"].includes(old.type)?"monthly":undefined;
-      return clean({...old,...(changed?{columns:"",sort:"",status:""}:{}),...(defaultPeriod?{period:defaultPeriod}:{}),...p});
+      const defaultPeriod=changed&&["daily","weekly"].includes(p.type)?p.type:changed&&(["monthly","matrix"].includes(p.type)||["daily","weekly"].includes(old.type))?"monthly":undefined;
+      const next:Filters={...old,...(changed?{columns:"",sort:"",status:""}:{}),...(defaultPeriod?{period:defaultPeriod}:{}),...p};
+      if(next.period!=="monthly")delete next.month;
+      if(next.period!=="custom"){delete next.from;delete next.to;}
+      if(next.type==="matrix"&&(p.month||p.period)){delete next.columns;delete next.sort;}
+      return clean(next);
     });setPage(1);error("");
   }
   function reset(p:Filters){set({...p,...(live?{period:"daily",type:"attendance"}:{})});searchFor(p.query??"");setPage(1);customize(false);error("");}
@@ -82,7 +90,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
   }
   const title=live?l("الحضور اليوم","Attendance today"):l("مركز التقارير","Reports");
   const analysis=mode==="analysis"&&!exceptional;
-  const additional=Object.keys(f).filter(k=>!["type","period","from","to","query","sort","order","columns","status"].includes(k));
+  const additional=Object.keys(f).filter(k=>!["type","period","month","from","to","query","sort","order","columns","status"].includes(k));
   const filterText=[!live&&label(f.type),periods[f.period],f.status&&label(f.status),additional.length>0&&"+"+additional.length].filter(Boolean).join(" · ");
   const employeeReport=(id:string)=>live?router.push("/admin/reports?type=employee&employee="+id):update({employee:id,type:"employee",status:f.type==="absence"?"absent":""});
   return <AdminPage title={title} actions={<div className="admin-actions"><button onClick={q.reload}><RefreshCw size={15}/>{l("تحديث","Refresh")}</button>
@@ -97,12 +105,21 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
       <button className="filter-summary" aria-expanded={filters} onClick={()=>showFilters(!filters)}>
         <SlidersHorizontal size={17}/>{l("الفلاتر","Filters")} · {filterText}
       </button>
-      {!filters&&<bdi>{live?today:from+" — "+to}</bdi>}
+      {!filters&&<bdi>{periodText}</bdi>}
     </div>
     {filters&&<section className="admin-card rp-filters">
       <div className="admin-fields">
         {!live&&<><Pick name={l("التقرير","Report")} value={f.type} items={kinds.filter(k=>admin||!["late_history","anomalies","project","employee_type","region"].includes(k)).map(k=>[k,k==="late"?l("تحليل التأخير","Lateness"):label(k)])} change={type=>update({type})}/>
           <Pick name={t("date_range")} value={f.period} items={Object.entries(periods)} change={period=>update({period,from,to})}/></>}
+        {!live&&monthly&&<>
+          <Pick name={l("الشهر","Month")} value={calendar.month}
+            items={Array.from({length:year===thisYear?Number(today.slice(5,7)):12},(_,i)=>{
+              const key=year+"-"+String(i+1).padStart(2,"0");
+              return [key,monthName(key,locale)];
+            })} change={month=>update({month})}/>
+          <Pick name={l("السنة","Year")} value={year} items={Array.from({length:Number(thisYear)-1999},(_,i)=>Array(2).fill(String(Number(thisYear)-i)))}
+            change={y=>update({month:reportMonth(today,y+calendar.month.slice(4)).month})}/>
+        </>}
         {admin&&<><Multi name={label("employee_filter")} value={f.employee} items={employees} change={employee=>update({employee})}/>
           <Multi name={label("project_filter")} value={f.project} items={sites} change={project=>update({project})}/></>}
         {pick("status",statuses)}
@@ -121,7 +138,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
       </div>}
       <div className="rp-line"><div className="admin-actions"><button aria-expanded={advanced} onClick={()=>expand(!advanced)}><SlidersHorizontal size={16}/>{t("field_filters")}</button><button onClick={()=>reset(start)}>{t("clear_filters")}</button>
           <button className="admin-primary" onClick={()=>showFilters(false)}>{l("عرض النتائج","Show results")}</button></div>
-        <bdi dir="ltr">{live?today:from+" — "+to}</bdi></div>
+        <bdi>{periodText}</bdi></div>
     </section>}
     {(fault||planning.error||policy.error)&&<Notice message={fault||planning.error||policy.error} retry={policy.error?policy.reload:planning.error?planning.reload:undefined}/>}
     {!policy.error&&<QueryState query={q}>{doc&&<>

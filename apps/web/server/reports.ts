@@ -2,15 +2,17 @@ import { z } from "zod";
 import { admin,isAdmin,type Auth } from "./identity";
 import { one,requireThat,type DB } from "./db";
 import { addDays,dateOf,iso,riyadhDay } from "../lib/schedule";
+import { monthEnd } from "../lib/periods";
 import { duration,durationKeys,reportLabel,reportTypes } from "../lib/report-labels";
 import { dailyFacts,type Fact } from "./facts";
 import type { ReportDocument } from "./report-files";
+import { printContext,printMetrics } from "./report-print";
 export { reportTypes };
 
 const ids=z.string().transform(s=>s.split(",")).pipe(z.array(z.uuid()).max(100)).default([]);
 const flag=z.enum(["true","false"]).optional(),term=z.string().max(120).optional();
 const filters=z.object({
-  from:z.iso.date().optional(),to:z.iso.date().optional(),employee:ids,project:ids,
+  from:z.iso.date().optional(),to:z.iso.date().optional(),month:z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),employee:ids,project:ids,
   in_project:z.uuid().optional(),out_project:z.uuid().optional(),employee_type:term,region:term,
   department:term,job_title:term,nationality:term,query:term,active:flag,auto_closed:flag,corrected:flag,outside:flag,late_only:flag,
   min_late:z.coerce.number().int().min(0).max(1440).optional(),source:z.enum(["auto","offline","online","corrected"]).optional(),
@@ -21,8 +23,10 @@ const filters=z.object({
   page:z.coerce.number().int().min(1).max(100000).default(1),size:z.coerce.number().int().min(1).max(200).default(80)
 });
 export function reportFilter(params:URLSearchParams){
-  const f=filters.parse(Object.fromEntries(params)),to=f.to??riyadhDay();
-  const from=f.from??(f.type==="weekly"?iso(addDays(dateOf(to),-6)):["monthly","matrix"].includes(f.type)?to.slice(0,7)+"-01":to);
+  const f=filters.parse(Object.fromEntries(params));
+  const monthly=["monthly","matrix"].includes(f.type);
+  const to=f.month?monthEnd(f.month+"-01"):f.to??(monthly?monthEnd(f.from??riyadhDay()):riyadhDay());
+  const from=f.month?f.month+"-01":f.from??(f.type==="weekly"?iso(addDays(dateOf(to),-6)):monthly?to.slice(0,7)+"-01":to);
   requireThat(from<=to&&+dateOf(to)- +dateOf(from)<=366*86400000,422,"invalid_range");
   if(f.type==="matrix"||f.layout==="bundle")requireThat(+dateOf(to)- +dateOf(from)<=30*86400000,422,"matrix_month");
   return {...f,from,to};
@@ -104,13 +108,19 @@ function build(rows:Fact[],kind:string,f:ReportFilter,label:(key:string)=>string
     if(kind==="matrix"){
       keys=["name"];
       for(let d=dateOf(f.from);iso(d)<=f.to;d=addDays(d,1))keys.push(iso(d));
-      keys.push("total");
+      keys.push("total","absences","leave","late_count","days_off","rate");
     }
     list=Array.from(group(rows,r=>kind==="project"?r.pin??r.assigned:site?r[kind]:r.user_id),([,items])=>{
       items.sort((a,b)=>a.day.localeCompare(b.day));
       const first=items[0],item:Fact={...totals(items),name:first.name,user_id:site?null:first.user_id,assignment:[...new Set(items.map(r=>r.assignment).filter(Boolean))].join("، ")};
       if(site)item[kind]=kind==="project"?first.in_project??first.assignment??label("unassigned"):first[kind]??label("unassigned");
-      if(kind==="matrix")for(const r of items)item[r.day]=label(r.auto_closed?"auto_closed":r.missing?"missing":r.status);
+      if(kind==="matrix"){
+        item.days_off=0;
+        for(const r of items){
+          if(r.status==="off")item.days_off++;
+          item[r.day]=label(r.auto_closed?"auto_closed":r.missing?"missing":r.status);
+        }
+      }
       if(kind==="absence"){
         let streak=0;item.streak=0;
         for(const r of items){if(r.required)streak=r.status==="absent"?streak+1:0;item.streak=Math.max(streak,item.streak);}
@@ -158,40 +168,58 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
     return v;
   }
   const generatedAt=new Date().toISOString(),range=f.from+" — "+f.to;
-  let metadata="";
+  let print:ReturnType<typeof printContext>|undefined;
   if(f.format!=="json"){
     const issuer=await one(db,"SELECT name FROM users WHERE id=$1",[a.id]);
-    const info=[(locale==="ar"?"أصدره ":"Issued by ")+issuer.name];
-    for(const [k,v] of Object.entries(f)){
-      if(!v||!String(v)||["page","size","type","format","from","to","columns","layout","locale","sort","order","signature"].includes(k))continue;
-      const names=["employee","project","in_project","out_project"].includes(k)?(await db.query("SELECT name FROM "+(k==="employee"?"users":"projects")+" WHERE id=ANY($1::uuid[])",[Array.isArray(v)?v:[v]])).rows.map(r=>r.name).join(", "):label(String(v)==="true"?"yes":String(v)==="false"?"no":String(v));
-      info.push(label(["employee","project"].includes(k)?k+"_filter":k)+" · "+names);
+    const info:string[]=[];
+    let selectedName="";
+    if(people.length===1){
+      selectedName=facts[0]?.name??(people[0]===a.id?issuer.name:(await db.query("SELECT name FROM users WHERE id=$1",[people[0]])).rows[0]?.name??"");
     }
-    metadata=info.join("    |    ").slice(0,500);
+    for(const [k,v] of Object.entries(f)){
+      if(!v||!String(v)||["page","size","type","format","from","to","month","employee","columns","layout","locale","sort","order","signature"].includes(k))continue;
+      const names=Array.isArray(v)&&v.length>3?String(v.length):["project","in_project","out_project"].includes(k)?(await db.query("SELECT name FROM projects WHERE id=ANY($1::uuid[])",[Array.isArray(v)?v:[v]])).rows.map(r=>r.name).join(", "):label(String(v)==="true"?"yes":String(v)==="false"?"no":String(v));
+      info.push(label(k==="project"?"project_filter":k)+" · "+names);
+    }
+    // Count worked days in the selected scope, even for a report listing only exceptions.
+    const scope={...f,status:undefined,min_late:undefined,late_only:undefined,source:undefined,
+      corrected:undefined,outside:undefined,auto_closed:undefined};
+    print=printContext(f,locale,issuer.name,selectedName,info,facts.filter(r=>r.in_at&&matches(r,scope)));
   }
-  const header=(k:string)=>k==="extra"&&f.layout==="mobile"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k);
+  const header=(k:string)=>k==="total"&&print?label("attendance_total"):k==="extra"&&f.layout==="mobile"?(locale==="ar"?"ساعات إضافية":"Overtime hours"):label(k);
   function document(kind:string,input:Fact[],custom:boolean){
     const {keys,list}=build(input,kind,f,label);
     const chosen=custom&&f.columns?Array.from(new Set(f.columns.split(",").filter(k=>keys.includes(k)))):[];
-    const visible=chosen.length?chosen:keys;
     if(custom&&f.sort&&keys.includes(f.sort)){
       const key=f.sort==="approved_ot"&&!grouped.includes(kind)?"approved":f.sort==="rejected_ot"&&!grouped.includes(kind)?"rejected":f.sort;
       list.sort((a,b)=>((a[key]??"")<(b[key]??"")?-1:(a[key]??"")>(b[key]??"")?1:0)*(f.order==="desc"?-1:1));
     }
-    const portion=f.format==="json"?list.slice((f.page-1)*f.size,f.page*f.size):list;
-    return {title:label(kind),locale,range,generatedAt,metadata,columns:visible.map(header),keys:visible,available:keys,total:list.length,
-      rows:portion.map(row=>visible.map(k=>cell(row,k))),ids:portion.map(row=>row.user_id),signature:f.signature==="true"};
+    const printed=print?.project(kind,keys,chosen,list,input,grouped.includes(kind));
+    const visible=printed?.visible??(chosen.length?chosen:keys);
+    const portion=printed?.list??list.slice((f.page-1)*f.size,f.page*f.size);
+    const detailPrint=print&&!grouped.includes(kind)?print:undefined;
+    function value(row:Fact,k:string){
+      if(detailPrint&&k==="weekday")return detailPrint.dayName(row.day);
+      if(detailPrint&&k==="total")return detailPrint.attendanceDays(row.user_id);
+      return cell(row,k);
+    }
+    return {title:printed?.title??label(kind),locale,range,generatedAt,...printed?.meta,columns:visible.map(header),keys:visible,available:keys,total:list.length,
+      rows:portion.map(row=>visible.map(k=>value(row,k))),ids:portion.map(row=>row.user_id),signature:f.signature==="true"};
   }
   const doc=document(f.type,rows,true);
-  const executive:ReportDocument={title:label("summary"),locale,range,generatedAt,metadata,signature:doc.signature,columns:[label("metric"),label("value")],rows:["people",...summary].map(k=>[label(k),cell(stats,k)])};
+  function executive(input:Fact[],values:Fact):ReportDocument{
+    const title=label("summary");
+    return {keys:["metric","value"],title,locale,range,generatedAt,...print?.header(title,input),subtotals:[],signature:doc.signature,
+      columns:[label("metric"),label("value")],rows:printMetrics(["people",...summary.filter(k=>k!=="total"),"total"]).map(k=>[header(k),cell(values,k)])};
+  }
   const chart=(key:string)=>Array.from(group(rows,r=>r[key]??label("unassigned")),([name,items])=>({name,count:items.length,present:items.filter(r=>r.in_at).length,hours:items.reduce((sum,r)=>sum+(r.net??0),0)}));
   let sheets:ReportDocument[]|undefined;
   if(f.format==="xlsx"&&f.layout==="bundle"){
     requireThat(!special,422,"invalid_fields");
     const overall=totals(filtered);
-    sheets=[{...executive,rows:["people",...summary].map(k=>[label(k),cell(overall,k)])},...["monthly","matrix","attendance","absence","late","overtime","missing_checkout"].map(k=>document(k,filtered.filter(r=>restrict(r,k)),false))];
+    sheets=[executive(filtered,overall),...["monthly","matrix","attendance","absence","late","overtime","missing_checkout"].map(k=>document(k,filtered.filter(r=>restrict(r,k)),false))];
   }
   const brief=f.layout==="brief"&&f.format==="pdf";
-  return {...doc,...(brief?executive:{}),sheets,stats,locked:rows.some(r=>r.locked),
+  return {...doc,...(brief?executive(rows,stats):{}),sheets,stats,locked:rows.some(r=>r.locked),
     charts:{days:chart("day").reverse(),projects:chart("project").sort((a,b)=>b.count-a.count).slice(0,12),status:chart("status")}};
 }
