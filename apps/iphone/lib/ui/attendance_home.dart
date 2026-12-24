@@ -238,14 +238,22 @@ class _SlideToConfirmState extends State<SlideToConfirm>
                               for (var i = 0; i < 3; i++)
                                 Transform.translate(
                                   offset: Offset(
-                                    _chevronShift(i),
+                                    _chevronShift(i, Directionality.of(context) == TextDirection.rtl),
                                     0,
                                   ),
                                   child: Opacity(
                                     opacity: _chevronOpacity(i),
-                                    child: const CustomPaint(
-                                      size: Size(14, 20),
-                                      painter: _ChevronPainter(Colors.white),
+                                    child: Transform(
+                                      alignment: Alignment.center,
+                                      transform: Matrix4.diagonal3Values(
+                                        Directionality.of(context) == TextDirection.rtl ? 1 : -1,
+                                        1,
+                                        1,
+                                      ),
+                                      child: const CustomPaint(
+                                        size: Size(14, 20),
+                                        painter: _ChevronPainter(Colors.white),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -326,10 +334,18 @@ class _SlideToConfirmState extends State<SlideToConfirm>
                                     size: 30,
                                     color: HomeColors.navy,
                                   )
-                                : const CustomPaint(
-                                    size: Size(26, 26),
-                                    painter: _DoubleChevronPainter(
-                                      HomeColors.navy,
+                                : Transform(
+                                    alignment: Alignment.center,
+                                    transform: Matrix4.diagonal3Values(
+                                      Directionality.of(context) == TextDirection.rtl ? 1 : -1,
+                                      1,
+                                      1,
+                                    ),
+                                    child: const CustomPaint(
+                                      size: Size(26, 26),
+                                      painter: _DoubleChevronPainter(
+                                        HomeColors.navy,
+                                      ),
                                     ),
                                   ),
                       ),
@@ -354,10 +370,11 @@ class _SlideToConfirmState extends State<SlideToConfirm>
     return 0.2 + 0.8 * (1 - (phase * 2 - 1).abs());
   }
 
-  double _chevronShift(int index) {
+  double _chevronShift(int index, bool rtl) {
     if (!_chevrons.isAnimating) return 0;
-    // +3 -> -3 px, moving in the drag direction (leftwards in RTL).
-    return 3 - 6 * _phase(index);
+    // Moves in the drag direction: leftwards in RTL, rightwards in LTR.
+    final shift = 3 - 6 * _phase(index);
+    return rtl ? shift : -shift;
   }
 }
 

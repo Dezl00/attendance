@@ -185,13 +185,13 @@ class _HomeStateState extends State<Home> {
           _locating
               ? (ar ? 'جارٍ تحديد الموقع' : 'Locating…')
               : (ar ? 'أنت خارج نطاق العمل' : 'You are outside the work zone'),
-          HomeColors.warningBg,
-          HomeColors.warningText,
+          dark ? const Color(0xff3d1d1c) : const Color(0xfffbe7e6),
+          dark ? const Color(0xffffb4ab) : const Color(0xffb3261e),
         ),
       _ => (
           ar ? 'أنت داخل نطاق العمل' : 'You are inside the work zone',
-          dark ? colors.primaryContainer : HomeColors.primaryTint,
-          dark ? colors.onPrimaryContainer : HomeColors.primary,
+          dark ? const Color(0xff17352a) : const Color(0xffe4f3ec),
+          dark ? const Color(0xff7cd6a5) : const Color(0xff196c47),
         ),
     };
 
@@ -231,12 +231,12 @@ class _HomeStateState extends State<Home> {
     };
 
     final actions = [
-      (ar ? 'جدول الأسبوع' : 'Weekly schedule', Icons.calendar_month_outlined, () => weekly(context, sites)),
-      (ar ? 'طلب إجازة' : 'Request leave', Icons.send_outlined,
+      (ar ? 'جدول الأسبوع' : 'Weekly schedule', 'assets/brand/home-weekly.png', () => weekly(context, sites)),
+      (ar ? 'طلب إجازة' : 'Request leave', 'assets/brand/home-leave.png',
           () => showPage(context, 'Request leave', LeaveRequestPage(session: s))),
       (
         ar ? 'ساعات العمل' : 'Working hours',
-        Icons.access_time_rounded,
+        'assets/brand/home-hours.png',
         () => showPage(
           context,
           'Working hours',
@@ -254,7 +254,7 @@ class _HomeStateState extends State<Home> {
           ),
         ),
       ),
-      (ar ? 'طلبات التصحيح' : 'Corrections', Icons.edit_outlined,
+      (ar ? 'طلبات التصحيح' : 'Corrections', 'assets/brand/home-corrections.png',
           () => showPage(context, 'Corrections', Corrections(session: s))),
     ];
 
@@ -310,16 +310,26 @@ class _HomeStateState extends State<Home> {
           top: 0,
           left: 0,
           right: 0,
-          child: SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                math.max(6.0, MediaQuery.paddingOf(context).top - 18),
+                20,
+                12,
+              ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           _dateLabel(context),
@@ -336,6 +346,7 @@ class _HomeStateState extends State<Home> {
                           ),
                         ),
                       ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -353,26 +364,14 @@ class _HomeStateState extends State<Home> {
                         children: [
                           IconTheme(
                             data: const IconThemeData(color: HomeColors.navy, size: 20),
-                            child: NotificationMenu(session: s, showBadge: false),
+                            child: NotificationMenu(session: s),
                           ),
-                          if (s.inbox.unread > 0) ...[
-                            const SizedBox(width: 2),
-                            Text(
-                              '${s.inbox.unread}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: HomeColors.navy,
-                              ),
-                            ),
-                          ],
                         ],
                       ),
                     ),
                   ),
                 ],
               ),
-            ),
           ),
         ),
         Align(
@@ -424,29 +423,33 @@ class _HomeStateState extends State<Home> {
                       if (i > 0) const SizedBox(width: 8),
                       Expanded(
                         child: Material(
-                          color: dark ? colors.surfaceContainerHighest : HomeColors.surfaceGrey,
+                          color: Colors.transparent,
                           borderRadius: BorderRadius.circular(18),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: actions[i].$3,
-                            child: SizedBox(
-                              height: 78,
+                            child: Container(
+                              height: 108,
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: dark ? colors.outlineVariant : const Color(0xffd5dff1),
+                                  width: 1.4,
+                                ),
+                                borderRadius: BorderRadius.circular(18),
+                              ),
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Icon(
-                                    actions[i].$2,
-                                    size: 22,
-                                    color: dark ? colors.onPrimaryContainer : HomeColors.primary,
-                                  ),
+                                  Image.asset(actions[i].$2, height: 54, fit: BoxFit.contain),
                                   const SizedBox(height: 6),
                                   Text(
                                     actions[i].$1,
                                     textAlign: TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 2,
                                     style: TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 12,
+                                      height: 1.15,
                                       fontWeight: FontWeight.w600,
                                       color: dark ? colors.onSurface : HomeColors.navy,
                                     ),

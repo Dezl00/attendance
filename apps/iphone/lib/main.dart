@@ -546,7 +546,7 @@ class _AppShellState extends State<AppShell> {
     final accountPage = selected == accountIndex;
     final mainHeader = false;
     final compactHeader =
-        !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
+        selected != 0 && !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final navSelectedColor = dark ? const Color(0xffb5d6ff) : dashboardBlue;
