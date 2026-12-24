@@ -244,11 +244,8 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     {manager&&car.contract_name&&<div><dt>{t("العقد","Contract")}</dt><dd><a href={"/api/v1/vehicles/"+id+"/contract"} target="_blank" rel="noopener"><FileText size={15} aria-hidden="true"/>{t("عرض العقد","View contract")}</a></dd></div>}
    </dl>
    <div className="fleet-actions">
-    {["reading","maintenance","fault","accident"].map(k=>{const Icon=actionIcons[k];return <button key={k} onClick={()=>reset(k)}><Icon size={16} aria-hidden="true"/>{kinds[k]}</button>;})}
+    {(manager?["reading","maintenance","fault","accident","oil","assignment","settings"]:["reading","maintenance","fault","accident"]).map(k=>{const Icon=actionIcons[k];return <button key={k} onClick={()=>reset(k)}><Icon size={16} aria-hidden="true"/>{kinds[k]}</button>;})}
    </div>
-   {manager&&<div className="fleet-actions">
-    {["oil","assignment","settings"].map(k=>{const Icon=actionIcons[k];return <button key={k} onClick={()=>reset(k)}><Icon size={16} aria-hidden="true"/>{kinds[k]}</button>;})}
-   </div>}
    <h3 className="fleet-history-title">{t("سجل السيارة","Vehicle history")}</h3>
    <div className="fleet-history">
     {history.data?.length===0&&<p className="fleet-muted">{t("لا توجد أحداث بعد","No events yet")}</p>}

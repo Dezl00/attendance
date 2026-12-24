@@ -294,3 +294,24 @@ body .fleet .fleet-stats>button[aria-pressed=true]{background:var(--brand-soft);
 .fleet .fleet-response{border:0}
 .fleet .fleet-form-section{border:0}
 .fleet .fleet-empty{border:0;background:var(--soft)}
+
+/* Fix: single button row, horizontal icons, bordered data cells, no overflow */
+.fleet .fleet-table{table-layout:fixed;min-width:0}
+.fleet .fleet-table th,.fleet .fleet-table td{overflow:hidden;text-overflow:ellipsis}
+.fleet .fleet-table th:nth-child(1){width:52px}
+.fleet .fleet-table th:nth-child(2){width:17%}
+.fleet .fleet-table th:nth-child(3){width:19%}
+.fleet .fleet-table th:nth-child(4){width:18%}
+.fleet tr.fleet-detail-row>td{overflow:visible;white-space:normal}
+body .fleet .fleet-actions{display:flex;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:8px}
+body .fleet .fleet-actions>button{flex:none;width:auto;background:var(--fleet-soft-btn);border:0;border-radius:999px;color:var(--text)}
+body .fleet .fleet-actions>button:hover:not(:disabled){background:var(--fleet-soft-btn-hover)}
+.fleet .fleet-detail-head{display:flex;flex-direction:row;align-items:flex-start;justify-content:space-between;gap:14px;flex-wrap:nowrap}
+.fleet .fleet-icon-actions{display:flex;flex-direction:row;align-items:center;gap:8px;flex:none}
+body .fleet button.fleet-icon-btn{flex:none;width:42px;height:42px;min-height:42px;background:var(--fleet-soft-btn);border:0}
+body .fleet button.fleet-icon-btn:hover:not(:disabled){background:var(--fleet-soft-btn-hover)}
+body .fleet button.fleet-icon-btn.is-delete{background:var(--fleet-soft-btn)}
+body .fleet button.fleet-icon-btn.is-delete:hover:not(:disabled){background:var(--fleet-late-bg)}
+.fleet .fleet-info{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0;
+  background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.fleet .fleet-info>div{border-inline-end:1px solid var(--border);border-bottom:1px solid var(--border);padding:13px 15px;background:transparent}
