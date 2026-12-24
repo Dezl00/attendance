@@ -3,7 +3,7 @@ import { SearchSelect } from "./search-select";
 import {useWorkspace} from "./workspace";
 import {AdminLayout, Busy, useDebounced} from "./admin-ui";
 import { Breadcrumb } from "./common";
-import {useEffect,useRef,useState,type FormEvent,type KeyboardEvent,type ClipboardEvent} from "react";
+import {useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
 import {api,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
 import {Archive,Car,FileText,Gauge,Pencil,Plus,RotateCcw,Search,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
@@ -57,12 +57,12 @@ function PlateInput({name,title,initial}:{name:string;title:string;initial?:stri
   setCells(prev=>{const next=[...prev];next[index]=ch;return next;});
   if(ch&&index<6)refs.current[index+1]?.focus();
  };
- const onKey=(index:number,event:KeyboardEvent<HTMLInputElement>)=>{
+ const onKey=(index:number,event:ReactKeyboardEvent<HTMLInputElement>)=>{
   if(event.key==="Backspace"&&!cells[index]&&index>0){event.preventDefault();refs.current[index-1]?.focus();}
   if(event.key==="ArrowLeft"&&index<6)refs.current[index+1]?.focus();
   if(event.key==="ArrowRight"&&index>0)refs.current[index-1]?.focus();
  };
- const onPaste=(event:ClipboardEvent<HTMLInputElement>)=>{
+ const onPaste=(event:ReactClipboardEvent<HTMLInputElement>)=>{
   event.preventDefault();
   const {letters,digits}=plateParts(event.clipboardData.getData("text"));
   setCells([...letters,...Array(3-letters.length).fill(""),...digits,...Array(4-digits.length).fill("")]);
