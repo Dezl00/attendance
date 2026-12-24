@@ -35,7 +35,14 @@ export async function attachmentBytes(value:string,mime:string){
   requireThat(value && types[mime],404,"not_found");
   if(value.startsWith("data:"))return Buffer.from(value.slice(value.indexOf(",")+1),"base64");
   requireThat(value.startsWith("cloud:"),404,"not_found");
-  const urls=[downloadUrl(value,mime),signedDeliveryUrl(value,mime)];
+  // The stored mime can disagree with the format Cloudinary kept (for
+  // example after the upload transformation), so try every format.
+  const formats=[...new Set([types[mime],"jpg","png","webp","pdf"])];
+  const urls=formats.flatMap(format=>[
+    downloadUrl(value,mime,undefined,format),
+    signedDeliveryUrl(value,format,"image"),
+    ...(format==="pdf"?[signedDeliveryUrl(value,format,"raw")]:[]),
+  ]);
   for(const target of urls){
     try{
       const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
@@ -45,15 +52,15 @@ export async function attachmentBytes(value:string,mime:string){
   throw new Problem(503,"attachment_unavailable");
 }
 
-function signedDeliveryUrl(value:string,mime:string){
+function signedDeliveryUrl(value:string,format:string,resource:string){
   const {secret}=settings(),cloud=process.env.CLOUDINARY_CLOUD_NAME;
-  const publicId=value.slice(6),toSign=`${publicId}.${types[mime]}`;
+  const publicId=value.slice(6),toSign=`${publicId}.${format}`;
   const signature=createHash("sha1").update(toSign+secret).digest("base64").replace(/\+/g,"-").replace(/\//g,"_").slice(0,8);
-  return `https://res.cloudinary.com/${encodeURIComponent(cloud!)}/image/authenticated/s--${signature}--/${publicId}.${types[mime]}`;
+  return `https://res.cloudinary.com/${encodeURIComponent(cloud!)}/${resource}/authenticated/s--${signature}--/${publicId}.${format}`;
 }
-function downloadUrl(value:string,mime:string,filename?:string){
+function downloadUrl(value:string,mime:string,filename?:string,format=types[mime]){
   const {base,key,secret}=settings(),now=Math.floor(Date.now()/1000);
-  const params={...(filename?{attachment:"true",target_filename:filename.replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,100)}:{}),public_id:value.slice(6),format:types[mime],type:"authenticated",timestamp:String(now),expires_at:String(now+120)};
+  const params={...(filename?{attachment:"true",target_filename:filename.replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,100)}:{}),public_id:value.slice(6),format,type:"authenticated",timestamp:String(now),expires_at:String(now+120)};
   const query=new URLSearchParams({...params,api_key:key,signature:signed(params,secret)});
   return base+"/download?"+query;
 }
