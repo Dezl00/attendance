@@ -76,14 +76,14 @@ Widget _plateBoxes(BuildContext c, Object? plate, {bool small = false}) {
       children: [
         for (final ch in chars)
           Container(
-            width: small ? 20 : 26,
-            height: small ? 26 : 32,
+            width: small ? 17 : 26,
+            height: small ? 24 : 32,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text(ch, style: TextStyle(fontSize: small ? 12 : 15, fontWeight: FontWeight.w600)),
+            child: Text(ch, style: TextStyle(fontSize: small ? 11 : 15, fontWeight: FontWeight.w600)),
           ),
       ],
     ),
@@ -105,12 +105,13 @@ Widget _grayButton(BuildContext c, String label, VoidCallback onPressed, {IconDa
   return FilledButton.tonalIcon(
     onPressed: onPressed,
     icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 17),
-    label: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1)),
+    label: Text(label, maxLines: 1, softWrap: false, style: const TextStyle(fontSize: 13)),
     style: FilledButton.styleFrom(
       backgroundColor: Theme.of(c).colorScheme.surfaceContainerHighest,
       foregroundColor: Theme.of(c).colorScheme.onSurface,
       elevation: 0,
       minimumSize: const Size(0, 44),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
     ),
   );
@@ -662,15 +663,28 @@ class _VehicleDetailState extends State<VehicleDetail> {
                       ),
                       for (final file in (r['files'] as List? ?? const []))
                         Padding(
-                          padding: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.only(top: 6),
                           child: Align(
-                            alignment: AlignmentDirectional.centerStart,
-                            child: _grayButton(c, 'عرض المرفق', () => openAppAttachment(
+                            alignment: Alignment.centerLeft,
+                            child: SizedBox(
+                              height: 34,
+                              child: FilledButton.tonal(
+                                onPressed: () => openAppAttachment(
                               c,
                               widget.session.api,
                               "vehicles/${car['id']}/files/$file",
                               'المرفق',
-                            )),
+                                ),
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Theme.of(c).colorScheme.surfaceContainerHighest,
+                                  foregroundColor: Theme.of(c).colorScheme.onSurface,
+                                  elevation: 0,
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                                ),
+                                child: const Text('عرض المرفق', style: TextStyle(fontSize: 12)),
+                              ),
+                            ),
                           ),
                         ),
                       Text(
@@ -778,15 +792,15 @@ class _VehicleDetailState extends State<VehicleDetail> {
                       Flexible(
                         child: Text("${car['make']} ${car['model']}",
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(c).textTheme.headlineSmall),
+                            softWrap: false,
+                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
+                      _plateBoxes(c, car['plate'], small: true),
+                      const SizedBox(width: 8),
                       _statusPill(c, car),
                     ],
                   ),
-                  const SizedBox(height: 7),
-                  _plateBoxes(c, car['plate']),
                 ],
               ),
             ),
