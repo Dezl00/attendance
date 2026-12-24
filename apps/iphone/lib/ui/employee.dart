@@ -1,8 +1,13 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
+import 'attendance_home.dart';
 import 'common.dart';
 import 'shift.dart';
 import 'project_proximity.dart';
@@ -228,7 +233,7 @@ class _CorrectionFormState extends State<CorrectionForm> {
       if(!form.currentState!.validate())return;
       if(start==null&&end==null){notify(context,t(context,'Choose at least one time'));return;}
       await widget.session.api.json('corrections',method:'POST',body:{'work_day':dayKey(date),'requested_in':timestamp(start),'requested_out':timestamp(end),'reason':reason.text.trim()});
-      if(context.mounted){notify(context,t(context,'Sent for review'),error:false);Navigator.pop(context);}
+      if(context.mounted){Navigator.pop(context);await showSuccessOverlay(context,title:Localizations.localeOf(context).languageCode=='ar'?'تم إرسال طلب التصحيح':'Correction request sent');}
     }),
   ])));
 }

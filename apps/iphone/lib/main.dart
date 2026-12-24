@@ -544,7 +544,7 @@ class _AppShellState extends State<AppShell> {
       child: NotificationMenu(session: s),
     );
     final accountPage = selected == accountIndex;
-    final mainHeader = selected == 0;
+    final mainHeader = false;
     final compactHeader =
         !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
@@ -614,7 +614,7 @@ class _AppShellState extends State<AppShell> {
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
-          (accountPage && !lightStatusBar
+          ((accountPage || selected == 0) && !lightStatusBar
                   ? SystemUiOverlayStyle.dark
                   : SystemUiOverlayStyle.light)
               .copyWith(statusBarColor: Colors.transparent),

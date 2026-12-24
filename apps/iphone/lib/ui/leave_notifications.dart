@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
+import 'attendance_home.dart';
 import 'common.dart';
 import 'service_icon.dart';
 import 'dart:math' as math;
@@ -110,7 +111,7 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
         formOpen = false;
         revision++;
       });
-      notify(context, t(context, 'Leave request sent'), error: false);
+      await showSuccessOverlay(context, title: Localizations.localeOf(context).languageCode == 'ar' ? 'تم إرسال طلب الإجازة' : 'Leave request sent');
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     } finally {
@@ -824,8 +825,9 @@ class _NoticeTile extends StatelessWidget {
 }
 
 class NotificationMenu extends StatefulWidget {
-  const NotificationMenu({super.key, required this.session});
+  const NotificationMenu({super.key, required this.session, this.showBadge = true});
   final Session session;
+  final bool showBadge;
   @override
   State<NotificationMenu> createState() => _NotificationMenuState();
 }
@@ -842,14 +844,16 @@ class _NotificationMenuState extends State<NotificationMenu> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session.inbox,
     builder: (_, __) => IconButton(
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: const Size(36, 36),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       tooltip: t(context, 'Notifications'),
       icon: Badge.count(
         count: session.inbox.unread,
-        isLabelVisible: session.inbox.unread > 0,
-        child: const Icon(
-          Icons.notifications_none_rounded,
-          color: Colors.white,
-        ),
+        isLabelVisible: widget.showBadge && session.inbox.unread > 0,
+        child: const Icon(Icons.notifications_none_rounded),
       ),
       onPressed: () => showDialog<void>(
         context: context,

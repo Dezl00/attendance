@@ -169,10 +169,12 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false});
+  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff2563eb)});
   final Json? site;
   final Position? fix;
   final bool showSiteLabel;
+  final bool homeStyle;
+  final Color zoneColor;
   final void Function(double latitude,double longitude)? onPick;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
@@ -237,11 +239,11 @@ class _ZoneMapState extends State<ZoneMap>{
   }
   @override
   Widget build(BuildContext context) {
-    if(widget.site==null&&widget.fix==null)
+    if(widget.site==null&&widget.fix==null&&!widget.homeStyle)
       return const Center(child: Icon(Icons.location_searching));
     final site=widget.site,fix=widget.fix;
     final ar=Localizations.localeOf(context).languageCode=='ar';
-    return ClipRRect(borderRadius:BorderRadius.circular(12),child:LayoutBuilder(builder:(context,box){
+    return ClipRRect(borderRadius:BorderRadius.circular(widget.homeStyle?0:12),child:LayoutBuilder(builder:(context,box){
       final size=Size(box.maxWidth,box.maxHeight);
       final camera=_camera(size);
       final scale=256*math.pow(2,camera.zoom).toDouble();
@@ -279,10 +281,13 @@ class _ZoneMapState extends State<ZoneMap>{
               errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           ),
           if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-            child:const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
+            child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
 
-          if(userPoint!=null)Positioned(left:userPoint.dx-15,top:userPoint.dy-15,
-            child:Semantics(label:ar?'موقعك':'Your location',child:Container(
+          if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?20:15),top:userPoint.dy-(widget.homeStyle?20:15),
+            child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?Container(
+              width:40,height:40,
+              decoration:BoxDecoration(color:widget.zoneColor,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:6)),
+            ):Container(
               width:30,height:30,alignment:Alignment.center,
               decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
               child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
@@ -308,7 +313,7 @@ class _MapLabel extends StatelessWidget {
     final theme=Theme.of(context);
     final accent=color??(theme.brightness==Brightness.dark?const Color(0xffa8ceff):const Color(0xff255d91));
     return DecoratedBox(decoration:BoxDecoration(
-      color:theme.colorScheme.surface,border:Border.all(color:theme.dividerColor.withValues(alpha:.22)),borderRadius:BorderRadius.circular(12)),
+      color:theme.colorScheme.surface,border:Border.all(color:theme.dividerColor.withValues(alpha:.22)),borderRadius:BorderRadius.circular(widget.homeStyle?0:12)),
       child:Padding(padding:const EdgeInsetsDirectional.fromSTEB(4,3,9,3),child:Row(mainAxisSize:MainAxisSize.min,children:[
         Container(width:24,height:24,alignment:Alignment.center,decoration:BoxDecoration(
           color:accent.withValues(alpha:.12),borderRadius:BorderRadius.circular(8)),
@@ -318,4 +323,44 @@ class _MapLabel extends StatelessWidget {
       ])),
     );
   }
+}
+
+
+/// Geofence circle: 18% fill with a 3px dashed stroke (8 on, 7 off).
+class _DashedCirclePainter extends CustomPainter {
+  const _DashedCirclePainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = math.min(size.width, size.height) / 2 - 1.5;
+    if (radius <= 0) return;
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()..color = color.withValues(alpha: 0.18),
+    );
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+    final circumference = 2 * math.pi * radius;
+    const dash = 8.0, gap = 7.0;
+    var travelled = 0.0;
+    while (travelled < circumference) {
+      final sweep = math.min(dash, circumference - travelled) / radius;
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        travelled / radius,
+        sweep,
+        false,
+        stroke,
+      );
+      travelled += dash + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedCirclePainter old) => old.color != color;
 }
