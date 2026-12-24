@@ -211,3 +211,26 @@ body .fleet .fleet-stats>button[aria-pressed=true]{background:var(--brand-soft);
 .fleet-history article>div{flex:1}
 .fleet-response{background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:10px 13px;color:var(--text)!important}
 .fleet-response small{display:block;color:var(--muted);margin-top:4px}
+
+/* Vehicles table with expandable rows */
+.fleet-table-wrap{overflow-x:auto;border:1px solid var(--border);border-radius:18px;background:var(--surface)}
+.fleet table.fleet-table{width:100%;min-width:760px;border-collapse:collapse;font-size:14px}
+.fleet .fleet-table th{text-align:start;color:var(--muted);font-weight:600;font-size:12px;
+  padding:13px 14px;border-bottom:1px solid var(--border);background:var(--soft);white-space:nowrap}
+.fleet .fleet-table td{padding:12px 14px;border-bottom:1px solid var(--border);vertical-align:middle;color:var(--text);white-space:nowrap}
+.fleet .fleet-table tbody tr:last-child td{border-bottom:0}
+.fleet tr.fleet-row{cursor:pointer;transition:background .15s ease}
+.fleet tr.fleet-row:hover{background:var(--soft)}
+.fleet tr.fleet-row.is-open{background:var(--brand-soft)}
+.fleet tr.fleet-row.is-open td{border-bottom-color:transparent}
+.fleet .fleet-row-vehicle{display:inline-flex;align-items:center;gap:10px}
+.fleet .fleet-row-vehicle .fleet-card-icon{width:34px;height:34px;border-radius:10px}
+.fleet button.fleet-expand{display:grid;place-items:center;width:36px;height:36px;min-height:36px;padding:0;
+  border:1px solid var(--border);border-radius:50%;background:var(--surface);color:var(--muted)}
+.fleet button.fleet-expand:hover:not(:disabled){background:var(--soft);border-color:var(--brand);color:var(--brand-text)}
+.fleet button.fleet-expand svg{transition:transform .18s ease}
+.fleet tr.fleet-row.is-open .fleet-expand{background:var(--brand);border-color:var(--brand);color:var(--accent-ink,#fff)}
+.fleet tr.fleet-row.is-open .fleet-expand svg{transform:rotate(180deg)}
+@media(prefers-reduced-motion:reduce){.fleet button.fleet-expand svg{transition:none}}
+.fleet tr.fleet-detail-row>td{padding:0 14px 16px;background:var(--brand-soft);white-space:normal}
+.fleet tr.fleet-detail-row .fleet-detail{border-radius:16px}

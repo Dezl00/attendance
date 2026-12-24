@@ -3,10 +3,10 @@ import { SearchSelect } from "./search-select";
 import {useWorkspace} from "./workspace";
 import {AdminLayout, Busy, useDebounced} from "./admin-ui";
 import { Breadcrumb } from "./common";
-import {useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
+import {Fragment,useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
 import {api,ApiError,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
-import {Archive,Car,FileText,Gauge,Pencil,Plus,RotateCcw,Search,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
+import {Archive,Car,ChevronDown,FileText,Gauge,Pencil,Plus,RotateCcw,Search,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
 import "./vehicles.css";
 
 function vehicleLabels(ar:boolean){
@@ -205,39 +205,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   }
   return lines;
  };
- const view=<div className="fleet">
-  <header className="fleet-head">
-   <div><Breadcrumb title={t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>
-   <p>{t("الأسطول، التأمين، الزيت وقراءات العداد في مكان واحد","Fleet, insurance, oil and odometer readings in one place")}</p></div>
-   {manager&&<button className="fleet-primary" onClick={()=>reset("new")}><Plus size={18} aria-hidden="true"/>{t("إضافة سيارة","Add vehicle")}</button>}
-  </header>
-  {manager&&<div className="fleet-stats" role="group" aria-label={t("تصفية حسب الحالة","Filter by status")}>
-   {["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={!archived&&state===k} onClick={()=>{setArchived(false);filter(state===k?"all":k);setPage(1);select("")}}>
-    <span className="fleet-dot" data-state={k} aria-hidden="true"/><span>{states[k]}</span><b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}
-   <button data-state="archived" aria-pressed={archived} onClick={()=>{setArchived(!archived);setPage(1);select("")}}>
-    <Archive size={16} aria-hidden="true"/><span>{t("المؤرشفة","Archived")}</span></button>
-  </div>}
-  <label className="fleet-search"><Search size={18} aria-hidden="true"/>
-   <input value={term} onChange={e=>{setTerm(e.target.value);setPage(1);}} placeholder={t("ابحث باللوحة أو السيارة أو الموظف…","Search plate, vehicle or employee…")} aria-label={t("بحث السيارات","Search vehicles")}/>
-   {term&&<button type="button" aria-label={t("مسح البحث","Clear search")} onClick={()=>setTerm("")}><X size={16} aria-hidden="true"/></button>}
-  </label>
-  {list.error&&<p className="fleet-alert" role="alert">{list.error}</p>}
-  {!list.data&&!list.error?<Busy/>:
-   list.data?.rows.length===0?<div className="fleet-empty"><Car size={34} aria-hidden="true"/><b>{archived?t("لا توجد سيارات مؤرشفة","No archived vehicles"):t("لا توجد سيارات مطابقة","No matching vehicles")}</b><p>{q?t("جرّب كلمة بحث مختلفة","Try a different search"):t("أضف أول سيارة لبدء المتابعة","Add the first vehicle to start tracking")}</p></div>:
-   <div className="fleet-grid">{list.data?.rows.map((v:Row)=>
-    <button key={v.id} type="button" className="fleet-card" aria-pressed={v.id===id} onClick={()=>pick(v)}>
-     <span className="fleet-card-top"><span className="fleet-card-icon"><Car size={20} aria-hidden="true"/></span>
-      <span className="fleet-pill" data-state={v.archived_at?"archived":v.state}>{v.archived_at?t("مؤرشفة","Archived"):states[v.state]}</span></span>
-     <b>{v.make} {v.model}</b>
-     <PlateBoxes plate={v.plate} small/>
-     <span className="fleet-card-meta"><span><UserRound size={14} aria-hidden="true"/>{v.assignee_name||t("بدون إسناد","Unassigned")}</span>
-      <span><Gauge size={14} aria-hidden="true"/>{fmt(v.km)} {t("كم","km")}</span></span>
-     <span className="fleet-card-meta"><span>{t("التأمين حتى","Insurance to")} {v.insurance_end}</span>
-      <span>{t("القراءة","Reading")} {v.reading_due}</span></span>
-    </button>)}
-   </div>}
-  {(page>1||list.data?.more)&&<div className="fleet-pager"><button disabled={page===1} onClick={()=>setPage(page-1)}>{t("السابق","Previous")}</button><span>{page}</span><button disabled={!list.data?.more} onClick={()=>setPage(page+1)}>{t("التالي","Next")}</button></div>}
-  {car&&<section className="fleet-detail">
+ const detail=car?<section className="fleet-detail">
    <div className="fleet-detail-head">
     <div><h2>{car.make} {car.model}</h2><PlateBoxes plate={car.plate}/></div>
     <span className="fleet-pill" data-state={car.archived_at?"archived":car.state}>{car.archived_at?t("مؤرشفة","Archived"):states[car.state]}</span>
@@ -280,7 +248,43 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     </article>)}
    </div>
    {(historyPage>1||history.data?.length===30)&&<div className="fleet-pager"><button disabled={historyPage===1} onClick={()=>setHistoryPage(historyPage-1)}>{t("أحداث أحدث","Newer events")}</button><button disabled={history.data?.length!==30} onClick={()=>setHistoryPage(historyPage+1)}>{t("أحداث أقدم","Older events")}</button></div>}
-  </section>}
+  </section>:null;
+ const view=<div className="fleet">
+  <header className="fleet-head">
+   <div><Breadcrumb title={t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>
+   <p>{t("الأسطول، التأمين، الزيت وقراءات العداد في مكان واحد","Fleet, insurance, oil and odometer readings in one place")}</p></div>
+   {manager&&<button className="fleet-primary" onClick={()=>reset("new")}><Plus size={18} aria-hidden="true"/>{t("إضافة سيارة","Add vehicle")}</button>}
+  </header>
+  {manager&&<div className="fleet-stats" role="group" aria-label={t("تصفية حسب الحالة","Filter by status")}>
+   {["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={!archived&&state===k} onClick={()=>{setArchived(false);filter(state===k?"all":k);setPage(1);select("")}}>
+    <span className="fleet-dot" data-state={k} aria-hidden="true"/><span>{states[k]}</span><b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}
+   <button data-state="archived" aria-pressed={archived} onClick={()=>{setArchived(!archived);setPage(1);select("")}}>
+    <Archive size={16} aria-hidden="true"/><span>{t("المؤرشفة","Archived")}</span></button>
+  </div>}
+  <label className="fleet-search"><Search size={18} aria-hidden="true"/>
+   <input value={term} onChange={e=>{setTerm(e.target.value);setPage(1);}} placeholder={t("ابحث باللوحة أو السيارة أو الموظف…","Search plate, vehicle or employee…")} aria-label={t("بحث السيارات","Search vehicles")}/>
+   {term&&<button type="button" aria-label={t("مسح البحث","Clear search")} onClick={()=>setTerm("")}><X size={16} aria-hidden="true"/></button>}
+  </label>
+  {list.error&&<p className="fleet-alert" role="alert">{list.error}</p>}
+  {!list.data&&!list.error?<Busy/>:
+   list.data?.rows.length===0?<div className="fleet-empty"><Car size={34} aria-hidden="true"/><b>{archived?t("لا توجد سيارات مؤرشفة","No archived vehicles"):t("لا توجد سيارات مطابقة","No matching vehicles")}</b><p>{q?t("جرّب كلمة بحث مختلفة","Try a different search"):t("أضف أول سيارة لبدء المتابعة","Add the first vehicle to start tracking")}</p></div>:
+   <div className="fleet-table-wrap"><table className="fleet-table">
+    <thead><tr><th aria-label={t("فتح التفاصيل","Expand details")}></th><th>{t("السيارة","Vehicle")}</th><th>{t("اللوحة","Plate")}</th><th>{t("المسند إليه","Assigned to")}</th><th>{t("العداد","Mileage")}</th><th>{t("انتهاء التأمين","Insurance expiry")}</th><th>{t("موعد القراءة","Next reading")}</th><th>{t("الحالة","Status")}</th></tr></thead>
+    <tbody>{list.data?.rows.map((v:Row)=><Fragment key={v.id}>
+     <tr key={v.id} className={"fleet-row"+(v.id===id?" is-open":"")} onClick={()=>pick(v)}>
+      <td><button type="button" className="fleet-expand" aria-expanded={v.id===id} aria-label={(v.id===id?t("إغلاق تفاصيل ","Close details for "):t("فتح تفاصيل ","Open details for "))+v.make+" "+v.model} onClick={e=>{e.stopPropagation();pick(v);}}><ChevronDown size={19} aria-hidden="true"/></button></td>
+      <td><span className="fleet-row-vehicle"><span className="fleet-card-icon"><Car size={18} aria-hidden="true"/></span><b>{v.make} {v.model}</b></span></td>
+      <td><PlateBoxes plate={v.plate} small/></td>
+      <td>{v.assignee_name||t("بدون إسناد","Unassigned")}</td>
+      <td>{fmt(v.km)} {t("كم","km")}</td>
+      <td>{v.insurance_end}</td>
+      <td>{v.reading_due}</td>
+      <td><span className="fleet-pill" data-state={v.archived_at?"archived":v.state}>{v.archived_at?t("مؤرشفة","Archived"):states[v.state]}</span></td>
+     </tr>
+     {v.id===id&&detail&&<tr key={v.id+"-detail"} className="fleet-detail-row"><td colSpan={8}>{detail}</td></tr>}
+    </Fragment>)}</tbody>
+   </table></div>}
+  {(page>1||list.data?.more)&&<div className="fleet-pager"><button disabled={page===1} onClick={()=>setPage(page-1)}>{t("السابق","Previous")}</button><span>{page}</span><button disabled={!list.data?.more} onClick={()=>setPage(page+1)}>{t("التالي","Next")}</button></div>}
   {mode&&(mode==="new"||car)&&<div className="fleet-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)reset("")}}>
    <form ref={dialogRef} key={mode+id} className={"fleet-modal"+(mode==="new"?" is-wide":"")} role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>
     <header className="fleet-modal-head">
