@@ -34,11 +34,22 @@ export async function attachmentBytes(value:string,mime:string){
   requireThat(value && types[mime],404,"not_found");
   if(value.startsWith("data:"))return Buffer.from(value.slice(value.indexOf(",")+1),"base64");
   requireThat(value.startsWith("cloud:"),404,"not_found");
-  const response=await fetch(downloadUrl(value,mime),{cache:"no-store",signal:AbortSignal.timeout(20000)});
-  if(!response.ok)throw new Problem(503,"attachment_unavailable");
-  return Buffer.from(await response.arrayBuffer());
+  const urls=[downloadUrl(value,mime),signedDeliveryUrl(value,mime)];
+  for(const target of urls){
+    try{
+      const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
+      if(response.ok)return Buffer.from(await response.arrayBuffer());
+    }catch{}
+  }
+  throw new Problem(503,"attachment_unavailable");
 }
 
+function signedDeliveryUrl(value:string,mime:string){
+  const {secret}=settings(),cloud=process.env.CLOUDINARY_CLOUD_NAME;
+  const publicId=value.slice(6),toSign=`${publicId}.${types[mime]}`;
+  const signature=createHash("sha1").update(toSign+secret).digest("base64").replace(/\+/g,"-").replace(/\//g,"_").slice(0,8);
+  return `https://res.cloudinary.com/${encodeURIComponent(cloud!)}/image/authenticated/s--${signature}--/${publicId}.${types[mime]}`;
+}
 function downloadUrl(value:string,mime:string,filename?:string){
   const {base,key,secret}=settings(),now=Math.floor(Date.now()/1000);
   const params={...(filename?{attachment:"true",target_filename:filename.replace(/[^\p{L}\p{N}_-]/gu,"_").slice(0,100)}:{}),public_id:value.slice(6),format:types[mime],type:"authenticated",timestamp:String(now),expires_at:String(now+120)};

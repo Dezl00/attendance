@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/cupertino.dart' show CupertinoPicker, FixedExtentScrollController;
 import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../i18n.dart';
@@ -10,79 +11,137 @@ String latinDigits(String value)=>String.fromCharCodes(value.runes.map((rune){
   return rune;
 }));
 
-Future<DateTime?> showLatinDatePicker(BuildContext context,{required DateTime initialDate,required DateTime firstDate,required DateTime lastDate})=>
-  showDialog<DateTime>(context:context,builder:(_)=>_LatinCalendarPicker(initialDate:initialDate,firstDate:firstDate,lastDate:lastDate));
+const _monthsAr = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
+const _monthsEn = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const _daysAr = ['الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت','الأحد'];
+const _daysEn = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
 
-Future<DateTimeRange?> showLatinDateRangePicker(BuildContext context,{required DateTimeRange initialDateRange,required DateTime firstDate,required DateTime lastDate})=>
-  showDialog<DateTimeRange>(context:context,builder:(_)=>_LatinCalendarPicker(initialDate:initialDateRange.start,initialEnd:initialDateRange.end,range:true,firstDate:firstDate,lastDate:lastDate));
-
-Future<TimeOfDay?> showLatinTimePicker(BuildContext context,{required TimeOfDay initialTime})=>
-  showDialog<TimeOfDay>(context:context,builder:(_)=>_LatinTimePicker(initialTime:initialTime));
-
-class _LatinCalendarPicker extends StatefulWidget {
-  const _LatinCalendarPicker({required this.initialDate,required this.firstDate,required this.lastDate,this.initialEnd,this.range=false});
-  final DateTime initialDate,firstDate,lastDate;
-  final DateTime? initialEnd;
-  final bool range;
-  @override State<_LatinCalendarPicker> createState()=>_LatinCalendarPickerState();
-}
-class _LatinCalendarPickerState extends State<_LatinCalendarPicker> {
-  late DateTime month=DateTime(widget.initialDate.year,widget.initialDate.month);
-  late DateTime start=widget.initialDate;
-  DateTime? end;
-  @override void initState(){super.initState();end=widget.initialEnd;}
-  @override Widget build(BuildContext context){
-    final ar=Localizations.localeOf(context).languageCode=='ar';
-    final weekdays=ar?['أحد','اثن','ثلا','أرب','خمي','جمع','سبت']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
-    final days=DateTime(month.year,month.month+1,0).day,offset=DateTime(month.year,month.month,1).weekday%7;
-    final previous=DateTime(month.year,month.month-1,1),next=DateTime(month.year,month.month+1,1);
-    final canPrevious=!DateTime(previous.year,previous.month+1,0).isBefore(widget.firstDate),canNext=!next.isAfter(widget.lastDate);
-    final title=latinDigits(MaterialLocalizations.of(context).formatMonthYear(month));
-    return Dialog(child:Padding(padding:const EdgeInsets.all(18),child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Row(children:[IconButton(onPressed:canPrevious?()=>setState(()=>month=previous):null,icon:const Icon(Icons.chevron_left)),Expanded(child:Text(title,textAlign:TextAlign.center,style:Theme.of(context).textTheme.titleMedium)),IconButton(onPressed:canNext?()=>setState(()=>month=next):null,icon:const Icon(Icons.chevron_right))]),
-      const SizedBox(height:8),
-      Row(children:[for(final weekday in weekdays)Expanded(child:Center(child:Text(weekday,style:Theme.of(context).textTheme.labelSmall)))]),
-      const SizedBox(height:8),
-      GridView.builder(shrinkWrap:true,physics:const NeverScrollableScrollPhysics(),itemCount:offset+days,gridDelegate:const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:7,childAspectRatio:1.12),itemBuilder:(context,index){
-        if(index<offset)return const SizedBox.shrink();
-        final date=DateTime(month.year,month.month,index-offset+1),disabled=date.isBefore(widget.firstDate)||date.isAfter(widget.lastDate);
-        final selected=date==start||date==end,inside=widget.range&&end!=null&&!date.isBefore(start)&&!date.isAfter(end!);
-        final color=selected?Theme.of(context).colorScheme.primary:inside?Theme.of(context).colorScheme.primary.withValues(alpha:.12):Colors.transparent;
-        final textColor=selected?Colors.white:disabled?Theme.of(context).disabledColor:Theme.of(context).colorScheme.onSurface;
-        return Padding(padding:const EdgeInsets.all(2),child:Material(color:color,borderRadius:BorderRadius.circular(20),child:InkWell(onTap:disabled?null:()=>setState((){
-          if(!widget.range){start=date;}else if(end!=null||date.isBefore(start)){start=date;end=null;}else{end=date;}
-        }),borderRadius:BorderRadius.circular(20),child:Center(child:Text(latinDigits('${date.day}'),style:TextStyle(color:textColor,fontWeight:selected?FontWeight.w600:null))))));
-      }),
-      if(widget.range)Padding(padding:const EdgeInsets.only(top:8),child:Text('${latinDigits(dayKey(start))} — ${latinDigits(dayKey(end??start))}',textDirection:TextDirection.ltr)),
-      const SizedBox(height:12),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(t(context,'Cancel'))),const SizedBox(width:8),FilledButton(onPressed:widget.range&&end==null?null:(){if(widget.range){Navigator.pop<DateTimeRange>(context,DateTimeRange(start:start,end:end??start));}else{Navigator.pop<DateTime>(context,start);}},child:Text(t(context,'Confirm')))]),
-    ])));
-  }
-}
-
-class _LatinTimePicker extends StatefulWidget {
-  const _LatinTimePicker({required this.initialTime});
-  final TimeOfDay initialTime;
-  @override State<_LatinTimePicker> createState()=>_LatinTimePickerState();
-}
-class _LatinTimePickerState extends State<_LatinTimePicker> {
-  late int hour=widget.initialTime.hour%12==0?12:widget.initialTime.hour%12;
-  late int minute=widget.initialTime.minute;
-  late bool pm=widget.initialTime.hour>=12;
-  @override Widget build(BuildContext context){
-    final ar=Localizations.localeOf(context).languageCode=='ar';
-    final minuteText=minute.toString().padLeft(2,'0');
-    return Dialog(child:SizedBox(width:340,child:Padding(padding:const EdgeInsets.all(22),child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Text(ar?'اختر الوقت':'Choose a time',style:Theme.of(context).textTheme.titleLarge),const SizedBox(height:18),
-      Row(mainAxisAlignment:MainAxisAlignment.center,children:[
-        DropdownButton<int>(value:hour,items:[for(var value=1;value<=12;value++)DropdownMenuItem(value:value,child:Text(latinDigits('$value')))],onChanged:(value)=>setState(()=>hour=value??hour)),
-        const Padding(padding:EdgeInsets.symmetric(horizontal:8),child:Text(':',style:TextStyle(fontSize:22))),
-        DropdownButton<int>(value:minute,items:[for(var value=0;value<60;value++)DropdownMenuItem(value:value,child:Text(latinDigits(value.toString().padLeft(2,'0'))))],onChanged:(value)=>setState(()=>minute=value??minute)),
+Widget _wheelSheet(BuildContext context, {required String title, required Widget wheels, required String confirmLabel, required VoidCallback onConfirm}) {
+  return SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 44, height: 5, decoration: BoxDecoration(color: Theme.of(context).colorScheme.outlineVariant, borderRadius: BorderRadius.circular(999))),
+        const SizedBox(height: 18),
+        Text(title, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        SizedBox(height: 250, child: wheels),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: onConfirm,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xff0759ea),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              minimumSize: const Size(0, 56),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+            ),
+            child: Text(confirmLabel, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          ),
+        ),
       ]),
-      const SizedBox(height:8),SegmentedButton<bool>(segments:[ButtonSegment(value:false,label:Text(t(context,'AM'))),ButtonSegment(value:true,label:Text(t(context,'PM')))],selected:{pm},onSelectionChanged:(values)=>setState(()=>pm=values.first)),
-      const SizedBox(height:8),Text(latinDigits('$hour:$minuteText ${t(context,pm?'PM':'AM')}'),textDirection:TextDirection.ltr,style:Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height:18),Row(mainAxisAlignment:MainAxisAlignment.end,children:[TextButton(onPressed:()=>Navigator.pop(context),child:Text(t(context,'Cancel'))),const SizedBox(width:8),FilledButton(onPressed:()=>Navigator.pop(context,TimeOfDay(hour:pm?hour%12+12:hour%12,minute:minute)),child:Text(t(context,'Confirm')))]),
-    ]))));
-  }
+    ),
+  );
+}
+
+Widget _wheel(BuildContext context, {required int count, required int initial, required String Function(int) label, required ValueChanged<int> onChanged, int flex = 1}) {
+  return Expanded(
+    flex: flex,
+    child: CupertinoPicker(
+      scrollController: FixedExtentScrollController(initialItem: initial),
+      itemExtent: 46,
+      magnification: 1.08,
+      squeeze: 1.05,
+      selectionOverlay: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+      ),
+      onSelectedItemChanged: onChanged,
+      children: [for (var i = 0; i < count; i++) Center(child: Text(label(i), style: const TextStyle(fontSize: 20)))],
+    ),
+  );
+}
+
+Future<DateTime?> showLatinDatePicker(BuildContext context,{required DateTime initialDate,required DateTime firstDate,required DateTime lastDate}) {
+  var selected = initialDate.isBefore(firstDate) ? firstDate : (initialDate.isAfter(lastDate) ? lastDate : initialDate);
+  return showModalBottomSheet<DateTime>(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (context, setState) {
+        final ar = Localizations.localeOf(context).languageCode == 'ar';
+        final months = ar ? _monthsAr : _monthsEn;
+        final weekdays = ar ? _daysAr : _daysEn;
+        final years = [for (var y = firstDate.year; y <= lastDate.year; y++) y];
+        final daysInMonth = DateTime(selected.year, selected.month + 1, 0).day;
+        void update(DateTime value) {
+          var next = value;
+          if (next.isBefore(firstDate)) next = firstDate;
+          if (next.isAfter(lastDate)) next = lastDate;
+          setState(() => selected = next);
+        }
+        return _wheelSheet(
+          context,
+          title: '${weekdays[selected.weekday - 1]}، ${selected.day} ${months[selected.month - 1]}',
+          confirmLabel: ar ? 'اختيار التاريخ' : 'Select date',
+          onConfirm: () => Navigator.pop(sheetContext, selected),
+          wheels: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(children: [
+              _wheel(context, count: years.length, initial: years.indexOf(selected.year), label: (i) => '${years[i]}',
+                  onChanged: (i) => update(DateTime(years[i], selected.month, selected.day > DateTime(years[i], selected.month + 1, 0).day ? DateTime(years[i], selected.month + 1, 0).day : selected.day))),
+              _wheel(context, count: 12, initial: selected.month - 1, flex: 2, label: (i) => months[i],
+                  onChanged: (i) => update(DateTime(selected.year, i + 1, selected.day > DateTime(selected.year, i + 2, 0).day ? DateTime(selected.year, i + 2, 0).day : selected.day))),
+              _wheel(context, count: daysInMonth, initial: selected.day - 1, label: (i) => '${i + 1}',
+                  onChanged: (i) => update(DateTime(selected.year, selected.month, i + 1))),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+Future<DateTimeRange?> showLatinDateRangePicker(BuildContext context,{required DateTimeRange initialDateRange,required DateTime firstDate,required DateTime lastDate}) async {
+  final start = await showLatinDatePicker(context, initialDate: initialDateRange.start, firstDate: firstDate, lastDate: lastDate);
+  if (start == null || !context.mounted) return null;
+  final end = await showLatinDatePicker(context, initialDate: initialDateRange.end.isBefore(start) ? start : initialDateRange.end, firstDate: start, lastDate: lastDate);
+  if (end == null) return null;
+  return DateTimeRange(start: start, end: end);
+}
+
+Future<TimeOfDay?> showLatinTimePicker(BuildContext context,{required TimeOfDay initialTime}) {
+  var hour = initialTime.hour;
+  var minute = initialTime.minute;
+  return showModalBottomSheet<TimeOfDay>(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (context, setState) {
+        final ar = Localizations.localeOf(context).languageCode == 'ar';
+        final label = '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+        return _wheelSheet(
+          context,
+          title: label,
+          confirmLabel: ar ? 'اختيار الوقت' : 'Select time',
+          onConfirm: () => Navigator.pop(sheetContext, TimeOfDay(hour: hour, minute: minute)),
+          wheels: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(children: [
+              _wheel(context, count: 24, initial: hour, label: (i) => i.toString().padLeft(2, '0'), onChanged: (i) => setState(() => hour = i)),
+              const Text(':', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+              _wheel(context, count: 60, initial: minute, label: (i) => i.toString().padLeft(2, '0'), onChanged: (i) => setState(() => minute = i)),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
 }
 
 abstract interface class OwnPageHeader {}
@@ -105,22 +164,24 @@ PreferredSizeWidget pageHeader(BuildContext context,String title,{List<Widget> a
   shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(bottom:Radius.circular(28))),
 ); }
 
-Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>showDialog<T>(context:context,builder:(c){
-  final height=math.min(540.0,MediaQuery.sizeOf(c).height*.72).toDouble();
-  return Dialog(
-    elevation:0,clipBehavior:Clip.antiAlias,backgroundColor:Theme.of(c).colorScheme.surface,
-    insetPadding:const EdgeInsets.symmetric(horizontal:22,vertical:18),
-    shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(22)),
-    child:ConstrainedBox(constraints:BoxConstraints(maxWidth:500,maxHeight:height),child:Column(mainAxisSize:MainAxisSize.min,children:[
-      Padding(padding:const EdgeInsetsDirectional.fromSTEB(18,8,8,6),child:Row(children:[
-        Expanded(child:Text(t(c,title),style:Theme.of(c).textTheme.titleMedium)),
-        IconButton(visualDensity:VisualDensity.compact,onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close_rounded)),
+Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>showModalBottomSheet<T>(
+  context:context,isScrollControlled:true,useSafeArea:true,
+  shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(28))),
+  builder:(c){
+    final height=math.min(620.0,MediaQuery.sizeOf(c).height*.85).toDouble();
+    return Padding(
+      padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(c).bottom),
+      child:ConstrainedBox(constraints:BoxConstraints(maxHeight:height),child:Column(mainAxisSize:MainAxisSize.min,children:[
+        const SizedBox(height:10),
+        Container(width:44,height:5,decoration:BoxDecoration(color:Theme.of(c).colorScheme.outlineVariant,borderRadius:BorderRadius.circular(999))),
+        Padding(padding:const EdgeInsetsDirectional.fromSTEB(18,10,8,6),child:Row(children:[
+          Expanded(child:Text(t(c,title),style:Theme.of(c).textTheme.titleMedium)),
+          IconButton(visualDensity:VisualDensity.compact,onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close_rounded)),
+        ])),
+        Flexible(fit:FlexFit.loose,child:child),
       ])),
-      Divider(height:1,color:Theme.of(c).dividerColor),
-      Flexible(fit:FlexFit.loose,child:child),
-    ])),
-  );
-});
+    );
+  });
 
 class FlatActionButton extends StatelessWidget {
   const FlatActionButton({super.key,required this.icon,required this.label,required this.onPressed});

@@ -918,6 +918,7 @@ class VehicleForm extends StatefulWidget {
 class _VehicleFormState extends State<VehicleForm> {
   final formKey = GlobalKey<FormState>(), requestId = const Uuid().v4();
   final Json values = {};
+  final Map<String, TextEditingController> _dateControllers = {};
   String get kind => widget.kind;
   List<PlatformFile> files = [];
   bool saving = false;
@@ -938,11 +939,29 @@ class _VehicleFormState extends State<VehicleForm> {
     bool number = false,
     bool required = true,
     Object? initial,
+    bool date = false,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: TextFormField(
       key: ValueKey(key),
-      initialValue: initial?.toString(),
+      controller: date ? _dateControllers.putIfAbsent(key, () => TextEditingController(text: initial?.toString() ?? '')) : null,
+      initialValue: date ? null : initial?.toString(),
+      readOnly: date,
+      onTap: date
+          ? () async {
+              final controller = _dateControllers[key]!;
+              final current = DateTime.tryParse(controller.text) ?? DateTime.now();
+              final picked = await showLatinDatePicker(
+                context,
+                initialDate: current,
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100),
+              );
+              if (picked != null)
+                controller.text =
+                    '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+            }
+          : null,
       decoration: InputDecoration(labelText: title),
       keyboardType: number
           ? const TextInputType.numberWithOptions(decimal: true)
@@ -1082,7 +1101,8 @@ class _VehicleFormState extends State<VehicleForm> {
           field('insurer', 'شركة التأمين', initial: widget.car?['insurer']),
           field(
             'insurance_end',
-            'انتهاء التأمين (YYYY-MM-DD)',
+            'انتهاء التأمين',
+            date: true,
             initial: widget.car?['insurance_end'],
           ),
           field(
@@ -1116,7 +1136,7 @@ class _VehicleFormState extends State<VehicleForm> {
         if (['reading', 'oil'].contains(kind))
           field('km', 'العداد', number: true),
         if (kind == 'oil') ...[
-          field('date', 'تاريخ التغيير (YYYY-MM-DD)'),
+          field('date', 'تاريخ التغيير', date: true, initial: DateTime.now().toIso8601String().split('T').first),
           field('oil_type', 'نوع الزيت'),
           field('cost', 'التكلفة', number: true),
         ],
