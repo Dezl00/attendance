@@ -231,12 +231,12 @@ class _HomeStateState extends State<Home> {
     };
 
     final actions = [
-      (ar ? 'جدول الأسبوع' : 'Weekly schedule', 'assets/brand/home-weekly.png', () => weekly(context, sites)),
-      (ar ? 'طلب إجازة' : 'Request leave', 'assets/brand/home-leave.png',
+      (ar ? 'جدول الأسبوع' : 'Weekly schedule', weeklyIcon, () => weekly(context, sites)),
+      (ar ? 'طلب إجازة' : 'Request leave', leaveIcon,
           () => showPage(context, 'Request leave', LeaveRequestPage(session: s))),
       (
         ar ? 'ساعات العمل' : 'Working hours',
-        'assets/brand/home-hours.png',
+        hoursIcon,
         () => showPage(
           context,
           'Working hours',
@@ -254,7 +254,7 @@ class _HomeStateState extends State<Home> {
           ),
         ),
       ),
-      (ar ? 'طلبات التصحيح' : 'Corrections', 'assets/brand/home-corrections.png',
+      (ar ? 'طلبات التصحيح' : 'Corrections', correctionsIcon,
           () => showPage(context, 'Corrections', Corrections(session: s))),
     ];
 
@@ -441,7 +441,7 @@ class _HomeStateState extends State<Home> {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Image.asset(actions[i].$2, height: 54, fit: BoxFit.contain),
+                                  Image.memory(actions[i].$2, height: 54, fit: BoxFit.contain),
                                   const SizedBox(height: 6),
                                   Text(
                                     actions[i].$1,
