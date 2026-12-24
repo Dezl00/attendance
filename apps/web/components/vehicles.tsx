@@ -123,6 +123,18 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const dialogRef=useRef<HTMLFormElement>(null);
  const list=useData("vehicles?state="+state+"&page="+page+"&archived="+(archived?"archived":"active")+"&q="+encodeURIComponent(q)),history=useData<Row[]>(id?"vehicles/"+id+"/events?page="+historyPage:null);
  const car=list.data?.rows.find((x:Row)=>x.id===id);
+ const [phone,setPhone]=useState(false);
+ useEffect(()=>{
+  const mq=window.matchMedia("(max-width:640px)"),update=()=>setPhone(mq.matches);
+  update();mq.addEventListener("change",update);
+  return()=>mq.removeEventListener("change",update);
+ },[]);
+ const assignedTotal=list.data?Object.values(list.data.counts||{}).reduce((sum:number,n:any)=>sum+(Number(n)||0),0):null;
+ const singleVehicle=!manager&&phone&&!q&&assignedTotal===1&&list.data?.rows.length===1;
+ const decidingSingle=!manager&&phone&&!list.data&&!list.error;
+ useEffect(()=>{
+  if(singleVehicle&&list.data?.rows[0]&&id!==list.data.rows[0].id)select(list.data.rows[0].id);
+ },[singleVehicle,list.data,id]);
  useEffect(()=>{
   if(!mode)return;
   const previousOverflow=document.body.style.overflow;
@@ -267,8 +279,8 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   </section>:null;
  const view=<div className="fleet">
   <header className="fleet-head">
-   <div><Breadcrumb title={t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>
-   <p>{t("الأسطول، التأمين، الزيت وقراءات العداد في مكان واحد","Fleet, insurance, oil and odometer readings in one place")}</p></div>
+   <div><Breadcrumb title={singleVehicle?t("سيارتي","My vehicle"):t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>
+   {!singleVehicle&&<p>{t("الأسطول، التأمين، الزيت وقراءات العداد في مكان واحد","Fleet, insurance, oil and odometer readings in one place")}</p>}</div>
    {manager&&<button className="fleet-primary" onClick={()=>reset("new")}><Plus size={18} aria-hidden="true"/>{t("إضافة سيارة","Add vehicle")}</button>}
   </header>
   {manager&&<div className="fleet-stats" role="group" aria-label={t("تصفية حسب الحالة","Filter by status")}>
@@ -277,6 +289,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    <button data-state="archived" aria-pressed={archived} onClick={()=>{setArchived(!archived);setPage(1);select("")}}>
     <Archive size={16} aria-hidden="true"/><span>{t("المؤرشفة","Archived")}</span></button>
   </div>}
+  {singleVehicle?detail:decidingSingle?<Busy/>:<>
   <label className="fleet-search"><Search size={18} aria-hidden="true"/>
    <input value={term} onChange={e=>{setTerm(e.target.value);setPage(1);}} placeholder={t("ابحث باللوحة أو السيارة أو الموظف…","Search plate, vehicle or employee…")} aria-label={t("بحث السيارات","Search vehicles")}/>
    {term&&<button type="button" aria-label={t("مسح البحث","Clear search")} onClick={()=>setTerm("")}><X size={16} aria-hidden="true"/></button>}
@@ -301,6 +314,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     </Fragment>)}</tbody>
    </table></div>}
   {(page>1||list.data?.more)&&<div className="fleet-pager"><button disabled={page===1} onClick={()=>setPage(page-1)}>{t("السابق","Previous")}</button><span>{page}</span><button disabled={!list.data?.more} onClick={()=>setPage(page+1)}>{t("التالي","Next")}</button></div>}
+  </>}
   {mode&&(mode==="new"||car)&&<div className="fleet-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)reset("")}}>
    <form ref={dialogRef} key={mode+id} className={"fleet-modal"+(mode==="new"?" is-wide":"")} role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>
     <header className="fleet-modal-head">
