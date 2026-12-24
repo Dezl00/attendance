@@ -10,34 +10,34 @@ import 'attachment_viewer.dart';
 import 'common.dart';
 
 const _states = {
-  'ok': 'سليم',
-  'near': 'قرب',
-  'late': 'متأخر',
-  'unknown': 'تحتاج بيانات',
+  'ok': _t('سليم', 'OK'),
+  'near': _t('قرب', 'Near'),
+  'late': _t('متأخر', 'Late'),
+  'unknown': _t('تحتاج بيانات', 'Needs data'),
 };
 const _actions = {
-  'reading': 'قراءة العداد',
-  'maintenance': 'طلب صيانة',
-  'fault': 'بلاغ عطل',
-  'accident': 'بلاغ حادث',
-  'oil': 'تغيير الزيت',
-  'assignment': 'إسناد السيارة',
-  'settings': 'إعدادات السيارة',
-  'new': 'إضافة سيارة',
-  'review': 'رد الإدارة',
-  'edit': 'تعديل بيانات السيارة',
-  'delete': 'حذف السيارة',
-  'mileage': 'تصحيح العداد',
-  'archive': 'أرشفة السيارة',
-  'restore': 'إلغاء الأرشفة',
-  'created': 'تسجيل السيارة',
+  'reading': _t('قراءة العداد', 'Odometer reading'),
+  'maintenance': _t('طلب صيانة', 'Maintenance request'),
+  'fault': _t('بلاغ عطل', 'Fault report'),
+  'accident': _t('بلاغ حادث', 'Accident report'),
+  'oil': _t('تغيير الزيت', 'Oil change'),
+  'assignment': _t('إسناد السيارة', 'Assign vehicle'),
+  'settings': _t('إعدادات السيارة', 'Vehicle settings'),
+  'new': _t('إضافة سيارة', 'Add vehicle'),
+  'review': _t('رد الإدارة', 'Admin reply'),
+  'edit': _t('تعديل بيانات السيارة', 'Edit vehicle'),
+  'delete': _t('حذف السيارة', 'Delete vehicle'),
+  'mileage': _t('تصحيح العداد', 'Correct odometer'),
+  'archive': _t('أرشفة السيارة', 'Archive vehicle'),
+  'restore': _t('إلغاء الأرشفة', 'Unarchive'),
+  'created': _t('تسجيل السيارة', 'Register vehicle'),
 };
 const _categories = {
-  'tires': 'كفرات',
-  'battery': 'بطارية',
-  'brakes': 'فرامل',
-  'oil': 'زيت',
-  'other': 'أخرى',
+  'tires': _t('كفرات', 'Tires'),
+  'battery': _t('بطارية', 'Battery'),
+  'brakes': _t('فرامل', 'Brakes'),
+  'oil': _t('زيت', 'Oil'),
+  'other': _t('أخرى', 'Other'),
 };
 Color _color(String? s) => switch (s) {
   'ok' => const Color(0xff196c47),
@@ -76,14 +76,14 @@ Widget _plateBoxes(BuildContext c, Object? plate, {bool small = false}) {
       children: [
         for (final ch in chars)
           Container(
-            width: small ? 17 : 26,
-            height: small ? 24 : 32,
+            width: small ? 19 : 26,
+            height: small ? 26 : 32,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
               borderRadius: BorderRadius.circular(6),
             ),
-            child: Text(ch, style: TextStyle(fontSize: small ? 11 : 15, fontWeight: FontWeight.w600)),
+            child: Text(ch, style: TextStyle(fontSize: small ? 12 : 15, fontWeight: FontWeight.w600)),
           ),
       ],
     ),
@@ -96,7 +96,7 @@ Widget _statusPill(BuildContext c, Json car) {
   return Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
     decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
-    child: Text(archived ? 'مؤرشفة' : (_states[key] ?? key),
+    child: Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key),
         style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600)),
   );
 }
@@ -124,7 +124,7 @@ String _when12(Object? value) {
   if (parsed == null) return '${value ?? ''}';
   final local = parsed.toLocal();
   final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
-  final period = local.hour >= 12 ? 'مساءً' : 'صباحاً';
+  final period = local.hour >= 12 ? _t('مساءً', 'PM') : _t('صباحاً', 'AM');
   return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} · ${hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')} $period';
 }
 
@@ -192,12 +192,12 @@ class _VehiclesState extends State<Vehicles> {
               children: [
                 if (widget.session.admin)
                   IconButton(
-                    tooltip: 'إضافة سيارة',
+                    tooltip: _t('إضافة سيارة', 'Add vehicle'),
                     icon: const Icon(Icons.add),
                     onPressed: () async {
                       if (await showPage<bool>(
                                 c,
-                                'إضافة سيارة',
+                                _t('إضافة سيارة', 'Add vehicle'),
                                 VehicleForm(
                                   session: widget.session,
                                   kind: 'new',
@@ -244,7 +244,7 @@ class _VehiclesState extends State<Vehicles> {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Text(k == 'archived' ? 'المؤرشفة' : _states[k]!,
+                                  Text(k == 'archived' ? _t('المؤرشفة', 'Archived') : _states[k]!,
                                       maxLines: 1,
                                       style: TextStyle(color: _color(k), fontSize: 12)),
                                   Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}',
@@ -273,12 +273,12 @@ class _VehiclesState extends State<Vehicles> {
                 });
               },
               decoration: InputDecoration(
-                hintText: 'ابحث باللوحة أو السيارة أو الموظف…',
+                hintText: _t('ابحث باللوحة أو السيارة أو الموظف…', 'Search by plate, vehicle or employee…'),
                 prefixIcon: const Icon(Icons.search),
                 suffixIcon: term.isEmpty
                     ? null
                     : IconButton(
-                        tooltip: 'مسح البحث',
+                        tooltip: _t('مسح البحث', 'Clear search'),
                         icon: const Icon(Icons.close),
                         onPressed: () => setState(() {
                           searchController.clear();
@@ -350,7 +350,7 @@ class _VehiclesState extends State<Vehicles> {
                                 const SizedBox(width: 4),
                                 Expanded(
                                   child: Text(
-                                    choices[value] ?? 'الكل',
+                                    choices[value] ?? _t('الكل', 'All'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: Theme.of(context).textTheme.labelSmall,
@@ -377,41 +377,41 @@ class _VehiclesState extends State<Vehicles> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       menu(
-                        'حالة السيارة',
+                        _t('حالة السيارة', 'Vehicle status'),
                         state,
                         Icons.directions_car_outlined,
                         const {
-                          'all': 'الكل',
-                          'ok': 'سليم',
-                          'near': 'قرب',
-                          'late': 'متأخر',
+                          'all': _t('الكل', 'All'),
+                          'ok': _t('سليم', 'OK'),
+                          'near': _t('قرب', 'Near'),
+                          'late': _t('متأخر', 'Late'),
                         },
                         (value) => apply(() => state = value),
                       ),
                       const SizedBox(width: 6),
                       menu(
-                        'التأمين',
+                        _t('التأمين', 'Insurance'),
                         insurance,
                         Icons.verified_user_outlined,
                         const {
-                          'all': 'الكل',
-                          'expired': 'منتهي',
-                          'near': 'قارب',
-                          'valid': 'ساري',
+                          'all': _t('الكل', 'All'),
+                          'expired': _t('منتهي', 'Expired'),
+                          'near': _t('قارب', 'Near'),
+                          'valid': _t('ساري', 'Valid'),
                         },
                         (value) => apply(() => insurance = value),
                       ),
                       const SizedBox(width: 6),
                       menu(
-                        'تغيير الزيت',
+                        _t('تغيير الزيت', 'Oil change'),
                         oil,
                         Icons.oil_barrel_outlined,
                         const {
-                          'all': 'الكل',
-                          'unknown': 'غير محدد',
-                          'late': 'متأخر',
-                          'near': 'قارب',
-                          'ok': 'سليم',
+                          'all': _t('الكل', 'All'),
+                          'unknown': _t('غير محدد', 'Not set'),
+                          'late': _t('متأخر', 'Late'),
+                          'near': _t('قارب', 'Near'),
+                          'ok': _t('سليم', 'OK'),
                         },
                         (value) => apply(() => oil = value),
                       ),
@@ -425,7 +425,7 @@ class _VehiclesState extends State<Vehicles> {
                 onTap: () async {
                   await showPage(
                     c,
-                    widget.session.admin ? '${car['make']} ${car['model']}' : 'سيارتي',
+                    widget.session.admin ? '${car['make']} ${car['model']}' : _t('سيارتي', 'My vehicle'),
                     VehicleDetail(session: widget.session, initial: car),
                   );
                   if (mounted) reload();
@@ -451,7 +451,7 @@ class _VehiclesState extends State<Vehicles> {
                       ),
                       Expanded(
                         flex: 3,
-                        child: Text('${car['assignee_name'] ?? 'بدون إسناد'}',
+                        child: Text('${car['assignee_name'] ?? _t('بدون إسناد', 'Unassigned')}',
                             maxLines: 2, overflow: TextOverflow.ellipsis),
                       ),
                       _statusPill(c, car),
@@ -465,7 +465,7 @@ class _VehiclesState extends State<Vehicles> {
                 ),
               ),
             if (rows.isEmpty)
-              Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(widget.session.admin ? 'لا توجد سيارات مطابقة' : 'لا توجد سيارة مسندة إليك'))),
+              Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(widget.session.admin ? _t('لا توجد سيارات مطابقة', 'No matching vehicles') : _t('لا توجد سيارة مسندة إليك', 'No vehicle assigned to you')))),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -475,7 +475,7 @@ class _VehiclesState extends State<Vehicles> {
                       page--;
                       reload();
                     },
-                    child: const Text('السابق'),
+                    child: Text(_t('السابق', 'Previous')),
                   ),
                 if (data['more'] == true)
                   TextButton(
@@ -483,7 +483,7 @@ class _VehiclesState extends State<Vehicles> {
                       page++;
                       reload();
                     },
-                    child: const Text('التالي'),
+                    child: Text(_t('التالي', 'Next')),
                   ),
               ],
             ),
@@ -561,19 +561,19 @@ class _VehicleDetailState extends State<VehicleDetail> {
     final admin = widget.session.admin;
     final cells = <(String, String)>[
       if (admin) ...[
-        ('المسند إليه', '${car['assignee_name'] ?? 'بدون إسناد'}'),
-        ('رقم الهيكل', '${car['vin'] ?? '—'}'),
-        ('التأمين', '${car['insurer'] ?? '—'}'),
-        ('انتهاء التأمين', '${car['insurance_end'] ?? '—'}'),
+        (_t('المسند إليه', 'Assignee'), '${car['assignee_name'] ?? _t('بدون إسناد', 'Unassigned')}'),
+        (_t('رقم الهيكل', 'VIN'), '${car['vin'] ?? '—'}'),
+        (_t('التأمين', 'Insurance'), '${car['insurer'] ?? '—'}'),
+        (_t('انتهاء التأمين', 'Insurance expiry'), '${car['insurance_end'] ?? '—'}'),
       ],
-      ('العداد الحالي', '${_num(car['km'])} كم'),
+      (_t('العداد الحالي', 'Current odometer'), '${_num(car['km'])} ${_t('كم', 'km')}'),
       (
-        'تغيير الزيت القادم',
+        _t('تغيير الزيت القادم', 'Next oil change'),
         car['oil_km'] == null
-            ? 'غير محدد'
-            : '${_num((car['oil_km'] as num) + (car['oil_interval'] as num))} كم'
+            ? _t('غير محدد', 'Not set')
+            : '${_num((car['oil_km'] as num) + (car['oil_interval'] as num))} ${_t('كم', 'km')}'
       ),
-      ('موعد قراءة العداد', '${car['reading_due'] ?? '—'}'),
+      (_t('موعد قراءة العداد', 'Odometer reading due'), '${car['reading_due'] ?? '—'}'),
     ];
     Widget cell((String, String) item) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
@@ -638,7 +638,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
           final rows = (s.data as List).cast<Json>();
           if (rows.isEmpty) return const Padding(
             padding: EdgeInsets.all(16),
-            child: Center(child: Text('لا توجد أحداث بعد')),
+            child: Center(child: Text(_t('لا توجد أحداث بعد', 'No events yet'))),
           );
           return Column(
             children: [
@@ -659,7 +659,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                                 style: const TextStyle(fontWeight: FontWeight.w700)),
                           ),
                           IconButton(
-                            tooltip: expanded.contains('${r['id']}') ? 'طي' : 'توسيع',
+                            tooltip: expanded.contains('${r['id']}') ? _t('طي', 'Collapse') : _t('توسيع', 'Expand'),
                             icon: AnimatedRotation(
                               turns: expanded.contains('${r['id']}') ? .5 : 0,
                               duration: const Duration(milliseconds: 180),
@@ -675,7 +675,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                               color: _softColor(c, r['status'] == 'open' ? 'near' : 'ok'),
                               borderRadius: BorderRadius.circular(999),
                             ),
-                            child: Text(r['status'] == 'open' ? 'مفتوح' : 'تم',
+                            child: Text(r['status'] == 'open' ? _t('مفتوح', 'Open') : _t('تم', 'Done'),
                                 style: TextStyle(
                                     color: _color(r['status'] == 'open' ? 'near' : 'ok'),
                                     fontSize: 12,
@@ -696,7 +696,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                               c,
                               widget.session.api,
                               "vehicles/${car['id']}/files/$file",
-                              'المرفق',
+                              _t('المرفق', 'Attachment'),
                                 ),
                                 style: FilledButton.styleFrom(
                                   backgroundColor: Theme.of(c).colorScheme.surfaceContainerHighest,
@@ -705,7 +705,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                                   padding: const EdgeInsets.symmetric(horizontal: 14),
                                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
                                 ),
-                                child: const Text('عرض المرفق', style: TextStyle(fontSize: 12)),
+                                child: Text(_t('عرض المرفق', 'View attachment'), style: TextStyle(fontSize: 12)),
                               ),
                             ),
                           ),
@@ -716,9 +716,9 @@ class _VehicleDetailState extends State<VehicleDetail> {
                           _categories[r['details']?['category']],
                           r['details']?['other'],
                           r['details']?['description'],
-                          if (r['details']?['km'] != null) '${_num(r['details']['km'])} كم',
+                          if (r['details']?['km'] != null) '${_num(r['details']['km'])} ${_t('كم', 'km')}',
                           r['details']?['oil_type'],
-                          if (r['details']?['cost'] != null) 'التكلفة ${_num(r['details']['cost'])}',
+                          if (r['details']?['cost'] != null) '${_t('التكلفة', 'Cost')} ${_num(r['details']['cost'])}',
                         ].where((v) => v != null && '$v'.isNotEmpty).join(' · '),
                       ),
                       if (expanded.contains('${r['id']}') && r['response'] != null)
@@ -733,7 +733,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                           child: Text('رد الإدارة: ${r['response']}'),
                         ),
                       if (widget.session.admin && r['status'] == 'open')
-                        _grayButton(c, 'الرد وإغلاق الطلب', () => form('review', r['id'])),
+                        _grayButton(c, _t('الرد وإغلاق الطلب', 'Reply and close request'), () => form('review', r['id'])),
                     ],
                   ),
                 ),
@@ -745,7 +745,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                         page--;
                         events = load();
                       }),
-                      child: const Text('السابق'),
+                      child: Text(_t('السابق', 'Previous')),
                     ),
                   if (rows.length == 30)
                     TextButton(
@@ -753,7 +753,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                         page++;
                         events = load();
                       }),
-                      child: const Text('التالي'),
+                      child: Text(_t('التالي', 'Next')),
                     ),
                 ],
               ),
@@ -764,6 +764,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
 
   @override
   Widget build(BuildContext c) {
+    _vAr = Localizations.localeOf(c).languageCode == 'ar';
     final admin = widget.session.admin;
     final today = DateTime.now().toIso8601String().split('T').first;
     final readingLate = !admin && '${car['reading_due'] ?? ''}'.compareTo(today) <= 0;
@@ -782,7 +783,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
               "vehicles/${car['id']}/contract",
               car['contract_name'],
             ),
-            child: const Text('عرض العقد'),
+            child: Text(_t('عرض العقد', 'View contract')),
           ),
       ],
     );
@@ -799,7 +800,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
               borderRadius: BorderRadius.circular(14),
             ),
             child: Text(
-              'قراءة العداد مستحقة — كان موعدها ${car['reading_due']}',
+              '${_t('قراءة العداد مستحقة — كان موعدها', 'Odometer reading due — was due')} ${car['reading_due']}',
               style: TextStyle(color: _color('late'), fontWeight: FontWeight.w700),
             ),
           ),
@@ -818,7 +819,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                             softWrap: false,
                             style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 4),
                       _plateBoxes(c, car['plate'], small: true),
                       const Spacer(),
                       _statusPill(c, car),
@@ -829,17 +830,17 @@ class _VehicleDetailState extends State<VehicleDetail> {
             ),
             if (admin) ...[
               IconButton(
-                tooltip: 'تعديل بيانات السيارة',
+                tooltip: _t('تعديل بيانات السيارة', 'Edit vehicle'),
                 icon: const Icon(Icons.edit_outlined),
                 onPressed: () => form('edit'),
               ),
               IconButton(
-                tooltip: 'حذف السيارة',
+                tooltip: _t('حذف السيارة', 'Delete vehicle'),
                 icon: Icon(Icons.delete_outline, color: _color('late')),
                 onPressed: () => form('delete'),
               ),
               PopupMenuButton<String>(
-                tooltip: 'المزيد',
+                tooltip: _t('المزيد', 'More'),
                 icon: const Icon(Icons.more_horiz),
                 elevation: 0,
                 color: Theme.of(c).colorScheme.surface,
@@ -847,10 +848,10 @@ class _VehicleDetailState extends State<VehicleDetail> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 onSelected: (kind) => form(kind),
                 itemBuilder: (context) => [
-                  const PopupMenuItem(value: 'mileage', child: Text('تصحيح العداد')),
+                  const PopupMenuItem(value: 'mileage', child: Text(_t('تصحيح العداد', 'Correct odometer'))),
                   PopupMenuItem(
                     value: 'archive',
-                    child: Text(car['archived_at'] != null ? 'إلغاء الأرشفة' : 'أرشفة السيارة'),
+                    child: Text(car['archived_at'] != null ? _t('إلغاء الأرشفة', 'Unarchive') : _t('أرشفة السيارة', 'Archive vehicle')),
                   ),
                 ],
               ),
@@ -864,7 +865,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
             child: FilledButton.icon(
               onPressed: () => form('reading'),
               icon: const Icon(Icons.speed),
-              label: const Text('إدخال قراءة العداد'),
+              label: Text(_t('إدخال قراءة العداد', 'Enter odometer reading')),
               style: FilledButton.styleFrom(
                 elevation: 0,
                 minimumSize: const Size(0, 52),
@@ -900,7 +901,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
             length: 2,
             child: Column(
               children: [
-                const TabBar(tabs: [Tab(text: 'البيانات'), Tab(text: 'السجل')]),
+                const TabBar(tabs: [Tab(text: _t('البيانات', 'Details')), Tab(text: _t('السجل', 'History'))]),
                 SizedBox(
                   height: 520,
                   child: TabBarView(children: [
@@ -914,7 +915,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
         else ...[
           dataTab,
           const SizedBox(height: 18),
-          Text('طلباتي وسجل السيارة', style: Theme.of(c).textTheme.titleMedium),
+          Text(_t('طلباتي وسجل السيارة', 'My requests and vehicle history'), style: Theme.of(c).textTheme.titleMedium),
           _history(c),
         ],
       ],
@@ -947,7 +948,7 @@ class _VehicleFormState extends State<VehicleForm> {
   bool saving = false;
   late String category;
   String? assignee;
-  String assigneeLabel = 'بدون إسناد';
+  String assigneeLabel = _t('بدون إسناد', 'Unassigned');
   @override
   void initState() {
     super.initState();
@@ -990,8 +991,8 @@ class _VehicleFormState extends State<VehicleForm> {
           ? const TextInputType.numberWithOptions(decimal: true)
           : null,
       validator: (v) {
-        if ((v ?? '').trim().isEmpty) return required ? 'مطلوب' : null;
-        if (number && num.tryParse(v!) == null) return 'أدخل رقمًا';
+        if ((v ?? '').trim().isEmpty) return required ? _t('مطلوب', 'Required') : null;
+        if (number && num.tryParse(v!) == null) return _t('أدخل رقمًا', 'Enter a number');
         return null;
       },
       onSaved: (v) => values[key] = number ? num.tryParse(v ?? '') : v?.trim(),
@@ -1013,7 +1014,7 @@ class _VehicleFormState extends State<VehicleForm> {
     if (p != null && mounted) {
       if (p.files.length > 4 ||
           p.files.fold<int>(0, (a, f) => a + f.size) > 3200000) {
-        notify(context, 'أقصى حجم إجمالي 3.2 ميجابايت');
+        notify(context, _t('أقصى حجم إجمالي 3.2 ميجابايت', 'Max total size 3.2 MB'));
         return;
       }
       setState(() => files = p.files);
@@ -1023,7 +1024,7 @@ class _VehicleFormState extends State<VehicleForm> {
   Future<void> person() async {
     final p = await showPage<Json>(
       context,
-      'اختيار المسند إليه',
+      _t('اختيار المسند إليه', 'Select assignee'),
       VehiclePeople(api: widget.session.api),
     );
     if (p != null && mounted)
@@ -1037,7 +1038,7 @@ class _VehicleFormState extends State<VehicleForm> {
     if (saving || !formKey.currentState!.validate()) return;
     formKey.currentState!.save();
     if (['reading', 'oil'].contains(kind) && files.isEmpty) {
-      notify(context, 'أرفق صورة العداد أو الفاتورة');
+      notify(context, _t('أرفق صورة العداد أو الفاتورة', 'Attach odometer photo or invoice'));
       return;
     }
     setState(() => saving = true);
@@ -1083,54 +1084,55 @@ class _VehicleFormState extends State<VehicleForm> {
   }
 
   @override
-  Widget build(BuildContext c) => Form(
+  Widget build(BuildContext c) { _vAr = Localizations.localeOf(c).languageCode == 'ar'; return Form(
     key: formKey,
     child: ListView(
-      padding: const EdgeInsets.all(16),
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
         if (kind == 'edit') ...[
-          field('make', 'نوع السيارة', initial: widget.car?['make']),
-          field('model', 'الموديل', initial: widget.car?['model']),
-          field('plate', 'رقم اللوحة', initial: widget.car?['plate']),
-          field('vin', 'رقم الهيكل', initial: widget.car?['vin']),
+          field('make', _t('نوع السيارة', 'Make'), initial: widget.car?['make']),
+          field('model', _t('الموديل', 'Model'), initial: widget.car?['model']),
+          field('plate', _t('رقم اللوحة', 'Plate number'), initial: widget.car?['plate']),
+          field('vin', _t('رقم الهيكل', 'VIN'), initial: widget.car?['vin']),
         ],
         if (kind == 'mileage') ...[
-          field('km', 'قراءة العداد الصحيحة', number: true, initial: widget.car?['km']),
-          field('oil_km', 'عداد آخر تغيير زيت', number: true, required: false, initial: widget.car?['oil_km']),
+          field('km', _t('قراءة العداد الصحيحة', 'Correct odometer reading'), number: true, initial: widget.car?['km']),
+          field('oil_km', _t('عداد آخر تغيير زيت', 'Odometer at last oil change'), number: true, required: false, initial: widget.car?['oil_km']),
         ],
         if (kind == 'delete') ...[
-          const Text('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة للتأكيد.'),
+          Text(_t('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة للتأكيد.', 'Permanent deletion cannot be undone; history and attachments will be deleted. Type the plate to confirm.')),
           const SizedBox(height: 10),
-          field('confirm_plate', 'رقم اللوحة للتأكيد'),
+          field('confirm_plate', _t('رقم اللوحة للتأكيد', 'Plate to confirm')),
         ],
         if (kind == 'archive')
           Text(widget.car?['archived_at'] != null
-              ? 'إلغاء أرشفة السيارة وإعادتها للقوائم؟'
-              : 'أرشفة السيارة وإخفاؤها من القوائم والتنبيهات؟'),
+              ? _t('إلغاء أرشفة السيارة وإعادتها للقوائم؟', 'Unarchive this vehicle and return it to lists?')
+              : _t('أرشفة السيارة وإخفاؤها من القوائم والتنبيهات؟', 'Archive this vehicle and hide it from lists and alerts?')),
         if (kind == 'new') ...[
-          field('make', 'نوع السيارة'),
-          field('model', 'الموديل'),
-          field('plate', 'رقم اللوحة'),
-          field('vin', 'رقم الهيكل'),
-          field('km', 'العداد الحالي', number: true),
+          field('make', _t('نوع السيارة', 'Make')),
+          field('model', _t('الموديل', 'Model')),
+          field('plate', _t('رقم اللوحة', 'Plate number')),
+          field('vin', _t('رقم الهيكل', 'VIN')),
+          field('km', _t('العداد الحالي', 'Current odometer'), number: true),
           field(
             'oil_km',
-            'عداد آخر تغيير معروف',
+            _t('عداد آخر تغيير معروف', 'Last known change odometer'),
             number: true,
             required: false,
           ),
         ],
         if (['new', 'settings'].contains(kind)) ...[
-          field('insurer', 'شركة التأمين', initial: widget.car?['insurer']),
+          field('insurer', _t('شركة التأمين', 'Insurer'), initial: widget.car?['insurer']),
           field(
             'insurance_end',
-            'انتهاء التأمين',
+            _t('انتهاء التأمين', 'Insurance expiry'),
             date: true,
             initial: widget.car?['insurance_end'],
           ),
           field(
             'oil_interval',
-            'فترة تغيير الزيت بالكيلومتر',
+            _t('فترة تغيير الزيت بالكيلومتر', 'Oil change interval (km)'),
             number: true,
             initial: widget.car?['oil_interval'] ?? 5000,
           ),
@@ -1138,30 +1140,30 @@ class _VehicleFormState extends State<VehicleForm> {
         if (['new', 'settings'].contains(kind)) ...[
           field(
             'oil_notice',
-            'تنبيه الزيت قبل (كم)',
+            _t('تنبيه الزيت قبل (كم)', 'Oil alert before (km)'),
             number: true,
             initial: widget.car?['oil_notice'] ?? 200,
           ),
           field(
             'insurance_notice',
-            'تنبيه التأمين قبل (أيام)',
+            _t('تنبيه التأمين قبل (أيام)', 'Insurance alert before (days)'),
             number: true,
             initial: widget.car?['insurance_notice'] ?? 30,
           ),
         ],
         if (['assignment', 'new'].contains(kind))
           ListTile(
-            title: const Text('المسند إليه'),
+            title: Text(_t('المسند إليه', 'Assignee')),
             subtitle: Text(assigneeLabel),
             trailing: const Icon(Icons.person_search),
             onTap: person,
           ),
         if (['reading', 'oil'].contains(kind))
-          field('km', 'العداد', number: true),
+          field('km', _t('العداد', 'Odometer'), number: true),
         if (kind == 'oil') ...[
-          field('date', 'تاريخ التغيير', date: true, initial: DateTime.now().toIso8601String().split('T').first),
-          field('oil_type', 'نوع الزيت'),
-          field('cost', 'التكلفة', number: true),
+          field('date', _t('تاريخ التغيير', 'Change date'), date: true, initial: DateTime.now().toIso8601String().split('T').first),
+          field('oil_type', _t('نوع الزيت', 'Oil type')),
+          field('cost', _t('التكلفة', 'Cost'), number: true),
         ],
         if (kind == 'maintenance') ...[
           DropdownButton<String>(
@@ -1172,11 +1174,11 @@ class _VehicleFormState extends State<VehicleForm> {
             ],
             onChanged: (s) => setState(() => category = s!),
           ),
-          if (category == 'other') field('other', 'نوع الصيانة الآخر'),
+          if (category == 'other') field('other', _t('نوع الصيانة الآخر', 'Other maintenance type')),
         ],
         if (['maintenance', 'fault', 'accident'].contains(kind))
-          field('description', 'التفاصيل'),
-        if (kind == 'review') field('response', 'رد الإدارة'),
+          field('description', _t('التفاصيل', 'Details')),
+        if (kind == 'review') field('response', _t('رد الإدارة', 'Admin reply')),
         if ([
           'new',
           'reading',
@@ -1193,20 +1195,21 @@ class _VehicleFormState extends State<VehicleForm> {
               files.isNotEmpty
                   ? files.map((f) => f.name).join('، ')
                   : switch (kind) {
-                      'new' || 'edit' => 'عقد السيارة (اختياري)',
-                      'reading' => 'صورة العداد',
-                      'oil' => 'فاتورة الزيت',
-                      _ => 'إرفاق صور',
+                      'new' || 'edit' => _t('عقد السيارة (اختياري)', 'Vehicle contract (optional)'),
+                      'reading' => _t('صورة العداد', 'Odometer photo'),
+                      'oil' => _t('فاتورة الزيت', 'Oil invoice'),
+                      _ => _t('إرفاق صور', 'Attach photos'),
                     },
             ),
           ),
         FilledButton(
           onPressed: saving ? null : submit,
-          child: Text(saving ? 'جارٍ الحفظ…' : 'حفظ'),
+          child: Text(saving ? (Localizations.localeOf(c).languageCode == 'ar' ? 'جارٍ الحفظ…' : 'Saving…') : (Localizations.localeOf(c).languageCode == 'ar' ? 'حفظ' : 'Save')),
         ),
       ],
     ),
   );
+  }
 }
 
 class VehiclePeople extends StatefulWidget {
@@ -1227,15 +1230,15 @@ class _VehiclePeopleState extends State<VehiclePeople> {
   }
 
   @override
-  Widget build(BuildContext c) => Column(
+  Widget build(BuildContext c) { _vAr = Localizations.localeOf(c).languageCode == 'ar'; return Column(
     children: [
       TextField(
-        decoration: const InputDecoration(labelText: 'بحث بالاسم'),
+        decoration: InputDecoration(labelText: _t('بحث بالاسم', 'Search by name')),
         onSubmitted: (q) => setState(() => people = search(q)),
       ),
       ListTile(
-        title: const Text('بدون إسناد'),
-        onTap: () => Navigator.pop(c, {'id': null, 'name': 'بدون إسناد'}),
+        title: Text(_t('بدون إسناد', 'Unassigned')),
+        onTap: () => Navigator.pop(c, {'id': null, 'name': _t('بدون إسناد', 'Unassigned')}),
       ),
       Expanded(
         child: FutureBuilder<dynamic>(
@@ -1258,4 +1261,5 @@ class _VehiclePeopleState extends State<VehiclePeople> {
       ),
     ],
   );
+  }
 }

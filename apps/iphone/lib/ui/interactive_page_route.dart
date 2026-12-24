@@ -10,26 +10,6 @@ class InteractivePageRoute<T> extends CupertinoPageRoute<T> {
     : super(allowSnapshotting: false);
 
   @override
-  DelegatedTransitionBuilder get delegatedTransition => _slidePreviousPage;
-
-  static Widget _slidePreviousPage(
-    BuildContext context,
-    Animation<double> primary,
-    Animation<double> secondary,
-    bool allowSnapshotting,
-    Widget? child,
-  ) {
-    return SlideTransition(
-      position: secondary.drive(
-        Tween(begin: Offset.zero, end: const Offset(-1 / 3, 0)),
-      ),
-      textDirection: Directionality.of(context),
-      transformHitTests: false,
-      child: child,
-    );
-  }
-
-  @override
   Widget buildTransitions(
     BuildContext context,
     Animation<double> animation,

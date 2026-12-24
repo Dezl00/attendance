@@ -488,6 +488,10 @@ class _ReportsState extends State<Reports> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
+                  dataRowMinHeight: 40,
+                  dataRowMaxHeight: 44,
+                  headingRowHeight: 44,
+                  columnSpacing: 18,
                   columns: [
                     for (var i = 0; i < report!['columns'].length; i++)
                       if (_visibleColumn(i))
@@ -555,9 +559,10 @@ class _ReportsState extends State<Reports> {
     };
     return Container(
       width: 58,
+      height: 24,
       alignment: Alignment.center,
       padding: const EdgeInsets.symmetric(vertical: 3),
-      decoration: BoxDecoration(color: colors.$1, borderRadius: BorderRadius.circular(999)),
+      decoration: BoxDecoration(color: Theme.of(context).brightness == Brightness.dark ? colors.$2.withValues(alpha: .22) : colors.$1, borderRadius: BorderRadius.circular(999)),
       child: Text(text, maxLines: 1, style: TextStyle(color: colors.$2, fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }

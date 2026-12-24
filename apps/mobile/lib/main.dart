@@ -529,7 +529,7 @@ class _AppShellState extends State<AppShell> {
     if (s.admin) {
       pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
     } else if (cars) {
-      titles.add('السيارات');
+      titles.add(Localizations.localeOf(context).languageCode == 'ar' ? 'السيارات' : 'Vehicles');
       icons.add(Icons.directions_car_outlined);
       pages.add(Vehicles(key: ValueKey(s.owner), session: s));
     }

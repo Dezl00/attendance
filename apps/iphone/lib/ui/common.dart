@@ -62,7 +62,7 @@ Widget _wheel(BuildContext context, {Key? key, required int count, required int 
         decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .45), borderRadius: BorderRadius.circular(14)),
       ),
       onSelectedItemChanged: onChanged,
-      children: [for (var i = 0; i < count; i++) Center(child: Text(label(i), style: const TextStyle(fontSize: 20)))],
+      children: [for (var i = 0; i < count; i++) Center(child: Text(label(i), style: TextStyle(fontSize: 20, fontFamily: Theme.of(context).textTheme.bodyMedium?.fontFamily)))],
     ),
   );
 }
@@ -136,10 +136,11 @@ Future<TimeOfDay?> showLatinTimePicker(BuildContext context,{required TimeOfDay 
           wheels: Directionality(
             textDirection: TextDirection.ltr,
             child: Row(children: [
+              if (ar) _wheel(context, count: 2, initial: pm ? 1 : 0, label: (i) => i == 0 ? 'صباحاً' : 'مساءً', onChanged: (i) => setState(() => pm = i == 1)),
               _wheel(context, count: 12, initial: hour12 - 1, label: (i) => (i + 1).toString().padLeft(2, '0'), onChanged: (i) => setState(() => hour12 = i + 1)),
               const Text(':', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
               _wheel(context, count: 60, initial: minute, label: (i) => i.toString().padLeft(2, '0'), onChanged: (i) => setState(() => minute = i)),
-              _wheel(context, count: 2, initial: pm ? 1 : 0, label: (i) => ar ? (i == 0 ? 'صباحاً' : 'مساءً') : (i == 0 ? 'AM' : 'PM'), onChanged: (i) => setState(() => pm = i == 1)),
+              if (!ar) _wheel(context, count: 2, initial: pm ? 1 : 0, label: (i) => i == 0 ? 'AM' : 'PM', onChanged: (i) => setState(() => pm = i == 1)),
             ]),
           ),
         );
