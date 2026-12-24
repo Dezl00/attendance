@@ -87,8 +87,8 @@ class _ReportsState extends State<Reports> {
 
   Future<void> chooseMonth() async {
     final today = DateUtils.dateOnly(riyadh());
-    final selected = await showLatinDatePicker(context,
-      initialDate: from, firstDate: DateTime(2020), lastDate: today);
+    final selected = await showMonthYearPicker(context,
+      initial: from, first: DateTime(2020), last: today);
     if (selected == null || !mounted) return;
     final last = DateTime(selected.year, selected.month + 1, 0);
     setState(() {
@@ -129,6 +129,51 @@ class _ReportsState extends State<Reports> {
   Future<void> changeLate(String value) async {
     setState(() => lateOnly = value);
     await preview();
+  }
+
+  Future<void> choosePeriod() async {
+    var draft = period;
+    final applied = await showModalBottomSheet<String>(
+      context: context, isScrollControlled: true, useSafeArea: true, showDragHandle: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 24),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t(context, 'Report period'), style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 14),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final value in const ['daily', 'weekly', 'monthly', 'custom'])
+                ChoiceChip(
+                  label: Text(t(context, value)),
+                  selected: draft == value,
+                  selectedColor: const Color(0xff0759ea),
+                  labelStyle: TextStyle(color: draft == value ? Colors.white : null),
+                  onSelected: (_) => setSheetState(() => draft = value),
+                ),
+            ]),
+            const SizedBox(height: 22),
+            Row(children: [
+              Expanded(child: FilledButton.tonal(
+                onPressed: () => setSheetState(() => draft = 'monthly'),
+                style: FilledButton.styleFrom(elevation: 0, minimumSize: const Size(0, 50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+                child: Text(t(context, 'Reset')),
+              )),
+              const SizedBox(width: 10),
+              Expanded(child: FilledButton(
+                onPressed: () => Navigator.pop(sheetContext, draft),
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xff0759ea), foregroundColor: Colors.white,
+                    elevation: 0, minimumSize: const Size(0, 50),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+                child: Text(t(context, 'Apply')),
+              )),
+            ]),
+          ]),
+        ),
+      ),
+    );
+    if (applied != null && mounted) await changePeriod(applied);
   }
 
   Future<void> openAdvancedFilters() async {
@@ -276,40 +321,41 @@ class _ReportsState extends State<Reports> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(Icons.date_range_rounded, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                latinDigits(dayKey(from) + ' — ' + dayKey(to)),
-                textDirection: TextDirection.ltr,
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        if (!_statuslessKinds.contains(type)) ...[
-          Text(t(context, 'Status'), style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
+        if (!_statuslessKinds.contains(type))
+          Row(
             children: [
-              for (final option in const [
-                ('', 'All'),
-                ('present', 'Present'),
-                ('absent', 'Absent'),
-              ])
-                ChoiceChip(
-                  label: Text(t(context, option.$2)),
-                  selected: status == option.$1,
-                  onSelected: (_) => changeStatus(option.$1),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final option in const [
+                      ('', 'All'),
+                      ('present', 'Present'),
+                      ('absent', 'Absent'),
+                    ])
+                      ChoiceChip(
+                        label: Text(t(context, option.$2)),
+                        selected: status == option.$1,
+                        selectedColor: const Color(0xff0759ea),
+                        labelStyle: TextStyle(color: status == option.$1 ? Colors.white : null),
+                        onSelected: (_) => changeStatus(option.$1),
+                      ),
+                  ],
                 ),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: loading ? null : () async {
+                  try { await download('pdf'); }
+                  catch (e) { if (context.mounted) notify(context, issue(context, e)); }
+                },
+                icon: const Icon(Icons.print_outlined, size: 18),
+                label: Text(t(context, 'Print')),
+                style: FilledButton.styleFrom(elevation: 0,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+              ),
             ],
           ),
-        ],
         if (status == 'present') ...[
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
@@ -331,21 +377,19 @@ class _ReportsState extends State<Reports> {
           ),
         ],
         const SizedBox(height: 18),
-        DropdownButtonFormField<String>(
-          isExpanded: true,
-          key: ValueKey(period),
-          initialValue: period,
-          decoration: InputDecoration(
-            labelText: t(context, 'Report period'),
-            border: const OutlineInputBorder(),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton(
+            onPressed: choosePeriod,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            child: Row(children: [
+              Expanded(child: Text('${t(context, 'Report period')}: ${t(context, period)}')),
+              const Icon(Icons.expand_more),
+            ]),
           ),
-          items: [
-            for (final value in const ['daily', 'weekly', 'monthly', 'custom'])
-              DropdownMenuItem(value: value, child: Text(t(context, value))),
-          ],
-          onChanged: (value) {
-            if (value != null) changePeriod(value);
-          },
         ),
         if (period == 'monthly') ...[
           const SizedBox(height: 12),
@@ -442,23 +486,17 @@ class _ReportsState extends State<Reports> {
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
                   columns: [
-                    for (final c in report!['columns'])
-                      if (widget.session.admin ||
-                          !_isEmployeeNameColumn(c.toString()))
-                        DataColumn(label: Text(c)),
+                    for (var i = 0; i < report!['columns'].length; i++)
+                      if (_visibleColumn(i))
+                        DataColumn(label: Text(report!['columns'][i])),
                   ],
                   rows: [
                     for (final row in report!['rows'] as List)
                       DataRow(
                         cells: [
                           for (var i = 0; i < report!['columns'].length; i++)
-                            if (widget.session.admin ||
-                                !_isEmployeeNameColumn(
-                                  report!['columns'][i].toString(),
-                                ))
-                              DataCell(
-                                Text(latinDigits(row[i]?.toString() ?? '—')),
-                              ),
+                            if (_visibleColumn(i))
+                              DataCell(_cell(i, row[i])),
                         ],
                       ),
                   ],
@@ -488,6 +526,36 @@ class _ReportsState extends State<Reports> {
             const SizedBox(height: 90),
         ],
       ),
+    );
+  }
+
+
+  bool _visibleColumn(int i) {
+    final keys = report!['keys'] as List?;
+    final key = keys != null && i < keys.length ? '${keys[i]}' : '';
+    if (const {'outside', 'source', 'approved_ot', 'assignment'}.contains(key)) return false;
+    if (!widget.session.admin && _isEmployeeNameColumn(report!['columns'][i].toString())) return false;
+    return true;
+  }
+
+  Widget _cell(int i, Object? value) {
+    final keys = report!['keys'] as List?;
+    final key = keys != null && i < keys.length ? '${keys[i]}' : '';
+    final text = latinDigits(value?.toString() ?? '—');
+    if (key != 'status') return Text(text);
+    final colors = switch (text) {
+      'حاضر' || 'Present' => (const Color(0xffe4f3ec), const Color(0xff196c47)),
+      'متأخر' || 'Late' => (const Color(0xfffbf0dc), const Color(0xff985400)),
+      'غائب' || 'Absent' => (const Color(0xfffbe7e6), const Color(0xffab302e)),
+      'عطلة' || 'Off' || 'إجازة' || 'Leave' => (const Color(0xffe3ecfd), const Color(0xff0759ea)),
+      _ => (const Color(0xffeef1f4), const Color(0xff5b6672)),
+    };
+    return Container(
+      width: 76,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      decoration: BoxDecoration(color: colors.$1, borderRadius: BorderRadius.circular(999)),
+      child: Text(text, maxLines: 1, style: TextStyle(color: colors.$2, fontSize: 12, fontWeight: FontWeight.w600)),
     );
   }
 

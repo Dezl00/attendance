@@ -118,6 +118,16 @@ Widget _grayButton(BuildContext c, String label, VoidCallback onPressed, {IconDa
 }
 
 
+
+String _when12(Object? value) {
+  final parsed = DateTime.tryParse('${value ?? ''}');
+  if (parsed == null) return '${value ?? ''}';
+  final local = parsed.toLocal();
+  final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
+  final period = local.hour >= 12 ? 'مساءً' : 'صباحاً';
+  return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} · ${hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')} $period';
+}
+
 class Vehicles extends StatefulWidget {
   const Vehicles({super.key, required this.session});
   final Session session;
@@ -500,6 +510,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
   late Json car;
   late Future<dynamic> events;
   int page = 1;
+  final Set<String> expanded = {};
   Future<dynamic> load() => widget.session.api.uncachedJson(
     "vehicles/${car['id']}/events",
     query: {'page': '$page'},
@@ -526,7 +537,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
   }
 
   Future<void> form(String kind, [String? event]) async {
-    final result = await showPage<bool>(
+    final result = await showFormDialog<bool>(
       context,
       _actions[kind]!,
       VehicleForm(session: widget.session, kind: kind, car: car, event: event),
@@ -647,6 +658,17 @@ class _VehicleDetailState extends State<VehicleDetail> {
                             child: Text(_actions[r['kind']] ?? '${r['kind']}',
                                 style: const TextStyle(fontWeight: FontWeight.w700)),
                           ),
+                          IconButton(
+                            tooltip: expanded.contains('${r['id']}') ? 'طي' : 'توسيع',
+                            icon: AnimatedRotation(
+                              turns: expanded.contains('${r['id']}') ? .5 : 0,
+                              duration: const Duration(milliseconds: 180),
+                              child: const Icon(Icons.expand_more),
+                            ),
+                            onPressed: () => setState(() {
+                              if (!expanded.remove('${r['id']}')) expanded.add('${r['id']}');
+                            }),
+                          ),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                             decoration: BoxDecoration(
@@ -661,7 +683,8 @@ class _VehicleDetailState extends State<VehicleDetail> {
                           ),
                         ],
                       ),
-                      for (final file in (r['files'] as List? ?? const []))
+                      if (expanded.contains('${r['id']}'))
+                        for (final file in (r['files'] as List? ?? const []))
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
                           child: Align(
@@ -689,7 +712,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                         ),
                       Text(
                         [
-                          '${r['created_at']}'.replaceFirst('T', ' · ').split('.').first,
+                          _when12(r['created_at']),
                           _categories[r['details']?['category']],
                           r['details']?['other'],
                           r['details']?['description'],
@@ -698,7 +721,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                           if (r['details']?['cost'] != null) 'التكلفة ${_num(r['details']['cost'])}',
                         ].where((v) => v != null && '$v'.isNotEmpty).join(' · '),
                       ),
-                      if (r['response'] != null)
+                      if (expanded.contains('${r['id']}') && r['response'] != null)
                         Container(
                           width: double.infinity,
                           margin: const EdgeInsets.only(top: 8),
@@ -797,7 +820,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                       ),
                       const SizedBox(width: 8),
                       _plateBoxes(c, car['plate'], small: true),
-                      const SizedBox(width: 8),
+                      const Spacer(),
                       _statusPill(c, car),
                     ],
                   ),

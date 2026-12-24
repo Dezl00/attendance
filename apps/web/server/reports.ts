@@ -129,7 +129,7 @@ function build(rows:Fact[],kind:string,f:ReportFilter,label:(key:string)=>string
     });
     if(kind==="absence")list=list.filter(r=>r.absences>0);
   }
-  if(f.layout==="mobile")keys=keys.filter(k=>!["actual","net"].includes(k));
+  if(f.layout==="mobile")keys=keys.filter(k=>!["actual","net","outside","source","approved_ot","assignment"].includes(k));
   return {keys,list};
 }
 export async function reporting(db:DB,a:Auth,f:ReportFilter){
@@ -154,7 +154,7 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
   }
   const filtered=base.filter(r=>matches(r,f)).sort((a,b)=>b.day.localeCompare(a.day)||a.name.localeCompare(b.name)||a.user_id.localeCompare(b.user_id));
   const rows=filtered.filter(r=>restrict(r,f.type)),stats=totals(rows);
-  const fmt=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  const fmt=new Intl.DateTimeFormat(locale==="ar"?"ar-EG-u-nu-latn":"en-US",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h12"});
   function cell(row:Fact,k:string):string|number|null{
     const v=k==="approved_ot"?row.approved_ot??row.approved:k==="rejected_ot"?row.rejected_ot??row.rejected:row[k];
     if(v==null)return null;

@@ -47,8 +47,9 @@ Widget _wheelSheet(BuildContext context, {required String title, required Widget
   );
 }
 
-Widget _wheel(BuildContext context, {required int count, required int initial, required String Function(int) label, required ValueChanged<int> onChanged, int flex = 1}) {
+Widget _wheel(BuildContext context, {Key? key, required int count, required int initial, required String Function(int) label, required ValueChanged<int> onChanged, int flex = 1}) {
   return Expanded(
+    key: key,
     flex: flex,
     child: CupertinoPicker(
       scrollController: FixedExtentScrollController(initialItem: initial),
@@ -57,7 +58,7 @@ Widget _wheel(BuildContext context, {required int count, required int initial, r
       squeeze: 1.05,
       selectionOverlay: Container(
         margin: const EdgeInsets.symmetric(horizontal: 4),
-        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(14)),
+        decoration: BoxDecoration(color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: .45), borderRadius: BorderRadius.circular(14)),
       ),
       onSelectedItemChanged: onChanged,
       children: [for (var i = 0; i < count; i++) Center(child: Text(label(i), style: const TextStyle(fontSize: 20)))],
@@ -115,8 +116,9 @@ Future<DateTimeRange?> showLatinDateRangePicker(BuildContext context,{required D
 }
 
 Future<TimeOfDay?> showLatinTimePicker(BuildContext context,{required TimeOfDay initialTime}) {
-  var hour = initialTime.hour;
+  var hour12 = initialTime.hour % 12 == 0 ? 12 : initialTime.hour % 12;
   var minute = initialTime.minute;
+  var pm = initialTime.hour >= 12;
   return showModalBottomSheet<TimeOfDay>(
     context: context,
     isScrollControlled: true,
@@ -124,18 +126,60 @@ Future<TimeOfDay?> showLatinTimePicker(BuildContext context,{required TimeOfDay 
     builder: (sheetContext) => StatefulBuilder(
       builder: (context, setState) {
         final ar = Localizations.localeOf(context).languageCode == 'ar';
-        final label = '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+        final label = '${hour12.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')} ${ar ? (pm ? 'مساءً' : 'صباحاً') : (pm ? 'PM' : 'AM')}';
         return _wheelSheet(
           context,
           title: label,
           confirmLabel: ar ? 'اختيار الوقت' : 'Select time',
-          onConfirm: () => Navigator.pop(sheetContext, TimeOfDay(hour: hour, minute: minute)),
+          onConfirm: () => Navigator.pop(sheetContext, TimeOfDay(hour: pm ? hour12 % 12 + 12 : hour12 % 12, minute: minute)),
           wheels: Directionality(
             textDirection: TextDirection.ltr,
             child: Row(children: [
-              _wheel(context, count: 24, initial: hour, label: (i) => i.toString().padLeft(2, '0'), onChanged: (i) => setState(() => hour = i)),
+              _wheel(context, count: 12, initial: hour12 - 1, label: (i) => (i + 1).toString().padLeft(2, '0'), onChanged: (i) => setState(() => hour12 = i + 1)),
               const Text(':', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
               _wheel(context, count: 60, initial: minute, label: (i) => i.toString().padLeft(2, '0'), onChanged: (i) => setState(() => minute = i)),
+              _wheel(context, count: 2, initial: pm ? 1 : 0, label: (i) => ar ? (i == 0 ? 'صباحاً' : 'مساءً') : (i == 0 ? 'AM' : 'PM'), onChanged: (i) => setState(() => pm = i == 1)),
+            ]),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+Future<DateTime?> showMonthYearPicker(BuildContext context,{required DateTime initial,required DateTime first,required DateTime last}) {
+  var selected = DateTime(initial.year, initial.month);
+  if (selected.isAfter(DateTime(last.year, last.month))) selected = DateTime(last.year, last.month);
+  if (selected.isBefore(DateTime(first.year, first.month))) selected = DateTime(first.year, first.month);
+  return showModalBottomSheet<DateTime>(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+    builder: (sheetContext) => StatefulBuilder(
+      builder: (context, setState) {
+        final ar = Localizations.localeOf(context).languageCode == 'ar';
+        final months = ar ? _monthsAr : _monthsEn;
+        final years = [for (var y = first.year; y <= last.year; y++) y];
+        final maxMonth = selected.year == last.year ? last.month : 12;
+        final minMonth = selected.year == first.year ? first.month : 1;
+        void update(int year, int month) {
+          var m = month;
+          if (year == last.year && m > last.month) m = last.month;
+          if (year == first.year && m < first.month) m = first.month;
+          setState(() => selected = DateTime(year, m));
+        }
+        return _wheelSheet(
+          context,
+          title: '${months[selected.month - 1]} ${selected.year}',
+          confirmLabel: ar ? 'اختيار الشهر' : 'Select month',
+          onConfirm: () => Navigator.pop(sheetContext, selected),
+          wheels: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Row(children: [
+              _wheel(context, count: years.length, initial: years.indexOf(selected.year), label: (i) => '${years[i]}',
+                  onChanged: (i) => update(years[i], selected.month)),
+              _wheel(context, key: ValueKey(selected.year), count: maxMonth - minMonth + 1, initial: selected.month - minMonth, flex: 2,
+                  label: (i) => months[minMonth + i - 1], onChanged: (i) => update(selected.year, minMonth + i)),
             ]),
           ),
         );

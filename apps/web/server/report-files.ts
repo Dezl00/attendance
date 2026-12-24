@@ -130,6 +130,14 @@ const marks = [
   ["auto_closed", "آ", "C"], ["review", "ق", "R"], ["scheduled", "م", "S"],
 ] as const;
 
+function statusColors(text: string): [string, string] {
+  if (["حاضر", "Present"].includes(text)) return ["#e4f3ec", "#196c47"];
+  if (["متأخر", "Late"].includes(text)) return ["#fbf0dc", "#985400"];
+  if (["غائب", "Absent"].includes(text)) return ["#fbe7e6", "#ab302e"];
+  if (["عطلة", "Off", "إجازة", "Leave"].includes(text)) return ["#e3ecfd", "#0759ea"];
+  return ["#eef1f4", "#5b6672"];
+}
+
 function printLayout(report: ReportDocument) {
   const rtl = report.locale === "ar";
   const keys = report.keys?.length === report.columns.length ? report.keys : [];
@@ -246,7 +254,12 @@ async function toPdf(report: ReportDocument) {
       const x = rtl ? edge - w : edge;
       const visible = cell.slice(offset, offset + length);
       const top = y + paddingY + (length - visible.length) * rowLeading / 2 - 1;
-      pdf.fillColor(ink);
+      const statusBadge = !heading && plan.keys[index] === "status" ? statusColors(visible.join(" ")) : null;
+      if (statusBadge) {
+        const badgeW = Math.min(w - 6, 76), badgeX = x + (w - badgeW) / 2;
+        pdf.roundedRect(badgeX, y + height / 2 - 9, badgeW, 18, 9).fill(statusBadge[0]);
+      }
+      pdf.fillColor(statusBadge ? statusBadge[1] : ink);
       visible.forEach((line, i) => {
         const center = centered(index);
         const left = center ? x + (w - lineWidth(pdf, line)) / 2 : x + padding;

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Problem, requireThat } from "./db";
 
-const types:Record<string,string>={"application/pdf":"pdf","image/jpeg":"jpg","image/png":"png","image/webp":"webp"};
+const types:Record<string,string>={"application/pdf":"pdf","image/jpeg":"jpg","image/jpg":"jpg","image/png":"png","image/webp":"webp"};
 function settings(){
   const {CLOUDINARY_CLOUD_NAME:cloud,CLOUDINARY_API_KEY:key,CLOUDINARY_API_SECRET:secret}=process.env;
   requireThat(cloud && key && secret,503,"attachment_storage_unavailable");
@@ -31,6 +31,7 @@ export async function storeAttachment(data:string|undefined,mime:string|undefine
   return "cloud:"+asset.public_id;
 }
 export async function attachmentBytes(value:string,mime:string){
+  mime=mime==="image/jpg"?"image/jpeg":mime;
   requireThat(value && types[mime],404,"not_found");
   if(value.startsWith("data:"))return Buffer.from(value.slice(value.indexOf(",")+1),"base64");
   requireThat(value.startsWith("cloud:"),404,"not_found");
@@ -58,6 +59,7 @@ function downloadUrl(value:string,mime:string,filename?:string){
 }
 
 export async function serveAttachment(value:string,mime:string,name:string,req:Request){
+  mime=mime==="image/jpg"?"image/jpeg":mime;
   requireThat(value && types[mime],404,"not_found");
   const url=new URL(req.url),download=url.searchParams.get("download")==="1";
   const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"};
