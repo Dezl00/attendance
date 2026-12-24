@@ -188,7 +188,6 @@ class _ZoneMapState extends State<ZoneMap>{
   bool _interacted=false;
   Offset _center=Offset.zero,_startCenter=Offset.zero,_startFocal=Offset.zero;
   double _zoom=16,_startZoom=16;
-  static const _tileBase='https://tile.openstreetmap.org';
   Offset _world(double lat,double lon){
     final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
     final sine=math.sin(radians);
@@ -245,6 +244,7 @@ class _ZoneMapState extends State<ZoneMap>{
       return const Center(child: Icon(Icons.location_searching));
     final site=widget.site,fix=widget.fix;
     final ar=Localizations.localeOf(context).languageCode=='ar';
+    final tileStyle=Theme.of(context).brightness==Brightness.dark?'dark_all':'voyager';
     return ClipRRect(borderRadius:BorderRadius.circular(12),child:LayoutBuilder(builder:(context,box){
       final size=Size(box.maxWidth,box.maxHeight);
       final camera=_camera(size);
@@ -278,7 +278,7 @@ class _ZoneMapState extends State<ZoneMap>{
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
             left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
-            child:Image.network('$_tileBase/$zoom/${x%count}/$y.png',fit:BoxFit.cover,
+            child:Image.network('https://basemaps.cartocdn.com/rastertiles/$tileStyle/$zoom/${x%count}/$y@2x.png',fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
               headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
               errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           ),
@@ -296,7 +296,7 @@ class _ZoneMapState extends State<ZoneMap>{
               child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
             PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
           ],
-          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap',style:TextStyle(color:Colors.black87,fontSize:9))))),
+          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap © CARTO',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
       );
     }));
