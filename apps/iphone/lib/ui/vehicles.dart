@@ -105,7 +105,7 @@ Widget _grayButton(BuildContext c, String label, VoidCallback onPressed, {IconDa
   return FilledButton.tonalIcon(
     onPressed: onPressed,
     icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 17),
-    label: Text(label),
+    label: FittedBox(fit: BoxFit.scaleDown, child: Text(label, maxLines: 1)),
     style: FilledButton.styleFrom(
       backgroundColor: Theme.of(c).colorScheme.surfaceContainerHighest,
       foregroundColor: Theme.of(c).colorScheme.onSurface,
@@ -174,7 +174,7 @@ class _VehiclesState extends State<Vehicles> {
           await list;
         },
         child: ListView(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(c).bottom),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -546,11 +546,14 @@ class _VehicleDetailState extends State<VehicleDetail> {
   }
 
   Widget _dataCells(BuildContext c) {
+    final admin = widget.session.admin;
     final cells = <(String, String)>[
-      ('المسند إليه', '${car['assignee_name'] ?? 'بدون إسناد'}'),
-      ('رقم الهيكل', '${car['vin'] ?? '—'}'),
-      ('التأمين', '${car['insurer'] ?? '—'}'),
-      ('انتهاء التأمين', '${car['insurance_end'] ?? '—'}'),
+      if (admin) ...[
+        ('المسند إليه', '${car['assignee_name'] ?? 'بدون إسناد'}'),
+        ('رقم الهيكل', '${car['vin'] ?? '—'}'),
+        ('التأمين', '${car['insurer'] ?? '—'}'),
+        ('انتهاء التأمين', '${car['insurance_end'] ?? '—'}'),
+      ],
       ('العداد الحالي', '${_num(car['km'])} كم'),
       (
         'تغيير الزيت القادم',
@@ -560,34 +563,54 @@ class _VehicleDetailState extends State<VehicleDetail> {
       ),
       ('موعد قراءة العداد', '${car['reading_due'] ?? '—'}'),
     ];
+    Widget cell((String, String) item) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(item.$1, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: Theme.of(c).textTheme.labelSmall),
+              const SizedBox(height: 3),
+              Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
+        );
+    final rows = <List<(String, String)>>[];
+    if (admin) {
+      for (var i = 0; i < cells.length; i += 2)
+        rows.add(cells.sublist(i, i + 2 > cells.length ? cells.length : i + 2));
+    } else {
+      rows.add(cells);
+    }
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
         borderRadius: BorderRadius.circular(14),
       ),
-      child: GridView.count(
-        crossAxisCount: 2,
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        childAspectRatio: 2.4,
+      child: Column(
         children: [
-          for (final cell in cells)
+          for (var r = 0; r < rows.length; r++)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
-                  left: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
-                ),
+                border: r == 0
+                    ? null
+                    : Border(top: BorderSide(color: Theme.of(c).colorScheme.outlineVariant)),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(cell.$1, style: Theme.of(c).textTheme.labelSmall),
-                  Text(cell.$2, maxLines: 1, overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                ],
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < rows[r].length; i++) ...[
+                      if (i > 0)
+                        VerticalDivider(
+                            width: 1, color: Theme.of(c).colorScheme.outlineVariant),
+                      Expanded(child: cell(rows[r][i])),
+                    ],
+                    if (admin && rows[r].length == 1) const Expanded(child: SizedBox()),
+                  ],
+                ),
               ),
             ),
         ],
@@ -637,6 +660,19 @@ class _VehicleDetailState extends State<VehicleDetail> {
                           ),
                         ],
                       ),
+                      for (final file in (r['files'] as List? ?? const []))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: _grayButton(c, 'عرض المرفق', () => openAppAttachment(
+                              c,
+                              widget.session.api,
+                              "vehicles/${car['id']}/files/$file",
+                              'المرفق',
+                            )),
+                          ),
+                        ),
                       Text(
                         [
                           '${r['created_at']}'.replaceFirst('T', ' · ').split('.').first,
@@ -658,16 +694,6 @@ class _VehicleDetailState extends State<VehicleDetail> {
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Text('رد الإدارة: ${r['response']}'),
-                        ),
-                      for (final file in (r['files'] as List? ?? const []))
-                        TextButton(
-                          onPressed: () => openAppAttachment(
-                            c,
-                            widget.session.api,
-                            "vehicles/${car['id']}/files/$file",
-                            'المرفق',
-                          ),
-                          child: const Text('عرض المرفق'),
                         ),
                       if (widget.session.admin && r['status'] == 'open')
                         _grayButton(c, 'الرد وإغلاق الطلب', () => form('review', r['id'])),
@@ -706,7 +732,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
     final readingLate = !admin && '${car['reading_due'] ?? ''}'.compareTo(today) <= 0;
     final actions = admin
         ? ['reading', 'maintenance', 'fault', 'accident', 'oil', 'assignment', 'settings']
-        : ['maintenance', 'fault', 'accident'];
+        : ['maintenance', 'fault', 'accident', 'oil'];
     final dataTab = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -724,7 +750,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
       ],
     );
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
       children: [
         if (readingLate)
           Container(
@@ -747,16 +773,20 @@ class _VehicleDetailState extends State<VehicleDetail> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("${car['make']} ${car['model']}",
-                      style: Theme.of(c).textTheme.headlineSmall),
-                  const SizedBox(height: 7),
                   Row(
                     children: [
-                      _plateBoxes(c, car['plate']),
+                      Flexible(
+                        child: Text("${car['make']} ${car['model']}",
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(c).textTheme.headlineSmall),
+                      ),
                       const SizedBox(width: 10),
                       _statusPill(c, car),
                     ],
                   ),
+                  const SizedBox(height: 7),
+                  _plateBoxes(c, car['plate']),
                 ],
               ),
             ),
@@ -807,15 +837,26 @@ class _VehicleDetailState extends State<VehicleDetail> {
           ),
           const SizedBox(height: 10),
         ],
-        SizedBox(
-          height: 46,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: actions.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 8),
-            itemBuilder: (_, i) => _grayButton(c, _actions[actions[i]]!, () => form(actions[i])),
+        if (admin)
+          SizedBox(
+            height: 46,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: actions.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) => _grayButton(c, _actions[actions[i]]!, () => form(actions[i])),
+            ),
+          )
+        else
+          Row(
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Expanded(
+                    child: _grayButton(c, _actions[actions[i]]!, () => form(actions[i]))),
+              ],
+            ],
           ),
-        ),
         const SizedBox(height: 18),
         if (admin)
           DefaultTabController(

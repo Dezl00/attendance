@@ -145,7 +145,6 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   requireThat(action==="events" && method==="POST",404,"not_found");
   const e=eventInput.parse(body);
   if(await one(db,"SELECT id FROM vehicle_events WHERE id=$1 AND actor=$2 AND vehicle=$3",[e.id,a.id,id]))return ok({id:e.id});
-  if(e.kind==="oil")admin(a);
   if(e.kind==="oil" || e.kind==="reading"){
     requireThat(e.km!=null && e.km>=car.km,422,"invalid_mileage");
     if(e.kind==="reading"){requireThat(e.km-car.km<=10000,422,"mileage_jump_too_large");requireThat(e.files.length===1 && e.files[0].mime.startsWith("image/"),422,"meter_photo_required");}

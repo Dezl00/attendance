@@ -609,7 +609,7 @@ class _AppShellState extends State<AppShell> {
                   context,
                   titles[selected],
                   actions: [
-                    if (!s.admin && selected != 2)
+                    if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
                       HeaderAddButton(
                         label: 'Request correction',
                         onPressed: () => showFormDialog(

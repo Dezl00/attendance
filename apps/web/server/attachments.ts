@@ -51,8 +51,11 @@ export async function serveAttachment(value:string,mime:string,name:string,req:R
   const url=new URL(req.url),download=url.searchParams.get("download")==="1";
   const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"};
   if(value.startsWith("cloud:")){
+    if(url.searchParams.get("delivery")==="1"){
+      const bytes=await attachmentBytes(value,mime);
+      return Response.json({data:`data:${mime};base64,${bytes.toString("base64")}`},{headers});
+    }
     const target=downloadUrl(value,mime,download?name:undefined);
-    if(url.searchParams.get("delivery")==="1")return Response.json({url:target},{headers});
     return new Response(null,{status:302,headers:{...headers,Location:target}});
   }
   if(url.searchParams.get("delivery")==="1")return Response.json({data:value},{headers});
