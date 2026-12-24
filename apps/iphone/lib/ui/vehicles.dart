@@ -96,7 +96,7 @@ Widget _statusPill(BuildContext c, Json car) {
   final archived = car['archived_at'] != null;
   final key = archived ? 'archived' : '${car['state']}';
   return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
     decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
     child: Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key),
         style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600)),
@@ -390,7 +390,7 @@ class _VehiclesState extends State<Vehicles> {
                         },
                         (value) => apply(() => state = value),
                       ),
-                      const SizedBox(width: 6),
+                      SizedBox(width: 6),
                       menu(
                         _t('التأمين', 'Insurance'),
                         insurance,
@@ -403,7 +403,7 @@ class _VehiclesState extends State<Vehicles> {
                         },
                         (value) => apply(() => insurance = value),
                       ),
-                      const SizedBox(width: 6),
+                      SizedBox(width: 6),
                       menu(
                         _t('تغيير الزيت', 'Oil change'),
                         oil,
@@ -467,7 +467,7 @@ class _VehiclesState extends State<Vehicles> {
                 ),
               ),
             if (rows.isEmpty)
-              Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(widget.session.admin ? _t('لا توجد سيارات مطابقة', 'No matching vehicles') : _t('لا توجد سيارة مسندة إليك', 'No vehicle assigned to you')))),
+              Center(child: Padding(padding: EdgeInsets.all(24), child: Text(widget.session.admin ? _t('لا توجد سيارات مطابقة', 'No matching vehicles') : _t('لا توجد سيارة مسندة إليك', 'No vehicle assigned to you')))),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -638,7 +638,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
           if (s.hasError) return Text(issue(c, s.error!));
           if (!s.hasData) return const LinearProgressIndicator();
           final rows = (s.data as List).cast<Json>();
-          if (rows.isEmpty) return const Padding(
+          if (rows.isEmpty) return Padding(
             padding: EdgeInsets.all(16),
             child: Center(child: Text(_t('لا توجد أحداث بعد', 'No events yet'))),
           );
@@ -850,7 +850,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 onSelected: (kind) => form(kind),
                 itemBuilder: (context) => [
-                  const PopupMenuItem(value: 'mileage', child: Text(_t('تصحيح العداد', 'Correct odometer'))),
+                  PopupMenuItem(value: 'mileage', child: Text(_t('تصحيح العداد', 'Correct odometer'))),
                   PopupMenuItem(
                     value: 'archive',
                     child: Text(car['archived_at'] != null ? _t('إلغاء الأرشفة', 'Unarchive') : _t('أرشفة السيارة', 'Archive vehicle')),
@@ -866,7 +866,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
             width: double.infinity,
             child: FilledButton.icon(
               onPressed: () => form('reading'),
-              icon: const Icon(Icons.speed),
+              icon: Icon(Icons.speed),
               label: Text(_t('إدخال قراءة العداد', 'Enter odometer reading')),
               style: FilledButton.styleFrom(
                 elevation: 0,
@@ -903,7 +903,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
             length: 2,
             child: Column(
               children: [
-                const TabBar(tabs: [Tab(text: _t('البيانات', 'Details')), Tab(text: _t('السجل', 'History'))]),
+                TabBar(tabs: [Tab(text: _t('البيانات', 'Details')), Tab(text: _t('السجل', 'History'))]),
                 SizedBox(
                   height: 520,
                   child: TabBarView(children: [
@@ -916,7 +916,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
           )
         else ...[
           dataTab,
-          const SizedBox(height: 18),
+          SizedBox(height: 18),
           Text(_t('طلباتي وسجل السيارة', 'My requests and vehicle history'), style: Theme.of(c).textTheme.titleMedium),
           _history(c),
         ],
@@ -1104,7 +1104,7 @@ class _VehicleFormState extends State<VehicleForm> {
         ],
         if (kind == 'delete') ...[
           Text(_t('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة للتأكيد.', 'Permanent deletion cannot be undone; history and attachments will be deleted. Type the plate to confirm.')),
-          const SizedBox(height: 10),
+          SizedBox(height: 10),
           field('confirm_plate', _t('رقم اللوحة للتأكيد', 'Plate to confirm')),
         ],
         if (kind == 'archive')
