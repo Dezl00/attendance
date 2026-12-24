@@ -36,16 +36,21 @@ class InteractivePageRoute<T> extends CupertinoPageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    return CupertinoPageTransition(
-      primaryRouteAnimation: animation,
-      secondaryRouteAnimation: secondaryAnimation,
-      linearTransition: popGestureInProgress,
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final curved = popGestureInProgress
+        ? animation
+        : CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    return SlideTransition(
+      position: curved.drive(
+        Tween(begin: Offset(rtl ? -1 : 1, 0), end: Offset.zero),
+      ),
+      transformHitTests: false,
       child: _EdgeSwipe(
         enabled: () => popGestureEnabled,
         controller: controller!,
         route: this,
         child: child,
-      ),
+        ),
     );
   }
 }
