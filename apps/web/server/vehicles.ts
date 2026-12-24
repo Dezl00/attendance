@@ -31,7 +31,7 @@ async function statusAlerts(db:DB,car:Record<string,any>){
 }
 export async function dailyVehicleAlerts(db:DB){
   const day=riyadhDay();
-  const rows=(await db.query("SELECT id,plate,assignee,insurance_notice,insurance_end::text,reading_due::text FROM vehicles WHERE insurance_end<=$1::date+insurance_notice OR (assignee IS NOT NULL AND reading_due<=$1::date)",[day])).rows;
+  const rows=(await db.query("SELECT id,plate,assignee,insurance_notice,insurance_end::text,reading_due::text,km,oil_km,oil_interval,oil_notice FROM vehicles WHERE insurance_end<=$1::date+insurance_notice OR (assignee IS NOT NULL AND reading_due<=$1::date) OR (oil_km IS NOT NULL AND km>=oil_km+oil_interval-oil_notice)",[day])).rows;
   for(const car of rows){
     await statusAlerts(db,car);
     if(car.assignee && car.reading_due<=day)await alert(db,car,"مطلوب تحديث قراءة العداد","reading",day,car.assignee);
@@ -77,6 +77,14 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     }
     return ok({ok:true});
   }
+  if(action==="mileage" && method==="POST"){
+    admin(a);const v=z.object({km:mileage,oil_km:mileage.nullable().optional()}).parse(body);
+    const oilKm=v.oil_km===undefined?car.oil_km:v.oil_km;
+    requireThat(oilKm==null||v.km>=oilKm,422,"invalid_mileage");
+    await db.query("UPDATE vehicles SET km=$2,oil_km=$3,reading_due=$4::date+7 WHERE id=$1",[id,v.km,oilKm,riyadhDay()]);
+    await db.query("INSERT INTO vehicle_events(id,vehicle,actor,kind,details,status) VALUES($1,$2,$3,'reading',$4,'done')",[randomUUID(),id,a.id,JSON.stringify({km:v.km,correction:true,from_km:car.km,from_oil_km:car.oil_km,oil_km:oilKm})]);
+    await statusAlerts(db,{...car,km:v.km,oil_km:oilKm});return ok({ok:true});
+  }
   if(action==="contract" && method==="GET"){
     admin(a);const file=await one(db,"SELECT contract,contract_type,contract_name FROM vehicles WHERE id=$1",[id]);
     return serveAttachment(file.contract,file.contract_type,file.contract_name,req);
@@ -101,9 +109,9 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   if(e.kind==="oil")admin(a);
   if(e.kind==="oil" || e.kind==="reading"){
     requireThat(e.km!=null && e.km>=car.km,422,"invalid_mileage");
-    if(e.kind==="reading")requireThat(e.files.length===1 && e.files[0].mime.startsWith("image/"),422,"meter_photo_required");
+    if(e.kind==="reading"){requireThat(e.km-car.km<=10000,422,"mileage_jump_too_large");requireThat(e.files.length===1 && e.files[0].mime.startsWith("image/"),422,"meter_photo_required");}
     else requireThat(e.oil_type && e.date && e.date<=riyadhDay() && e.cost!=null && e.files.length===1,422,"oil_details_required");
-    await db.query("UPDATE vehicles SET km=$2,oil_km=CASE WHEN $3 THEN $2 ELSE oil_km END,reading_due=CASE WHEN $3 THEN reading_due ELSE $4::date+7 END WHERE id=$1",[id,e.km,e.kind==="oil",riyadhDay()]);
+    await db.query("UPDATE vehicles SET km=$2,oil_km=CASE WHEN $3 THEN $2 ELSE oil_km END,reading_due=$4::date+7 WHERE id=$1",[id,e.km,e.kind==="oil",riyadhDay()]);
     car.km=e.km;if(e.kind==="oil")car.oil_km=e.km;
   }else{
     requireThat(e.description,422,"details_required");
