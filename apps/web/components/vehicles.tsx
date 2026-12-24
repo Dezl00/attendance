@@ -117,7 +117,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const t=useFleetText(),{locale}=useWorkspace(),{states,kinds,categories}=vehicleLabels(locale==="ar");
  const manager=useSession().user.role!=="employee";
  const [state,filter]=useState("all"),[page,setPage]=useState(1),[historyPage,setHistoryPage]=useState(1),[archived,setArchived]=useState(false),[id,select]=useState(""),[mode,setMode]=useState(""),[category,choose]=useState("tires"),[fault,error]=useState(""),[busy,saving]=useState(false);
- const [term,setTerm]=useState(""),q=useDebounced(term,300);
+ const [term,setTerm]=useState(""),q=useDebounced(term);
  const dialogRef=useRef<HTMLFormElement>(null);
  const list=useData("vehicles?state="+state+"&page="+page+"&archived="+(archived?"archived":"active")+"&q="+encodeURIComponent(q)),history=useData<Row[]>(id?"vehicles/"+id+"/events?page="+historyPage:null);
  const car=list.data?.rows.find((x:Row)=>x.id===id);
