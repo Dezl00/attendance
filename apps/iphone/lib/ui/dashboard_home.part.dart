@@ -292,7 +292,7 @@ class _HomeStateState extends State<Home> {
         );
 
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final mapHeight = math.min(460.0, screenHeight * 0.52);
+    final mapHeight = math.min(620.0, screenHeight * 0.72);
 
     return Stack(
       children: [
@@ -314,7 +314,7 @@ class _HomeStateState extends State<Home> {
               color: dark ? colors.surface : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
             ),
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom + 84),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8 + MediaQuery.paddingOf(context).bottom + 66),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
