@@ -244,6 +244,7 @@ class AttendanceApp extends StatelessWidget {
           child: Stack(
             children: [
               child!,
+              _ForceUpdateGate(session: session),
               if (!session.online)
                 Positioned(
                   top: 8,
@@ -295,6 +296,85 @@ class AttendanceApp extends StatelessWidget {
           : AppShell(key: ValueKey(session.owner), session: session),
     ),
   );
+}
+
+
+class _ForceUpdateGate extends StatefulWidget {
+  const _ForceUpdateGate({required this.session});
+  final Session session;
+  @override
+  State<_ForceUpdateGate> createState() => _ForceUpdateGateState();
+}
+
+class _ForceUpdateGateState extends State<_ForceUpdateGate> {
+  static const _build = 15;
+  String? storeUrl;
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    try {
+      final data = await widget.session.api.uncachedJson('app/version') as Json;
+      final min = (data['min_ios_build'] as num?)?.toInt() ?? 0;
+      if (min > _build && mounted)
+        setState(() => storeUrl = '${data['ios_store_url'] ?? ''}');
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (storeUrl == null) return const SizedBox.shrink();
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return Positioned.fill(
+      child: PopScope(
+        canPop: false,
+        child: Material(
+          color: Theme.of(context).colorScheme.surface,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(Icons.system_update_rounded, size: 72, color: Color(0xff0759ea)),
+                  const SizedBox(height: 28),
+                  Text(ar ? 'يتوفر إصدار جديد' : 'A new version is available',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 14),
+                  Text(
+                    ar
+                        ? 'أضفنا تحسينات مهمة إلى بيوند اتندانس لتجربة أفضل. يرجى التحديث إلى أحدث إصدار لمواصلة الاستخدام.'
+                        : 'We added important improvements to Beyond Attendance. Please update to the latest version to continue.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 16, height: 1.6),
+                  ),
+                  const SizedBox(height: 36),
+                  FilledButton(
+                    onPressed: () => const MethodChannel('beyond/open_url')
+                        .invokeMethod('open', {'url': storeUrl}),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xff0759ea),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      minimumSize: const Size(0, 58),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                    ),
+                    child: Text(ar ? 'تنزيل التحديث' : 'Download update',
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class AppShell extends StatefulWidget {

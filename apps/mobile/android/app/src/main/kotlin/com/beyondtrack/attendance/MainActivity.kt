@@ -84,6 +84,15 @@ class MainActivity : FlutterActivity() {
                     authenticate(call.argument<String>("title") ?: "Quick sign-in", result)
                 } else result.notImplemented()
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/open_url")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "open") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url"))))
+                        result.success(null)
+                    } catch (e: RuntimeException) { result.success(null) }
+                } else result.notImplemented()
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/notification_sound")
             .setMethodCallHandler { call, result ->
                 if (call.method == "play") {
