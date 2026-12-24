@@ -1,4 +1,5 @@
 import '../i18n.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -24,6 +25,12 @@ const _actions = {
   'settings': 'إعدادات السيارة',
   'new': 'إضافة سيارة',
   'review': 'رد الإدارة',
+  'edit': 'تعديل بيانات السيارة',
+  'delete': 'حذف السيارة',
+  'mileage': 'تصحيح العداد',
+  'archive': 'أرشفة السيارة',
+  'restore': 'إلغاء الأرشفة',
+  'created': 'تسجيل السيارة',
 };
 const _categories = {
   'tires': 'كفرات',
@@ -39,6 +46,77 @@ Color _color(String? s) => switch (s) {
   _ => Colors.grey,
 };
 
+Color _softColor(BuildContext c, String? s) {
+  final dark = Theme.of(c).brightness == Brightness.dark;
+  return switch (s) {
+    'ok' => dark ? const Color(0xff17352a) : const Color(0xffe4f3ec),
+    'near' => dark ? const Color(0xff3d2f14) : const Color(0xfffbf0dc),
+    'late' => dark ? const Color(0xff3d1d1c) : const Color(0xfffbe7e6),
+    _ => Theme.of(c).colorScheme.surfaceContainerHighest,
+  };
+}
+
+String _num(Object? v) {
+  if (v is! num) return '${v ?? '—'}';
+  final text = v.toInt().toString();
+  final buffer = StringBuffer();
+  for (var i = 0; i < text.length; i++) {
+    if (i > 0 && (text.length - i) % 3 == 0) buffer.write(',');
+    buffer.write(text[i]);
+  }
+  return buffer.toString();
+}
+
+Widget _plateBoxes(BuildContext c, Object? plate, {bool small = false}) {
+  final chars = '${plate ?? ''}'.replaceAll(RegExp(r'\s+'), '').split('');
+  return Directionality(
+    textDirection: TextDirection.ltr,
+    child: Wrap(
+      spacing: 3,
+      children: [
+        for (final ch in chars)
+          Container(
+            width: small ? 20 : 26,
+            height: small ? 26 : 32,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(ch, style: TextStyle(fontSize: small ? 12 : 15, fontWeight: FontWeight.w600)),
+          ),
+      ],
+    ),
+  );
+}
+
+Widget _statusPill(BuildContext c, Json car) {
+  final archived = car['archived_at'] != null;
+  final key = archived ? 'archived' : '${car['state']}';
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+    decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
+    child: Text(archived ? 'مؤرشفة' : (_states[key] ?? key),
+        style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600)),
+  );
+}
+
+Widget _grayButton(BuildContext c, String label, VoidCallback onPressed, {IconData? icon}) {
+  return FilledButton.tonalIcon(
+    onPressed: onPressed,
+    icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 17),
+    label: Text(label),
+    style: FilledButton.styleFrom(
+      backgroundColor: Theme.of(c).colorScheme.surfaceContainerHighest,
+      foregroundColor: Theme.of(c).colorScheme.onSurface,
+      elevation: 0,
+      minimumSize: const Size(0, 44),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+    ),
+  );
+}
+
+
 class Vehicles extends StatefulWidget {
   const Vehicles({super.key, required this.session});
   final Session session;
@@ -51,6 +129,10 @@ class _VehiclesState extends State<Vehicles> {
   String state = 'all';
   String insurance = 'all';
   String oil = 'all';
+  bool archived = false;
+  String term = '';
+  Timer? searchTimer;
+  final searchController = TextEditingController();
   late Future<dynamic> list;
   Future<dynamic> load() => widget.session.api.uncachedJson(
     'vehicles',
@@ -59,6 +141,8 @@ class _VehiclesState extends State<Vehicles> {
       'state': state,
       'insurance': insurance,
       'oil': oil,
+      'archived': archived ? 'archived' : 'active',
+      'q': term,
     },
   );
   @override
@@ -118,43 +202,89 @@ class _VehiclesState extends State<Vehicles> {
             if (widget.session.admin)
               Row(
                 children: [
-                  for (final k in ['ok', 'near', 'late'])
+                  for (final k in ['ok', 'near', 'late', 'archived'])
                     Expanded(
-                      child: Container(
-                        height: 58,
-                        margin: const EdgeInsetsDirectional.only(end: 7),
-                        decoration: BoxDecoration(
-                          color: _color(k),
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                _states[k]!,
-                                maxLines: 1,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                ),
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: Material(
+                          color: _softColor(c, k),
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () => setState(() {
+                              page = 1;
+                              if (k == 'archived') {
+                                archived = !archived;
+                              } else {
+                                archived = false;
+                                state = state == k ? 'all' : k;
+                              }
+                              list = load();
+                            }),
+                            child: Container(
+                              height: 56,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                border: (k == 'archived' ? archived : (!archived && state == k))
+                                    ? Border.all(color: _color(k), width: 1.6)
+                                    : null,
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(k == 'archived' ? 'المؤرشفة' : _states[k]!,
+                                      maxLines: 1,
+                                      style: TextStyle(color: _color(k), fontSize: 12)),
+                                  Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}',
+                                      style: TextStyle(color: _color(k), fontWeight: FontWeight.w700, fontSize: 16)),
+                                ],
                               ),
                             ),
-                            Text(
-                              '${data['counts'][k] ?? 0}',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
                 ],
               ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: searchController,
+              onChanged: (value) {
+                searchTimer?.cancel();
+                searchTimer = Timer(const Duration(milliseconds: 300), () {
+                  if (mounted)
+                    setState(() {
+                      term = value.trim();
+                      page = 1;
+                      list = load();
+                    });
+                });
+              },
+              decoration: InputDecoration(
+                hintText: 'ابحث باللوحة أو السيارة أو الموظف…',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: term.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'مسح البحث',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setState(() {
+                          searchController.clear();
+                          term = '';
+                          page = 1;
+                          list = load();
+                        }),
+                      ),
+                filled: false,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(999)),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             if (widget.session.admin) ...[
               const SizedBox(height: 12),
               LayoutBuilder(
@@ -280,31 +410,51 @@ class _VehiclesState extends State<Vehicles> {
               ),
             ],
             for (final car in rows)
-              Card(
-                child: ListTile(
-                  leading: const Icon(Icons.directions_car_outlined),
-                  title: Text('${car['make']} ${car['model']}'),
-                  subtitle: Text(
-                    '${car['plate']} · ${car['assignee_name'] ?? 'بدون إسناد'}',
+              InkWell(
+                onTap: () async {
+                  await showPage(
+                    c,
+                    widget.session.admin ? '${car['make']} ${car['model']}' : 'سيارتي',
+                    VehicleDetail(session: widget.session, initial: car),
+                  );
+                  if (mounted) reload();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: Theme.of(c).colorScheme.outlineVariant)),
                   ),
-                  trailing: Chip(
-                    label: Text(
-                      _states[car['state']] ?? '',
-                      style: TextStyle(color: _color(car['state'])),
-                    ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('${car['make']} ${car['model']}',
+                                style: const TextStyle(fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 5),
+                            _plateBoxes(c, car['plate'], small: true),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Text('${car['assignee_name'] ?? 'بدون إسناد'}',
+                            maxLines: 2, overflow: TextOverflow.ellipsis),
+                      ),
+                      _statusPill(c, car),
+                      const SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: Icon(Icons.expand_more),
+                      ),
+                    ],
                   ),
-                  onTap: () async {
-                    await showPage(
-                      c,
-                      car['plate'],
-                      VehicleDetail(session: widget.session, initial: car),
-                    );
-                    if (mounted) reload();
-                  },
                 ),
               ),
             if (rows.isEmpty)
-              const Center(child: Text('لا توجد سيارات مطابقة')),
+              Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(widget.session.admin ? 'لا توجد سيارات مطابقة' : 'لا توجد سيارة مسندة إليك'))),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -395,84 +545,133 @@ class _VehicleDetailState extends State<VehicleDetail> {
     }
   }
 
-  @override
-  Widget build(BuildContext c) => ListView(
-    padding: const EdgeInsets.all(16),
-    children: [
-      Text(
-        "${car['make']} ${car['model']}",
-        style: Theme.of(c).textTheme.headlineSmall,
+  Widget _dataCells(BuildContext c) {
+    final cells = <(String, String)>[
+      ('المسند إليه', '${car['assignee_name'] ?? 'بدون إسناد'}'),
+      ('رقم الهيكل', '${car['vin'] ?? '—'}'),
+      ('التأمين', '${car['insurer'] ?? '—'}'),
+      ('انتهاء التأمين', '${car['insurance_end'] ?? '—'}'),
+      ('العداد الحالي', '${_num(car['km'])} كم'),
+      (
+        'تغيير الزيت القادم',
+        car['oil_km'] == null
+            ? 'غير محدد'
+            : '${_num((car['oil_km'] as num) + (car['oil_interval'] as num))} كم'
       ),
-      Text(
-        "رقم الهيكل · ${car['vin']}\nالتأمين · ${car['insurer']} · ${car['insurance_end']}\nالعداد · ${car['km']} كم\nتغيير الزيت القادم · ${car['oil_km'] == null ? '—' : car['oil_km'] + car['oil_interval']}\nالقراءة القادمة · ${car['reading_due']}",
+      ('موعد قراءة العداد', '${car['reading_due'] ?? '—'}'),
+    ];
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(14),
       ),
-      if (widget.session.admin && car['contract_name'] != null)
-        TextButton(
-          onPressed: () => openAppAttachment(
-            c,
-            widget.session.api,
-            "vehicles/${car['id']}/contract",
-            car['contract_name'],
-          ),
-          child: const Text('عرض العقد'),
-        ),
-      Wrap(
-        spacing: 6,
+      child: GridView.count(
+        crossAxisCount: 2,
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        childAspectRatio: 2.4,
         children: [
-          for (final k in [
-            'reading',
-            'maintenance',
-            'fault',
-            'accident',
-            if (widget.session.admin) ...['oil', 'assignment', 'settings'],
-          ])
-            OutlinedButton(onPressed: () => form(k), child: Text(_actions[k]!)),
+          for (final cell in cells)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
+                  left: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(cell.$1, style: Theme.of(c).textTheme.labelSmall),
+                  Text(cell.$2, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
         ],
       ),
-      FutureBuilder<dynamic>(
+    );
+  }
+
+  Widget _history(BuildContext c) => FutureBuilder<dynamic>(
         future: events,
         builder: (ctx, s) {
           if (s.hasError) return Text(issue(c, s.error!));
           if (!s.hasData) return const LinearProgressIndicator();
           final rows = (s.data as List).cast<Json>();
+          if (rows.isEmpty) return const Padding(
+            padding: EdgeInsets.all(16),
+            child: Center(child: Text('لا توجد أحداث بعد')),
+          );
           return Column(
             children: [
               for (final r in rows)
-                Card(
-                  child: ListTile(
-                    title: Text(_actions[r['kind']] ?? ''),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          [
-                            r['created_at'].toString().split('T').first,
-                            _categories[r['details']['category']],
-                            r['details']['other'],
-                            r['details']['description'],
-                            r['details']['km'],
-                            r['details']['oil_type'],
-                            r['details']['cost'],
-                            r['response'],
-                          ].where((v) => v != null).join(' · '),
-                        ),
-                        for (final file in r['files'])
-                          TextButton(
-                            onPressed: () => openAppAttachment(
-                              c,
-                              widget.session.api,
-                              "vehicles/${car['id']}/files/$file",
-                              'المرفق',
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: Theme.of(c).colorScheme.outlineVariant)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(_actions[r['kind']] ?? '${r['kind']}',
+                                style: const TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: _softColor(c, r['status'] == 'open' ? 'near' : 'ok'),
+                              borderRadius: BorderRadius.circular(999),
                             ),
-                            child: const Text('عرض المرفق'),
+                            child: Text(r['status'] == 'open' ? 'مفتوح' : 'تم',
+                                style: TextStyle(
+                                    color: _color(r['status'] == 'open' ? 'near' : 'ok'),
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600)),
                           ),
-                        if (widget.session.admin && r['status'] == 'open')
-                          TextButton(
-                            onPressed: () => form('review', r['id']),
-                            child: const Text('الرد وإغلاق الطلب'),
+                        ],
+                      ),
+                      Text(
+                        [
+                          '${r['created_at']}'.replaceFirst('T', ' · ').split('.').first,
+                          _categories[r['details']?['category']],
+                          r['details']?['other'],
+                          r['details']?['description'],
+                          if (r['details']?['km'] != null) '${_num(r['details']['km'])} كم',
+                          r['details']?['oil_type'],
+                          if (r['details']?['cost'] != null) 'التكلفة ${_num(r['details']['cost'])}',
+                        ].where((v) => v != null && '$v'.isNotEmpty).join(' · '),
+                      ),
+                      if (r['response'] != null)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(top: 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: _softColor(c, 'ok'),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                      ],
-                    ),
+                          child: Text('رد الإدارة: ${r['response']}'),
+                        ),
+                      for (final file in (r['files'] as List? ?? const []))
+                        TextButton(
+                          onPressed: () => openAppAttachment(
+                            c,
+                            widget.session.api,
+                            "vehicles/${car['id']}/files/$file",
+                            'المرفق',
+                          ),
+                          child: const Text('عرض المرفق'),
+                        ),
+                      if (widget.session.admin && r['status'] == 'open')
+                        _grayButton(c, 'الرد وإغلاق الطلب', () => form('review', r['id'])),
+                    ],
                   ),
                 ),
               Row(
@@ -498,9 +697,151 @@ class _VehicleDetailState extends State<VehicleDetail> {
             ],
           );
         },
-      ),
-    ],
-  );
+      );
+
+  @override
+  Widget build(BuildContext c) {
+    final admin = widget.session.admin;
+    final today = DateTime.now().toIso8601String().split('T').first;
+    final readingLate = !admin && '${car['reading_due'] ?? ''}'.compareTo(today) <= 0;
+    final actions = admin
+        ? ['reading', 'maintenance', 'fault', 'accident', 'oil', 'assignment', 'settings']
+        : ['maintenance', 'fault', 'accident'];
+    final dataTab = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _dataCells(c),
+        if (admin && car['contract_name'] != null)
+          TextButton(
+            onPressed: () => openAppAttachment(
+              c,
+              widget.session.api,
+              "vehicles/${car['id']}/contract",
+              car['contract_name'],
+            ),
+            child: const Text('عرض العقد'),
+          ),
+      ],
+    );
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        if (readingLate)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(13),
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: _softColor(c, 'late'),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              'قراءة العداد مستحقة — كان موعدها ${car['reading_due']}',
+              style: TextStyle(color: _color('late'), fontWeight: FontWeight.w700),
+            ),
+          ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("${car['make']} ${car['model']}",
+                      style: Theme.of(c).textTheme.headlineSmall),
+                  const SizedBox(height: 7),
+                  Row(
+                    children: [
+                      _plateBoxes(c, car['plate']),
+                      const SizedBox(width: 10),
+                      _statusPill(c, car),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (admin) ...[
+              IconButton(
+                tooltip: 'تعديل بيانات السيارة',
+                icon: const Icon(Icons.edit_outlined),
+                onPressed: () => form('edit'),
+              ),
+              IconButton(
+                tooltip: 'حذف السيارة',
+                icon: Icon(Icons.delete_outline, color: _color('late')),
+                onPressed: () => form('delete'),
+              ),
+              PopupMenuButton<String>(
+                tooltip: 'المزيد',
+                icon: const Icon(Icons.more_horiz),
+                elevation: 0,
+                color: Theme.of(c).colorScheme.surface,
+                surfaceTintColor: Colors.transparent,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                onSelected: (kind) => form(kind),
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 'mileage', child: Text('تصحيح العداد')),
+                  PopupMenuItem(
+                    value: 'archive',
+                    child: Text(car['archived_at'] != null ? 'إلغاء الأرشفة' : 'أرشفة السيارة'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (!admin) ...[
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => form('reading'),
+              icon: const Icon(Icons.speed),
+              label: const Text('إدخال قراءة العداد'),
+              style: FilledButton.styleFrom(
+                elevation: 0,
+                minimumSize: const Size(0, 52),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+        SizedBox(
+          height: 46,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: actions.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (_, i) => _grayButton(c, _actions[actions[i]]!, () => form(actions[i])),
+          ),
+        ),
+        const SizedBox(height: 18),
+        if (admin)
+          DefaultTabController(
+            length: 2,
+            child: Column(
+              children: [
+                const TabBar(tabs: [Tab(text: 'البيانات'), Tab(text: 'السجل')]),
+                SizedBox(
+                  height: 520,
+                  child: TabBarView(children: [
+                    SingleChildScrollView(padding: const EdgeInsets.only(top: 14), child: dataTab),
+                    SingleChildScrollView(child: _history(c)),
+                  ]),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          dataTab,
+          const SizedBox(height: 18),
+          Text('طلباتي وسجل السيارة', style: Theme.of(c).textTheme.titleMedium),
+          _history(c),
+        ],
+      ],
+    );
+  }
 }
 
 class VehicleForm extends StatefulWidget {
@@ -620,7 +961,7 @@ class _VehicleFormState extends State<VehicleForm> {
       final base = "vehicles/${widget.car?['id']}",
           path = switch (kind) {
             'new' => 'vehicles',
-            'assignment' || 'review' || 'settings' => '$base/$kind',
+            'assignment' || 'review' || 'settings' || 'edit' || 'delete' || 'mileage' || 'archive' => '$base/$kind',
             _ => '$base/events',
           };
       final payload = <String, dynamic>{
@@ -631,8 +972,9 @@ class _VehicleFormState extends State<VehicleForm> {
         'event': widget.event,
         if (kind == 'maintenance') 'category': category,
         'files': attachments,
-        if (kind == 'new' && attachments.isNotEmpty)
+        if (['new', 'edit'].contains(kind) && attachments.isNotEmpty)
           'contract': attachments.first,
+        if (kind == 'archive') 'archived': widget.car?['archived_at'] == null,
       };
       await widget.session.api.json(path, method: 'POST', body: payload);
       if (mounted) Navigator.pop(context, true);
@@ -649,6 +991,25 @@ class _VehicleFormState extends State<VehicleForm> {
     child: ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (kind == 'edit') ...[
+          field('make', 'نوع السيارة', initial: widget.car?['make']),
+          field('model', 'الموديل', initial: widget.car?['model']),
+          field('plate', 'رقم اللوحة', initial: widget.car?['plate']),
+          field('vin', 'رقم الهيكل', initial: widget.car?['vin']),
+        ],
+        if (kind == 'mileage') ...[
+          field('km', 'قراءة العداد الصحيحة', number: true, initial: widget.car?['km']),
+          field('oil_km', 'عداد آخر تغيير زيت', number: true, required: false, initial: widget.car?['oil_km']),
+        ],
+        if (kind == 'delete') ...[
+          const Text('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة للتأكيد.'),
+          const SizedBox(height: 10),
+          field('confirm_plate', 'رقم اللوحة للتأكيد'),
+        ],
+        if (kind == 'archive')
+          Text(widget.car?['archived_at'] != null
+              ? 'إلغاء أرشفة السيارة وإعادتها للقوائم؟'
+              : 'أرشفة السيارة وإخفاؤها من القوائم والتنبيهات؟'),
         if (kind == 'new') ...[
           field('make', 'نوع السيارة'),
           field('model', 'الموديل'),
@@ -725,6 +1086,7 @@ class _VehicleFormState extends State<VehicleForm> {
           'fault',
           'accident',
           'maintenance',
+          'edit',
         ].contains(kind))
           OutlinedButton.icon(
             onPressed: pick,
@@ -733,7 +1095,7 @@ class _VehicleFormState extends State<VehicleForm> {
               files.isNotEmpty
                   ? files.map((f) => f.name).join('، ')
                   : switch (kind) {
-                      'new' => 'عقد السيارة (اختياري)',
+                      'new' || 'edit' => 'عقد السيارة (اختياري)',
                       'reading' => 'صورة العداد',
                       'oil' => 'فاتورة الزيت',
                       _ => 'إرفاق صور',
