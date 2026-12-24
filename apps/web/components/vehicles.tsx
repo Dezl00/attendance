@@ -151,7 +151,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   saving(true);error("");
   try{
    const files=await attachments(f,t);
-   if(mode==="new")await api("vehicles","POST",{make:v.make,model:v.model,plate:v.plate,vin:v.vin,km:Number(v.km),oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval),oil_km:v.oil_km?Number(v.oil_km):null,assignee:v.assignee||null,contract:files[0]});
+   if(mode==="new")await api("vehicles","POST",{make:v.make,model:v.model,plate:v.plate,vin:v.vin,insurer:v.insurer,insurance_end:v.insurance_end,km:Number(v.km),oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval),oil_km:v.oil_km?Number(v.oil_km):null,assignee:v.assignee||null,contract:files[0]});
    else if(mode==="edit")await api("vehicles/"+id+"/edit","POST",{make:v.make,model:v.model,plate:v.plate,vin:v.vin,contract:files[0]});
    else if(mode==="archive")await api("vehicles/"+id+"/archive","POST",{archived:!car.archived_at});
    else if(mode==="delete"){await api("vehicles/"+id+"/delete","POST",{confirm_plate:v.confirm_plate});select("");}
