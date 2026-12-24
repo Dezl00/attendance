@@ -9,13 +9,13 @@ import '../data/session.dart';
 import 'attachment_viewer.dart';
 import 'common.dart';
 
-const _states = {
+final _states = {
   'ok': _t('سليم', 'OK'),
   'near': _t('قرب', 'Near'),
   'late': _t('متأخر', 'Late'),
   'unknown': _t('تحتاج بيانات', 'Needs data'),
 };
-const _actions = {
+final _actions = {
   'reading': _t('قراءة العداد', 'Odometer reading'),
   'maintenance': _t('طلب صيانة', 'Maintenance request'),
   'fault': _t('بلاغ عطل', 'Fault report'),
@@ -32,7 +32,7 @@ const _actions = {
   'restore': _t('إلغاء الأرشفة', 'Unarchive'),
   'created': _t('تسجيل السيارة', 'Register vehicle'),
 };
-const _categories = {
+final _categories = {
   'tires': _t('كفرات', 'Tires'),
   'battery': _t('بطارية', 'Battery'),
   'brakes': _t('فرامل', 'Brakes'),
