@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 
 /// Design tokens for the attendance home screen (iPhone).
 abstract final class HomeColors {
-  static const primary = Color(0xff1d4ed8);
-  static const primaryBright = Color(0xff2563eb);
+  static const primary = Color(0xff0759ea);
+  static const primaryBright = Color(0xff0759ea);
   static const navy = Color(0xff0b1f4d);
   static const primaryTint = Color(0xffe3ebfd);
   static const knobBlue = Color(0xff8fb4ff);
