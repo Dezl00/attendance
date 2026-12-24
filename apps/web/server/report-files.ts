@@ -256,14 +256,15 @@ async function toPdf(report: ReportDocument) {
       const top = y + paddingY + (length - visible.length) * rowLeading / 2 - 1;
       const statusBadge = !heading && plan.keys[index] === "status" ? statusColors(visible.join(" ")) : null;
       if (statusBadge) {
-        const badgeW = Math.min(w - 10, 58), badgeX = x + (w - badgeW) / 2;
-        pdf.roundedRect(badgeX, y + height / 2 - 6, badgeW, 12, 6).fill(statusBadge[0]);
+        const badgeW = Math.min(w - 10, 38), badgeX = x + (w - badgeW) / 2;
+        pdf.roundedRect(badgeX, y + height / 2 - 5, badgeW, 10, 5).fill(statusBadge[0]);
+        pdf.fontSize(fontSize * 0.72);
       }
       pdf.fillColor(statusBadge ? statusBadge[1] : ink);
       visible.forEach((line, i) => {
         const center = centered(index);
         const left = center ? x + (w - lineWidth(pdf, line)) / 2 : x + padding;
-        lineAt(pdf, line, left, top + i * rowLeading, inner[index], !center && rtl);
+        lineAt(pdf, line, left, top + (statusBadge ? 1.6 : 0) + i * rowLeading, inner[index], !center && rtl);
       });
       if (index && plan.matrix) {
         pdf.moveTo(edge, y).lineTo(edge, y + height).lineWidth(0.4).stroke("#cccccc");

@@ -292,15 +292,16 @@ class _HomeStateState extends State<Home> {
         );
 
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final mapHeight = math.min(620.0, screenHeight * 0.72);
+    final mapHeight = math.min(700.0, screenHeight * 0.80);
 
     return Stack(
       children: [
         Positioned(
-          top: 0,
+          // Slide under the header so its rounded corners show map, not gap.
+          top: -36,
           left: 0,
           right: 0,
-          height: mapHeight,
+          height: mapHeight + 36,
           child: ColoredBox(
             color: HomeColors.mapBg,
             child: ZoneMap(site: site, fix: _fix, homeStyle: true, zoneColor: zoneColor),
@@ -314,7 +315,7 @@ class _HomeStateState extends State<Home> {
               color: dark ? colors.surface : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
             ),
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8 + MediaQuery.paddingOf(context).bottom + 66),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 56),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
