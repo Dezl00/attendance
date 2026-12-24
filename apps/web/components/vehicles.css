@@ -207,3 +207,7 @@ body .fleet .fleet-stats>button[aria-pressed=true]{background:var(--brand-soft);
 .fleet .fleet-search{width:100%;min-width:0;overflow:hidden}
 .fleet .fleet-search input{flex:1 1 auto;min-width:0;width:auto}
 .fleet .fleet-search>svg{flex:none}
+.fleet-history-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fleet-history article>div{flex:1}
+.fleet-response{background:var(--soft);border:1px solid var(--border);border-radius:12px;padding:10px 13px;color:var(--text)!important}
+.fleet-response small{display:block;color:var(--muted);margin-top:4px}

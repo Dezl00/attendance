@@ -11,11 +11,11 @@ import "./vehicles.css";
 
 function vehicleLabels(ar:boolean){
 const states:Record<string,string>={all:"الكل",ok:"سليم",near:"قرب",late:"متأخر",unknown:"تحتاج بيانات"};
-const kinds:Record<string,string>={reading:"قراءة العداد",oil:"تغيير زيت",maintenance:"طلب صيانة",fault:"بلاغ عطل",accident:"بلاغ حادث",assignment:"إسناد",mileage:"تصحيح العداد",edit:"تعديل بيانات السيارة",archive:"أرشفة السيارة",restore:"إلغاء الأرشفة",delete:"حذف السيارة",settings:"إعدادات السيارة"};
+const kinds:Record<string,string>={reading:"قراءة العداد",oil:"تغيير زيت",maintenance:"طلب صيانة",fault:"بلاغ عطل",accident:"بلاغ حادث",assignment:"إسناد",mileage:"تصحيح العداد",edit:"تعديل بيانات السيارة",archive:"أرشفة السيارة",restore:"إلغاء الأرشفة",delete:"حذف السيارة",settings:"إعدادات السيارة",created:"إضافة السيارة"};
 const categories:Record<string,string>={tires:"كفرات",battery:"بطارية",brakes:"فرامل",oil:"زيت",other:"أخرى"};
 return ar?{states,kinds,categories}:{
   states:{all:"All",ok:"Good",near:"Due soon",late:"Overdue",unknown:"Missing data"} as Record<string,string>,
-  kinds:{reading:"Odometer reading",oil:"Oil change",maintenance:"Maintenance",fault:"Report issue",accident:"Report accident",assignment:"Assignment",mileage:"Correct mileage",edit:"Edit vehicle",archive:"Archive vehicle",restore:"Restore vehicle",delete:"Delete vehicle",settings:"Vehicle settings"} as Record<string,string>,
+  kinds:{reading:"Odometer reading",oil:"Oil change",maintenance:"Maintenance",fault:"Report issue",accident:"Report accident",assignment:"Assignment",mileage:"Correct mileage",edit:"Edit vehicle",archive:"Archive vehicle",restore:"Restore vehicle",delete:"Delete vehicle",settings:"Vehicle settings",created:"Vehicle added"} as Record<string,string>,
   categories:{tires:"Tires",battery:"Battery",brakes:"Brakes",oil:"Oil",other:"Other"} as Record<string,string>
  };
 }
@@ -166,6 +166,45 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const reset=(s:string)=>{setMode(s);error("");choose("tires")};
  const pick=(v:Row)=>{select(v.id===id?"":v.id);setHistoryPage(1);reset("")};
  const fmt=(n:unknown)=>typeof n==="number"?n.toLocaleString(locale==="ar"?"ar-EG":"en-US"):String(n??"—");
+ const when=(v:unknown)=>v?new Intl.DateTimeFormat(locale==="ar"?"ar-EG":"en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"long",year:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(String(v))):"";
+ const eventLines=(r:Row):string[]=>{
+  const d=r.details||{},lines:string[]=[];
+  const none=t("بدون إسناد","Unassigned");
+  if(r.kind==="assignment")lines.push(t("من: ","From: ")+(r.from_name||none),t("إلى: ","To: ")+(r.to_name||none));
+  else if(r.kind==="created"){
+   lines.push(t("اللوحة: ","Plate: ")+d.plate,t("رقم الهيكل: ","VIN: ")+d.vin);
+   lines.push(t("التأمين: ","Insurance: ")+d.insurer+t(" حتى "," until ")+d.insurance_end);
+   lines.push(t("العداد عند الإضافة: ","Mileage when added: ")+fmt(d.km)+t(" كم"," km")+(d.oil_km!=null?t(" · آخر تغيير زيت عند "," · last oil change at ")+fmt(d.oil_km)+t(" كم"," km"):""));
+   lines.push(t("الإسناد عند الإضافة: ","Assigned when added: ")+(r.assignee_name||none));
+   if(d.contract)lines.push(t("تم إرفاق عقد السيارة","Vehicle contract attached"));
+  }
+  else if(r.kind==="edit"||r.kind==="settings"){
+   const labels:Record<string,string>={make:t("نوع السيارة","Make"),model:t("الموديل","Model"),plate:t("اللوحة","Plate"),vin:t("رقم الهيكل","VIN"),insurer:t("شركة التأمين","Insurer"),insurance_end:t("انتهاء التأمين","Insurance expiry"),oil_interval:t("فترة تغيير الزيت (كم)","Oil interval (km)"),oil_notice:t("تنبيه الزيت قبل (كم)","Oil reminder (km)"),insurance_notice:t("تنبيه التأمين قبل (أيام)","Insurance reminder (days)")};
+   for(const k of Object.keys(labels))if(d.from&&d.to&&String(d.from[k]??"")!==String(d.to[k]??""))lines.push(labels[k]+": "+(d.from[k]??"—")+" ← "+(d.to[k]??"—"));
+   if(d.contract_replaced)lines.push(t("تم استبدال عقد السيارة","Vehicle contract replaced"));
+   if(!lines.length)lines.push(t("تم الحفظ بدون تغيير في البيانات","Saved with no data changes"));
+  }
+  else if(r.kind==="reading"){
+   if(d.correction)lines.push(t("تصحيح العداد من ","Mileage corrected from ")+fmt(d.from_km)+t(" إلى "," to ")+fmt(d.km)+t(" كم"," km"));
+   else lines.push(t("قراءة العداد: ","Odometer reading: ")+fmt(d.km)+t(" كم"," km"));
+   if(d.oil_km!=null)lines.push(t("عداد آخر تغيير زيت: ","Mileage at last oil change: ")+fmt(d.oil_km)+t(" كم"," km"));
+  }
+  else if(r.kind==="oil"){
+   lines.push(t("العداد عند التغيير: ","Mileage at change: ")+fmt(d.km)+t(" كم"," km"));
+   if(d.oil_type)lines.push(t("نوع الزيت: ","Oil type: ")+d.oil_type);
+   if(d.cost!=null)lines.push(t("التكلفة: ","Cost: ")+fmt(d.cost)+t(" ر.س"," SAR"));
+   if(d.date)lines.push(t("تاريخ التغيير: ","Change date: ")+d.date);
+  }
+  else if(r.kind==="archive"||r.kind==="restore"){
+   if(r.assignee_name)lines.push(t("كانت مسندة إلى: ","Was assigned to: ")+r.assignee_name);
+  }
+  else{
+   if(d.category)lines.push(t("النوع: ","Type: ")+(categories[d.category]||d.category)+(d.other?" — "+d.other:""));
+   if(d.description)lines.push(d.description);
+   if(d.km!=null)lines.push(t("العداد: ","Mileage: ")+fmt(d.km)+t(" كم"," km"));
+  }
+  return lines;
+ };
  const view=<div className="fleet">
   <header className="fleet-head">
    <div><Breadcrumb title={t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>
@@ -228,8 +267,13 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     {history.data?.length===0&&<p className="fleet-muted">{t("لا توجد أحداث بعد","No events yet")}</p>}
     {history.data?.map(r=><article key={r.id}>
      <span className="fleet-dot" data-state={r.status==="open"?"near":"ok"} aria-hidden="true"/>
-     <div><b>{kinds[r.kind]||r.kind}</b><time>{String(r.created_at).slice(0,10)}</time>
-      <p>{[r.details.description,r.details.category&&categories[r.details.category],r.details.other,r.details.km!=null?fmt(r.details.km)+t(" كم"," km"):"",r.details.oil_type,r.details.cost!=null?fmt(r.details.cost)+t(" ر.س"," SAR"):"",r.response].filter(Boolean).join(" · ")}</p>
+     <div>
+      <span className="fleet-history-head"><b>{kinds[r.kind]||r.kind}</b>
+       <span className="fleet-pill" data-state={r.status==="open"?"near":"ok"}>{r.status==="open"?t("مفتوح","Open"):t("تم","Done")}</span></span>
+      <time>{when(r.created_at)}{r.actor_name?t(" · بواسطة "," · by ")+r.actor_name:""}</time>
+      {eventLines(r).map((line,i)=><p key={i}>{line}</p>)}
+      {r.response&&<p className="fleet-response">{t("رد الإدارة: ","Management response: ")}{r.response}
+       {(r.reviewer_name||r.reviewed_at)&&<small>{r.reviewer_name?t("بواسطة ","by ")+r.reviewer_name:""}{r.reviewed_at?" · "+when(r.reviewed_at):""}</small>}</p>}
       <span className="fleet-files">{r.files.map((f:string,i:number)=><a key={f} href={"/api/v1/vehicles/"+id+"/files/"+f} target="_blank" rel="noopener"><FileText size={14} aria-hidden="true"/>{t("مرفق ","Attachment ")}{i+1}</a>)}</span>
       {manager&&r.status==="open"&&<button className="fleet-review" onClick={()=>reset("review:"+r.id)}>{t("الرد وإغلاق الطلب","Respond and close request")}</button>}
      </div>
