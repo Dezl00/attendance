@@ -107,13 +107,13 @@ class _StartupState extends State<Startup> {
 ThemeData appTheme(bool dark, String locale) {
   final surface = dark ? const Color(0xff080808) : Colors.white;
   final border = dark ? const Color(0xff292929) : const Color(0xffe7eaee);
-  final accents = ColorScheme.fromSeed(seedColor: const Color(0xff1777de));
+  final accents = ColorScheme.fromSeed(seedColor: const Color(0xff0759ea));
   final colors =
       ColorScheme.fromSeed(
-        seedColor: const Color(0xff1777de),
+        seedColor: const Color(0xff0759ea),
         brightness: dark ? Brightness.dark : Brightness.light,
       ).copyWith(
-        primary: const Color(0xff1777de),
+        primary: const Color(0xff0759ea),
         onPrimary: Colors.white,
         primaryContainer: dark
             ? const Color(0xff1b2b40)
@@ -549,7 +549,7 @@ class _AppShellState extends State<AppShell> {
         selected != 0 && !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final navSelectedColor = dark ? const Color(0xffb5d6ff) : dashboardBlue;
+    final navSelectedColor = dashboardBlue;
     final glassTabs = [
       for (final title in titles)
         NativeGlassNavBarItem(
