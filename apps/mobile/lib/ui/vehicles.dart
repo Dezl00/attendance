@@ -388,7 +388,7 @@ class _VehiclesState extends State<Vehicles> {
                         _t('حالة السيارة', 'Vehicle status'),
                         state,
                         Icons.directions_car_outlined,
-                        const {
+                        {
                           'all': _t('الكل', 'All'),
                           'ok': _t('سليم', 'OK'),
                           'near': _t('قرب', 'Near'),
@@ -401,7 +401,7 @@ class _VehiclesState extends State<Vehicles> {
                         _t('التأمين', 'Insurance'),
                         insurance,
                         Icons.verified_user_outlined,
-                        const {
+                        {
                           'all': _t('الكل', 'All'),
                           'expired': _t('منتهي', 'Expired'),
                           'near': _t('قارب', 'Near'),
@@ -414,7 +414,7 @@ class _VehiclesState extends State<Vehicles> {
                         _t('تغيير الزيت', 'Oil change'),
                         oil,
                         Icons.oil_barrel_outlined,
-                        const {
+                        {
                           'all': _t('الكل', 'All'),
                           'unknown': _t('غير محدد', 'Not set'),
                           'late': _t('متأخر', 'Late'),
