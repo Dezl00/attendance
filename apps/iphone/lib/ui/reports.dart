@@ -473,25 +473,6 @@ class _ReportsState extends State<Reports> {
             ),
         ],
       ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
-      floatingActionButton: widget.session.admin
-          ? null
-          : FloatingActionButton.extended(
-              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-              foregroundColor: Theme.of(context).colorScheme.onPrimaryContainer,
-              elevation: 0,
-              onPressed: loading
-                  ? null
-                  : () async {
-                      try {
-                        await download('pdf');
-                      } catch (e) {
-                        if (context.mounted) notify(context, issue(context, e));
-                      }
-                    },
-              icon: const Icon(Icons.ios_share_rounded),
-              label: Text(ar ? 'تصدير' : 'Export'),
-            ),
       body: Pane(
         emptyTitle: report != null && (report!['rows'] as List).isEmpty
             ? t(context, 'No report records')
