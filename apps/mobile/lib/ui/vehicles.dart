@@ -190,8 +190,8 @@ class _VehiclesState extends State<Vehicles> {
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
           children: [
             if (!widget.session.api.hasNetworkLink)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 12),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
                 child: Text(Localizations.localeOf(c).languageCode == 'ar' ? 'لا يوجد اتصال — دي آخر بيانات محفوظة وممكن تكون قديمة' : 'No connection — showing last saved data, which may be outdated',
                     textAlign: TextAlign.center),
               ),
