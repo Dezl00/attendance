@@ -10,11 +10,11 @@ import "./vehicles.css";
 
 function vehicleLabels(ar:boolean){
 const states:Record<string,string>={all:"الكل",ok:"سليم",near:"قرب",late:"متأخر",unknown:"تحتاج بيانات"};
-const kinds:Record<string,string>={reading:"قراءة العداد",oil:"تغيير زيت",maintenance:"طلب صيانة",fault:"بلاغ عطل",accident:"بلاغ حادث",assignment:"إسناد"};
+const kinds:Record<string,string>={reading:"قراءة العداد",oil:"تغيير زيت",maintenance:"طلب صيانة",fault:"بلاغ عطل",accident:"بلاغ حادث",assignment:"إسناد",mileage:"تصحيح العداد"};
 const categories:Record<string,string>={tires:"كفرات",battery:"بطارية",brakes:"فرامل",oil:"زيت",other:"أخرى"};
 return ar?{states,kinds,categories}:{
   states:{all:"All",ok:"Good",near:"Due soon",late:"Overdue",unknown:"Missing data"} as Record<string,string>,
-  kinds:{reading:"Odometer reading",oil:"Oil change",maintenance:"Maintenance",fault:"Report issue",accident:"Report accident",assignment:"Assignment"} as Record<string,string>,
+  kinds:{reading:"Odometer reading",oil:"Oil change",maintenance:"Maintenance",fault:"Report issue",accident:"Report accident",assignment:"Assignment",mileage:"Correct mileage"} as Record<string,string>,
   categories:{tires:"Tires",battery:"Battery",brakes:"Brakes",oil:"Oil",other:"Other"} as Record<string,string>
  };
 }
@@ -55,9 +55,9 @@ function FileField({title,required=false,multiple=false,accept}:{title:string;re
 export function Vehicles({standalone=false}:{standalone?:boolean}){
  const t=useFleetText(),{locale}=useWorkspace(),{states,kinds,categories}=vehicleLabels(locale==="ar");
  const manager=useSession().user.role!=="employee";
- const [state,filter]=useState("all"),[page,setPage]=useState(1),[id,select]=useState(""),[mode,setMode]=useState(""),[category,choose]=useState("tires"),[fault,error]=useState(""),[busy,saving]=useState(false);
+ const [state,filter]=useState("all"),[page,setPage]=useState(1),[historyPage,setHistoryPage]=useState(1),[id,select]=useState(""),[mode,setMode]=useState(""),[category,choose]=useState("tires"),[fault,error]=useState(""),[busy,saving]=useState(false);
  const dialogRef=useRef<HTMLFormElement>(null);
- const list=useData("vehicles?state="+state+"&page="+page),history=useData<Row[]>(id?"vehicles/"+id+"/events":null);
+ const list=useData("vehicles?state="+state+"&page="+page),history=useData<Row[]>(id?"vehicles/"+id+"/events?page="+historyPage:null);
  const car=list.data?.rows.find((x:Row)=>x.id===id);
  useEffect(()=>{
   if(!mode)return;
@@ -77,6 +77,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   try{
    const files=await attachments(f,t);
    if(mode==="new")await api("vehicles","POST",{...v,km:Number(v.km),oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval),oil_km:v.oil_km?Number(v.oil_km):null,assignee:v.assignee||null,contract:files[0]});
+   else if(mode==="mileage")await api("vehicles/"+id+"/mileage","POST",{km:Number(v.km),oil_km:v.oil_km?Number(v.oil_km):null});
    else if(mode==="assignment")await api("vehicles/"+id+"/assignment","POST",{assignee:v.assignee||null});
    else if(mode==="settings")await api("vehicles/"+id+"/settings","POST",{insurer:v.insurer,insurance_end:v.insurance_end,oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval)});
    else if(mode.startsWith("review:"))await api("vehicles/"+id+"/review","POST",{event:mode.slice(7),response:v.response});
@@ -88,12 +89,12 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const view=<div className="fleet"><header><Breadcrumb title={t("السيارات","Vehicles")} home={manager?"/admin":"/"}/>{manager&&<button onClick={()=>reset("new")}>{t("إضافة سيارة","Add vehicle")}</button>}</header>
  {manager&&<div className="fleet-stats">{["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={state===k} onClick={()=>{filter(k===state?"all":k);setPage(1);select("");reset("")}}>{states[k]} <b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}</div>}
  {list.error&&<p role="alert">{list.error}</p>}
- {!list.data&&!list.error?<Busy/>:<div className="fleet-table"><table><thead><tr><th>{t("السيارة","Vehicle")}</th><th>{t("اللوحة","Plate")}</th><th>{t("المسند إليه","Assigned to")}</th><th>{t("الحالة","Status")}</th></tr></thead><tbody>{list.data?.rows.map((v:Row)=><tr key={v.id}><td><button onClick={()=>{select(v.id);reset("")}}>{v.make} {v.model}</button></td><td>{v.plate}</td><td>{v.assignee_name||"—"}</td><td><span data-state={v.state}>{states[v.state]}</span></td></tr>)}</tbody></table></div>}
+ {!list.data&&!list.error?<Busy/>:<div className="fleet-table"><table><thead><tr><th>{t("السيارة","Vehicle")}</th><th>{t("اللوحة","Plate")}</th><th>{t("المسند إليه","Assigned to")}</th><th>{t("الحالة","Status")}</th></tr></thead><tbody>{list.data?.rows.map((v:Row)=><tr key={v.id}><td><button onClick={()=>{select(v.id);setHistoryPage(1);reset("")}}>{v.make} {v.model}</button></td><td>{v.plate}</td><td>{v.assignee_name||"—"}</td><td><span data-state={v.state}>{states[v.state]}</span></td></tr>)}</tbody></table></div>}
  {list.data?.rows.length===0&&<p>{t("لا توجد سيارات مطابقة","No matching vehicles")}</p>}
  {(page>1||list.data?.more)&&<div><button disabled={page===1} onClick={()=>setPage(page-1)}>{t("السابق","Previous")}</button><button disabled={!list.data?.more} onClick={()=>setPage(page+1)}>{t("التالي","Next")}</button></div>}
  {car&&<section><h2>{car.make} {car.model} · {car.plate}</h2><p>{t("رقم الهيكل ","VIN ")}{car.vin}{t(" · التأمين "," · Insurer ")}{car.insurer}{t(" حتى "," until ")}{car.insurance_end}</p><p>{t("العداد ","Mileage ")}{car.km}{t(" كم · التغيير القادم "," km · Next change ")}{car.oil_km==null?t("غير محدد","Not set"):car.oil_km+car.oil_interval}{t(" · موعد القراءة "," · Next reading ")}{car.reading_due}</p>
  {manager&&car.contract_name&&<a href={"/api/v1/vehicles/"+id+"/contract"} target="_blank" rel="noopener">{t("عرض العقد","View contract")}</a>}
- <div className="fleet-actions">{["reading","maintenance","fault","accident",...(manager?["oil","assignment","settings"]:[])].map(k=><button key={k} onClick={()=>reset(k)}>{kinds[k]||t("إعدادات السيارة","Vehicle settings")}</button>)}</div></section>}
+ <div className="fleet-actions">{["reading","maintenance","fault","accident",...(manager?["oil","mileage","assignment","settings"]:[])].map(k=><button key={k} onClick={()=>reset(k)}>{kinds[k]||t("إعدادات السيارة","Vehicle settings")}</button>)}</div></section>}
  {mode&&(mode==="new"||car)&&<div className="fleet-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)reset("")}}><form ref={dialogRef} key={mode+id} className="fleet-modal" role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>
  <header className="fleet-modal-head"><h2 id="fleet-form-title">{mode==="new"?t("إضافة سيارة","Add vehicle"):kinds[mode]||t("تحديث السيارة","Update vehicle")}</h2><button type="button" className="fleet-modal-close" aria-label={t("إغلاق","Close")} disabled={busy} onClick={()=>reset("")}>×</button></header>
  {mode==="new"&&<div className="fleet-form-grid">
@@ -106,12 +107,13 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   <Field name="insurance_notice" title={t("تنبيه التأمين قبل (أيام)","Insurance reminder (days ahead)")} type="number" value={mode==="settings"?car.insurance_notice:30}/>
  </div>}
  {["new","assignment"].includes(mode)&&<Person initialName={mode==="assignment"?car.assignee_name:undefined} initial={mode==="assignment"?car.assignee:undefined}/>}
+ {mode==="mileage"&&<div className="fleet-form-grid"><Field name="km" title={t("قراءة العداد الصحيحة","Correct odometer reading")} type="number" value={car.km}/><Field name="oil_km" title={t("عداد آخر تغيير زيت","Mileage at last oil change")} type="number" required={false} value={car.oil_km??undefined}/></div>}
  {["reading","oil"].includes(mode)&&<div className="fleet-form-grid"><Field name="km" title={t("قراءة العداد","Odometer reading")} type="number"/>{mode==="oil"&&<><Field name="date" title={t("تاريخ التغيير","Change date")} type="date"/><Field name="oil_type" title={t("نوع الزيت","Oil type")}/><Field name="cost" title={t("التكلفة","Cost")} type="number"/></>}</div>}
  {mode==="maintenance"&&<div className="fleet-form-grid"><label className="fleet-field"><span>{t("نوع الصيانة","Maintenance type")}</span><SearchSelect name="category" value={category} onChange={e=>choose(e.target.value)}>{Object.entries(categories).map(([k,l])=><option value={k} key={k}>{l}</option>)}</SearchSelect></label>{category==="other"&&<Field name="other" title={t("نوع الصيانة الآخر","Other maintenance type")}/>}</div>}
  {["maintenance","fault","accident"].includes(mode)&&<label className="fleet-field fleet-form-full"><span>{t("التفاصيل","Details")}</span><textarea required name="description" maxLength={2000}/></label>}
  {mode.startsWith("review:")&&<Field name="response" title={t("رد الإدارة","Management response")}/>}
  {["new","reading","oil","maintenance","fault","accident"].includes(mode)&&<FileField title={mode==="new"?t("عقد السيارة","Vehicle contract"):mode==="reading"?t("صورة العداد","Odometer photo"):mode==="oil"?t("فاتورة الزيت","Oil invoice"):t("صور مرفقة","Photos")} required={["reading","oil"].includes(mode)} multiple={["fault","accident"].includes(mode)} accept={["new","oil"].includes(mode)?"application/pdf,image/jpeg,image/png,image/webp":"image/jpeg,image/png,image/webp"}/>}
  <input type="hidden" name="request_id" defaultValue={crypto.randomUUID()}/><div className="fleet-modal-actions"><button type="submit" disabled={busy}>{busy?t("جارٍ الحفظ…","Saving…"):t("حفظ","Save")}</button> <button type="button" disabled={busy} onClick={()=>reset("")}>{t("إلغاء","Cancel")}</button></div>{fault&&<p role="alert">{fault}</p>}</form></div>}
- {car&&history.data?.map(r=><article key={r.id}><b>{kinds[r.kind]} · {String(r.created_at).slice(0,10)}</b><p>{[r.details.description,r.details.category&&categories[r.details.category],r.details.other,r.details.km!=null?r.details.km+t(" كم"," km"):"",r.details.oil_type,r.details.cost!=null?r.details.cost+t(" ر.س"," SAR"):"",r.response].filter(Boolean).join(" · ")}</p>{r.files.map((f:string,i:number)=><a key={f} href={"/api/v1/vehicles/"+id+"/files/"+f} target="_blank" rel="noopener">{t("مرفق ","Attachment ")}{i+1} </a>)}{manager&&r.status==="open"&&<button onClick={()=>reset("review:"+r.id)}>{t("الرد وإغلاق الطلب","Respond and close request")}</button>}</article>)}</div>;
+ {car&&history.data?.map(r=><article key={r.id}><b>{kinds[r.kind]} · {String(r.created_at).slice(0,10)}</b><p>{[r.details.description,r.details.category&&categories[r.details.category],r.details.other,r.details.km!=null?r.details.km+t(" كم"," km"):"",r.details.oil_type,r.details.cost!=null?r.details.cost+t(" ر.س"," SAR"):"",r.response].filter(Boolean).join(" · ")}</p>{r.files.map((f:string,i:number)=><a key={f} href={"/api/v1/vehicles/"+id+"/files/"+f} target="_blank" rel="noopener">{t("مرفق ","Attachment ")}{i+1} </a>)}{manager&&r.status==="open"&&<button onClick={()=>reset("review:"+r.id)}>{t("الرد وإغلاق الطلب","Respond and close request")}</button>}</article>)}{(historyPage>1||history.data?.length===30)&&<div><button disabled={historyPage===1} onClick={()=>setHistoryPage(historyPage-1)}>{t("أحداث أحدث","Newer events")}</button><button disabled={history.data?.length!==30} onClick={()=>setHistoryPage(historyPage+1)}>{t("أحداث أقدم","Older events")}</button></div>}</div>;
  return standalone&&manager?<AdminLayout>{view}</AdminLayout>:view;
 }

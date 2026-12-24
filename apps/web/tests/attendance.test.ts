@@ -230,8 +230,13 @@ test("one database serves native and browser workflows with audited decisions",a
     await db.query("UPDATE vehicles SET reading_due=$2 WHERE id=$1",[car.id,riyadhDay()]);
     await db.transaction(tx=>vehicles.dailyVehicleAlerts(tx));await db.transaction(tx=>vehicles.dailyVehicleAlerts(tx));
     assert.equal((await one(db,"SELECT count(*)::int n FROM vehicle_alerts WHERE vehicle=$1 AND reason='reading'",[car.id])).n,1);
+    await expect(request(path+"/events","POST",{...reading,id:randomUUID(),km:16001},newDevice),422);
+    await expect(request(path+"/mileage","POST",{km:5900},newDevice),403);
+    await expect(request(path+"/mileage","POST",{km:5900,oil_km:1000},browser));
+    assert.equal((await expect(request(path,"GET",undefined,newDevice))).km,5900);
     await expect(request(path+"/events","POST",{id:randomUUID(),kind:"oil",km:6000,date:riyadhDay(),oil_type:"5W30",cost:200,files:[file]},browser));
     assert.equal((await expect(request(path,"GET",undefined,newDevice))).state,"ok");
+    assert.ok((await expect(request(path,"GET",undefined,newDevice))).reading_due>riyadhDay());
     await expect(request(path+"/assignment","POST",{assignee:owner.id},browser));
     assert.equal((await expect(request("me","GET",undefined,newDevice))).has_vehicles,false);
     await expect(request(path+"/events","GET",undefined,newDevice),404);

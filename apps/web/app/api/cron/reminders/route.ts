@@ -11,10 +11,11 @@ export async function POST(request:Request) {
   if(!expected||Buffer.byteLength(provided)!==Buffer.byteLength(expected)||!timingSafeEqual(Buffer.from(provided),Buffer.from(expected)))return Response.json({error:"unauthorized"},{status:401});
   try{
     const input=await request.json() as {kind?:unknown};
-    if(input.kind!=="in"&&input.kind!=="out"&&input.kind!=="all")return Response.json({error:"invalid_kind"},{status:422});
+    if(input.kind!=="in"&&input.kind!=="out"&&input.kind!=="all"&&input.kind!=="vehicles")return Response.json({error:"invalid_kind"},{status:422});
     await ensureNotificationSchema();
     const db=await store();
-    if(new Date().getUTCHours()===16)await db.transaction(tx=>dailyVehicleAlerts(tx));
+    if(input.kind==="vehicles"||new Date().getUTCHours()===16)await db.transaction(tx=>dailyVehicleAlerts(tx));
+    if(input.kind==="vehicles")return Response.json({vehicles:true});
     let result,failed=0;
     const failureCount=(delivery:Awaited<ReturnType<typeof sendAttendanceReminders>>)=>"failed" in delivery?delivery.failed??0:0;
     if(input.kind==="all"){
