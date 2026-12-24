@@ -185,6 +185,10 @@ class Api {
       });
       return MapEntry(path, value);
     }));
+    unawaited(refresh('vehicles', query: const {
+      'page': '1', 'state': 'all', 'insurance': 'all', 'oil': 'all',
+      'archived': 'active', 'q': '',
+    }).catchError((Object _) => null));
     return Map.fromEntries(entries);
   }
 

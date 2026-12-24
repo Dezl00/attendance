@@ -145,7 +145,7 @@ class _VehiclesState extends State<Vehicles> {
   Timer? searchTimer;
   final searchController = TextEditingController();
   late Future<dynamic> list;
-  Future<dynamic> load() => widget.session.api.uncachedJson(
+  Future<dynamic> load() => widget.session.api.json(
     'vehicles',
     query: {
       'page': '$page',
@@ -187,6 +187,12 @@ class _VehiclesState extends State<Vehicles> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
           children: [
+            if (!widget.session.api.hasNetworkLink)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text('لا يوجد اتصال — دي آخر بيانات محفوظة وممكن تكون قديمة',
+                    textAlign: TextAlign.center),
+              ),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
@@ -511,7 +517,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
   late Future<dynamic> events;
   int page = 1;
   final Set<String> expanded = {};
-  Future<dynamic> load() => widget.session.api.uncachedJson(
+  Future<dynamic> load() => widget.session.api.json(
     "vehicles/${car['id']}/events",
     query: {'page': '$page'},
   );
@@ -544,7 +550,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
     );
     if (result != true || !mounted) return;
     try {
-      final updated = await widget.session.api.uncachedJson(
+      final updated = await widget.session.api.refresh(
         "vehicles/${car['id']}",
       );
       if (mounted)

@@ -145,7 +145,7 @@ class _VehiclesState extends State<Vehicles> {
   Timer? searchTimer;
   final searchController = TextEditingController();
   late Future<dynamic> list;
-  Future<dynamic> load() => widget.session.api.uncachedJson(
+  Future<dynamic> load() => widget.session.api.json(
     'vehicles',
     query: {
       'page': '$page',
@@ -511,7 +511,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
   late Future<dynamic> events;
   int page = 1;
   final Set<String> expanded = {};
-  Future<dynamic> load() => widget.session.api.uncachedJson(
+  Future<dynamic> load() => widget.session.api.json(
     "vehicles/${car['id']}/events",
     query: {'page': '$page'},
   );
@@ -544,7 +544,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
     );
     if (result != true || !mounted) return;
     try {
-      final updated = await widget.session.api.uncachedJson(
+      final updated = await widget.session.api.refresh(
         "vehicles/${car['id']}",
       );
       if (mounted)
