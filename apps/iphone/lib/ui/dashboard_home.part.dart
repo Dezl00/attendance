@@ -375,7 +375,11 @@ class _HomeStateState extends State<Home> {
                                 children: [
                                   Image.memory(actions[i].$2, height: 54, fit: BoxFit.contain),
                                   const SizedBox(height: 6),
-                                  Text(
+                                  SizedBox(
+                                    // English labels reserve two lines on every
+                                    // tile so all four stay visually balanced.
+                                    height: ar ? null : 28,
+                                    child: Text(
                                     actions[i].$1,
                                     textAlign: TextAlign.center,
                                     maxLines: 2,
@@ -384,6 +388,7 @@ class _HomeStateState extends State<Home> {
                                       height: 1.15,
                                       fontWeight: FontWeight.w600,
                                       color: dark ? colors.onSurface : HomeColors.navy,
+                                    ),
                                     ),
                                   ),
                                 ],
