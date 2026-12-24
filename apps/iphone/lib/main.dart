@@ -620,10 +620,59 @@ class _AppShellState extends State<AppShell> {
               .copyWith(statusBarColor: Colors.transparent),
       child: Scaffold(
         extendBody: true,
-        body: Column(
+        body: Stack(
           children: [
+            Column(
+              children: [
             if (mainHeader)
-              Container(
+              SizedBox(height: MediaQuery.paddingOf(context).top + 72),
+            if (compactHeader)
+              SizedBox(
+                height: 64 + MediaQuery.paddingOf(context).top,
+                child: pageHeader(
+                  context,
+                  titles[selected],
+                  actions: [
+                    if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
+                      HeaderAddButton(
+                        label: 'Request correction',
+                        onPressed: () => showFormDialog(
+                          context,
+                          'Request correction',
+                          CorrectionForm(session: s, day: dayKey(riyadh())),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: SafeArea(
+                top: accountPage,
+                // The scroll views consume the bar inset after their last item.
+                bottom: false,
+                child: PageView.builder(
+                  controller: pager,
+                  physics: const NeverScrollableScrollPhysics(),
+                  onPageChanged: changed,
+                  itemCount: pages.length,
+                  itemBuilder: (context, i) => _RetainedTab(
+                    key: ValueKey(titles[i]),
+                    child: TickerMode(
+                      enabled: i == selected && isShellRouteCurrent,
+                      child: pages[i],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+              ],
+            ),
+            if (mainHeader)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: Container(
                 width: double.infinity,
                 decoration: const BoxDecoration(
                   color: dashboardBlue,
@@ -686,45 +735,7 @@ class _AppShellState extends State<AppShell> {
                   ),
                 ),
               ),
-            if (compactHeader)
-              SizedBox(
-                height: 64 + MediaQuery.paddingOf(context).top,
-                child: pageHeader(
-                  context,
-                  titles[selected],
-                  actions: [
-                    if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
-                      HeaderAddButton(
-                        label: 'Request correction',
-                        onPressed: () => showFormDialog(
-                          context,
-                          'Request correction',
-                          CorrectionForm(session: s, day: dayKey(riyadh())),
-                        ),
-                      ),
-                  ],
-                ),
               ),
-            Expanded(
-              child: SafeArea(
-                top: accountPage,
-                // The scroll views consume the bar inset after their last item.
-                bottom: false,
-                child: PageView.builder(
-                  controller: pager,
-                  physics: const NeverScrollableScrollPhysics(),
-                  onPageChanged: changed,
-                  itemCount: pages.length,
-                  itemBuilder: (context, i) => _RetainedTab(
-                    key: ValueKey(titles[i]),
-                    child: TickerMode(
-                      enabled: i == selected && isShellRouteCurrent,
-                      child: pages[i],
-                    ),
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
         bottomNavigationBar: Center(
