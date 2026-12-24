@@ -295,6 +295,7 @@ class _HomeStateState extends State<Home> {
     final mapHeight = math.min(760.0, screenHeight * 0.86);
 
     return Stack(
+      clipBehavior: Clip.none,
       children: [
         Positioned(
           // Slide under the header so its rounded corners show map, not gap.
