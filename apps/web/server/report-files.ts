@@ -256,8 +256,8 @@ async function toPdf(report: ReportDocument) {
       const top = y + paddingY + (length - visible.length) * rowLeading / 2 - 1;
       const statusBadge = !heading && plan.keys[index] === "status" ? statusColors(visible.join(" ")) : null;
       if (statusBadge) {
-        const badgeW = Math.min(w - 6, 76), badgeX = x + (w - badgeW) / 2;
-        pdf.roundedRect(badgeX, y + height / 2 - 9, badgeW, 18, 9).fill(statusBadge[0]);
+        const badgeW = Math.min(w - 10, 58), badgeX = x + (w - badgeW) / 2;
+        pdf.roundedRect(badgeX, y + height / 2 - 7.5, badgeW, 15, 7.5).fill(statusBadge[0]);
       }
       pdf.fillColor(statusBadge ? statusBadge[1] : ink);
       visible.forEach((line, i) => {

@@ -1,4 +1,7 @@
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
 import '../data/session.dart';
@@ -69,6 +72,11 @@ class _ReportsState extends State<Reports> {
   String _key(Map<String, String> query) => Uri(queryParameters: query).query;
   Future<void> changePeriod(String value) async {
     var end = DateUtils.dateOnly(riyadh());
+    if (value == 'custom' && period != 'custom') {
+      setState(() => period = value);
+      await chooseCustomDate(start: true);
+      return;
+    }
     setState(() {
       period = value;
       if (value == 'daily') {
@@ -255,6 +263,18 @@ class _ReportsState extends State<Reports> {
     }
   }
 
+  Future<void> previewPdf() async {
+    try {
+      final bytes = await widget.session.api.request('reports', query: {...filters, 'format': 'pdf'});
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => _PdfPreview(bytes: Uint8List.fromList(bytes), name: 'Beyond-Attendance-${dayKey(from)}.pdf'),
+      ));
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    }
+  }
+
   Future<void> download(String format) async {
     final bytes = await widget.session.api.request(
       'reports',
@@ -338,6 +358,7 @@ class _ReportsState extends State<Reports> {
                         label: Text(t(context, option.$2)),
                         selected: status == option.$1,
                         selectedColor: const Color(0xff0759ea),
+                        checkmarkColor: Colors.white,
                         labelStyle: TextStyle(color: status == option.$1 ? Colors.white : null),
                         onSelected: (_) => changeStatus(option.$1),
                       ),
@@ -345,13 +366,13 @@ class _ReportsState extends State<Reports> {
                 ),
               ),
               FilledButton.tonalIcon(
-                onPressed: loading ? null : () async {
-                  try { await download('pdf'); }
-                  catch (e) { if (context.mounted) notify(context, issue(context, e)); }
-                },
+                onPressed: loading ? null : () => previewPdf(),
                 icon: const Icon(Icons.print_outlined, size: 18),
-                label: Text(t(context, 'Print')),
+                label: Text(Localizations.localeOf(context).languageCode == 'ar' ? 'طباعة' : 'Print'),
                 style: FilledButton.styleFrom(elevation: 0,
+                    backgroundColor: const Color(0xfff0f2f5),
+                    foregroundColor: const Color(0xff344054),
+                    minimumSize: const Size(0, 40),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
               ),
             ],
@@ -377,19 +398,20 @@ class _ReportsState extends State<Reports> {
           ),
         ],
         const SizedBox(height: 18),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton(
-            onPressed: choosePeriod,
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            child: Row(children: [
-              Expanded(child: Text('${t(context, 'Report period')}: ${t(context, period)}')),
-              const Icon(Icons.expand_more),
-            ]),
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final value in const ['daily', 'weekly', 'monthly', 'custom'])
+              ChoiceChip(
+                label: Text(t(context, value)),
+                selected: period == value,
+                selectedColor: const Color(0xff0759ea),
+                checkmarkColor: Colors.white,
+                labelStyle: TextStyle(color: period == value ? Colors.white : null),
+                onSelected: (_) => changePeriod(value),
+              ),
+          ],
         ),
         if (period == 'monthly') ...[
           const SizedBox(height: 12),
@@ -551,11 +573,11 @@ class _ReportsState extends State<Reports> {
       _ => (const Color(0xffeef1f4), const Color(0xff5b6672)),
     };
     return Container(
-      width: 76,
+      width: 58,
       alignment: Alignment.center,
-      padding: const EdgeInsets.symmetric(vertical: 5),
+      padding: const EdgeInsets.symmetric(vertical: 3),
       decoration: BoxDecoration(color: colors.$1, borderRadius: BorderRadius.circular(999)),
-      child: Text(text, maxLines: 1, style: TextStyle(color: colors.$2, fontSize: 12, fontWeight: FontWeight.w600)),
+      child: Text(text, maxLines: 1, style: TextStyle(color: colors.$2, fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }
 
@@ -793,6 +815,62 @@ class _EmployeeOptionsState extends State<_EmployeeOptions> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _PdfPreview extends StatefulWidget {
+  const _PdfPreview({required this.bytes, required this.name});
+  final Uint8List bytes;
+  final String name;
+  @override
+  State<_PdfPreview> createState() => _PdfPreviewState();
+}
+
+class _PdfPreviewState extends State<_PdfPreview> {
+  late final PdfControllerPinch controller =
+      PdfControllerPinch(document: PdfDocument.openData(widget.bytes));
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return Scaffold(
+      appBar: AppBar(
+        elevation: 0,
+        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        title: Text(ar ? 'معاينة الطباعة' : 'Print preview'),
+      ),
+      body: PdfViewPinch(controller: controller),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Row(children: [
+            Expanded(child: FilledButton(
+              onPressed: () => FilePicker.saveFile(fileName: widget.name, bytes: widget.bytes),
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xff0759ea), foregroundColor: Colors.white,
+                  elevation: 0, minimumSize: const Size(0, 52),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+              child: Text(ar ? 'حفظ' : 'Save'),
+            )),
+            const SizedBox(width: 10),
+            Expanded(child: FilledButton.tonal(
+              onPressed: () => SharePlus.instance.share(ShareParams(
+                files: [XFile.fromData(widget.bytes, mimeType: 'application/pdf')],
+                fileNameOverrides: [widget.name],
+              )),
+              style: FilledButton.styleFrom(elevation: 0, backgroundColor: const Color(0xfff0f2f5),
+                  foregroundColor: const Color(0xff344054), minimumSize: const Size(0, 52),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+              child: Text(ar ? 'مشاركة' : 'Share'),
+            )),
+          ]),
+        ),
       ),
     );
   }

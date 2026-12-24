@@ -578,13 +578,13 @@ class _VehicleDetailState extends State<VehicleDetail> {
     Widget cell((String, String) item) => Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(item.$1, maxLines: 1, overflow: TextOverflow.ellipsis,
+              Text(item.$1, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
                   style: Theme.of(c).textTheme.labelSmall),
               const SizedBox(height: 3),
-              Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis,
+              Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
           ),
