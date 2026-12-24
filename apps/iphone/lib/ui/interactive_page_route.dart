@@ -6,8 +6,7 @@ import 'package:flutter/gestures.dart';
 /// Lets a deliberate edge swipe finish the pop even if the finger stops
 /// before the centre. Both pages follow the same route animation on release.
 class InteractivePageRoute<T> extends CupertinoPageRoute<T> {
-  InteractivePageRoute({required super.builder})
-    : super(allowSnapshotting: false);
+  InteractivePageRoute({required super.builder});
 
   @override
   Widget buildTransitions(
@@ -17,11 +16,8 @@ class InteractivePageRoute<T> extends CupertinoPageRoute<T> {
     Widget child,
   ) {
     final rtl = Directionality.of(context) == TextDirection.rtl;
-    final curved = popGestureInProgress
-        ? animation
-        : CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
     return SlideTransition(
-      position: curved.drive(
+      position: animation.drive(
         Tween(begin: Offset(rtl ? -1 : 1, 0), end: Offset.zero),
       ),
       transformHitTests: false,
