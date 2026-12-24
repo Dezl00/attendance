@@ -544,7 +544,7 @@ class _AppShellState extends State<AppShell> {
       child: NotificationMenu(session: s),
     );
     final accountPage = selected == accountIndex;
-    final mainHeader = false;
+    final mainHeader = selected == 0 && !accountPage;
     final compactHeader =
         selected != 0 && !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
@@ -614,7 +614,7 @@ class _AppShellState extends State<AppShell> {
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
-          ((accountPage || selected == 0) && !lightStatusBar
+          (accountPage && !lightStatusBar
                   ? SystemUiOverlayStyle.dark
                   : SystemUiOverlayStyle.light)
               .copyWith(statusBarColor: Colors.transparent),
@@ -659,7 +659,7 @@ class _AppShellState extends State<AppShell> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    ar ? 'أهلاً بك' : 'Welcome',
+                                    _headerDate(ar),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 14,
@@ -964,4 +964,16 @@ class _RetainedTabState extends State<_RetainedTab>
     super.build(c);
     return widget.child;
   }
+}
+
+String _headerDate(bool ar) {
+  final now = riyadh();
+  if (!ar) {
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return '${days[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}';
+  }
+  const days = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+  const months = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  return '${days[now.weekday - 1]}، ${now.day} ${months[now.month - 1]}';
 }

@@ -292,7 +292,7 @@ class _HomeStateState extends State<Home> {
         );
 
     final screenHeight = MediaQuery.sizeOf(context).height;
-    final mapHeight = math.min(500.0, screenHeight * 0.59);
+    final mapHeight = math.min(460.0, screenHeight * 0.52);
 
     return Stack(
       children: [
@@ -304,74 +304,6 @@ class _HomeStateState extends State<Home> {
           child: ColoredBox(
             color: HomeColors.mapBg,
             child: ZoneMap(site: site, fix: _fix, homeStyle: true, zoneColor: zoneColor),
-          ),
-        ),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                math.max(6.0, MediaQuery.paddingOf(context).top - 18),
-                20,
-                12,
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Flexible(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(22),
-                      ),
-                      child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _dateLabel(context),
-                          style: const TextStyle(fontSize: 12, color: HomeColors.dateText),
-                        ),
-                        Text(
-                          s.user?['name'] ?? '',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: HomeColors.navy,
-                          ),
-                        ),
-                      ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Container(
-                    height: 44,
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(22),
-                    ),
-                    child: ListenableBuilder(
-                      listenable: s.inbox,
-                      builder: (context, _) => Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconTheme(
-                            data: const IconThemeData(color: HomeColors.navy, size: 20),
-                            child: NotificationMenu(session: s),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
           ),
         ),
         Align(
