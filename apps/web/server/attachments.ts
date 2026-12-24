@@ -21,7 +21,7 @@ export async function storeAttachment(data:string|undefined,mime:string|undefine
     public_id:owner+"/"+createHash("sha256").update(data).digest("hex"),
     timestamp:String(Math.floor(Date.now()/1000)),type:"authenticated",overwrite:"false",format:types[mime],
   };
-  if(mime!=="application/pdf")params.transformation="c_limit,w_2000,h_2000,q_auto:good";
+  if(mime!=="application/pdf")params.transformation="c_limit,w_1600,h_1600,q_auto:good";
   const form=new FormData();
   for(const [k,v] of Object.entries({...params,api_key:key,signature:signed(params,secret),file:data}))form.set(k,v);
   const response=await fetch(base+"/upload",{method:"POST",body:form,signal:AbortSignal.timeout(25000)});
