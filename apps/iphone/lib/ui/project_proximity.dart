@@ -313,7 +313,7 @@ class _MapLabel extends StatelessWidget {
     final theme=Theme.of(context);
     final accent=color??(theme.brightness==Brightness.dark?const Color(0xffa8ceff):const Color(0xff255d91));
     return DecoratedBox(decoration:BoxDecoration(
-      color:theme.colorScheme.surface,border:Border.all(color:theme.dividerColor.withValues(alpha:.22)),borderRadius:BorderRadius.circular(widget.homeStyle?0:12)),
+      color:theme.colorScheme.surface,border:Border.all(color:theme.dividerColor.withValues(alpha:.22)),borderRadius:BorderRadius.circular(12)),
       child:Padding(padding:const EdgeInsetsDirectional.fromSTEB(4,3,9,3),child:Row(mainAxisSize:MainAxisSize.min,children:[
         Container(width:24,height:24,alignment:Alignment.center,decoration:BoxDecoration(
           color:accent.withValues(alpha:.12),borderRadius:BorderRadius.circular(8)),
