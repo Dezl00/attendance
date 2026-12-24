@@ -1,10 +1,11 @@
-import 'dart:math' as math;
-
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/gestures.dart';
 
-/// Lets a deliberate edge swipe finish the pop even if the finger stops
-/// before the centre. Both pages follow the same route animation on release.
+/// Default iOS page transition, with one change: the transition stays
+/// linear after the finger lifts. The stock route switches from linear
+/// (while dragging) to curved (on release), which makes the page jump
+/// the moment the finger leaves the screen. Keeping it linear keeps the
+/// current page and the previous page moving in harmony, and the back
+/// arrow uses the same motion as the swipe.
 class InteractivePageRoute<T> extends CupertinoPageRoute<T> {
   InteractivePageRoute({required super.builder});
 
@@ -15,126 +16,28 @@ class InteractivePageRoute<T> extends CupertinoPageRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    return SlideTransition(
-      position: animation.drive(
-        Tween(begin: Offset(rtl ? -1 : 1, 0), end: Offset.zero),
-      ),
-      transformHitTests: false,
-      child: _EdgeSwipe(
-        enabled: () => popGestureEnabled,
-        controller: controller!,
-        route: this,
-        child: child,
-        ),
-    );
-  }
-}
-
-class _EdgeSwipe extends StatefulWidget {
-  const _EdgeSwipe({
-    required this.enabled,
-    required this.controller,
-    required this.route,
-    required this.child,
-  });
-
-  final bool Function() enabled;
-  final AnimationController controller;
-  final PageRoute<dynamic> route;
-  final Widget child;
-
-  @override
-  State<_EdgeSwipe> createState() => _EdgeSwipeState();
-}
-
-class _EdgeSwipeState extends State<_EdgeSwipe> {
-  late final _drag = HorizontalDragGestureRecognizer(debugOwner: this)
-    ..dragStartBehavior = DragStartBehavior.down
-    ..onStart = (_) {
-      if (!widget.enabled()) return;
-      _navigator = widget.route.navigator!..didStartUserGesture();
-    }
-    ..onUpdate = (details) {
-      if (_navigator == null || !widget.route.isCurrent) return;
-      widget.controller.value -=
-          _sign * details.primaryDelta! / context.size!.width;
-    }
-    ..onEnd = (details) {
-      _finish(_sign * details.velocity.pixelsPerSecond.dx);
-    }
-    ..onCancel = () => _finish(0, cancelled: true);
-
-  NavigatorState? _navigator;
-  double get _sign => Directionality.of(context) == TextDirection.rtl ? -1 : 1;
-
-  void _finish(double velocity, {bool cancelled = false}) {
-    final navigator = _navigator;
-    if (navigator == null) return;
-    _navigator = null;
-    final controller = widget.controller;
-    if (!widget.route.isCurrent) {
-      navigator.didStopUserGesture();
-      return;
-    }
-    final width = context.size!.width;
-    final progress = 1 - controller.value;
-    final pop =
-        !cancelled &&
-        widget.route.popDisposition == RoutePopDisposition.pop &&
-        (velocity >= width || (velocity > -width && progress >= 0.25));
-    final remaining = pop ? controller.value : progress;
-    final duration = Duration(milliseconds: (170 + 200 * remaining).round());
-    if (pop) navigator.pop();
-    final settling = pop
-        ? controller.animateBack(
-            0,
-            duration: duration,
-            curve: Curves.easeOutCubic,
-          )
-        : controller.animateTo(
-            1,
-            duration: duration,
-            curve: Curves.easeOutCubic,
-          );
-    settling.whenCompleteOrCancel(() {
-      if (navigator.mounted) navigator.didStopUserGesture();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
-    return Stack(
-      fit: StackFit.passthrough,
-      children: [
-        widget.child,
-        PositionedDirectional(
-          start: 0,
-          top: 0,
-          bottom: 0,
-          width: math.max(20, _sign < 0 ? padding.right : padding.left),
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (event) {
-              if (widget.enabled()) _drag.addPointer(event);
-            },
-          ),
-        ),
-      ],
+    return CupertinoPageTransition(
+      primaryRouteAnimation: animation,
+      secondaryRouteAnimation: secondaryAnimation,
+      linearTransition: true,
+      child: child,
     );
   }
 
   @override
-  void dispose() {
-    final navigator = _navigator;
-    _navigator = null;
-    _drag.dispose();
-    if (navigator != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (navigator.mounted) navigator.didStopUserGesture();
-      });
-    }
-    super.dispose();
-  }
+  DelegatedTransitionBuilder? get delegatedTransition =>
+      (
+        BuildContext context,
+        Animation<double> animation,
+        Animation<double> secondaryAnimation,
+        bool allowSnapshotting,
+        Widget? child,
+      ) {
+        return CupertinoPageTransition(
+          primaryRouteAnimation: animation,
+          secondaryRouteAnimation: secondaryAnimation,
+          linearTransition: true,
+          child: child!,
+        );
+      };
 }
