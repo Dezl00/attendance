@@ -821,15 +821,19 @@ class _VehicleDetailState extends State<VehicleDetail> {
                 children: [
                   Row(
                     children: [
-                      Flexible(
-                        child: Text("${car['make']} ${car['model']}",
-                            maxLines: 1,
-                            softWrap: false,
-                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text("${car['make']} ${car['model']}",
+                              maxLines: 1,
+                              softWrap: false,
+                              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                        ),
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 6),
                       _plateBoxes(c, car['plate'], small: true),
-                      const Spacer(),
+                      const SizedBox(width: 6),
                       _statusPill(c, car),
                     ],
                   ),

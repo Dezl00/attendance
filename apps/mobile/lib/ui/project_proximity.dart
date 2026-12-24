@@ -244,12 +244,11 @@ class _ZoneMapState extends State<ZoneMap>{
       return const Center(child: Icon(Icons.location_searching));
     final site=widget.site,fix=widget.fix;
     final ar=Localizations.localeOf(context).languageCode=='ar';
-    final tileStyle=Theme.of(context).brightness==Brightness.dark?'dark_all':'voyager';
     return ClipRRect(borderRadius:BorderRadius.circular(12),child:LayoutBuilder(builder:(context,box){
       final size=Size(box.maxWidth,box.maxHeight);
       final camera=_camera(size);
       final scale=256*math.pow(2,camera.zoom).toDouble();
-      final zoom=camera.zoom.floor().clamp(3,18).toInt();
+      final zoom=(camera.zoom.floor()+1).clamp(3,19).toInt();
       final count=1<<zoom;
       final tileSize=scale/count;
       final origin=camera.center*scale-Offset(size.width/2,size.height/2);
@@ -278,7 +277,7 @@ class _ZoneMapState extends State<ZoneMap>{
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
             left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
-            child:Image.network('https://basemaps.cartocdn.com/rastertiles/$tileStyle/$zoom/${x%count}/$y@2x.png',fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
+            child:Image.network('https://tile.openstreetmap.org/$zoom/${x%count}/$y.png',fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
               headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
               errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           ),
@@ -296,7 +295,7 @@ class _ZoneMapState extends State<ZoneMap>{
               child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
             PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
           ],
-          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap © CARTO',style:TextStyle(color:Colors.black87,fontSize:9))))),
+          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
       );
     }));
