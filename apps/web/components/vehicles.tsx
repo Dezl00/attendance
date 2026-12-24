@@ -4,7 +4,7 @@ import {useWorkspace} from "./workspace";
 import {AdminLayout, Busy, useDebounced} from "./admin-ui";
 import { Breadcrumb } from "./common";
 import {useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
-import {api,useData,type Row} from "../lib/client";
+import {api,ApiError,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
 import {Archive,Car,FileText,Gauge,Pencil,Plus,RotateCcw,Search,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
 import "./vehicles.css";
@@ -73,7 +73,7 @@ function PlateInput({name,title,initial}:{name:string;title:string;initial?:stri
   <div className="fleet-plate-input" dir="ltr" role="group" aria-label={title}>
    {cells.map((cell,index)=><span key={index} className="fleet-plate-cell-wrap">
     {index===3&&<i aria-hidden="true"/>}
-    <input ref={el=>{refs.current[index]=el;}} value={cell} required={index===0||index===3}
+    <input ref={el=>{refs.current[index]=el;}} value={cell}
      inputMode={index<3?"text":"numeric"} autoComplete="off" autoCapitalize="characters"
      aria-label={(index<3?t("حرف","Letter"):t("رقم","Digit"))+" "+(index<3?index+1:index-2)}
      placeholder={index<3?"A":"0"}
@@ -83,7 +83,7 @@ function PlateInput({name,title,initial}:{name:string;title:string;initial?:stri
    </span>)}
   </div>
   <input type="hidden" name={name} value={value}/>
-  <small>{t("3 حروف ثم 4 أرقام — التنقل بين المربعات تلقائي","3 letters then 4 digits — boxes advance automatically")}</small>
+  <small>{t("حتى 3 حروف و4 أرقام في صف واحد — مش لازم تكمّلهم كلهم","Up to 3 letters and 4 digits in one row — you do not need to fill them all")}</small>
  </div>;
 }
 async function attachments(form:FormData,t:(a:string,b:string)=>string){
@@ -134,8 +134,21 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   window.addEventListener("keydown",closeOnEscape);
   return()=>window.removeEventListener("keydown",closeOnEscape);
  },[mode,busy]);
+ const fieldNames:Record<string,string>={make:t("نوع السيارة","Make"),model:t("الموديل","Model"),plate:t("رقم اللوحة","License plate"),confirm_plate:t("رقم اللوحة للتأكيد","Plate confirmation"),vin:t("رقم الهيكل","VIN"),insurer:t("شركة التأمين","Insurer"),insurance_end:t("انتهاء التأمين","Insurance expiry"),oil_interval:t("فترة تغيير الزيت","Oil change interval"),oil_notice:t("تنبيه الزيت","Oil reminder"),insurance_notice:t("تنبيه التأمين","Insurance reminder"),oil_km:t("عداد آخر تغيير زيت","Mileage at last oil change"),km:t("قراءة العداد","Odometer reading"),assignee:t("الإسناد إلى","Assign to"),contract:t("عقد السيارة","Vehicle contract"),description:t("التفاصيل","Details"),response:t("رد الإدارة","Management response"),category:t("نوع الصيانة","Maintenance type"),other:t("نوع الصيانة الآخر","Other maintenance type"),oil_type:t("نوع الزيت","Oil type"),cost:t("التكلفة","Cost"),date:t("التاريخ","Date"),files:t("المرفقات","Attachments")};
+ const describeError=(e:unknown)=>{
+  if(e instanceof ApiError){
+   if(e.code==="invalid_fields"&&e.fields.length)return t("راجع الحقول دي: ","Please check these fields: ")+e.fields.map(f=>fieldNames[f.split(".")[0]]||f).join(t("، ",", "));
+   const known:Record<string,string>={invalid_mileage:t("قراءة العداد مش منطقية: لازم تكون أكبر من أو تساوي عداد آخر تغيير زيت، ومش أقل من القراءة الحالية.","The odometer reading does not make sense: it must be at least the mileage at the last oil change and not below the current reading."),mileage_jump_too_large:t("القراءة أكبر من الحالية بأكتر من 10,000 كم — راجع الرقم، يمكن فيه صفر زيادة.","The reading is over 10,000 km above the current one — check for an extra zero."),invalid_assignee:t("الموظف المختار للإسناد غير متاح — اختر موظفاً آخر أو اتركها بدون إسناد.","The selected employee is not available — pick another or leave unassigned."),invalid_attachment:t("المرفق غير مقبول — لازم يكون صورة JPG/PNG/WebP أو PDF.","The attachment is not accepted — use a JPG/PNG/WebP image or PDF."),plate_confirmation_mismatch:t("رقم اللوحة اللي كتبته مش مطابق للوحة السيارة — راجعه وحاول تاني.","The plate you entered does not match this vehicle — check it and try again."),vehicle_archived:t("السيارة مؤرشفة — ألغِ الأرشفة الأول عشان تقدر تعدّل عليها.","This vehicle is archived — restore it first to make changes."),forbidden:t("مش مسموح لك بالإجراء ده.","You are not allowed to do this."),not_found:t("السيارة مش موجودة — يمكن اتحذفت. حدّث الصفحة.","Vehicle not found — it may have been deleted. Refresh the page.")};
+   if(known[e.code])return known[e.code];
+  }
+  return e instanceof Error&&e.message&&!e.message.includes("_")?e.message:t("تعذر الحفظ — راجع البيانات وحاول تاني","Could not save — check the data and try again");
+ };
  async function submit(e:FormEvent<HTMLFormElement>){
-  e.preventDefault();if(busy)return;const f=new FormData(e.currentTarget),v=Object.fromEntries(f);saving(true);error("");
+  e.preventDefault();if(busy)return;const f=new FormData(e.currentTarget),v=Object.fromEntries(f);
+  if(["new","edit"].includes(mode)&&!String(v.plate||"").trim()){error(t("اكتب رقم اللوحة: حرف واحد على الأقل أو رقم واحد على الأقل.","Enter the plate: at least one letter or one digit."));return;}
+  if(mode==="delete"&&!String(v.confirm_plate||"").trim()){error(t("اكتب رقم اللوحة في المربعات للتأكيد قبل الحذف.","Enter the plate in the boxes to confirm before deleting."));return;}
+  if(mode==="new"&&v.oil_km&&Number(v.km)<Number(v.oil_km)){error(t("العداد الحالي أقل من عداد آخر تغيير زيت — راجع الرقمين.","Current mileage is below the mileage at the last oil change — check both numbers."));return;}
+  saving(true);error("");
   try{
    const files=await attachments(f,t);
    if(mode==="new")await api("vehicles","POST",{make:v.make,model:v.model,plate:v.plate,vin:v.vin,km:Number(v.km),oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval),oil_km:v.oil_km?Number(v.oil_km):null,assignee:v.assignee||null,contract:files[0]});
@@ -148,7 +161,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    else if(mode.startsWith("review:"))await api("vehicles/"+id+"/review","POST",{event:mode.slice(7),response:v.response});
    else await api("vehicles/"+id+"/events","POST",{...v,kind:mode,id:v.request_id,files,km:v.km?Number(v.km):undefined,cost:v.cost?Number(v.cost):undefined});
    setMode("");list.reload();history.reload();
-  }catch(e){error(e instanceof Error?e.message:t("تعذر الحفظ","Could not save"))}finally{saving(false)}
+  }catch(e){error(describeError(e))}finally{saving(false)}
  }
  const reset=(s:string)=>{setMode(s);error("");choose("tires")};
  const pick=(v:Row)=>{select(v.id===id?"":v.id);setHistoryPage(1);reset("")};
@@ -225,24 +238,49 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    {(historyPage>1||history.data?.length===30)&&<div className="fleet-pager"><button disabled={historyPage===1} onClick={()=>setHistoryPage(historyPage-1)}>{t("أحداث أحدث","Newer events")}</button><button disabled={history.data?.length!==30} onClick={()=>setHistoryPage(historyPage+1)}>{t("أحداث أقدم","Older events")}</button></div>}
   </section>}
   {mode&&(mode==="new"||car)&&<div className="fleet-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)reset("")}}>
-   <form ref={dialogRef} key={mode+id} className="fleet-modal" role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>
+   <form ref={dialogRef} key={mode+id} className={"fleet-modal"+(mode==="new"?" is-wide":"")} role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>
     <header className="fleet-modal-head">
      <div><h2 id="fleet-form-title">{mode==="new"?t("إضافة سيارة","Add vehicle"):mode==="archive"&&car?.archived_at?kinds.restore:mode.startsWith("review:")?t("الرد على الطلب","Respond to request"):kinds[mode]||t("تحديث السيارة","Update vehicle")}</h2>
      {car&&mode!=="new"&&<p>{car.make} {car.model} · {car.plate}</p>}</div>
      <button type="button" className="fleet-modal-close" aria-label={t("إغلاق","Close")} disabled={busy} onClick={()=>reset("")}><X size={19} aria-hidden="true"/></button>
     </header>
     <div className="fleet-modal-body">
-     {["new","edit"].includes(mode)&&<>
+     {mode==="new"&&<>
+      <section className="fleet-form-section"><h3>{t("بيانات السيارة","Vehicle details")}</h3>
+       <div className="fleet-form-grid">
+        <Field name="make" title={t("نوع السيارة","Make")}/>
+        <Field name="model" title={t("الموديل","Model")}/>
+       </div>
+       <PlateInput name="plate" title={t("رقم اللوحة","License plate")}/>
+       <Field name="vin" title={t("رقم الهيكل","VIN")} dir="ltr"/>
+      </section>
+      <section className="fleet-form-section"><h3>{t("العداد والزيت","Mileage and oil")}</h3>
+       <div className="fleet-form-grid">
+        <Field name="km" title={t("العداد الحالي (كم)","Current mileage (km)")} type="number"/>
+        <Field name="oil_km" title={t("عداد آخر تغيير زيت (كم)","Mileage at last oil change (km)")} type="number" required={false}/>
+        <Field name="oil_interval" title={t("فترة تغيير الزيت بالكيلومتر","Oil change interval (km)")} type="number" value={5000}/>
+        <Field name="oil_notice" title={t("تنبيه الزيت قبل (كم)","Oil reminder (km ahead)")} type="number" value={200}/>
+       </div>
+      </section>
+      <section className="fleet-form-section"><h3>{t("التأمين","Insurance")}</h3>
+       <div className="fleet-form-grid">
+        <Field name="insurer" title={t("شركة التأمين","Insurer")}/>
+        <Field name="insurance_end" title={t("انتهاء التأمين","Insurance expiry")} type="date"/>
+        <Field name="insurance_notice" title={t("تنبيه التأمين قبل (أيام)","Insurance reminder (days ahead)")} type="number" value={30}/>
+       </div>
+      </section>
+      <section className="fleet-form-section"><h3>{t("الإسناد والعقد","Assignment and contract")}</h3>
+       <Person/>
+       <FileField title={t("عقد السيارة","Vehicle contract")} accept="application/pdf,image/jpeg,image/png,image/webp"/>
+      </section>
+     </>}
+     {mode==="edit"&&<>
       <div className="fleet-form-grid">
-       <Field name="make" title={t("نوع السيارة","Make")} value={mode==="edit"?car.make:undefined}/>
-       <Field name="model" title={t("الموديل","Model")} value={mode==="edit"?car.model:undefined}/>
+       <Field name="make" title={t("نوع السيارة","Make")} value={car.make}/>
+       <Field name="model" title={t("الموديل","Model")} value={car.model}/>
       </div>
-      <PlateInput name="plate" title={t("رقم اللوحة","License plate")} initial={mode==="edit"?car.plate:undefined}/>
-      <Field name="vin" title={t("رقم الهيكل","VIN")} value={mode==="edit"?car.vin:undefined} dir="ltr"/>
-      {mode==="new"&&<div className="fleet-form-grid">
-       <Field name="km" title={t("العداد الحالي","Current mileage")} type="number"/>
-       <Field name="oil_km" title={t("عداد آخر تغيير زيت","Mileage at last oil change")} type="number" required={false}/>
-      </div>}
+      <PlateInput name="plate" title={t("رقم اللوحة","License plate")} initial={car.plate}/>
+      <Field name="vin" title={t("رقم الهيكل","VIN")} value={car.vin} dir="ltr"/>
      </>}
      {mode==="archive"&&<p className="fleet-note">{car.archived_at?t("سيتم إلغاء أرشفة السيارة وعودتها للقائمة والتنبيهات.","The vehicle will be restored to the list and alerts."):t("سيتم إخفاء السيارة من القائمة وإيقاف تنبيهاتها، مع الاحتفاظ بسجلها. يمكنك إلغاء الأرشفة لاحقاً.","The vehicle will be hidden and its alerts stopped, keeping its history. You can restore it later.")}</p>}
      {mode==="delete"&&<>
@@ -250,20 +288,20 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
       <PlateBoxes plate={car.plate}/>
       <PlateInput name="confirm_plate" title={t("رقم اللوحة للتأكيد","Plate to confirm")}/>
      </>}
-     {["new","settings"].includes(mode)&&<div className="fleet-form-grid">
-      <Field name="insurer" title={t("شركة التأمين","Insurer")} value={mode==="settings"?car.insurer:undefined}/>
-      <Field name="insurance_end" title={t("انتهاء التأمين","Insurance expiry")} type="date" value={mode==="settings"?car.insurance_end:undefined}/>
-      <Field name="oil_interval" title={t("فترة تغيير الزيت بالكيلومتر","Oil change interval (km)")} type="number" value={mode==="settings"?car.oil_interval:5000}/>
-      <Field name="oil_notice" title={t("تنبيه الزيت قبل (كم)","Oil reminder (km ahead)")} type="number" value={mode==="settings"?car.oil_notice:200}/>
-      <Field name="insurance_notice" title={t("تنبيه التأمين قبل (أيام)","Insurance reminder (days ahead)")} type="number" value={mode==="settings"?car.insurance_notice:30}/>
+     {mode==="settings"&&<div className="fleet-form-grid">
+      <Field name="insurer" title={t("شركة التأمين","Insurer")} value={car.insurer}/>
+      <Field name="insurance_end" title={t("انتهاء التأمين","Insurance expiry")} type="date" value={car.insurance_end}/>
+      <Field name="oil_interval" title={t("فترة تغيير الزيت بالكيلومتر","Oil change interval (km)")} type="number" value={car.oil_interval}/>
+      <Field name="oil_notice" title={t("تنبيه الزيت قبل (كم)","Oil reminder (km ahead)")} type="number" value={car.oil_notice}/>
+      <Field name="insurance_notice" title={t("تنبيه التأمين قبل (أيام)","Insurance reminder (days ahead)")} type="number" value={car.insurance_notice}/>
      </div>}
-     {["new","assignment"].includes(mode)&&<Person initialName={mode==="assignment"?car.assignee_name:undefined} initial={mode==="assignment"?car.assignee:undefined}/>}
+     {mode==="assignment"&&<Person initialName={car.assignee_name} initial={car.assignee}/>}
      {mode==="mileage"&&<div className="fleet-form-grid"><Field name="km" title={t("قراءة العداد الصحيحة","Correct odometer reading")} type="number" value={car.km}/><Field name="oil_km" title={t("عداد آخر تغيير زيت","Mileage at last oil change")} type="number" required={false} value={car.oil_km??undefined}/></div>}
      {["reading","oil"].includes(mode)&&<div className="fleet-form-grid"><Field name="km" title={t("قراءة العداد","Odometer reading")} type="number"/>{mode==="oil"&&<><Field name="date" title={t("تاريخ التغيير","Change date")} type="date"/><Field name="oil_type" title={t("نوع الزيت","Oil type")}/><Field name="cost" title={t("التكلفة","Cost")} type="number"/></>}</div>}
      {mode==="maintenance"&&<div className="fleet-form-grid"><label className="fleet-field"><span>{t("نوع الصيانة","Maintenance type")}</span><SearchSelect name="category" value={category} onChange={e=>choose(e.target.value)}>{Object.entries(categories).map(([k,l])=><option value={k} key={k}>{l}</option>)}</SearchSelect></label>{category==="other"&&<Field name="other" title={t("نوع الصيانة الآخر","Other maintenance type")}/>}</div>}
      {["maintenance","fault","accident"].includes(mode)&&<label className="fleet-field fleet-form-full"><span>{t("التفاصيل","Details")}</span><textarea required name="description" maxLength={2000}/></label>}
      {mode.startsWith("review:")&&<Field name="response" title={t("رد الإدارة","Management response")}/>}
-     {["new","edit","reading","oil","maintenance","fault","accident"].includes(mode)&&<FileField title={["new","edit"].includes(mode)?t("عقد السيارة","Vehicle contract"):mode==="reading"?t("صورة العداد","Odometer photo"):mode==="oil"?t("فاتورة الزيت","Oil invoice"):t("صور مرفقة","Photos")} required={["reading","oil"].includes(mode)} multiple={["fault","accident"].includes(mode)} accept={["new","edit","oil"].includes(mode)?"application/pdf,image/jpeg,image/png,image/webp":"image/jpeg,image/png,image/webp"}/>}
+     {["edit","reading","oil","maintenance","fault","accident"].includes(mode)&&<FileField title={mode==="edit"?t("عقد السيارة","Vehicle contract"):mode==="reading"?t("صورة العداد","Odometer photo"):mode==="oil"?t("فاتورة الزيت","Oil invoice"):t("صور مرفقة","Photos")} required={["reading","oil"].includes(mode)} multiple={["fault","accident"].includes(mode)} accept={["edit","oil"].includes(mode)?"application/pdf,image/jpeg,image/png,image/webp":"image/jpeg,image/png,image/webp"}/>}
      {fault&&<p className="fleet-alert" role="alert">{fault}</p>}
     </div>
     <input type="hidden" name="request_id" defaultValue={crypto.randomUUID()}/>

@@ -181,3 +181,10 @@ html[data-theme=dark] .fleet-danger-btn{color:#2b0f0d}
 }
 .fleet .fleet-modal-actions .fleet-danger-btn{background:var(--fleet-late);border-color:var(--fleet-late)}
 .fleet .fleet-modal-actions .fleet-primary{background:var(--brand);border-color:var(--brand)}
+.fleet-modal.is-wide{width:min(100%,760px)}
+.fleet-form-section{display:grid;gap:14px;background:var(--soft);border:1px solid var(--border);border-radius:16px;padding:17px}
+.fleet-form-section>h3{font-size:14px;font-weight:650;color:var(--brand-text)}
+.fleet-form-section .fleet-field input{background:var(--surface)}
+.fleet-plate-input{flex-wrap:nowrap}
+.fleet-plate-input input{width:clamp(34px,10.5vw,48px);flex:none}
+@media(max-width:640px){.fleet-plate-input{gap:4px}.fleet-plate-cell-wrap{gap:4px}.fleet-plate-cell-wrap>i{width:8px}}
