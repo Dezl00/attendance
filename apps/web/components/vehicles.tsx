@@ -273,7 +273,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   </header>
   {manager&&<div className="fleet-stats" role="group" aria-label={t("تصفية حسب الحالة","Filter by status")}>
    {["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={!archived&&state===k} onClick={()=>{setArchived(false);filter(state===k?"all":k);setPage(1);select("")}}>
-    <span className="fleet-dot" data-state={k} aria-hidden="true"/><span>{states[k]}</span><b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}
+    <span>{states[k]}</span><b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}
    <button data-state="archived" aria-pressed={archived} onClick={()=>{setArchived(!archived);setPage(1);select("")}}>
     <Archive size={16} aria-hidden="true"/><span>{t("المؤرشفة","Archived")}</span></button>
   </div>}

@@ -315,3 +315,18 @@ body .fleet button.fleet-icon-btn.is-delete:hover:not(:disabled){background:var(
 .fleet .fleet-info{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0;
   background:var(--surface);border:1px solid var(--border);border-radius:14px;overflow:hidden}
 .fleet .fleet-info>div{border-inline-end:1px solid var(--border);border-bottom:1px solid var(--border);padding:13px 15px;background:transparent}
+
+/* Colored soft stat cards (archive stays gray), outlined search */
+body .fleet .fleet-stats>button{border:0}
+body .fleet .fleet-stats>button[data-state=ok]{background:var(--fleet-ok-bg);color:var(--fleet-ok)}
+body .fleet .fleet-stats>button[data-state=near]{background:var(--fleet-near-bg);color:var(--fleet-near)}
+body .fleet .fleet-stats>button[data-state=late]{background:var(--fleet-late-bg);color:var(--fleet-late)}
+body .fleet .fleet-stats>button[data-state=archived]{background:var(--fleet-soft-btn);color:var(--muted)}
+body .fleet .fleet-stats>button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-2px}
+.fleet .fleet-search{display:flex;align-items:center;gap:10px;background:transparent;
+  border:1px solid var(--border);border-radius:999px;padding:0 16px;min-height:48px}
+.fleet .fleet-search:focus-within{border-color:var(--brand);background:transparent}
+.fleet .fleet-search>svg{flex:none;color:var(--muted)}
+.fleet .fleet-search input{flex:1;min-width:0;border:0;background:transparent;outline:0;padding:12px 0}
+body .fleet .fleet-search>button{flex:none;display:grid;place-items:center;width:30px;height:30px;min-height:30px;
+  padding:0;border:0;border-radius:50%;background:var(--fleet-soft-btn);color:var(--muted)}
