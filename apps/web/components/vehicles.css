@@ -188,3 +188,22 @@ html[data-theme=dark] .fleet-danger-btn{color:#2b0f0d}
 .fleet-plate-input{flex-wrap:nowrap}
 .fleet-plate-input input{width:clamp(34px,10.5vw,48px);flex:none}
 @media(max-width:640px){.fleet-plate-input{gap:4px}.fleet-plate-cell-wrap{gap:4px}.fleet-plate-cell-wrap>i{width:8px}}
+
+/* Overrides: shared admin button/stat styles must not flatten vehicle cards */
+.fleet button.fleet-card{display:grid;align-content:start;justify-items:start;justify-content:stretch;
+  gap:10px;padding:16px;border:1px solid var(--border);border-radius:18px;background:var(--surface);
+  color:var(--text);font-size:14px;line-height:1.6;min-height:0;height:auto;width:100%}
+.fleet button.fleet-card:hover:not(:disabled){background:var(--soft);border-color:var(--border);color:var(--text)}
+.fleet button.fleet-card[aria-pressed=true]{background:var(--brand-soft);border-color:var(--brand)}
+.fleet .fleet-card-top,.fleet .fleet-card-meta{width:100%;min-width:0}
+.fleet .fleet-card-meta{flex-wrap:wrap}
+.fleet .fleet-plate{flex:none}
+body .fleet .fleet-stats{background:transparent;border:0;gap:10px}
+body .fleet .fleet-stats>button{display:flex;align-items:center;gap:8px;border:1px solid var(--border);
+  border-radius:14px;min-height:0;background:var(--surface);padding:13px 15px}
+body .fleet .fleet-stats>button:not(:first-child){border-inline-start:1px solid var(--border)}
+body .fleet .fleet-stats>button:hover{background:var(--soft)}
+body .fleet .fleet-stats>button[aria-pressed=true]{background:var(--brand-soft);border-color:var(--brand);color:var(--brand-text)}
+.fleet .fleet-search{width:100%;min-width:0;overflow:hidden}
+.fleet .fleet-search input{flex:1 1 auto;min-width:0;width:auto}
+.fleet .fleet-search>svg{flex:none}
