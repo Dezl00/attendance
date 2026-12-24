@@ -79,6 +79,11 @@ class _VehiclesState extends State<Vehicles> {
           child: TextButton(onPressed: reload, child: Text(issue(c, s.error!))),
         );
       final data = s.data as Json, rows = (data['rows'] as List).cast<Json>();
+      final assignedTotal = (data['counts'] as Map? ?? const {})
+          .values
+          .fold<int>(0, (sum, n) => sum + ((n as num?)?.toInt() ?? 0));
+      if (!widget.session.admin && assignedTotal == 1 && rows.length == 1)
+        return VehicleDetail(session: widget.session, initial: rows.single);
       return RefreshIndicator(
         onRefresh: () async {
           reload();
