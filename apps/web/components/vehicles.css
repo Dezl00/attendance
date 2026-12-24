@@ -234,3 +234,41 @@ body .fleet .fleet-stats>button[aria-pressed=true]{background:var(--brand-soft);
 @media(prefers-reduced-motion:reduce){.fleet button.fleet-expand svg{transition:none}}
 .fleet tr.fleet-detail-row>td{padding:0 14px 16px;background:var(--brand-soft);white-space:normal}
 .fleet tr.fleet-detail-row .fleet-detail{border-radius:16px}
+
+/* Soft light-gray buttons, no outline */
+.fleet{--fleet-soft-btn:#eef1f4;--fleet-soft-btn-hover:#e2e7ec}
+html[data-theme=dark] .fleet{--fleet-soft-btn:#1d242d;--fleet-soft-btn-hover:#28313c}
+@media(prefers-color-scheme:dark){html[data-theme=system] .fleet{--fleet-soft-btn:#1d242d;--fleet-soft-btn-hover:#28313c}}
+.fleet .fleet-actions button,.fleet .fleet-pager button,.fleet .fleet-review,
+.fleet .fleet-modal-actions>button:first-child{
+  background:var(--fleet-soft-btn);border:0;border-radius:999px;color:var(--text);
+  padding:10px 18px;font-weight:550}
+.fleet .fleet-actions button:hover:not(:disabled),.fleet .fleet-pager button:hover:not(:disabled),
+.fleet .fleet-review:hover:not(:disabled),.fleet .fleet-modal-actions>button:first-child:hover:not(:disabled){
+  background:var(--fleet-soft-btn-hover);border:0;color:var(--text)}
+.fleet .fleet-actions{border:0;padding:0}
+.fleet button.fleet-expand{border:0;background:var(--fleet-soft-btn)}
+.fleet button.fleet-expand:hover:not(:disabled){background:var(--fleet-soft-btn-hover);border:0;color:var(--text)}
+
+/* Vehicle detail redesign */
+.fleet-detail{gap:18px;padding:22px}
+.fleet-detail-title{display:flex;align-items:center;gap:14px;min-width:0}
+.fleet-detail-icon{display:grid;place-items:center;width:52px;height:52px;border-radius:16px;
+  background:var(--brand-soft);color:var(--brand-text);flex:none}
+.fleet-detail-title h2{font-size:22px}
+.fleet-detail-sub{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px}
+.fleet-info{gap:0;background:var(--soft);border:1px solid var(--border);border-radius:16px;overflow:hidden}
+.fleet-info>div{background:transparent;border:0;border-radius:0;padding:14px 16px}
+.fleet-icon-actions{display:flex;align-items:center;gap:8px}
+.fleet button.fleet-icon-btn{display:grid;place-items:center;width:42px;height:42px;min-height:42px;padding:0;
+  border:0;border-radius:50%;background:var(--fleet-soft-btn);color:var(--muted)}
+.fleet button.fleet-icon-btn:hover:not(:disabled){background:var(--fleet-soft-btn-hover);border:0;color:var(--text)}
+.fleet button.fleet-icon-btn.is-delete{color:var(--fleet-late)}
+.fleet button.fleet-icon-btn.is-delete:hover:not(:disabled){background:var(--fleet-late-bg);color:var(--fleet-late)}
+.fleet-menu-wrap{position:relative;display:inline-flex}
+.fleet-menu{position:absolute;top:calc(100% + 8px);inset-inline-end:0;z-index:30;display:grid;gap:2px;
+  min-width:210px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:14px;
+  animation:fleet-rise .15s ease}
+.fleet .fleet-menu button{display:flex;align-items:center;gap:10px;justify-content:flex-start;width:100%;
+  border:0;border-radius:10px;background:transparent;color:var(--text);padding:11px 13px;font-size:14px;text-align:start}
+.fleet .fleet-menu button:hover:not(:disabled){background:var(--fleet-soft-btn);border:0;color:var(--text)}

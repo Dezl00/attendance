@@ -6,7 +6,7 @@ import { Breadcrumb } from "./common";
 import {Fragment,useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
 import {api,ApiError,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
-import {Archive,Car,ChevronDown,FileText,Gauge,Pencil,Plus,RotateCcw,Search,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
+import {Archive,Car,ChevronDown,FileText,Gauge,Pencil,Plus,RotateCcw,Search,MoreVertical,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
 import "./vehicles.css";
 
 function vehicleLabels(ar:boolean){
@@ -93,6 +93,7 @@ async function attachments(form:FormData,t:(a:string,b:string)=>string){
 }
 function Person({initial,initialName}:{initial?:string;initialName?:string}){
  const t=useFleetText(),[selected,setSelected]=useState(initial??""),[name,setName]=useState(initialName);
+ const [menuOpen,setMenuOpen]=useState(false);
  const [term,setTerm]=useState(""),q=useDebounced(term);
  const people=useData<Row[]>("vehicles/people?q="+encodeURIComponent(q));
  return <label className="fleet-field"><span>{t("إسناد إلى","Assign to")}</span>
@@ -117,6 +118,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const t=useFleetText(),{locale}=useWorkspace(),{states,kinds,categories}=vehicleLabels(locale==="ar");
  const manager=useSession().user.role!=="employee";
  const [state,filter]=useState("all"),[page,setPage]=useState(1),[historyPage,setHistoryPage]=useState(1),[archived,setArchived]=useState(false),[id,select]=useState(""),[mode,setMode]=useState(""),[category,choose]=useState("tires"),[fault,error]=useState(""),[busy,saving]=useState(false);
+ const [menuOpen,setMenuOpen]=useState(false);
  const [term,setTerm]=useState(""),q=useDebounced(term);
  const dialogRef=useRef<HTMLFormElement>(null);
  const list=useData("vehicles?state="+state+"&page="+page+"&archived="+(archived?"archived":"active")+"&q="+encodeURIComponent(q)),history=useData<Row[]>(id?"vehicles/"+id+"/events?page="+historyPage:null);
@@ -163,10 +165,10 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    setMode("");list.reload();history.reload();
   }catch(e){error(describeError(e))}finally{saving(false)}
  }
- const reset=(s:string)=>{setMode(s);error("");choose("tires")};
+ const reset=(s:string)=>{setMode(s);error("");choose("tires");setMenuOpen(false)};
  const pick=(v:Row)=>{select(v.id===id?"":v.id);setHistoryPage(1);reset("")};
- const fmt=(n:unknown)=>typeof n==="number"?n.toLocaleString(locale==="ar"?"ar-EG":"en-US"):String(n??"—");
- const when=(v:unknown)=>v?new Intl.DateTimeFormat(locale==="ar"?"ar-EG":"en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"long",year:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(String(v))):"";
+ const fmt=(n:unknown)=>typeof n==="number"?n.toLocaleString("en-US"):String(n??"—");
+ const when=(v:unknown)=>v?new Intl.DateTimeFormat(locale==="ar"?"ar-EG-u-nu-latn":"en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"long",year:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(String(v))):"";
  const eventLines=(r:Row):string[]=>{
   const d=r.details||{},lines:string[]=[];
   const none=t("بدون إسناد","Unassigned");
@@ -205,10 +207,32 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   }
   return lines;
  };
+ useEffect(()=>{
+  if(!menuOpen)return;
+  const close=(e:MouseEvent)=>{if(!(e.target as HTMLElement).closest(".fleet-menu-wrap"))setMenuOpen(false);};
+  const esc=(e:KeyboardEvent)=>{if(e.key==="Escape")setMenuOpen(false);};
+  document.addEventListener("mousedown",close);window.addEventListener("keydown",esc);
+  return()=>{document.removeEventListener("mousedown",close);window.removeEventListener("keydown",esc);};
+ },[menuOpen]);
  const detail=car?<section className="fleet-detail">
    <div className="fleet-detail-head">
-    <div><h2>{car.make} {car.model}</h2><PlateBoxes plate={car.plate}/></div>
-    <span className="fleet-pill" data-state={car.archived_at?"archived":car.state}>{car.archived_at?t("مؤرشفة","Archived"):states[car.state]}</span>
+    <div className="fleet-detail-title">
+     <span className="fleet-detail-icon"><Car size={24} aria-hidden="true"/></span>
+     <div><h2>{car.make} {car.model}</h2>
+      <span className="fleet-detail-sub"><PlateBoxes plate={car.plate} small/>
+       <span className="fleet-pill" data-state={car.archived_at?"archived":car.state}>{car.archived_at?t("مؤرشفة","Archived"):states[car.state]}</span></span></div>
+    </div>
+    {manager&&<div className="fleet-icon-actions">
+     <button type="button" className="fleet-icon-btn" title={kinds.edit} aria-label={kinds.edit} onClick={()=>reset("edit")}><Pencil size={18} aria-hidden="true"/></button>
+     <button type="button" className="fleet-icon-btn is-delete" title={kinds.delete} aria-label={kinds.delete} onClick={()=>reset("delete")}><Trash2 size={18} aria-hidden="true"/></button>
+     <span className="fleet-menu-wrap">
+      <button type="button" className="fleet-icon-btn" title={t("المزيد","More")} aria-label={t("المزيد","More")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}><MoreVertical size={18} aria-hidden="true"/></button>
+      {menuOpen&&<span className="fleet-menu" role="menu">
+       <button type="button" role="menuitem" onClick={()=>reset("mileage")}><Gauge size={16} aria-hidden="true"/>{kinds.mileage}</button>
+       <button type="button" role="menuitem" onClick={()=>reset("archive")}>{car.archived_at?<RotateCcw size={16} aria-hidden="true"/>:<Archive size={16} aria-hidden="true"/>}{car.archived_at?kinds.restore:kinds.archive}</button>
+      </span>}
+     </span>
+    </div>}
    </div>
    <dl className="fleet-info">
     <div><dt>{t("المسند إليه","Assigned to")}</dt><dd>{car.assignee_name||"—"}</dd></div>
@@ -223,12 +247,8 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    <div className="fleet-actions">
     {["reading","maintenance","fault","accident"].map(k=>{const Icon=actionIcons[k];return <button key={k} onClick={()=>reset(k)}><Icon size={16} aria-hidden="true"/>{kinds[k]}</button>;})}
    </div>
-   {manager&&<div className="fleet-actions is-manager">
-    {["edit","oil","mileage","assignment","settings"].map(k=>{const Icon=actionIcons[k];return <button key={k} onClick={()=>reset(k)}><Icon size={16} aria-hidden="true"/>{kinds[k]}</button>;})}
-   </div>}
-   {manager&&<div className="fleet-actions is-danger">
-    <button onClick={()=>reset("archive")}>{car.archived_at?<RotateCcw size={16} aria-hidden="true"/>:<Archive size={16} aria-hidden="true"/>}{car.archived_at?kinds.restore:kinds.archive}</button>
-    <button className="is-delete" onClick={()=>reset("delete")}><Trash2 size={16} aria-hidden="true"/>{kinds.delete}</button>
+   {manager&&<div className="fleet-actions">
+    {["oil","assignment","settings"].map(k=>{const Icon=actionIcons[k];return <button key={k} onClick={()=>reset(k)}><Icon size={16} aria-hidden="true"/>{kinds[k]}</button>;})}
    </div>}
    <h3 className="fleet-history-title">{t("سجل السيارة","Vehicle history")}</h3>
    <div className="fleet-history">
