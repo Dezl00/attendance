@@ -56,6 +56,8 @@ Color _softColor(BuildContext c, String? s) {
   };
 }
 
+bool _vAr = true;
+String _t(String ar, String en) => _vAr ? ar : en;
 String _num(Object? v) {
   if (v is! num) return '${v ?? '—'}';
   final text = v.toInt().toString();
