@@ -6,7 +6,7 @@ import { Breadcrumb } from "./common";
 import {Fragment,useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
 import {api,ApiError,useData,type Row} from "../lib/client";
 import {useSession} from "./session";
-import {Archive,Car,ChevronDown,FileText,Gauge,Pencil,Plus,RotateCcw,Search,MoreVertical,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
+import {Archive,Car,ChevronDown,FileText,Gauge,Pencil,Plus,RotateCcw,Search,MoreHorizontal,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
 import "./vehicles.css";
 
 function vehicleLabels(ar:boolean){
@@ -217,7 +217,6 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const detail=car?<section className="fleet-detail">
    <div className="fleet-detail-head">
     <div className="fleet-detail-title">
-     <span className="fleet-detail-icon"><Car size={24} aria-hidden="true"/></span>
      <div><h2>{car.make} {car.model}</h2>
       <span className="fleet-detail-sub"><PlateBoxes plate={car.plate} small/>
        <span className="fleet-pill" data-state={car.archived_at?"archived":car.state}>{car.archived_at?t("مؤرشفة","Archived"):states[car.state]}</span></span></div>
@@ -226,7 +225,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
      <button type="button" className="fleet-icon-btn" title={kinds.edit} aria-label={kinds.edit} onClick={()=>reset("edit")}><Pencil size={18} aria-hidden="true"/></button>
      <button type="button" className="fleet-icon-btn is-delete" title={kinds.delete} aria-label={kinds.delete} onClick={()=>reset("delete")}><Trash2 size={18} aria-hidden="true"/></button>
      <span className="fleet-menu-wrap">
-      <button type="button" className="fleet-icon-btn" title={t("المزيد","More")} aria-label={t("المزيد","More")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}><MoreVertical size={18} aria-hidden="true"/></button>
+      <button type="button" className="fleet-icon-btn" title={t("المزيد","More")} aria-label={t("المزيد","More")} aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(!menuOpen)}><MoreHorizontal size={18} aria-hidden="true"/></button>
       {menuOpen&&<span className="fleet-menu" role="menu">
        <button type="button" role="menuitem" onClick={()=>reset("mileage")}><Gauge size={16} aria-hidden="true"/>{kinds.mileage}</button>
        <button type="button" role="menuitem" onClick={()=>reset("archive")}>{car.archived_at?<RotateCcw size={16} aria-hidden="true"/>:<Archive size={16} aria-hidden="true"/>}{car.archived_at?kinds.restore:kinds.archive}</button>
@@ -293,7 +292,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     <tbody>{list.data?.rows.map((v:Row)=><Fragment key={v.id}>
      <tr key={v.id} className={"fleet-row"+(v.id===id?" is-open":"")} onClick={()=>pick(v)}>
       <td><button type="button" className="fleet-expand" aria-expanded={v.id===id} aria-label={(v.id===id?t("إغلاق تفاصيل ","Close details for "):t("فتح تفاصيل ","Open details for "))+v.make+" "+v.model} onClick={e=>{e.stopPropagation();pick(v);}}><ChevronDown size={19} aria-hidden="true"/></button></td>
-      <td><span className="fleet-row-vehicle"><span className="fleet-card-icon"><Car size={18} aria-hidden="true"/></span><b>{v.make} {v.model}</b></span></td>
+      <td><span className="fleet-row-vehicle"><b>{v.make} {v.model}</b></span></td>
       <td><PlateBoxes plate={v.plate} small/></td>
       <td>{v.assignee_name||t("بدون إسناد","Unassigned")}</td>
       <td>{fmt(v.km)} {t("كم","km")}</td>
