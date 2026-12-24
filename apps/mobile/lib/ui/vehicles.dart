@@ -9,13 +9,13 @@ import '../data/session.dart';
 import 'attachment_viewer.dart';
 import 'common.dart';
 
-final _states = {
+Map<String, String> get _states => {
   'ok': _t('سليم', 'OK'),
   'near': _t('قرب', 'Near'),
   'late': _t('متأخر', 'Late'),
   'unknown': _t('تحتاج بيانات', 'Needs data'),
 };
-final _actions = {
+Map<String, String> get _actions => {
   'reading': _t('قراءة العداد', 'Odometer reading'),
   'maintenance': _t('طلب صيانة', 'Maintenance request'),
   'fault': _t('بلاغ عطل', 'Fault report'),
@@ -32,7 +32,7 @@ final _actions = {
   'restore': _t('إلغاء الأرشفة', 'Unarchive'),
   'created': _t('تسجيل السيارة', 'Register vehicle'),
 };
-final _categories = {
+Map<String, String> get _categories => {
   'tires': _t('كفرات', 'Tires'),
   'battery': _t('بطارية', 'Battery'),
   'brakes': _t('فرامل', 'Brakes'),
@@ -738,7 +738,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                             color: _softColor(c, 'ok'),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text('رد الإدارة: ${r['response']}'),
+                          child: Text('${_t('رد الإدارة', 'Admin reply')}: ${r['response']}'),
                         ),
                       if (widget.session.admin && r['status'] == 'open')
                         _grayButton(c, _t('الرد وإغلاق الطلب', 'Reply and close request'), () => form('review', r['id'])),
