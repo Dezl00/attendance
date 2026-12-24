@@ -30,7 +30,7 @@ async function profile(db: DB, a: Auth, req: Request) {
     if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
       await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
   }
-  return one(db,"SELECT "+safeFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1) AS has_vehicles FROM users WHERE id=$1",[a.id]);
+  return one(db,"SELECT "+safeFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1 AND archived_at IS NULL) AS has_vehicles FROM users WHERE id=$1",[a.id]);
 }
 
 async function today(db: DB, a: Auth) {
