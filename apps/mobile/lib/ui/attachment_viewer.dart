@@ -67,6 +67,21 @@ Future<void> openAppAttachment(
   }
 }
 
+Future<void> _showAttachmentOverlay(
+    BuildContext context, Uint8List bytes, String name) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: name,
+    barrierColor: Colors.black,
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (dialogContext, _, __) =>
+        AttachmentViewer(bytes: bytes, name: name),
+    transitionBuilder: (dialogContext, animation, _, child) =>
+        FadeTransition(opacity: animation, child: child),
+  );
+}
+
 class AttachmentViewer extends StatefulWidget {
   const AttachmentViewer({super.key, required this.bytes, this.name = 'attachment'});
   final Uint8List bytes;
