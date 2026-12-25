@@ -67,6 +67,7 @@ function downloadUrl(value:string,mime:string,filename?:string,format=types[mime
 }
 
 export async function serveAttachment(value:string,mime:string,name:string,req:Request){
+  console.error("attachment request",mime,name,Boolean(value),value?.slice(0,6));
   mime=mime==="image/jpg"?"image/jpeg":mime;
   requireThat(value && types[mime],404,"not_found");
   const url=new URL(req.url),download=url.searchParams.get("download")==="1";
