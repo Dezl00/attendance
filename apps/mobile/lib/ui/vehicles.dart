@@ -187,7 +187,7 @@ class _VehiclesState extends State<Vehicles> {
           await list;
         },
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
           children: [
             if (!widget.session.api.hasNetworkLink)
               Padding(
@@ -796,7 +796,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
       ],
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 130),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
       children: [
         if (readingLate)
           Container(

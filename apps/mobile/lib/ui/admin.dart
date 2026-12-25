@@ -1,4 +1,3 @@
-import 'vehicles.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import '../data/api.dart';
@@ -16,6 +15,7 @@ import 'employee.dart';
 import 'admin_records.dart';
 import 'admin_notifications.dart';
 import 'leave_notifications.dart';
+import 'vehicles.dart';
 
 class Admin extends StatelessWidget {
   const Admin({super.key, required this.session});
@@ -83,6 +83,12 @@ class AdminMore extends StatelessWidget implements OwnPageHeader {
               'Employees',
               Icons.people_outline,
               Directory(session: session),
+            ),
+            _go(
+              context,
+              'Vehicles',
+              Icons.directions_car_outlined,
+              Vehicles(key: ValueKey(session.owner), session: session),
             ),
             _go(
               context,
@@ -202,236 +208,725 @@ class _DashboardState extends State<_Dashboard> {
       return const SizedBox(height: 280, child: Skeleton(rows: 2));
     if (error != null) return Hint(error!, retry: load);
     final s = data!['stats'] as Json;
-    final stats = <String>[
-      'employees',
-      'checked_in',
-      'absent',
-      'pending',
-      if (s['late'] != null) 'late',
-    ];
-    final colors = [
-      const Color(0xff1765ad),
-      const Color(0xff167548),
-      const Color(0xff7054b5),
-      const Color(0xffb86d16),
-    ];
+    final active = (s['active'] as num?)?.toInt() ?? 0;
+    final present = (s['checked_in'] as num?)?.toInt() ?? 0;
+    final absent = (s['absent'] as num?)?.toInt() ?? 0;
+    final late = (s['late'] as num?)?.toInt() ?? 0;
+    final rate = active == 0
+        ? 0.0
+        : (present / active).clamp(0.0, 1.0).toDouble();
     final allTrend = (data!['trend'] as List).cast<Json>();
-    final trend = allTrend
-        .skip(allTrend.length > 7 ? allTrend.length - 7 : 0)
-        .toList();
-    final peak = trend
-        .map((row) => (row['count'] as num?)?.toInt() ?? 0)
-        .fold<int>(1, (max, count) => count > max ? count : max);
-    double fraction(String stat) {
-      final total =
-          (s[stat == 'pending'
-                  ? 'total_events'
-                  : stat == 'late'
-                  ? 'checked_in'
-                  : stat == 'employees'
-                  ? 'employees'
-                  : 'active']
-              as num?) ??
-          0;
-      return total == 0
-          ? 0
-          : (((s[stat == 'employees' ? 'active' : stat] as num?) ?? 0) / total)
-                .clamp(0, 1)
-                .toDouble();
-    }
-
+    final projects = (data!['projects'] as List).cast<Json>();
+    final projectTotal = projects.fold<int>(
+      0,
+      (sum, row) => sum + ((row['count'] as num?)?.toInt() ?? 0),
+    );
+    final ar = Localizations.localeOf(c).languageCode == 'ar';
+    final date = riyadh();
+    final dateText = latinDigits(
+      MaterialLocalizations.of(c).formatFullDate(date),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Text(
-            latinDigits(MaterialLocalizations.of(c).formatFullDate(riyadh())),
-            textAlign: TextAlign.start,
-            style: Theme.of(c).textTheme.titleMedium,
+          padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 18),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  dateText,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(c).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+              Text(t(c, 'Today at a glance'), style: TextStyle(fontSize: 13, color: Theme.of(c).colorScheme.onSurfaceVariant)),
+            ],
           ),
         ),
-        LayoutBuilder(
-          builder: (c, constraints) {
-            final columns = constraints.maxWidth > 600 ? 4 : 2;
-            final width = (constraints.maxWidth - 12 * (columns - 1)) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (var i = 0; i < stats.length; i++)
-                  Container(
-                    width: width,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: colors[i % colors.length].withValues(alpha: .09),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          t(
-                            c,
-                            stats[i] == 'checked_in'
-                                ? 'Check in'
-                                : stats[i] == 'pending'
-                                ? 'Pending reviews'
-                                : stats[i] == 'late'
-                                ? 'Late employees'
-                                : stats[i],
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '${s[stats[i]] ?? 0}',
-                          style: Theme.of(c).textTheme.headlineMedium?.copyWith(
-                            color: colors[i % colors.length],
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(
-                          value: fraction(stats[i]),
-                          color: colors[i % colors.length],
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        Text(
-                          '${(fraction(stats[i]) * 100).round()}% ${stats[i] == 'employees' ? t(c, 'Active') : ''}',
-                          style: Theme.of(c).textTheme.labelSmall,
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            );
-          },
+        _AdminHero(active: active, present: present, rate: rate),
+        const SizedBox(height: 18),
+        _AdminSection(
+          title: t(c, 'Attendance trend'),
+          child: _TrendChart(rows: allTrend, arabic: ar),
         ),
-        const SizedBox(height: 16),
-        Panel(
-          children: [
-            Text(
-              t(c, 'Attendance trend'),
-              style: Theme.of(c).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              height: 112,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  for (final row in trend)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Text(
-                              '${row['count'] ?? 0}',
-                              style: Theme.of(c).textTheme.labelSmall,
-                            ),
-                            const SizedBox(height: 4),
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.bottomCenter,
-                                child: FractionallySizedBox(
-                                  widthFactor: .65,
-                                  heightFactor:
-                                      (((row['count'] as num?)?.toDouble() ??
-                                                  0) /
-                                              peak)
-                                          .clamp(.025, 1.0),
-                                  child: DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(c).colorScheme.primary,
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              (row['day'] as String).substring(8),
-                              style: Theme.of(c).textTheme.labelSmall,
-                            ),
-                          ],
-                        ),
+        const SizedBox(height: 14),
+        _StatusSection(
+          active: active,
+          present: present,
+          absent: absent,
+          late: late,
+          arabic: ar,
+        ),
+        const SizedBox(height: 14),
+        _AdminSection(
+          title: t(c, 'Projects'),
+          subtitle: t(c, 'Project distribution by location'),
+          child: Column(
+            children: [
+              for (var i = 0; i < projects.length; i++)
+                _ProjectDistributionRow(
+                  row: projects[i],
+                  total: projectTotal,
+                  leading: i == 0 && projectTotal > 0,
+                  last: i == projects.length - 1,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+const _dashBlue = Color(0xff0860e8),
+    _dashGreen = Color(0xff18a957),
+    _dashInk = Color(0xff101828),
+    _dashMuted = Color(0xff667085),
+    _dashLine = Color(0xffe7eaf0);
+
+class _AdminHero extends StatelessWidget {
+  const _AdminHero({
+    required this.active,
+    required this.present,
+    required this.rate,
+  });
+  final int active, present;
+  final double rate;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+    decoration: BoxDecoration(
+      color: _dashBlue,
+      borderRadius: BorderRadius.circular(22),
+    ),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 122,
+          height: 122,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: rate),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 850),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) => Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox.expand(
+                  child: CircularProgressIndicator(
+                    value: value,
+                    strokeWidth: 9,
+                    strokeCap: StrokeCap.round,
+                    backgroundColor: Colors.white.withValues(alpha: .24),
+                    color: Colors.white,
+                  ),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '${(rate * 100).round()}%',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 34,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                ],
+                    Text(t(context, 'Attendance rate'), style: const TextStyle(color: Colors.white, fontSize: 12), textAlign: TextAlign.center),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(child: _HeroMetric(value: active, label: 'Employees', icon: Icons.people_outline_rounded)),
+              Container(width:1,height:82,margin:const EdgeInsets.symmetric(horizontal:5),color:Colors.white.withValues(alpha:.28)),
+              Expanded(child: _HeroMetric(value: present, label: 'Present', icon: Icons.check_circle_outline_rounded)),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+class _HeroMetric extends StatelessWidget {
+  const _HeroMetric({
+    required this.value,
+    required this.label,
+    required this.icon,
+  });
+  final int value;
+  final String label;
+  final IconData icon;
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, color: Colors.white, size: 21),
+      const SizedBox(height: 5),
+      Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: value.toDouble()),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 800),
+              builder: (_, n, __) => Text(
+                '${n.round()}',
+                style: const TextStyle(
+                  color: Colors.white,
+                fontSize: 21,
+                  height: 1.1,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            Text(
+              t(context,label),
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: .82),
+                fontSize: 12,
               ),
             ),
           ],
         ),
-        Panel(
+    ],
+  );
+}
+
+class _AdminSection extends StatelessWidget {
+  const _AdminSection({
+    required this.title,
+    required this.child,
+    this.subtitle,
+  });
+  final String title;
+  final String? subtitle;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surface,
+      border: Border.all(color: Theme.of(context).dividerColor),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            Text(
-              t(c, 'Attendance overview'),
-              style: Theme.of(c).textTheme.titleMedium,
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
             ),
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                SizedBox.square(
-                  dimension: 90,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      SizedBox.expand(
-                        child: CircularProgressIndicator(
-                          value:
-                              ((s['checked_in'] as num) /
-                                      ((s['active'] as num) > 0
-                                          ? s['active']
-                                          : 1))
-                                  .clamp(0, 1)
-                                  .toDouble(),
-                          strokeWidth: 9,
-                          backgroundColor: Theme.of(
-                            c,
-                          ).colorScheme.surfaceContainerHighest,
-                          color: const Color(0xff167548),
+          ],
+        ),
+        if (subtitle != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Text(
+              subtitle!,
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+            ),
+          ),
+        const SizedBox(height: 14),
+        child,
+      ],
+    ),
+  );
+}
+
+class _TrendChart extends StatefulWidget {
+  const _TrendChart({required this.rows, required this.arabic});
+  final List<Json> rows;
+  final bool arabic;
+  @override
+  State<_TrendChart> createState() => _TrendChartState();
+}
+
+class _TrendChartState extends State<_TrendChart> {
+  int selected = -1;
+  int days = 7;
+  double zoom = 1;
+  double _zoomStart = 1;
+  final ScrollController _chartScroll = ScrollController();
+  @override
+  void dispose() { _chartScroll.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) {
+    final theme=Theme.of(context);
+    if (widget.rows.isEmpty) return SizedBox(height:172,child:Center(child:Text(t(context,'No attendance data'),style:TextStyle(color:theme.colorScheme.onSurfaceVariant))));
+    final rows = widget.rows
+        .skip(widget.rows.length > days ? widget.rows.length - days : 0)
+        .toList();
+    if (selected >= rows.length) selected = -1;
+    final maxValue = rows
+        .map((r) => (r['count'] as num?)?.toInt() ?? 0)
+        .fold<int>(1, (max, count) => count > max ? count : max);
+    final pointSelected=selected<0?rows.length-1:selected;
+    final chosen=rows[pointSelected];
+    final parsed=DateTime.tryParse(chosen['day']?.toString()??'');
+    final dateLabel=parsed==null?latinDigits(chosen['day']?.toString()??''):latinDigits(MaterialLocalizations.of(context).formatFullDate(parsed));
+    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Row(textDirection:TextDirection.ltr,children:[
+        Expanded(child:Text(dateLabel,maxLines:1,overflow:TextOverflow.ellipsis,textDirection:TextDirection.ltr,style:theme.textTheme.labelMedium?.copyWith(color:theme.colorScheme.onSurface,fontWeight:FontWeight.w600))),
+        PopupMenuButton<int>(tooltip:t(context,'Filter days'),padding:EdgeInsets.zero,color:theme.colorScheme.surfaceContainerHighest,elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)),onSelected:(value)=>setState((){days=value;selected=-1;zoom=1;_chartScroll.jumpTo(0);}),itemBuilder:(c)=>[
+          PopupMenuItem(value:7,child:Row(children:[Icon(Icons.calendar_today_outlined,size:17,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:9),Expanded(child:Text(t(c,'Last 7 days'))),if(days==7)const Icon(Icons.check,size:17)])),
+          PopupMenuItem(value:30,child:Row(children:[Icon(Icons.calendar_month_outlined,size:17,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:9),Expanded(child:Text(t(c,'Last 30 days'))),if(days==30)const Icon(Icons.check,size:17)])),
+        ],child:Container(height:36,padding:const EdgeInsets.symmetric(horizontal:10),decoration:BoxDecoration(color:theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.calendar_month_outlined,size:17,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:6),Text(t(context,days==7?'Last 7 days':'Last 30 days'),style:theme.textTheme.labelSmall),const SizedBox(width:4),Icon(Icons.keyboard_arrow_down,size:17,color:theme.colorScheme.onSurfaceVariant)]))),
+      ]),
+      const SizedBox(height:7),
+      SizedBox(height:164,child:LayoutBuilder(builder:(context,box){
+        final chartWidth=math.max(box.maxWidth,box.maxWidth*zoom).toDouble();
+        return GestureDetector(behavior:HitTestBehavior.opaque,
+          onScaleStart:(_)=>_zoomStart=zoom,
+          onScaleUpdate:(details){if(details.pointerCount>1)setState(()=>zoom=(_zoomStart*details.horizontalScale).clamp(.75,2.8).toDouble());},
+          onTapDown:(d){final x=d.localPosition.dx+(_chartScroll.hasClients?_chartScroll.offset:0);setState(()=>selected=((x/chartWidth*rows.length).floor()).clamp(0,rows.length-1).toInt());},
+          child:SingleChildScrollView(controller:_chartScroll,scrollDirection:Axis.horizontal,physics:const ClampingScrollPhysics(),child:SizedBox(width:chartWidth,child:Column(children:[
+            SizedBox(height:140,width:chartWidth,child:TweenAnimationBuilder<double>(tween:Tween(begin:0,end:1),duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:700),curve:Curves.easeOutCubic,builder:(context,progress,_)=>CustomPaint(size:Size(chartWidth,140),painter:_TrendPainter(rows:rows,selected:pointSelected,maxValue:maxValue,progress:progress,gridColor:theme.dividerColor,areaColor:theme.colorScheme.primary.withValues(alpha:theme.brightness==Brightness.dark ? .16 : .10))))),
+            SizedBox(height:20,child:Row(children:[for(var i=0;i<rows.length;i++)Expanded(child:GestureDetector(onTap:()=>setState(()=>selected=i),child:Text((i==0||i==rows.length-1||days==7)?(rows[i]['day'] as String).substring(8):'',maxLines:1,softWrap:false,textAlign:TextAlign.center,style:TextStyle(fontSize:10,color:selected==i?theme.colorScheme.primary:theme.colorScheme.onSurfaceVariant,fontWeight:selected==i?FontWeight.w700:FontWeight.w400))))])),
+          ]))),
+        );
+      })),
+    ]);
+  }
+}
+
+class _TrendPainter extends CustomPainter {
+  _TrendPainter({
+    required this.rows,
+    required this.selected,
+    required this.maxValue,
+    required this.progress,
+    required this.gridColor,
+    required this.areaColor,
+  });
+  final List<Json> rows;
+  final int selected, maxValue;
+  final double progress;
+  final Color gridColor, areaColor;
+  @override
+  void paint(Canvas canvas, Size size) {
+    const left = 24.0, top = 8.0, bottom = 10.0;
+    final w = size.width - left - 4, h = size.height - top - bottom;
+    final grid = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    for (var i = 0; i < 4; i++) {
+      final y = top + h * i / 3;
+      canvas.drawLine(Offset(left, y), Offset(size.width, y), grid);
+    }
+    final points = <Offset>[];
+    for (var i = 0; i < rows.length; i++) {
+      final v = (rows[i]['count'] as num?)?.toDouble() ?? 0;
+      points.add(
+        Offset(
+          left + (rows.length == 1 ? w / 2 : w * i / (rows.length - 1)),
+          top + h * (1 - v / maxValue).clamp(0.04, 1.0).toDouble(),
+        ),
+      );
+    }
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (var i = 1; i < points.length; i++) {
+      final prev = points[i - 1],
+          curr = points[i],
+          mid = (prev.dx + curr.dx) / 2;
+      path.cubicTo(mid, prev.dy, mid, curr.dy, curr.dx, curr.dy);
+    }
+    final area = Path.from(path)
+      ..lineTo(points.last.dx, size.height - bottom)
+      ..lineTo(points.first.dx, size.height - bottom)
+      ..close();
+    canvas.drawPath(area, Paint()..color = areaColor);
+    final metric = path.computeMetrics().first;
+    canvas.drawPath(
+      metric.extractPath(0, metric.length * progress),
+      Paint()
+        ..color = _dashBlue
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+    if (selected >= 0 && selected < points.length) {
+      final p = points[selected];
+      final text=TextPainter(text:TextSpan(text:'${rows[selected]['count']}',style:const TextStyle(color:Colors.white,fontSize:13,fontWeight:FontWeight.w700)),textDirection:TextDirection.ltr)..layout();
+      final left=(p.dx-text.width-18).clamp(0.0,size.width-text.width-18);
+      final bubble=RRect.fromRectAndRadius(Rect.fromLTWH(left,math.max(0,p.dy-34).toDouble(),text.width+18,25),const Radius.circular(8));
+      canvas.drawRRect(bubble,Paint()..color=_dashBlue);
+      text.paint(canvas,Offset(bubble.left+9,bubble.top+5));
+      canvas.drawCircle(p, 7, Paint()..color = _dashBlue);
+      canvas.drawCircle(p, 3.5, Paint()..color = Colors.white);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _TrendPainter old) =>
+      old.rows != rows ||
+      old.selected != selected ||
+      old.maxValue != maxValue ||
+      old.progress != progress;
+}
+
+class _StatusSection extends StatefulWidget {
+  const _StatusSection({
+    required this.active,
+    required this.present,
+    required this.absent,
+    required this.late,
+    required this.arabic,
+  });
+  final int active, present, absent, late;
+  final bool arabic;
+  @override
+  State<_StatusSection> createState() => _StatusSectionState();
+}
+
+class _StatusSectionState extends State<_StatusSection> {
+  int selected = -1;
+  @override
+  Widget build(BuildContext context) {
+    final theme=Theme.of(context);
+    final labels = widget.arabic
+        ? ['حاضر', 'غائب', 'متأخر']
+        : ['Present', 'Absent', 'Late'];
+    final counts = [widget.present, widget.absent, widget.late];
+    final colors = [_dashGreen, _dashBlue, const Color(0xff98a2b3)];
+    return _AdminSection(
+      title: widget.arabic ? 'حالة الموظفين اليوم' : 'Employee status today',
+      child: Column(
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 120,
+                height: 120,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size.square(120),
+                      painter: _DonutPainter(
+                        counts: counts,
+                        colors: colors,
+                        selected: selected,
+                      ),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${widget.active}',
+                          style: TextStyle(
+                            fontSize: 25,
+                            fontWeight: FontWeight.w700,
+                            color: theme.colorScheme.onSurface,
+                          ),
+                        ),
+                        Text(
+                          widget.arabic ? 'الموظفون' : 'Employees',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  children: [
+                    for (var i = 0; i < 3; i++)
+                      InkWell(
+                        onTap: () =>
+                            setState(() => selected = selected == i ? -1 : i),
+                        borderRadius: BorderRadius.circular(10),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: selected == i
+                                ? colors[i].withValues(alpha: .08)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: colors[i],
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 7),
+                              Expanded(
+                                child: Text(
+                                  labels[i],
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: theme.colorScheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${counts[i]}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors[i].withValues(alpha: .10),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  widget.active == 0
+                                      ? '—'
+                                      : '${(counts[i] / widget.active * 100).round()}%',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: colors[i],
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                      Text(
-                        '${((s['checked_in'] as num) / ((s['active'] as num) > 0 ? s['active'] : 1) * 100).clamp(0, 100).round()}%',
-                        style: Theme.of(c).textTheme.titleLarge,
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 24),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t(c, 'Attendance rate'),
-                        style: Theme.of(c).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '${s['checked_in']} / ${s['active']} ${t(c, 'Employees')}',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
+            ],
+          ),
+          if (counts.fold<int>(0, (sum, v) => sum + v) != widget.active)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                widget.arabic
+                    ? t(context,'Late check-ins can overlap with present employees; percentages use active employees.')
+                    : 'Late check-ins can overlap with present employees; percentages use active employees.',
+                style: TextStyle(fontSize: 10, color: theme.colorScheme.onSurfaceVariant),
+              ),
             ),
-          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DonutPainter extends CustomPainter {
+  _DonutPainter({
+    required this.counts,
+    required this.colors,
+    required this.selected,
+  });
+  final List<int> counts;
+  final List<Color> colors;
+  final int selected;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = counts.fold<int>(0, (a, b) => a + b);
+    final rect = Offset.zero & size;
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 13
+      ..strokeCap = StrokeCap.round;
+    if (total == 0) {
+      canvas.drawArc(
+        rect.deflate(8),
+        -math.pi / 2,
+        math.pi * 2,
+        false,
+        p..color = _dashLine,
+      );
+      return;
+    }
+    var start = -math.pi / 2;
+    for (var i = 0; i < counts.length; i++) {
+      final sweep = math.pi * 2 * counts[i] / total;
+      p.color = i == selected
+          ? colors[i]
+          : colors[i].withValues(alpha: selected < 0 ? 1 : .28);
+      canvas.drawArc(
+        rect.deflate(8),
+        start,
+        math.max(0, sweep - .035).toDouble(),
+        false,
+        p,
+      );
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DonutPainter old) =>
+      old.selected != selected || old.counts != counts;
+}
+
+class _ProjectDistributionRow extends StatefulWidget {
+  const _ProjectDistributionRow({
+    required this.row,
+    required this.total,
+    required this.leading,
+    required this.last,
+  });
+  final Json row;
+  final int total;
+  final bool leading, last;
+  @override
+  State<_ProjectDistributionRow> createState() =>
+      _ProjectDistributionRowState();
+}
+
+class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
+  bool selected = false;
+  @override
+  Widget build(BuildContext context) {
+    final theme=Theme.of(context);
+    final count = (widget.row['count'] as num?)?.toInt() ?? 0;
+    final percent = widget.total == 0
+        ? 0
+        : (count / widget.total * 100).round();
+    final color = count == 0
+        ? const Color(0xffc2c8d0)
+        : widget.leading
+        ? _dashGreen
+        : _dashBlue;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => setState(() => selected = !selected),
+        borderRadius: BorderRadius.circular(10),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 5),
+          decoration: BoxDecoration(
+            color: selected ? theme.colorScheme.primary.withValues(alpha:.08) : Colors.transparent,
+            borderRadius: BorderRadius.circular(10),
+            border: widget.last
+                ? null
+                : Border(bottom: BorderSide(color: theme.dividerColor)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 31,
+                height: 31,
+                decoration: BoxDecoration(
+                  color: _dashBlue.withValues(alpha: .08),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: const Icon(
+                  Icons.folder_outlined,
+                  size: 17,
+                  color: _dashBlue,
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 93,
+                child: Text(
+                  '${widget.row['name'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                  color: count == 0 ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.onSurface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: percent / 100),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 650),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, __) => LinearProgressIndicator(
+                      value: v,
+                      minHeight: 7,
+                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                      color: color,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              SizedBox(
+                width: 22,
+                child: Text(
+                  '$count',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 42,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                decoration: BoxDecoration(
+                  color: count == 0
+                      ? theme.colorScheme.surfaceContainerHighest
+                      : color.withValues(alpha: .1),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Text(
+                  '$percent%',
+                  style: TextStyle(
+                    color: count == 0 ? theme.colorScheme.onSurfaceVariant : color,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-        Panel(
-          children: [
-            Text(t(c, 'Projects'), style: Theme.of(c).textTheme.titleMedium),
-            for (final row in (data!['projects'] as List).cast<Json>())
-              detail(c, row['name'].toString(), row['count']),
-          ],
-        ),
-      ],
+      ),
     );
   }
 }
@@ -462,16 +957,86 @@ class _ManagementCard extends StatefulWidget {
 }
 
 class _ManagementCardState extends State<_ManagementCard> {
-  bool busy = false;
+  bool changingActive = false, changingAttendance = false, busy = false;
   bool? pendingActive;
   bool? pendingAttendance;
-  Future<void> change({bool? active,bool? attendanceEnabled}) async {
-    if (busy) return;
+  Future<void>? _activeTail, _attendanceTail;
+  int _activeVersion = 0, _attendanceVersion = 0;
+
+  Future<void> _changeEmployeeToggle({bool? active, bool? attendanceEnabled}) async {
+    final isActive = active != null;
+    final value = active ?? attendanceEnabled!;
+    final field = isActive ? 'active' : 'attendance_enabled';
+    final version = isActive ? ++_activeVersion : ++_attendanceVersion;
+    final previous = isActive ? _activeTail : _attendanceTail;
     setState(() {
-      busy = true;
-      pendingActive = active;
-      pendingAttendance = attendanceEnabled;
+      if (isActive) {
+        pendingActive = value;
+      } else {
+        pendingAttendance = value;
+      }
     });
+    final request = (previous ?? Future<void>.value()).catchError((Object _) {}).then((_) async {
+      try {
+        await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{field:value});
+        if (!mounted) return;
+        widget.row[field] = value;
+        if ((isActive ? _activeVersion : _attendanceVersion) == version) {
+          widget.reload();
+        }
+      } catch (e) {
+        if (mounted && (isActive ? _activeVersion : _attendanceVersion) == version) {
+          setState(() {
+            if (isActive) {
+              pendingActive = null;
+            } else {
+              pendingAttendance = null;
+            }
+          });
+          widget.reload();
+          notify(context, issue(context, e));
+        }
+      }
+    });
+    if (isActive) {
+      _activeTail = request;
+    } else {
+      _attendanceTail = request;
+    }
+    await request;
+    if (mounted && (isActive ? _activeVersion : _attendanceVersion) == version) {
+      setState(() {
+        if (isActive) {
+          pendingActive = value;
+          _activeTail = null;
+        } else {
+          pendingAttendance = value;
+          _attendanceTail = null;
+        }
+      });
+    }
+  }
+  Future<void> change({bool? active, bool? attendanceEnabled}) async {
+    if (active != null) {
+      if (changingActive) return;
+      setState(() { changingActive = true; pendingActive = active; });
+      try {
+        await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{'active':active});
+        if (mounted) { widget.row['active']=active; widget.reload(); }
+      } catch(e) { if(mounted) { setState(()=>pendingActive=null); notify(context,issue(context,e)); } }
+      finally { if(mounted) setState(()=>changingActive=false); }
+      return;
+    }
+    if (attendanceEnabled != null) {
+      if (changingAttendance) return;
+      setState(() { changingAttendance = true; pendingAttendance = attendanceEnabled; });
+      try {
+        await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{'attendance_enabled':attendanceEnabled});
+        if (mounted) { widget.row['attendance_enabled']=attendanceEnabled; widget.reload(); }
+      } catch(e) { if(mounted) { setState(()=>pendingAttendance=null); notify(context,issue(context,e)); } }
+      finally { if(mounted) setState(()=>changingAttendance=false); }
+      return;
+    }
     try {
       if (active == null && attendanceEnabled == null) {
         final confirmed = await showDialog<bool>(
@@ -495,12 +1060,19 @@ class _ManagementCardState extends State<_ManagementCard> {
       }
       await widget.session.api.json(
         '${widget.path}/${widget.row['id']}',
-        method: active == null && attendanceEnabled == null ? 'DELETE' : 'PATCH',
-        body: active != null ? {'active': active} : attendanceEnabled != null ? {'attendance_enabled': attendanceEnabled} : {},
+        method: active == null && attendanceEnabled == null
+            ? 'DELETE'
+            : 'PATCH',
+        body: active != null
+            ? {'active': active}
+            : attendanceEnabled != null
+            ? {'attendance_enabled': attendanceEnabled}
+            : {},
       );
       if (mounted) {
         if (active != null) widget.row['active'] = active;
-        if (attendanceEnabled != null) widget.row['attendance_enabled'] = attendanceEnabled;
+        if (attendanceEnabled != null)
+          widget.row['attendance_enabled'] = attendanceEnabled;
         widget.reload();
       }
     } catch (e) {
@@ -516,7 +1088,9 @@ class _ManagementCardState extends State<_ManagementCard> {
   }
 
   @override
-  Widget build(BuildContext c) => Panel(
+  Widget build(BuildContext c) {
+    if(widget.trackAttendance) return _employeeRow(c);
+    return Panel(
     children: [
       Row(
         children: [
@@ -539,14 +1113,30 @@ class _ManagementCardState extends State<_ManagementCard> {
       const Divider(height: 24),
       Row(
         children: [
-          Semantics(label: t(c, 'Login access'), child: Switch(
-            value: pendingActive ?? (widget.row['active'] == true),
-            onChanged: busy || widget.protected || widget.row['account_ready'] != true ? null : (v) => change(active: v),
-          )),
-          if (widget.trackAttendance) Semantics(label:t(c,'Attendance tracking'),child:Switch(
-            value:pendingAttendance??(widget.row['attendance_enabled']!=false),
-            onChanged:busy||widget.protected?null:(v)=>change(attendanceEnabled:v),
-          )),
+          Semantics(
+            label: t(c, 'Login access'),
+            child: Switch(
+              value: pendingActive ?? (widget.row['active'] == true),
+              onChanged:
+                  busy || changingActive ||
+                      widget.protected ||
+                      widget.row['account_ready'] != true
+                  ? null
+                  : (v) => change(active: v),
+            ),
+          ),
+          if (widget.trackAttendance)
+            Semantics(
+              label: t(c, 'Attendance tracking'),
+              child: Switch(
+                value:
+                    pendingAttendance ??
+                    (widget.row['attendance_enabled'] != false),
+                onChanged: busy || changingAttendance || widget.protected
+                    ? null
+                    : (v) => change(attendanceEnabled: v),
+              ),
+            ),
           const Spacer(),
           IconButton(
             tooltip: t(c, 'Edit'),
@@ -574,6 +1164,24 @@ class _ManagementCardState extends State<_ManagementCard> {
       ),
     ],
   );
+  }
+
+  Widget _employeeRow(BuildContext c) {
+    final theme=Theme.of(c), attendance=pendingAttendance??(widget.row['attendance_enabled']!=false);
+    Widget action(IconData icon,String tip,VoidCallback? press)=>SizedBox(width:34,height:34,child:Material(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(9),child:InkWell(onTap:press,borderRadius:BorderRadius.circular(9),child:Tooltip(message:tip,child:Icon(icon,size:18,color:const Color(0xff344054))))));
+    return Container(constraints:const BoxConstraints(minHeight:64),padding:const EdgeInsets.symmetric(vertical:7),decoration:BoxDecoration(border:Border(bottom:BorderSide(color:theme.dividerColor.withValues(alpha:.7)))),child:Row(children:[
+      Expanded(child:Row(children:[CircleAvatar(radius:16,backgroundColor:const Color(0xffeef2ff),child:Icon(Icons.person_outline,size:17,color:theme.colorScheme.primary)),const SizedBox(width:8),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[
+        Text(widget.row['name']?.toString()??'—',maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600,color:const Color(0xff172033))),
+        const SizedBox(height:2),Text(widget.summary,maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.labelSmall?.copyWith(color:const Color(0xff667085))),
+      ]))])),
+      SizedBox(width:48,child:Center(child:Transform.scale(scale:.86,child:Switch.adaptive(value:pendingActive??(widget.row['active']==true),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v),activeTrackColor:const Color(0xff198754),materialTapTargetSize:MaterialTapTargetSize.shrinkWrap)))),
+      const SizedBox(width:4),action(Icons.edit_outlined,t(c,'Edit'),widget.editable?widget.edit:null),const SizedBox(width:4),
+      PopupMenuButton<String>(tooltip:t(c,'Actions'),padding:EdgeInsets.zero,elevation:0,color:const Color(0xfff3f4f6),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),icon:Container(width:34,height:34,decoration:BoxDecoration(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(9)),child:const Icon(Icons.more_vert,color:Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
+        PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),Switch(value:attendance,onChanged:null)])),
+        PopupMenuItem(value:'delete',enabled:!widget.protected,child:Row(children:[const Icon(Icons.delete_outline,size:19),const SizedBox(width:8),Text(t(c,'Delete'))])),
+      ]),
+    ]));
+  }
 }
 
 class Directory extends StatefulWidget implements OwnPageHeader {
@@ -624,50 +1232,38 @@ class _DirectoryState extends State<Directory> {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
-                child: Row(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Row(
                   children: [
                     Expanded(
                       child: TextField(
                         decoration: InputDecoration(
                           hintText: t(c, 'Name or phone number'),
-                          prefixIcon: const Icon(Icons.search),
+                          prefixIcon: const Icon(Icons.search,size:20),
+                          suffixIcon: search.isEmpty?null:IconButton(icon:const Icon(Icons.close,size:18),onPressed:()=>setState(()=>search='')),
+                          filled:true,fillColor:Colors.white,
+                          contentPadding:const EdgeInsets.symmetric(vertical:10),
+                          border:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:BorderSide(color:Theme.of(c).dividerColor)),
+                          enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:BorderSide(color:Theme.of(c).dividerColor)),
+                          focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:const BorderSide(color:Color(0xff0860e8))),
                         ),
                         onChanged: (s) => setState(() => search = s),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    DropdownButton<String>(
-                      value: job,
-                      items: [
-                        for (final value in [
-                          '',
-                          'worker',
-                          'supervisor',
-                          'engineer',
-                          'administrative',
-                        ])
-                          DropdownMenuItem(
-                            value: value,
-                            child: Text(
-                              t(c, value.isEmpty ? 'All job types' : value),
-                              style: Theme.of(c).textTheme.bodyMedium,
-                            ),
-                          ),
+                    PopupMenuButton<String>(
+                      tooltip:t(c,'Filters'),padding:EdgeInsets.zero,
+                      elevation:0,color:const Color(0xfff3f4f6),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),
+                      icon:Container(height:48,padding:const EdgeInsets.symmetric(horizontal:12),decoration:BoxDecoration(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(11)),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.filter_list,size:19,color:Color(0xff344054)),const SizedBox(width:5),Text(t(c,'Filters'),style:Theme.of(c).textTheme.labelLarge),if(job.isNotEmpty||withoutLogin) ...[const SizedBox(width:4),Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xff0860e8),shape:BoxShape.circle))],const Icon(Icons.keyboard_arrow_down,size:18)])),
+                      onSelected:(value)=>setState((){if(value.startsWith('job:'))job=value.substring(4);if(value=='login')withoutLogin=!withoutLogin;}),
+                      itemBuilder:(context)=>[
+                        for(final value in ['','worker','supervisor','engineer','administrative'])
+                          CheckedPopupMenuItem<String>(value:'job:'+value,checked:job==value,child:Text(t(c,value.isEmpty?'All job types':value))),
+                        if(!widget.administrators) CheckedPopupMenuItem<String>(value:'login',checked:withoutLogin,child:Text(t(c,'Accounts without login'))),
                       ],
-                      onChanged: (value) => setState(() => job = value ?? ''),
                     ),
-                    if (!widget.administrators) ...[
-                      const SizedBox(width: 6),
-                      FilterChip(selected:withoutLogin,label:Text(t(c,'Accounts without login')),onSelected:(value)=>setState(()=>withoutLogin=value)),
-                    ],
                   ],
-                ),
-              ),
-            ),
+                ))),
           ),
           Expanded(
             child: RemoteList(
@@ -675,7 +1271,15 @@ class _DirectoryState extends State<Directory> {
               api: session.api,
               path: 'employees',
               loadAllPages: true,
-              responsiveCards: true,
+              responsiveCards: false,
+              loadingPlaceholder: Column(children:[for(var i=0;i<4;i++)Container(height:62,padding:const EdgeInsets.symmetric(vertical:8),decoration:const BoxDecoration(border:Border(bottom:BorderSide(color:Color(0xffe5e7eb)))),child:Row(children:[CircleAvatar(radius:16,backgroundColor:Color(0xfff3f4f6)),const SizedBox(width:8),Expanded(child:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Container(height:11,width:150,decoration:BoxDecoration(color:Color(0xfff3f4f6),borderRadius:BorderRadius.circular(6))),const SizedBox(height:6),Container(height:9,width:190,decoration:BoxDecoration(color:Color(0xfff3f4f6),borderRadius:BorderRadius.circular(6)))])),const SizedBox(width:48,child:Center(child:SizedBox(width:34,height:16,child:ColoredBox(color:Color(0xfff3f4f6))))),const SizedBox(width:4),const SizedBox(width:34,height:34,child:ColoredBox(color:Color(0xfff3f4f6))),const SizedBox(width:4),const SizedBox(width:48,height:34,child:ColoredBox(color:Color(0xfff3f4f6)))]))]),
+              header: [
+                if(!widget.administrators) Container(height:34,padding:const EdgeInsets.symmetric(horizontal:8),decoration:const BoxDecoration(color:Color(0xfff5f6fa)),child:Row(children:[
+                  Expanded(child:Text(t(c,'Employee'),style:Theme.of(c).textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600))),
+                  SizedBox(width:48,child:Text(t(c,'Status'),textAlign:TextAlign.center,style:Theme.of(c).textTheme.labelSmall?.copyWith(fontWeight:FontWeight.w600))),
+                    SizedBox(width:86,child:Text(t(c,'Actions'),textAlign:TextAlign.center,style:Theme.of(c).textTheme.labelSmall?.copyWith(fontWeight:FontWeight.w600))),
+                ])),
+              ],
               matches: (row) =>
                   (job.isEmpty || row['employee_type'] == job) &&
                   (!withoutLogin || row['account_ready'] != true) &&

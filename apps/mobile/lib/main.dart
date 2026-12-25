@@ -529,11 +529,11 @@ class _AppShellState extends State<AppShell> {
     if (s.admin) {
       pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
     } else if (cars) {
-      titles.add(Localizations.localeOf(context).languageCode == 'ar' ? 'السيارات' : 'Vehicles');
-      icons.add(Icons.directions_car_outlined);
-      pages.add(Vehicles(key: ValueKey(s.owner), session: s));
+      titles.insert(3, 'Vehicles');
+      icons.insert(3, Icons.directions_car_outlined);
+      pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
     }
-    final accountIndex = s.admin ? 5 : 3;
+    final accountIndex = s.admin ? 5 : (cars ? 4 : 3);
     if (selected >= pages.length) {
       selected = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
