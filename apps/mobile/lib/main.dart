@@ -305,7 +305,7 @@ class _ForceUpdateGate extends StatefulWidget {
 }
 
 class _ForceUpdateGateState extends State<_ForceUpdateGate> {
-  static const _build = 23;
+  static const _build = 42;
   String? storeUrl;
   @override
   void initState() {
@@ -570,16 +570,52 @@ class _AppShellState extends State<AppShell> {
                   : SystemUiOverlayStyle.light)
               .copyWith(statusBarColor: Colors.transparent),
       child: Scaffold(
-        body: Column(
+        extendBody: true,
+        body: Stack(
           children: [
+            Column(
+              children: [
+                if (mainHeader)
+                  SizedBox(height: MediaQuery.paddingOf(context).top + 38),
+                if (compactHeader)
+                  SizedBox(
+                    height: 64 + MediaQuery.paddingOf(context).top,
+                    child: pageHeader(
+                      context,
+                      titles[selected],
+                      actions: [
+                        if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
+                          HeaderAddButton(
+                            label: 'Request correction',
+                            onPressed: () => showFormDialog(context, 'Request correction', CorrectionForm(session: s, day: dayKey(riyadh()))),
+                          ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: SafeArea(
+                    top: accountPage,
+                    bottom: false,
+                    child: PageView.builder(
+                      controller: pager,
+                      physics: const NeverScrollableScrollPhysics(),
+                      onPageChanged: changed,
+                      itemCount: pages.length,
+                      itemBuilder: (context, i) => _RetainedTab(
+                        key: ValueKey(titles[i]),
+                        child: TickerMode(enabled: i == selected, child: pages[i]),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
             if (mainHeader)
-              Container(
+              Positioned(top: 0, left: 0, right: 0, child: Container(
                 width: double.infinity,
                 decoration: const BoxDecoration(
                   color: dashboardBlue,
-                  borderRadius: BorderRadius.vertical(
-                    bottom: Radius.circular(34),
-                  ),
+                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(34)),
                 ),
                 child: SafeArea(
                   bottom: false,
@@ -587,10 +623,7 @@ class _AppShellState extends State<AppShell> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 540),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 14,
-                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                         child: Row(
                           children: [
                             IconButton.filled(
@@ -608,23 +641,8 @@ class _AppShellState extends State<AppShell> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    ar ? 'أهلاً بك' : 'Welcome',
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w300,
-                                    ),
-                                  ),
-                                  Text(
-                                    s.user?['name'] ?? '',
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w400,
-                                    ),
-                                  ),
+                                  Text(_headerDate(ar), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w300)),
+                                  Text(s.user?['name'] ?? '', overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w400)),
                                 ],
                               ),
                             ),
@@ -635,41 +653,7 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ),
-              ),
-            if (compactHeader)
-              SizedBox(
-                height: 64 + MediaQuery.paddingOf(context).top,
-                child: pageHeader(
-                  context,
-                  titles[selected],
-                  actions: [
-                    if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
-                      HeaderAddButton(
-                        label: 'Request correction',
-                        onPressed: () => showFormDialog(
-                          context,
-                          'Request correction',
-                          CorrectionForm(session: s, day: dayKey(riyadh())),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: SafeArea(
-                top: accountPage,
-                child: PageView.builder(
-                  controller: pager,
-                  physics: const NeverScrollableScrollPhysics(),
-                  onPageChanged: changed,
-                  itemCount: pages.length,
-                  itemBuilder: (context, i) => _RetainedTab(
-                    key: ValueKey(titles[i]),
-                    child: TickerMode(enabled: i == selected, child: pages[i]),
-                  ),
-                ),
-              ),
-            ),
+              )),
           ],
         ),
         bottomNavigationBar: SafeArea(
@@ -967,4 +951,16 @@ class _RetainedTabState extends State<_RetainedTab>
     super.build(c);
     return widget.child;
   }
+}
+
+String _headerDate(bool ar) {
+  final now = riyadh();
+  if (!ar) {
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    return '${days[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}';
+  }
+  const days = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
+  const months = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+  return '${days[now.weekday - 1]}، ${now.day} ${months[now.month - 1]}';
 }
