@@ -43,11 +43,12 @@ export async function attachmentBytes(value:string,mime:string){
     signedDeliveryUrl(value,format,"image"),
     ...(format==="pdf"?[signedDeliveryUrl(value,format,"raw")]:[]),
   ]);
+  const statuses:number[]=[];
   for(const target of urls){
     try{
       const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
       if(response.ok)return Buffer.from(await response.arrayBuffer());
-      console.error("attachment fetch failed",response.status,target.replace(/signature=[^&]+/,"signature=...").replace(/s--[^/]+--/,"s--...--"),(await response.text().catch(()=>"")).slice(0,200));
+      statuses.push(response.status);console.error("attachment fetch failed",response.status,target.replace(/signature=[^&]+/,"signature=...").replace(/s--[^/]+--/,"s--...--"),(await response.text().catch(()=>"")).slice(0,200));
     }catch(error){console.error("attachment fetch error",String(error));}
   }
   // Last resort: ask the Admin API for the asset and fetch its signed URL.
@@ -57,7 +58,7 @@ export async function attachmentBytes(value:string,mime:string){
       headers:{Authorization:"Basic "+Buffer.from(`${key}:${secret}`).toString("base64")},
       cache:"no-store",signal:AbortSignal.timeout(20000),
     });
-    if(info.ok){
+    statuses.push(info.status);if(info.ok){
       const asset=await info.json();
       const target=asset.secure_url||asset.url;
       if(target){
@@ -67,7 +68,7 @@ export async function attachmentBytes(value:string,mime:string){
       }
     }else console.error("attachment admin lookup failed",info.status,(await info.text().catch(()=>"")).slice(0,200));
   }catch(error){console.error("attachment admin error",String(error));}
-  throw new Problem(503,"attachment_unavailable");
+  throw new Problem(503,"attachment_unavailable_"+statuses.join("_"));
 }
 
 function signedDeliveryUrl(value:string,format:string,resource:string){
