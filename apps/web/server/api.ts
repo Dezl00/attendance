@@ -428,7 +428,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
 
 export async function dispatch(req:Request,parts:string[]) {
   try {
-    requireThat(parts.length<=3,404,"not_found");
+    requireThat(parts.length<=4,404,"not_found");
     const read=req.method==="GET";
     let body:unknown={};
     if(!read) {
