@@ -331,8 +331,46 @@ class _ReportsState extends State<Reports> {
     ),
   );
 
+  Widget _filterTab(BuildContext context, String label, bool selected, VoidCallback onTap) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: selected ? const Color(0xff0759ea) : colors.surface,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          height: 40,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          decoration: BoxDecoration(
+            border: Border.all(color: selected ? const Color(0xff0759ea) : colors.outlineVariant),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (selected) ...[
+                const Icon(Icons.check, size: 16, color: Colors.white),
+                const SizedBox(width: 3),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: selected ? Colors.white : colors.onSurface),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _primaryFilters(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
+    padding: const EdgeInsets.all(14),
     decoration: BoxDecoration(
       color: Theme.of(context).colorScheme.surface,
       border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
@@ -344,27 +382,16 @@ class _ReportsState extends State<Reports> {
         if (!_statuslessKinds.contains(type))
           Row(
             children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final option in const [
-                      ('', 'All'),
-                      ('present', 'Present'),
-                      ('absent', 'Absent'),
-                    ])
-                      ChoiceChip(
-                        label: Text(t(context, option.$2)),
-                        selected: status == option.$1,
-                        selectedColor: const Color(0xff0759ea),
-                        checkmarkColor: Colors.white,
-                        labelStyle: TextStyle(color: status == option.$1 ? Colors.white : null),
-                        onSelected: (_) => changeStatus(option.$1),
-                      ),
-                  ],
+              for (final option in const [
+                ('', 'All'),
+                ('present', 'Present'),
+                ('absent', 'Absent'),
+              ]) ...[
+                Expanded(
+                  child: _filterTab(context, t(context, option.$2), status == option.$1, () => changeStatus(option.$1)),
                 ),
-              ),
+                const SizedBox(width: 6),
+              ],
               FilledButton.tonalIcon(
                 onPressed: loading ? null : () => previewPdf(),
                 icon: const Icon(Icons.print_outlined, size: 18),
@@ -373,7 +400,8 @@ class _ReportsState extends State<Reports> {
                     backgroundColor: Theme.of(context).brightness == Brightness.dark ? Theme.of(context).colorScheme.surfaceContainerHighest : const Color(0xfff0f2f5),
                     foregroundColor: Theme.of(context).brightness == Brightness.dark ? Theme.of(context).colorScheme.onSurface : const Color(0xff344054),
                     minimumSize: const Size(0, 40),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
               ),
             ],
           ),
@@ -398,19 +426,19 @@ class _ReportsState extends State<Reports> {
           ),
         ],
         const SizedBox(height: 18),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
+        Row(
           children: [
-            for (final value in const ['daily', 'weekly', 'monthly', 'custom'])
-              ChoiceChip(
-                label: Text(t(context, value)),
-                selected: period == value,
-                selectedColor: const Color(0xff0759ea),
-                checkmarkColor: Colors.white,
-                labelStyle: TextStyle(color: period == value ? Colors.white : null),
-                onSelected: (_) => changePeriod(value),
+            for (var i = 0; i < 4; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Expanded(
+                child: _filterTab(
+                  context,
+                  t(context, const ['daily', 'weekly', 'monthly', 'custom'][i]),
+                  period == const ['daily', 'weekly', 'monthly', 'custom'][i],
+                  () => changePeriod(const ['daily', 'weekly', 'monthly', 'custom'][i]),
+                ),
               ),
+            ],
           ],
         ),
         if (period == 'monthly') ...[

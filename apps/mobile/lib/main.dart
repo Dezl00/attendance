@@ -305,7 +305,7 @@ class _ForceUpdateGate extends StatefulWidget {
 }
 
 class _ForceUpdateGateState extends State<_ForceUpdateGate> {
-  static const _build = 42;
+  static const _build = 43;
   String? storeUrl;
   @override
   void initState() {
@@ -661,6 +661,7 @@ class _AppShellState extends State<AppShell> {
               margin: const EdgeInsets.fromLTRB(13, 4, 13, 8),
               padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface.withValues(alpha: .97),
                 border: Border.all(color: dashboardBorder),
                 borderRadius: BorderRadius.circular(27),
               ),
