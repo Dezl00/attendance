@@ -47,7 +47,8 @@ export async function attachmentBytes(value:string,mime:string){
     try{
       const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
       if(response.ok)return Buffer.from(await response.arrayBuffer());
-    }catch{}
+      console.error("attachment fetch failed",response.status,target.replace(/signature=[^&]+/,"signature=...").replace(/s--[^/]+--/,"s--...--"),(await response.text().catch(()=>"")).slice(0,200));
+    }catch(error){console.error("attachment fetch error",String(error));}
   }
   throw new Problem(503,"attachment_unavailable");
 }
