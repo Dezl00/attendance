@@ -10,6 +10,8 @@ import 'package:pdfx/pdfx.dart';
 import '../data/api.dart';
 import 'common.dart';
 
+final _attachmentCache = <String, Uint8List>{};
+
 Future<void> openAppAttachment(
   BuildContext context,
   Api api,
@@ -18,6 +20,15 @@ Future<void> openAppAttachment(
   bool save = false,
 }) async {
   try {
+    final cached = _attachmentCache[path];
+    if (cached != null) {
+      if (save) {
+        await FilePicker.saveFile(fileName: name, bytes: cached);
+      } else {
+        await showPage(context, name, AttachmentViewer(bytes: cached));
+      }
+      return;
+    }
     final result = await api.uncachedJson(path, query: {'delivery': '1'});
     late Uint8List bytes;
     if (result['url'] is String) {
@@ -43,6 +54,7 @@ Future<void> openAppAttachment(
       final data = result['data'] as String;
       bytes = base64Decode(data.substring(data.indexOf(',') + 1));
     }
+    _attachmentCache[path] = bytes;
     if (!context.mounted) return;
     if (save) {
       await FilePicker.saveFile(fileName: name, bytes: bytes);
