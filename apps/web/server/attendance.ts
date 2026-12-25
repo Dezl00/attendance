@@ -4,6 +4,7 @@ import { z } from "zod";
 import { audit, digest, one, requireThat, type DB } from "./db";
 import { admin, type Auth } from "./identity";
 import { riyadhDay } from "../lib/schedule";
+import { placeName } from "./geocode";
 
 export const eventInput=z.object({id:z.uuid(),kind:z.enum(["in","out"]),client_at:z.iso.datetime({offset:true}),
   latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),accuracy:z.number().positive().max(100000),
@@ -81,9 +82,10 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   }
   if(!reason) reason=await recordProblem(db,a.id,e.kind,at,nearest?.id??null,p);
   const status=reason?"rejected":"approved";
-  await db.query(`INSERT INTO events(id,user_id,device_id,session_id,kind,offline,client_at,received_at,latitude,longitude,accuracy,project_id,distance,policy_id,status,reason,evidence_hash)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-    [e.id,a.id,a.device,a.session,e.kind,e.offline,e.client_at,now,e.latitude,e.longitude,e.accuracy,nearest?.id ?? null,nearest?.meters ?? null,p.id,status,reason,hash]);
+  const place=nearest?null:await placeName(e.latitude,e.longitude);
+  await db.query(`INSERT INTO events(id,user_id,device_id,session_id,kind,offline,client_at,received_at,latitude,longitude,accuracy,project_id,distance,policy_id,status,reason,evidence_hash,place_name)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+    [e.id,a.id,a.device,a.session,e.kind,e.offline,e.client_at,now,e.latitude,e.longitude,e.accuracy,nearest?.id ?? null,nearest?.meters ?? null,p.id,status,reason,hash,place]);
   if(status==="approved") await applyEvent(db,a.id,e.id,e.kind,at,nearest?.id??null,p);
   await audit(db,a.id,"attendance_"+status,e.id,{reason});
   return {id:e.id,status,reason,project_id:nearest?.id ?? null,distance:nearest?.meters ?? null};

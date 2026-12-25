@@ -1,5 +1,6 @@
 import { requireThat,type DB } from "./db";
 import { hours,stamp } from "./work-rules";
+import { placeName } from "./geocode";
 export type Fact=Record<string,any>;
 
 // Closed days come exclusively from their original snapshots, including days without a punch.
@@ -14,7 +15,8 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[])
     FROM adjustments j JOIN attendance r ON r.id=j.record_id WHERE r.work_day BETWEEN $1 AND $2 AND j.kind='overtime' AND NOT superseded GROUP BY j.record_id
   )
   SELECT u.id user_id,u.name,u.employee_type,u.job_title,u.department,u.nationality,u.active,d.day::text,
-    r.id,r.in_at,r.out_at,r.in_project pin,r.out_project pout,pi.name in_project,po.name out_project,
+    r.id,r.in_at,r.out_at,r.in_project pin,r.out_project pout,coalesce(pi.name,ei.place_name) in_project,coalesce(po.name,eo.place_name) out_project,
+    ei.id in_event_id,ei.latitude in_lat,ei.longitude in_lng,ei.place_name in_place,eo.id out_event_id,eo.latitude out_lat,eo.longitude out_lng,eo.place_name out_place,
     pa.name assignment,w.assigned,coalesce(pi.region,pa.region) region,po.region out_region,pa.region assigned_region,
     r.net_minutes net,r.actual_minutes actual,r.overtime_minutes extra,r.late_minutes charged,
     r.raw_late_minutes,r.corrected,r.auto_closed,coalesce(ei.offline OR eo.offline,false) offline,
@@ -40,6 +42,16 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[])
   const snapshots=await db.query(`SELECT payload FROM payroll_facts f JOIN payroll_periods p ON p.id=f.period_id
     WHERE p.state='closed' AND f.work_day BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR f.user_id=ANY($3)) LIMIT 100001`,values);
   requireThat(rows.rows.length+snapshots.rows.length<=100000,422,"narrow_range");
+  let geocoded=0;
+  for(const r of rows.rows){
+    for(const side of ["in","out"] as const){
+      const id=r[side+"_event_id"],lat=r[side+"_lat"],lng=r[side+"_lng"];
+      if(geocoded>=10||!id||r[side+"_place"]||r[side==="in"?"pin":"pout"]||lat==null||lng==null)continue;
+      geocoded++;
+      const name=await placeName(Number(lat),Number(lng));
+      if(name){await db.query("UPDATE events SET place_name=$2 WHERE id=$1",[id,name]);r[side+"_place"]=name;if(!r[side+"_project"])r[side+"_project"]=name;}
+    }
+  }
   const now=Date.now();
   const facts=rows.rows.map(r=>{
     const first=stamp(r.day,r.shift_start),last=stamp(r.day,r.shift_end);
