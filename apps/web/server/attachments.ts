@@ -44,30 +44,26 @@ export async function attachmentBytes(value:string,mime:string){
     ...(format==="pdf"?[signedDeliveryUrl(value,format,"raw")]:[]),
   ]);
   const statuses:number[]=[];
-  for(const target of urls){
-    try{
-      const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
-      if(response.ok)return Buffer.from(await response.arrayBuffer());
-      statuses.push(response.status);console.error("attachment fetch failed",response.status,target.replace(/signature=[^&]+/,"signature=...").replace(/s--[^/]+--/,"s--...--"),(await response.text().catch(()=>"")).slice(0,200));
-    }catch(error){console.error("attachment fetch error",String(error));}
-  }
-  // Last resort: ask the Admin API for the asset and fetch its signed URL.
-  try{
+  const attempts=urls.map(async target=>{
+    const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(8000)});
+    if(!response.ok){statuses.push(response.status);throw new Error(String(response.status));}
+    return Buffer.from(await response.arrayBuffer());
+  });
+  attempts.push((async()=>{
     const {base,key,secret}=settings();
     const info=await fetch(`${base}/resources/image/authenticated/${encodeURIComponent(value.slice(6))}`,{
       headers:{Authorization:"Basic "+Buffer.from(`${key}:${secret}`).toString("base64")},
-      cache:"no-store",signal:AbortSignal.timeout(20000),
+      cache:"no-store",signal:AbortSignal.timeout(8000),
     });
-    statuses.push(info.status);if(info.ok){
-      const asset=await info.json();
-      const target=asset.secure_url||asset.url;
-      if(target){
-        const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
-        if(response.ok)return Buffer.from(await response.arrayBuffer());
-        console.error("attachment admin url failed",response.status);
-      }
-    }else console.error("attachment admin lookup failed",info.status,(await info.text().catch(()=>"")).slice(0,200));
-  }catch(error){console.error("attachment admin error",String(error));}
+    if(!info.ok){statuses.push(info.status);throw new Error(String(info.status));}
+    const asset=await info.json();
+    const target=asset.secure_url||asset.url;
+    if(!target)throw new Error("no_url");
+    const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(8000)});
+    if(!response.ok){statuses.push(response.status);throw new Error(String(response.status));}
+    return Buffer.from(await response.arrayBuffer());
+  })());
+  try{return await Promise.any(attempts);}catch{/* all attempts failed */}
   throw new Problem(503,"attachment_unavailable_"+statuses.join("_"));
 }
 
@@ -95,8 +91,8 @@ export async function serveAttachment(value:string,mime:string,name:string,req:R
       const bytes=await attachmentBytes(value,mime);
       return Response.json({data:`data:${mime};base64,${bytes.toString("base64")}`},{headers});
     }
-    const target=downloadUrl(value,mime,download?name:undefined);
-    return new Response(null,{status:302,headers:{...headers,Location:target}});
+    const bytes=await attachmentBytes(value,mime);
+    return new Response(new Uint8Array(bytes),{headers:{...headers,"Content-Type":mime,"Content-Disposition":(download?"attachment":"inline")+"; filename*=UTF-8''"+encodeURIComponent(name||"attachment"),"X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox"}});
   }
   if(url.searchParams.get("delivery")==="1")return Response.json({data:value},{headers});
   return new Response(new Uint8Array(await attachmentBytes(value,mime)),{headers:{...headers,"Content-Type":mime,"Content-Disposition":(download?"attachment":"inline")+"; filename*=UTF-8''"+encodeURIComponent(name||"attachment"),"X-Content-Type-Options":"nosniff","Content-Security-Policy":"sandbox"}});
