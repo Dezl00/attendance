@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:pdfx/pdfx.dart';
+import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
 import 'common.dart';
 
@@ -25,7 +26,7 @@ Future<void> openAppAttachment(
       if (save) {
         await FilePicker.saveFile(fileName: name, bytes: cached);
       } else {
-        await showPage(context, name, AttachmentViewer(bytes: cached));
+        await showPage(context, name, AttachmentViewer(bytes: cached, name: name));
       }
       return;
     }
@@ -59,7 +60,7 @@ Future<void> openAppAttachment(
     if (save) {
       await FilePicker.saveFile(fileName: name, bytes: bytes);
     } else {
-      await showPage(context, name, AttachmentViewer(bytes: bytes));
+      await showPage(context, name, AttachmentViewer(bytes: bytes, name: name));
     }
   } catch (e) {
     if (context.mounted) notify(context, issue(context, e));
@@ -67,8 +68,9 @@ Future<void> openAppAttachment(
 }
 
 class AttachmentViewer extends StatefulWidget {
-  const AttachmentViewer({super.key, required this.bytes});
+  const AttachmentViewer({super.key, required this.bytes, this.name = 'attachment'});
   final Uint8List bytes;
+  final String name;
   @override
   State<AttachmentViewer> createState() => _AttachmentViewerState();
 }
@@ -89,8 +91,80 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
     super.dispose();
   }
 
+  String get _fileName {
+    if (widget.name.contains('.')) return widget.name;
+    final b = widget.bytes;
+    final ext = pdf != null
+        ? 'pdf'
+        : (b.length > 3 && b[0] == 0x89 && b[1] == 0x50 ? 'png' : 'jpg');
+    return '${widget.name}.$ext';
+  }
+
+  String get _mime => _fileName.endsWith('.pdf')
+      ? 'application/pdf'
+      : _fileName.endsWith('.png')
+          ? 'image/png'
+          : 'image/jpeg';
+
   @override
-  Widget build(BuildContext context) => pdf == null
-      ? InteractiveViewer(child: Center(child: Image.memory(widget.bytes)))
-      : PdfViewPinch(controller: pdf!);
+  Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: pdf == null
+                  ? InteractiveViewer(
+                      child: Center(child: Image.memory(widget.bytes)))
+                  : PdfViewPinch(controller: pdf!),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => FilePicker.saveFile(
+                          fileName: _fileName, bytes: widget.bytes),
+                      icon: const Icon(Icons.download_rounded, size: 20),
+                      label: Text(ar ? 'حفظ' : 'Save'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xff0759ea),
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(50),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () => SharePlus.instance.share(ShareParams(
+                        files: [
+                          XFile.fromData(widget.bytes, mimeType: _mime)
+                        ],
+                        fileNameOverrides: [_fileName],
+                      )),
+                      icon: const Icon(Icons.ios_share_rounded, size: 20),
+                      label: Text(ar ? 'مشاركة' : 'Share'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xfff0f2f5),
+                        foregroundColor: const Color(0xff344054),
+                        minimumSize: const Size.fromHeight(50),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999)),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
