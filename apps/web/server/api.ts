@@ -69,7 +69,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   const ok=(v:unknown={ok:true})=>json(v);
   if(route==="app/version" && get) {
     return ok({
-      min_android_build: Number(process.env.MIN_ANDROID_BUILD ?? 42) || 0,
+      min_android_build: Number(process.env.MIN_ANDROID_BUILD ?? 43) || 0,
       min_ios_build: Number(process.env.MIN_IOS_BUILD ?? 0) || 0,
       android_store_url: process.env.ANDROID_STORE_URL ?? "https://play.google.com/store/apps/details?id=com.beyondtrack.attendance",
       ios_store_url: process.env.IOS_STORE_URL ?? "https://apps.apple.com/app/id0000000000",
