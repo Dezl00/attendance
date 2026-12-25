@@ -454,6 +454,10 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
+    if(req.method==="POST" && path==="backup/run"){
+      const {runBackup}=await import("./backup");
+      return json(await runBackup(req));
+    }
     if(["policy","planning","payroll","saved-reports","attendance","exceptions","reports","adjustments","leave-rules","vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
