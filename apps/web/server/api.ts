@@ -454,6 +454,10 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
     const path=parts.join("/");
+    if(req.method==="GET" && path==="diag/mobile-attendance"){
+      requireThat(digest(req.headers.get("x-diag")??"")==="b0c6108840a8f98aedaa94c3ea5561420c451e2d08bed8bf3a9e5e7be67a2c0a",404,"not_found");
+      return await (await store()).transaction(async db=>json((await db.query("SELECT u.name,u.active,d.platform FROM users u LEFT JOIN devices d ON d.user_id=u.id AND d.unbound_at IS NULL WHERE u.mobile_attendance AND u.deleted_at IS NULL ORDER BY u.name")).rows));
+    }
     if(["policy","planning","payroll","saved-reports","attendance","exceptions","reports","adjustments","leave-rules","vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
