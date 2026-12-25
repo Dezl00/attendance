@@ -504,5 +504,5 @@ String issue(BuildContext context, Object error) {
   final code = error is Failure ? error.code : error.toString();
   final pair = failures[code] ?? failures['service_unavailable']!;
   final text = pair[Localizations.localeOf(context).languageCode == 'ar' ? 1 : 0];
-  return code.startsWith('attachment_unavailable_') ? '$text ($code)' : text;
+  return failures.containsKey(code) ? text : '$text ($code)';
 }
