@@ -316,7 +316,7 @@ class _HomeStateState extends State<Home> {
               color: dark ? colors.surface : Colors.white,
               borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
             ),
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 90),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

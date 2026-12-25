@@ -305,7 +305,7 @@ class _ForceUpdateGate extends StatefulWidget {
 }
 
 class _ForceUpdateGateState extends State<_ForceUpdateGate> {
-  static const _build = 43;
+  static const _build = 44;
   String? storeUrl;
   @override
   void initState() {
