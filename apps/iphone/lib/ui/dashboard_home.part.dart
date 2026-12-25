@@ -164,7 +164,7 @@ class _HomeStateState extends State<Home> {
     }
     site ??= sites.firstOrNull;
     final radius = (site?['radius'] as num?)?.toDouble() ?? 0;
-    final inside = distance != null && distance <= radius;
+    final inside = (distance != null && distance <= radius) || s.user?['mobile_attendance'] == true;
 
     final state = done
         ? _HomeState.completed

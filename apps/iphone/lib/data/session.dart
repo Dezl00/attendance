@@ -401,9 +401,10 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     final offline = !online || backlog;
     if (offline) {
       final limit = today?['max_accuracy'] as num?;
-      if (limit == null || projects.isEmpty) throw const Failure('missing_field_cache');
+      final mobileAttendance=user?['mobile_attendance']==true;
+      if (limit == null || (projects.isEmpty&&!mobileAttendance)) throw const Failure('missing_field_cache');
       if (position.accuracy <= 0 || position.accuracy > limit) throw const Failure('poor_accuracy');
-      if (!projects.any((p) => p['active'] != false && Geolocator.distanceBetween(position.latitude, position.longitude,
+      if (!mobileAttendance && !projects.any((p) => p['active'] != false && Geolocator.distanceBetween(position.latitude, position.longitude,
           (p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()) <= (p['radius'] as num))) {
         throw const Failure('outside_project');
       }
