@@ -50,6 +50,23 @@ export async function attachmentBytes(value:string,mime:string){
       console.error("attachment fetch failed",response.status,target.replace(/signature=[^&]+/,"signature=...").replace(/s--[^/]+--/,"s--...--"),(await response.text().catch(()=>"")).slice(0,200));
     }catch(error){console.error("attachment fetch error",String(error));}
   }
+  // Last resort: ask the Admin API for the asset and fetch its signed URL.
+  try{
+    const {base,key,secret}=settings();
+    const info=await fetch(`${base}/resources/image/authenticated/${encodeURIComponent(value.slice(6))}`,{
+      headers:{Authorization:"Basic "+Buffer.from(`${key}:${secret}`).toString("base64")},
+      cache:"no-store",signal:AbortSignal.timeout(20000),
+    });
+    if(info.ok){
+      const asset=await info.json();
+      const target=asset.secure_url||asset.url;
+      if(target){
+        const response=await fetch(target,{cache:"no-store",signal:AbortSignal.timeout(20000)});
+        if(response.ok)return Buffer.from(await response.arrayBuffer());
+        console.error("attachment admin url failed",response.status);
+      }
+    }else console.error("attachment admin lookup failed",info.status,(await info.text().catch(()=>"")).slice(0,200));
+  }catch(error){console.error("attachment admin error",String(error));}
   throw new Problem(503,"attachment_unavailable");
 }
 
