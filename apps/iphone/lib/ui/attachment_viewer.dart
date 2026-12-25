@@ -26,7 +26,7 @@ Future<void> openAppAttachment(
       if (save) {
         await FilePicker.saveFile(fileName: name, bytes: cached);
       } else {
-        await showPage(context, name, AttachmentViewer(bytes: cached, name: name));
+        await _showAttachmentOverlay(context, cached, name);
       }
       return;
     }
@@ -60,7 +60,7 @@ Future<void> openAppAttachment(
     if (save) {
       await FilePicker.saveFile(fileName: name, bytes: bytes);
     } else {
-      await showPage(context, name, AttachmentViewer(bytes: bytes, name: name));
+      await _showAttachmentOverlay(context, bytes, name);
     }
   } catch (e) {
     if (context.mounted) notify(context, issue(context, e));
@@ -114,6 +114,13 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
       body: SafeArea(
         child: Column(
           children: [
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: IconButton(
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+              ),
+            ),
             Expanded(
               child: pdf == null
                   ? InteractiveViewer(
