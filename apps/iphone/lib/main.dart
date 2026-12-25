@@ -625,7 +625,7 @@ class _AppShellState extends State<AppShell> {
             Column(
               children: [
             if (mainHeader)
-              SizedBox(height: MediaQuery.paddingOf(context).top + 72),
+              SizedBox(height: MediaQuery.paddingOf(context).top + 38),
             if (compactHeader)
               SizedBox(
                 height: 64 + MediaQuery.paddingOf(context).top,
