@@ -200,7 +200,7 @@ import UIKit
   private func startRecording(generation: Int?, result: @escaping FlutterResult) {
     if let generation {
       if generation < recordOwnerGeneration {
-        result(false)
+        result(FlutterError(code: "beyond_bot_mic_stale", message: "Stale recording generation", details: nil))
         return
       }
       recordOwnerGeneration = generation
@@ -209,7 +209,9 @@ import UIKit
     AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
       guard let self else { return }
       guard micGranted else {
-        DispatchQueue.main.async { result(false) }
+        DispatchQueue.main.async {
+          result(FlutterError(code: "beyond_bot_mic_denied", message: "Microphone permission denied", details: nil))
+        }
         return
       }
       DispatchQueue.main.async {
@@ -479,7 +481,7 @@ import UIKit
   private func liveStart(generation: Int?, result: @escaping FlutterResult) {
     if let generation {
       if generation < liveOwnerGeneration {
-        result(false)
+        result(FlutterError(code: "beyond_bot_mic_stale", message: "Stale live generation", details: nil))
         return
       }
       liveOwnerGeneration = generation
@@ -488,12 +490,15 @@ import UIKit
     AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
       guard let self else { return }
       DispatchQueue.main.async {
-        guard granted else { result(false); return }
+        guard granted else {
+          result(FlutterError(code: "beyond_bot_mic_denied", message: "Microphone permission denied", details: nil))
+          return
+        }
         // Closed/interrupted while the permission prompt was up:
         // the mic must not start after the user already left.
         if let generation,
            generation != self.liveOwnerGeneration || !self.liveWanted {
-          result(false)
+          result(FlutterError(code: "beyond_bot_mic_stale", message: "Live start superseded", details: nil))
           return
         }
         do { try self.beginLive(); result(true) }

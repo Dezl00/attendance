@@ -144,8 +144,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // leave a live microphone or socket behind. The same token is
   // passed to native, which ignores stale start/stop calls, so a
   // late stop can never kill a newer session either.
-  int _liveGen = 0;
-  int _recordGen = 0;
+  // Static: native keeps its owner generation for the whole app run, so
+  // a fresh page instance restarting at 1 was refused as «stale» and
+  // the voice screen blamed microphone permission («اسمح باستخدام
+  // المايك») although permission was granted and voice had just worked.
+  static int _liveGen = 0;
+  static int _recordGen = 0;
   bool _liveOwned = false;
   Future<void>? _liveStartFuture;
   int _liveStartGen = 0;
@@ -318,7 +322,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // Failure, so they must be mapped here or the raw exception text would
   // be shown to the user.
   String _micError(Object error, {required bool dictation}) {
-    if (error is PlatformException && error.code == 'beyond_bot_microphone') {
+    if (error is PlatformException && error.code == 'beyond_bot_mic_denied') {
+      return dictation
+          ? t(context, 'Allow microphone access to dictate')
+          : t(context, 'Allow microphone access to talk to Beyond Bot');
+    }
+    if (error is PlatformException &&
+        (error.code == 'beyond_bot_microphone' ||
+            error.code == 'beyond_bot_mic_stale')) {
       return t(context, 'The microphone is not ready right now, try again');
     }
     if (error is Failure && error.code == 'beyond_bot_microphone') {
@@ -1327,7 +1338,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           });
     } catch (error) {
       if (!_liveCurrent(gen)) return;
-      if (error is Failure && error.code == 'beyond_bot_microphone') {
+      if ((error is Failure && error.code == 'beyond_bot_microphone') ||
+          (error is PlatformException &&
+              error.code.startsWith('beyond_bot_mic'))) {
         _failLive(gen, _micError(error, dictation: false));
       } else {
         _retryOrFailLive(
