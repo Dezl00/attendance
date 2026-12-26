@@ -101,8 +101,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // Shortened last reply shown inside the voice screen itself, so the
   // answer is visible there and not only back in the chat.
   String _voiceReplyText = '';
-  List<String> _suggestions = const [];
+  // Suggestions are frozen at first frame (see didChangeDependencies):
+  // server lists arriving after entry used to swap the cards in a blink.
+  List<String>? _frozenSuggestions;
   String? _conversationId;
+  // Cached across entries so the last-conversation bar is present in the
+  // first frame instead of inserting later and pushing the welcome down.
+  static Map<String, dynamic>? _cachedLastConversation;
   Map<String, dynamic>? _lastConversation;
   bool _showScrollDown = false;
   _BotMessage? _quote;
@@ -146,6 +151,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   @override
   void initState() {
     super.initState();
+    _lastConversation = _cachedLastConversation;
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     unawaited(_refreshSettings());
@@ -204,6 +210,37 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Freeze the suggestion cards once, from the local time-of-day list,
+    // so nothing swaps their content after the page appears.
+    _frozenSuggestions ??= _localSuggestions();
+  }
+
+  List<String> _localSuggestions() {
+    final hour = DateTime.now().hour;
+    return hour < 11
+        ? [
+            t(context, 'Who is late today?'),
+            t(context, 'Who has not checked in yet?'),
+            t(context, 'Project attendance report'),
+            t(context, 'Pending correction requests'),
+          ]
+        : hour < 22
+            ? [
+                t(context, "Today's attendance summary"),
+                t(context, 'Who did not check out?'),
+                t(context, 'Upcoming oil changes'),
+                t(context, 'Pending leave requests'),
+              ]
+            : [
+                t(context, "Today's attendance report"),
+                t(context, 'Who was late today?'),
+                t(context, 'Upcoming oil changes'),
+                t(context, "Each employee's vehicle"),
+              ];
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Leaving the app mid-take: native stops the engine, so mirror that in
@@ -310,10 +347,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     if (conversationId != null && conversationId.isNotEmpty) {
       _conversationId = conversationId;
     }
-    final suggestions = data['suggestions'];
-    if (suggestions is List) {
-      _suggestions = suggestions.map((item) => item.toString()).toList();
-    }
     _applyUsage(data['usage']);
     final replyText = data['reply']?.toString() ?? '';
     final replyAudio =
@@ -365,10 +398,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _dialect = settings['dialect']?.toString() ?? _dialect;
         _voice = settings['voice']?.toString() ?? _voice;
       }
-      final suggestions = data['suggestions'];
-      if (suggestions is List && suggestions.isNotEmpty) {
-        _suggestions = suggestions.map((item) => item.toString()).toList();
-      }
       _applyUsage(data['usage']);
       if (mounted) setState(() {});
     } catch (_) {}
@@ -381,13 +410,24 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final data = await _call({'kind': 'last_conversation'});
       final last = data['last_conversation'];
       if (!mounted) return;
-      setState(() => _lastConversation =
-          last is Map ? Map<String, dynamic>.from(last) : null);
+      _cachedLastConversation =
+          last is Map ? Map<String, dynamic>.from(last) : null;
+      setState(() => _lastConversation = _cachedLastConversation);
     } catch (_) {}
   }
 
   bool get _showLastBar =>
       _messages.isEmpty && _conversationId == null && _lastConversation != null;
+
+  // Fixed 88px slot (16 top + 72 bar) reserved from the first frame, so
+  // the welcome never jumps when the bar data arrives.
+  Widget _lastConversationSlot() {
+    if (_messages.isNotEmpty || _conversationId != null) {
+      return const SizedBox.shrink();
+    }
+    return SizedBox(
+        height: 88, child: _showLastBar ? _lastConversationBar() : null);
+  }
 
   Widget _lastConversationBar() {
     final last = _lastConversation!;
@@ -404,7 +444,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               },
         style: OutlinedButton.styleFrom(
           alignment: AlignmentDirectional.centerStart,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          minimumSize: const Size(0, 72),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         ),
@@ -793,6 +834,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         return;
       }
       if (ok != true) throw const Failure('beyond_bot_microphone');
+      if (!_voiceMode) {
+        // Back was pressed while the microphone was starting: stay in
+        // the chat and do not leave a recording running behind it.
+        await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+        return;
+      }
       _levelNotifier.value = 0;
       _heardNotifier.value = '';
       setState(() {
@@ -1536,11 +1583,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       .map((row) => Map<String, dynamic>.from(row))
                       .toList()
                   : <Map<String, dynamic>>[];
-              final suggestions = data['suggestions'];
-              if (suggestions is List && suggestions.isNotEmpty) {
-                _suggestions =
-                    suggestions.map((item) => item.toString()).toList();
-              }
               _applyUsage(data['usage']);
               setSheetState(() {
                 rows = reset ? page : [...rows, ...page];
@@ -1895,30 +1937,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         : hour < 18
             ? t(context, 'Hello, I am Beyond Bot')
             : t(context, 'Good evening, I am Beyond Bot');
-    // Server suggestions (Riyadh time/weekday) win; local fallback mirrors
-    // the same time-of-day idea so the welcome is never fully static.
-    final suggestions = _suggestions.isNotEmpty
-        ? _suggestions
-        : hour < 11
-            ? [
-                t(context, 'Who is late today?'),
-                t(context, 'Who has not checked in yet?'),
-                t(context, 'Project attendance report'),
-                t(context, 'Pending correction requests'),
-              ]
-            : hour < 22
-                ? [
-                    t(context, "Today's attendance summary"),
-                    t(context, 'Who did not check out?'),
-                    t(context, 'Upcoming oil changes'),
-                    t(context, 'Pending leave requests'),
-                  ]
-                : [
-                    t(context, "Today's attendance report"),
-                    t(context, 'Who was late today?'),
-                    t(context, 'Upcoming oil changes'),
-                    t(context, "Each employee's vehicle"),
-                  ];
+    final suggestions = _frozenSuggestions ?? _localSuggestions();
     const icons = [Icons.schedule_rounded, Icons.bar_chart_rounded, Icons.water_drop_outlined, Icons.directions_car_outlined];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
@@ -1933,44 +1952,63 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         Text(t(context, 'Ask about attendance, projects, or company vehicles, by text or voice.'),
             style: TextStyle(fontSize: 15, height: 1.7, color: muted)),
         const SizedBox(height: 20),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final quick in [
-            ('employees', t(context, 'Employee count')),
-            ('active', t(context, 'Active employees')),
-            ('projects', t(context, 'Project count')),
-          ])
-            OutlinedButton(
-              onPressed: _loading ? null : () => _quickCount(quick.$1, quick.$2),
-              style: OutlinedButton.styleFrom(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(999)),
+        Row(children: [
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _loading
+                    ? null
+                    : () => _quickCount(
+                        const ['employees', 'active', 'projects'][i],
+                        [
+                          t(context, 'Employee count'),
+                          t(context, 'Active employees'),
+                          t(context, 'Project count'),
+                        ][i]),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999)),
+                ),
+                child: Text(
+                    [
+                      t(context, 'Employee count'),
+                      t(context, 'Active employees'),
+                      t(context, 'Project count'),
+                    ][i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14)),
               ),
-              child: Text(quick.$2, style: const TextStyle(fontSize: 14)),
             ),
+          ],
         ]),
-        const SizedBox(height: 28),
+        const SizedBox(height: 20),
         Text(t(context, 'Quick suggestions'),
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: muted)),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: 1.45,
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          // Fixed shorter cards: 92px instead of ~116px at ratio 1.45.
+          mainAxisExtent: 92,
           children: [
             for (var i = 0; i < suggestions.length && i < 4; i++)
               OutlinedButton(
                 onPressed: _loading ? null : () => _sendText(suggestions[i]),
                 style: OutlinedButton.styleFrom(
                   alignment: AlignmentDirectional.centerStart,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(12),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(icons[i], color: _blue, size: 24),
-                  const SizedBox(height: 10),
+                  Icon(icons[i], color: _blue, size: 20),
+                  const SizedBox(height: 6),
                   Text(suggestions[i], style: TextStyle(fontSize: 14, height: 1.45, color: Theme.of(context).colorScheme.onSurface)),
                 ]),
               ),
@@ -2461,15 +2499,23 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   @override
   Widget build(BuildContext context) {
-    if (_voiceMode) {
-      return Scaffold(body: _voiceScreen());
-    }
-    return Scaffold(
+    // Back (edge swipe or system back) while the voice conversation is
+    // open returns to the chat only; it must not pop the whole page
+    // back to the account screen. The X and keyboard buttons already
+    // close voice the same way.
+    return PopScope(
+      canPop: !_voiceMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _voiceMode) _closeVoice(keyboard: false);
+      },
+      child: _voiceMode
+          ? Scaffold(body: _voiceScreen())
+          : Scaffold(
       body: SafeArea(
         bottom: false,
         child: Column(children: [
           _header(chat: _messages.isNotEmpty),
-          if (_showLastBar) _lastConversationBar(),
+          _lastConversationSlot(),
           Expanded(
             child: Stack(children: [
               Positioned.fill(child: _messages.isEmpty ? _welcome() : _chat()),
@@ -2516,6 +2562,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           _composer(),
         ]),
       ),
+          ),
     );
   }
 }
