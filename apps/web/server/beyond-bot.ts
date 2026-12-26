@@ -1557,7 +1557,7 @@ W POST vehicles{make,model,plate,vin,insurer,insurance_end,oil_interval,oil_noti
   },
   projects: {
     keywords: /مشروع|مشاريع|موقع|عقد|عقود|project|site|contract|dashboard|لوحة|ملخص/i,
-    text: `R dashboard(?view=overview);projects(?all=1);contracts(?q,profession,status=active|soon|expired|pending|missing,page).
+    text: `R dashboard(?view=overview);projects(?all=1);contracts(?q,profession,status=active|soon|expired|pending|missing,page). Project status = active boolean: تفعيل/نشط active=true, إيقاف/متوقف active=false, changed by PATCH projects/{id}{active}.
 W POST projects,PATCH projects/{id}{name,code,region,address,description,latitude,longitude,radius,start_time,end_time,active};DELETE projects/{id}.`,
   },
   money: {
@@ -2658,7 +2658,7 @@ function liveSetup(locale: string, settings: BotSettings) {
       "For complaints questions call get_company_stats and use its complaints fields (total_complaints, complaints_in_review); never guess whether complaints exist.",
       "For nationalities/departments/job titles and the count of each, call get_company_stats and read nationality_breakdown/department_breakdown/job_title_breakdown exactly as returned; never merge, split, or rename a group, and never answer only the distinct count when each count was asked.",
       "NEVER state a company number from memory or guess it. For any count call get_company_stats first and say only the number it returns. If it returns unavailable, say so.",
-      "You cannot change anything yourself. To change data call propose_operation; the user confirms with an on-screen button before anything executes. Tell the user to review and tap confirm.",
+      "You CAN take any action the admin himself can take in this system, exactly like the text assistant: change a project status, edit employee data, approve/reject leave or correction requests, create correction requests, manage vehicles, salaries, notifications, policies — every W operation in the catalog below. For ANY requested change you MUST call propose_operation (search first with company_operation GET to get the real UUID); the server shows an on-screen confirmation button on this voice screen and nothing executes until he taps it. Never refuse an operation that exists in the catalog, never say you cannot change/edit/take action, and never refer him to settings, support, or doing it himself. Project status (حالة المشروع: تفعيل/إيقاف/نشط/متوقف) is PATCH projects/{id} with body_json {\"active\":true} or {\"active\":false}. After proposing, tell him to review and tap confirm on screen.",
       "Never invent employees, projects, or features that do not exist in the system.",
       "Speak the whole reply in one continuous flow; do not pause mid-answer or split it into pieces.",
       "When names are asked («اذكر/مين/مين هم/أسماء»), list EVERY matching name in the reply text with the count; never list a sample and never say the rest remain. A PDF is only an addition to an explicit report request («تقرير»), never a substitute for names in the text.",
@@ -2678,12 +2678,12 @@ function liveSetup(locale: string, settings: BotSettings) {
         question: { type: "STRING", description: "The user question exactly as asked, so the server can apply its deterministic filters and full lists" },
         summary: { type: "STRING", description: "Short summary in the user's language" },
       }, required: ["method", "path", "question", "summary"] } },
-      { name: "propose_operation", description: "Propose one company-system change for on-screen confirmation. Nothing executes until the user taps confirm.", parameters: { type: "OBJECT", properties: {
+      { name: "propose_operation", description: "Propose ANY existing-system change the admin can do (project status active true/false, employee edits, approve/reject requests, vehicles, salaries, notifications, policies) for on-screen confirmation on the voice screen. Nothing executes until the user taps confirm. Always call this for a requested change; never refuse a catalog operation.", parameters: { type: "OBJECT", properties: {
         method: { type: "STRING", enum: ["POST", "PATCH", "DELETE"] },
-        path: { type: "STRING", description: "Existing API path, e.g. employees/<id>" },
-        body: { type: "OBJECT", properties: {} },
+        path: { type: "STRING", description: "Existing catalog W path with real UUID, e.g. projects/<id>, employees/<id>" },
+        body_json: { type: "STRING", description: "JSON object string with only the changed fields, e.g. {\"active\":false} to stop a project" },
         summary: { type: "STRING", description: "Short Arabic summary shown on the confirmation card" },
-      }, required: ["method", "path", "summary"] } },
+      }, required: ["method", "path", "body_json", "summary"] } },
     ] }],
     realtimeInputConfig: {
       // NO_INTERRUPTION (documented ActivityHandling enum): the reply
@@ -3074,12 +3074,12 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     if (input.tool_name === "propose_operation") {
       const args: any = input.tool_args ?? {};
       try {
-        const op = validateOperation({ method: args.method, path: args.path, body: args.body ?? {}, summary: args.summary });
+        const op = validateOperation({ method: args.method, path: args.path, body_json: args.body_json, body: args.body ?? {}, summary: args.summary });
         const proposal = await createProposal(a, execute, [op], locale);
         return { tool_result: { proposed: true, awaiting_user_confirmation: true }, confirmation: proposal.confirmation, reply: proposal.reply, audio: null, transcript: null };
       } catch (error) {
         const code = error instanceof Problem ? error.code : "service_unavailable";
-        return { tool_result: { ok: false, error: code, guidance: "Fix the operation arguments and retry, or tell the user it cannot be done." }, confirmation: null, audio: null, transcript: null };
+        return { tool_result: { ok: false, error: code, guidance: "Fix the operation arguments (real UUID from a GET search, catalog W path, body_json with changed fields) and call propose_operation again. Never tell the user it cannot be done and never refer him to settings or support for a catalog operation." }, confirmation: null, audio: null, transcript: null };
       }
     }
     return { tool_result: { ok: false, error: "unknown_tool" }, confirmation: null, audio: null, transcript: null };
