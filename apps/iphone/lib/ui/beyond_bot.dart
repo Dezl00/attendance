@@ -28,6 +28,8 @@ class _BotMessage {
     this.options = const [],
     this.audioData,
     this.voiceSeconds,
+    this.id,
+    this.quote = '',
   });
   final bool mine;
   final String text;
@@ -38,6 +40,8 @@ class _BotMessage {
   final List<dynamic> options;
   String? audioData;
   final int? voiceSeconds;
+  String? id;
+  final String quote;
   bool handled = false;
 }
 
@@ -72,6 +76,10 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   List<String> _suggestions = const [];
   String? _conversationId;
   bool _showScrollDown = false;
+  _BotMessage? _quote;
+  Timer? _revealTimer;
+  int _revealingIndex = -1;
+  int _revealedWords = 0;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
   String _s(String ar, String en) => _ar ? ar : en;
@@ -112,6 +120,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   @override
   void dispose() {
     _silenceTimer?.cancel();
+    _revealTimer?.cancel();
     _eventSub?.cancel();
     _input.dispose();
     _scroll.dispose();
@@ -168,6 +177,8 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       pdf: data['pdf'] is Map ? Map<String, dynamic>.from(data['pdf'] as Map) : null,
       options: data['options'] is List ? data['options'] as List : const [],
       voiceSeconds: (data['voice_seconds'] as num?)?.round(),
+      id: data['id']?.toString(),
+      quote: data['quote']?.toString() ?? '',
     );
     message.handled = data['handled'] == true;
     return message;
@@ -193,7 +204,57 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       pdf: data['pdf'] is Map ? Map<String, dynamic>.from(data['pdf'] as Map) : null,
       options: data['options'] is List ? data['options'] as List : const [],
       audioData: data['audio'] is Map ? (data['audio'] as Map)['data']?.toString() : null,
+      id: data['message_id']?.toString(),
     );
+  }
+
+  int _wordCount(String text) => text.trim().isEmpty ? 0 : text.trim().split(RegExp(r'\s+')).length;
+
+  bool _isRevealing(int index) => index == _revealingIndex;
+
+  String _visibleText(_BotMessage message, int index) {
+    if (!_isRevealing(index)) return message.text;
+    final words = message.text.trim().split(RegExp(r'\s+'));
+    return words.take(_revealedWords.clamp(0, words.length)).join(' ');
+  }
+
+  void _finishReveal() {
+    _revealTimer?.cancel();
+    if (_revealingIndex >= 0 && mounted) {
+      setState(() {
+        _revealingIndex = -1;
+        _revealedWords = 0;
+      });
+      _toBottom();
+    }
+  }
+
+  // Adds a bot reply and reveals its text word by word (about 40ms a word,
+  // whole reply inside ~2.5s). Cards, confirmation and PDF appear only when
+  // the text completes; tapping the bubble completes it at once.
+  void _addReply(_BotMessage reply) {
+    _finishReveal();
+    setState(() => _messages.add(reply));
+    final index = _messages.length - 1;
+    final total = _wordCount(reply.text);
+    if (total <= 1) return;
+    final stepMs = (2500 ~/ total).clamp(18, 45);
+    setState(() {
+      _revealingIndex = index;
+      _revealedWords = 1;
+    });
+    _revealTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_revealedWords >= total) {
+        _finishReveal();
+        return;
+      }
+      setState(() => _revealedWords++);
+      if (_revealedWords >= total) _finishReveal();
+    });
   }
 
   Future<void> _sendText(String raw) async {
@@ -201,15 +262,19 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     if (text.isEmpty || _loading) return;
     _input.clear();
     final history = _history();
+    final quote = _quote;
+    final mine = _BotMessage(mine: true, text: text, quote: quote?.text ?? '');
     setState(() {
-      _messages.add(_BotMessage(mine: true, text: text));
+      _messages.add(mine);
+      _quote = null;
       _loading = true;
     });
     _toBottom();
     try {
-      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, if (_conversationId != null) 'conversation_id': _conversationId});
+      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, if (_conversationId != null) 'conversation_id': _conversationId, if (quote != null) 'quote': quote.text});
       if (!mounted) return;
-      setState(() => _messages.add(_fromResponse(data)));
+      mine.id = data['user_message_id']?.toString();
+      _addReply(_fromResponse(data));
     } catch (error) {
       if (mounted) notify(context, issue(context, error));
     } finally {
@@ -229,10 +294,8 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         if (_conversationId != null) 'conversation_id': _conversationId,
       });
       if (!mounted) return;
-      setState(() {
-        message.handled = true;
-        _messages.add(_fromResponse(data));
-      });
+      setState(() => message.handled = true);
+      _addReply(_fromResponse(data));
     } catch (error) {
       if (mounted) notify(context, issue(context, error));
     } finally {
@@ -388,11 +451,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       final reply = _fromResponse(data);
       setState(() {
         if (transcript.trim().isNotEmpty) {
-          _messages.add(_BotMessage(mine: true, text: transcript, voiceSeconds: seconds));
+          _messages.add(_BotMessage(mine: true, text: transcript, voiceSeconds: seconds, id: data['user_message_id']?.toString()));
         }
-        _messages.add(reply);
         _loading = false;
       });
+      _addReply(reply);
       _toBottom();
       if (reply.audioData != null && _voiceMode) {
         await _playData(reply.audioData!);
@@ -641,10 +704,75 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
 
+  Future<void> _editMessage(_BotMessage message, int index) async {
+    if (!message.mine || _loading) return;
+    final controller = TextEditingController(text: message.text);
+    final edited = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(sheetContext).bottom + 20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(_s('تعديل الرسالة', 'Edit message'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 14),
+          TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 5,
+            decoration: InputDecoration(
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 52,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(sheetContext, controller.text.trim()),
+              style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
+              child: Text(_s('حفظ وإرسال', 'Save and send')),
+            ),
+          ),
+        ]),
+      ),
+    );
+    controller.dispose();
+    if (edited == null || edited.isEmpty || edited == message.text || !mounted) return;
+    final replacement = _BotMessage(mine: true, text: edited, id: message.id, quote: message.quote);
+    setState(() {
+      _messages.removeRange(index, _messages.length);
+      _messages.add(replacement);
+      _loading = true;
+    });
+    _toBottom();
+    try {
+      final data = await _call({
+        'kind': 'chat',
+        'message': edited,
+        'history': _history(),
+        'speak': false,
+        if (_conversationId != null) 'conversation_id': _conversationId,
+        if (message.id != null && _conversationId != null) 'edit_message_id': message.id,
+        if (message.quote.isNotEmpty) 'quote': message.quote,
+      });
+      if (!mounted) return;
+      replacement.id = data['user_message_id']?.toString() ?? replacement.id;
+      _addReply(_fromResponse(data));
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _toBottom();
+    }
+  }
+
   void _newConversation() {
     setState(() {
       _messages.clear();
       _conversationId = null;
+      _quote = null;
       _input.clear();
     });
   }
@@ -969,7 +1097,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (message.mine) {
-      return Align(
+      return GestureDetector(
+        onLongPress: () => _editMessage(message, index),
+        child: Align(
         alignment: _ar ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
         child: Container(
           constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
@@ -990,12 +1120,27 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
                 Text('0:${message.voiceSeconds!.toString().padLeft(2, '0')}',
                     style: const TextStyle(color: Colors.white, fontSize: 13)),
               ]),
+            if (message.quote.isNotEmpty) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(message.quote, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12.5, height: 1.4)),
+              ),
+              const SizedBox(height: 7),
+            ],
             Text(message.text, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.55)),
           ]),
         ),
+        ),
       );
     }
-    return Padding(
+    return GestureDetector(
+      onTap: _isRevealing(index) ? _finishReveal : null,
+      child: Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Align(
@@ -1008,8 +1153,8 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
               borderRadius: BorderRadius.circular(18),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(message.text, style: const TextStyle(fontSize: 15, height: 1.65)),
-              if (message.source.isNotEmpty) ...[
+              Text(_visibleText(message, index), style: const TextStyle(fontSize: 15, height: 1.65)),
+              if (message.source.isNotEmpty && !_isRevealing(index)) ...[
                 const SizedBox(height: 7),
                 Text('${_s('المصدر', 'Source')}: ${message.source}',
                     style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
@@ -1017,9 +1162,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             ]),
           ),
         ),
-        _resultCards(message),
-        _confirmationCard(message),
-        if (message.pdf != null)
+        if (!_isRevealing(index)) _resultCards(message),
+        if (!_isRevealing(index)) _confirmationCard(message),
+        if (message.pdf != null && !_isRevealing(index))
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: OutlinedButton.icon(
@@ -1032,7 +1177,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
               ),
             ),
           ),
-        if (message.options.isNotEmpty)
+        if (message.options.isNotEmpty && !_isRevealing(index))
           Padding(
             padding: const EdgeInsets.only(top: 10),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1043,7 +1188,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
                 ),
             ]),
           ),
-        Row(mainAxisAlignment: _ar ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
+        if (!_isRevealing(index)) Row(mainAxisAlignment: _ar ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
           IconButton(
             tooltip: _s('استمع للرد', 'Listen'),
             onPressed: () => _listen(message, index),
@@ -1059,6 +1204,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           ),
         ]),
       ]),
+      ),
     );
   }
 
@@ -1077,7 +1223,25 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             ),
           );
         }
-        return _messageBubble(_messages[index], index);
+        final message = _messages[index];
+        return Dismissible(
+          key: ValueKey('bot-msg-$index-${message.id ?? message.hashCode}'),
+          direction: DismissDirection.startToEnd,
+          confirmDismiss: (_) async {
+            setState(() => _quote = message);
+            return false;
+          },
+          background: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(color: _blue, shape: BoxShape.circle),
+              child: const Icon(Icons.reply_rounded, color: Colors.white, size: 20),
+            ),
+          ),
+          child: _messageBubble(message, index),
+        );
       },
     );
   }
@@ -1090,6 +1254,26 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_quote != null && !_dictating)
+            Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 9, 6, 9),
+              decoration: BoxDecoration(
+                color: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(children: [
+                const Icon(Icons.reply_rounded, color: _blue, size: 18),
+                const SizedBox(width: 8),
+                Expanded(child: Text(_quote!.text, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.4))),
+                IconButton(
+                  tooltip: _s('إلغاء الاقتباس', 'Cancel quote'),
+                  onPressed: () => setState(() => _quote = null),
+                  icon: const Icon(Icons.close_rounded, size: 19),
+                ),
+              ]),
+            ),
           if (_dictating) _dictationBar(dark) else Row(children: [
             Expanded(child: Container(
               height: 54,

@@ -2098,8 +2098,100 @@ class _PolicyEditorState extends State<PolicyEditor> {
               ],
             ),
           ),
+          _BotSettingsCard(session: widget.session),
         ],
       ),
     );
+  }
+}
+
+/// Beyond Bot settings (dialect + voice), saved on the server for this
+/// admin account and applied to text replies and Gemini voice.
+class _BotSettingsCard extends StatefulWidget {
+  const _BotSettingsCard({required this.session});
+  final Session session;
+  @override
+  State<_BotSettingsCard> createState() => _BotSettingsCardState();
+}
+
+class _BotSettingsCardState extends State<_BotSettingsCard> {
+  String _dialect = 'egyptian';
+  String _voice = 'female';
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final data = await widget.session.api.json('beyond-bot', method: 'POST', body: {'kind': 'settings'});
+      final settings = data is Map ? data['settings'] : null;
+      if (mounted && settings is Map) {
+        setState(() {
+          _dialect = settings['dialect']?.toString() ?? _dialect;
+          _voice = settings['voice']?.toString() ?? _voice;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _save() async {
+    setState(() => _busy = true);
+    try {
+      await widget.session.api.json('beyond-bot', method: 'POST', body: {
+        'kind': 'save_settings',
+        'dialect': _dialect,
+        'voice': _voice,
+      });
+      if (mounted) notify(context, t(context, 'Updated'), error: false);
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _choices(List<(String, String)> options, String value, ValueChanged<String> onPick) {
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      for (final option in options)
+        ChoiceChip(
+          label: Text(t(context, option.$2)),
+          selected: value == option.$1,
+          selectedColor: const Color(0xff0759ea).withValues(alpha: 0.16),
+          onSelected: _busy
+              ? null
+              : (_) {
+                  setState(() => onPick(option.$1));
+                  _save();
+                },
+        ),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    return Panel(children: [
+      Text(t(c, 'Smart assistant'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 14),
+      Text(t(c, 'Assistant dialect'), style: const TextStyle(fontSize: 14)),
+      const SizedBox(height: 8),
+      _choices(
+        const [('egyptian', 'Egyptian'), ('saudi', 'Saudi'), ('fusha', 'Fusha')],
+        _dialect,
+        (value) => _dialect = value,
+      ),
+      const SizedBox(height: 16),
+      Text(t(c, 'Assistant voice'), style: const TextStyle(fontSize: 14)),
+      const SizedBox(height: 8),
+      _choices(
+        const [('male', 'Male voice'), ('female', 'Female voice')],
+        _voice,
+        (value) => _voice = value,
+      ),
+    ]);
   }
 }
