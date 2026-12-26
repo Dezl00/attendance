@@ -322,6 +322,8 @@ const arabic = <String, String>{
   'Listening...': 'بسمعك...',
   'Load older messages': 'تحميل رسائل أقدم',
   'Long press to edit this message': 'اضغط مطولاً لتعديل الرسالة',
+  'Long press for copy and edit': 'اضغط مطولاً للنسخ والتعديل',
+  'Message copied': 'تم نسخ الرسالة',
   'Long reply: I spoke the first part; the rest is written above': 'الرد طويل، نطقت أول جزء منه والباقي مكتوب قدامك',
   'Microphone muted': 'المايك مكتوم',
   'Mute microphone': 'كتم المايك',

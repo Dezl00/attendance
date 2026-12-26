@@ -74,6 +74,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   static const _channel = MethodChannel('beyond/bot_audio');
   static const _events = EventChannel('beyond/bot_audio_events');
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
+  bool _inputFocused = false;
+  int? _bubbleMenuIndex;
   final _scroll = ScrollController();
   final List<_BotMessage> _messages = [];
   StreamSubscription<dynamic>? _eventSub;
@@ -192,6 +195,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _lastConversation = _cachedLastConversation;
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
+    _inputFocus.addListener(() {
+      if (mounted && _inputFocused != _inputFocus.hasFocus) {
+        setState(() => _inputFocused = _inputFocus.hasFocus);
+      }
+    });
     unawaited(_loadLocalSettings());
     unawaited(_loadLastConversation());
     _subscribeEvents();
@@ -218,7 +226,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             }
           }));
         }
-        return;
+        // The same event carries the mic level: falling through (instead
+        // of returning) is what makes the circles pulse with his voice,
+        // including while still connecting.
       }
       if (event['level'] != null) {
         final raw = (event['level'] as num).toDouble().clamp(0.0, 1.0).toDouble();
@@ -343,6 +353,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _revealedNotifier.dispose();
     _dictationSecondsNotifier.dispose();
     _heardNotifier.dispose();
+    _inputFocus.dispose();
     _input.dispose();
     _scroll.dispose();
     unawaited(_channel.invokeMethod('cancelRecording').catchError((_) => null));
@@ -1019,6 +1030,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       }
     });
     try {
+      // Mic first: circles pulse with his voice even while connecting.
+      final micOk = await _channel
+          .invokeMethod<bool>('liveStart')
+          .timeout(const Duration(seconds: 5));
+      if (micOk != true) throw const Failure('beyond_bot_microphone');
+      await _channel.invokeMethod('setMuted', {'muted': false}).catchError((_) => null);
       final minted = await _call({
         'kind': 'live_token',
         'dialect': _dialect,
@@ -1046,14 +1063,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           onError: (_) => _failLive(_s('الاتصال اتقطع', 'Connection dropped')),
           onDone: () {
             if (!_liveStopping && _voiceMode && _voiceState != 'error') {
-              _failLive(_s('الجلسة اتقفلت', 'Session closed'));
+              final code = ws.closeCode;
+              final reason = ws.closeReason ?? '';
+              _failLive(_s(
+                  'الجلسة اتقفلت${code != null ? ' ($code)' : ''}${reason.isNotEmpty ? ': $reason' : ''}',
+                  'Session closed${code != null ? ' ($code)' : ''}${reason.isNotEmpty ? ': $reason' : ''}'));
             }
           });
-      final ok = await _channel
-          .invokeMethod<bool>('liveStart')
-          .timeout(const Duration(seconds: 5));
-      if (ok != true) throw const Failure('beyond_bot_microphone');
-      await _channel.invokeMethod('setMuted', {'muted': false}).catchError((_) => null);
     } catch (error) {
       _failLive(error is Failure && error.code == 'beyond_bot_microphone'
           ? _micError(error, dictation: false)
@@ -2472,6 +2488,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     );
   }
 
+  // Moving suggestion tabs are interactive text: a tap writes the text
+  // into the composer for review/editing; sending stays manual.
+  void _fillInput(String text) {
+    _input.value = TextEditingValue(
+        text: text, selection: TextSelection.collapsed(offset: text.length));
+    _inputFocus.requestFocus();
+  }
+
   Widget _welcome() {
     final suggestions = _frozenSuggestions ?? _localSuggestions();
     final dark = Theme.of(context).brightness == Brightness.dark;
@@ -2511,11 +2535,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
     final rowA = <Widget>[
       for (var i = 0; i < suggestions.length; i++)
-        chip(suggestions[i], i, () => _sendText(suggestions[i])),
+        chip(suggestions[i], i, () => _fillInput(suggestions[i])),
       chip(t(context, "Today's attendance summary"), 4,
-          () => _sendText(t(context, "Today's attendance summary"))),
+          () => _fillInput(t(context, "Today's attendance summary"))),
       chip(_s('سيارات الشركة', 'Company vehicles'), 5,
-          () => _sendText(_s('كم عدد السيارات؟', 'How many vehicles?'))),
+          () => _fillInput(_s('سيارات الشركة', 'Company vehicles'))),
     ];
     // Quick counts stay in one row (row B), answered from SQL directly.
     final quick = <(String, String)>[
@@ -2525,17 +2549,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     ];
     final rowB = <Widget>[
       for (var i = 0; i < quick.length; i++)
-        chip(quick[i].$2, i + 2, () => _quickCount(quick[i].$1, quick[i].$2)),
+        chip(quick[i].$2, i + 2, () => _fillInput(quick[i].$2)),
       chip(_s('حضور المشاريع', 'Project attendance'), 5,
-          () => _sendText(_s('حضور المشاريع النهارده', 'Project attendance today'))),
+          () => _fillInput(_s('حضور المشاريع', 'Project attendance'))),
       chip(_s('غياب النهارده', "Today's absence"), 3,
-          () => _sendText(_s('مين غائب النهارده؟', 'Who is absent today?'))),
+          () => _fillInput(_s('غياب النهارده', "Today's absence"))),
       chip(t(context, 'Pending correction requests'), 4,
-          () => _sendText(t(context, 'Pending correction requests'))),
+          () => _fillInput(t(context, 'Pending correction requests'))),
     ];
     return Column(children: [
       Expanded(
-        child: Center(
+        child: Align(
+          alignment: const Alignment(0, -0.55),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(_s('أهلاً بيك،', 'Welcome,'),
                 textAlign: TextAlign.center,
@@ -2551,10 +2576,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     height: 1.4,
                     fontWeight: FontWeight.w700,
                     color: _refBlue)),
-            const SizedBox(height: 22),
-            _MarqueeRow(chips: rowA, seconds: 24),
-            const SizedBox(height: 8),
-            _MarqueeRow(chips: rowB, seconds: 28, reverse: true),
+            // No gap before the rows (Mohamed: remove it entirely).
+            // Rows touch both screen edges: cancel the 18px page padding.
+            OverflowBox(
+              maxWidth: MediaQuery.sizeOf(context).width,
+              child: SizedBox(
+                width: MediaQuery.sizeOf(context).width,
+                child: Column(children: [
+                  _MarqueeRow(chips: rowA, seconds: 24),
+                  const SizedBox(height: 8),
+                  _MarqueeRow(chips: rowB, seconds: 28, reverse: true),
+                ]),
+              ),
+            ),
           ]),
         ),
       ),
@@ -2641,12 +2675,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (message.mine) {
       return Semantics(
-        hint: t(context, 'Long press to edit this message'),
+        hint: t(context, 'Long press for copy and edit'),
         child: GestureDetector(
-        onLongPress: () => _editMessage(message, index),
-        child: Align(
-        alignment: _ar ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
-        child: Container(
+        onLongPress: () => setState(() => _bubbleMenuIndex = _bubbleMenuIndex == index ? null : index),
+        child: Column(
+        crossAxisAlignment: _ar ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+        children: [
+        Container(
           constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
           margin: const EdgeInsets.only(bottom: 14),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
@@ -2680,7 +2715,37 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             Text(message.text, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.55)),
           ]),
         ),
-        ),
+        if (_bubbleMenuIndex == index)
+          Container(
+            margin: const EdgeInsets.only(bottom: 14),
+            decoration: BoxDecoration(
+              color: dark ? scheme.surfaceContainerHighest : Colors.white,
+              border: Border.all(color: _refBorder(context)),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: () async {
+                  setState(() => _bubbleMenuIndex = null);
+                  await Clipboard.setData(ClipboardData(text: message.text));
+                  if (mounted) notify(context, t(context, 'Message copied'), error: false);
+                },
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                label: Text(t(context, 'Copy')),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                onPressed: () {
+                  setState(() => _bubbleMenuIndex = null);
+                  _editMessage(message, index);
+                },
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                label: Text(t(context, 'Edit')),
+              ),
+            ]),
+          ),
+        ]),
         ),
       );
     }
@@ -2830,7 +2895,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 22),
+        padding: const EdgeInsets.fromLTRB(0, 8, 0, 10),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (_quote != null && !_dictating)
             Container(
@@ -2867,6 +2932,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 Expanded(
                     child: TextField(
                   controller: _input,
+                  focusNode: _inputFocus,
                   minLines: 1,
                   maxLines: 1,
                   textInputAction: TextInputAction.send,
@@ -2987,7 +3053,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               valueListenable: _heardNotifier,
               builder: (context, heard, _) => Text(
                 _voiceReplyText.isNotEmpty &&
-                        (_voiceState == 'speaking' || _voiceState == 'listening')
+                        (_voiceState == 'speaking' || _voiceState == 'listening' || _voiceState == 'error')
                     ? _voiceReplyText
                     : _voiceState == 'listening' && !_muted
                         ? (heard.isNotEmpty
@@ -3002,6 +3068,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               ),
             ),
           ),
+          if (_voiceState == 'error') ...[
+            FilledButton.icon(
+              onPressed: () => unawaited(_startLive()),
+              style: FilledButton.styleFrom(
+                  backgroundColor: _blue, foregroundColor: Colors.white,
+                  elevation: 0, minimumSize: const Size(0, 50),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
+              icon: const Icon(Icons.refresh_rounded),
+              label: Text(_s('إعادة المحاولة', 'Retry')),
+            ),
+            const SizedBox(height: 16),
+          ],
           const Spacer(),
           if (_liveConfirmation != null) ...[
             Container(
@@ -3095,19 +3173,28 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       child: _voiceMode
           ? Scaffold(body: _voiceScreen())
           : Scaffold(
+      resizeToAvoidBottomInset: true,
       body: SafeArea(
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
           child: Column(children: [
-            _header(chat: _messages.isNotEmpty),
-            const SizedBox(height: 16),
-            _lastConversationSlot(),
-            if (_messages.isEmpty) const SizedBox(height: 16),
+            // Focusing the composer hides everything else (header, last
+            // conversation, welcome title and moving tabs) at once.
+            if (!_inputFocused) ...[
+              _header(chat: _messages.isNotEmpty),
+              const SizedBox(height: 16),
+              _lastConversationSlot(),
+              if (_messages.isEmpty) const SizedBox(height: 16),
+            ],
             Expanded(
               child: Stack(children: [
                 Positioned.fill(
-                    child: _messages.isEmpty ? _welcome() : _chat()),
+                    child: _messages.isEmpty
+                        ? (_inputFocused
+                            ? const SizedBox.shrink()
+                            : _welcome())
+                        : _chat()),
                 if (_messages.isNotEmpty)
                   Positioned(
                     left: 0,
@@ -3150,10 +3237,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   ),
               ]),
             ),
+            // Composer lives in the body (not bottomNavigationBar, which
+            // the keyboard covered inside the shell): with
+            // resizeToAvoidBottomInset it always sits above the keyboard.
+            _composer(),
           ]),
         ),
       ),
-      bottomNavigationBar: _composer(),
           ),
     );
   }

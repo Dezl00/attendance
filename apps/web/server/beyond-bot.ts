@@ -1009,11 +1009,21 @@ function geminiKeys(): string[] {
 // pool with remembered state. With fewer than four keys the pools share
 // safely instead of failing: 1 key serves both, 2 keys split one/one,
 // 3 keys give voice the first two and text the last one.
+function keyPools(scope: "text" | "tts" | "live", total: number): { primary: number[]; fallback: number[] } {
+  const all = Array.from({ length: total }, (_, i) => i);
+  if (total <= 1) return { primary: all, fallback: [] };
+  const primary = total === 2 ? (scope === "text" ? [1] : [0])
+    : total === 3 ? (scope === "text" ? [2] : [0, 1])
+    : scope === "text" ? [total - 2, total - 1] : [0, 1];
+  // Mohamed's split stays the preference, but a dead pool must never mean
+  // "unavailable" while the other pool holds a working key (live logs
+  // 2026-12-26: text keys 3+4 both 401, voice key 1 401, key 2 working):
+  // the other pool is tried only after every primary key fails.
+  return { primary, fallback: all.filter(i => !primary.includes(i)) };
+}
 function keyPoolIndices(scope: "text" | "tts" | "live", total: number): number[] {
-  if (total <= 1) return [0];
-  if (total === 2) return scope === "text" ? [1] : [0];
-  if (total === 3) return scope === "text" ? [2] : [0, 1];
-  return scope === "text" ? [total - 2, total - 1] : [0, 1];
+  const { primary, fallback } = keyPools(scope, total);
+  return [...primary, ...fallback];
 }
 
 // Google closed the 2.5 family to new users (live 404 on 2026-12-26:
@@ -1069,11 +1079,11 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(1_000, timeoutMs);
   const allKeys = geminiKeys();
-  const pool = keyPoolIndices(scope, allKeys.length);
+  const { primary, fallback } = keyPools(scope, allKeys.length);
   const nowMs = Date.now();
   const lastGood = lastGoodKeyIndex[scope] ?? -1;
-  const startPos = Math.max(0, pool.indexOf(lastGood));
-  const order = pool.map((_, i) => pool[(startPos + i) % pool.length] as number);
+  const startPos = Math.max(0, primary.indexOf(lastGood));
+  const order = [...primary.map((_, i) => primary[(startPos + i) % primary.length] as number), ...fallback];
   const cooledAt = (i: number) => Math.max(keyCooldownUntil.get(`${scope}:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0);
   const fresh = order.filter(i => cooledAt(i) <= nowMs).map(i => allKeys[i] as string);
   const cooled = order.filter(i => cooledAt(i) > nowMs).map(i => allKeys[i] as string);
@@ -2279,13 +2289,14 @@ function liveSetup(locale: string, settings: BotSettings) {
 async function mintLiveToken(locale: string, settings: BotSettings) {
   const setup = liveSetup(locale, settings);
   const allKeys = geminiKeys();
-  const pool = keyPoolIndices("live", allKeys.length);
+  const { primary, fallback } = keyPools("live", allKeys.length);
   const nowMs = Date.now();
   const cooled = (i: number) => Math.max(
     keyCooldownUntil.get(`live:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0) > nowMs;
   const lastGood = lastGoodKeyIndex.live ?? -1;
-  const startPos = Math.max(0, pool.indexOf(lastGood));
-  const rotated = pool.map((_, i) => pool[(startPos + i) % pool.length] as number);
+  const startPos = Math.max(0, primary.indexOf(lastGood));
+  const rotatedPrimary = primary.map((_, i) => primary[(startPos + i) % primary.length] as number);
+  const rotated = [...rotatedPrimary, ...fallback];
   const order = [...rotated.filter(i => !cooled(i)), ...rotated.filter(i => cooled(i))];
   let lastStatus = 0;
   for (const index of order) {
