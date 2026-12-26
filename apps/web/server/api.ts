@@ -12,6 +12,7 @@ import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
+import { beyondBot } from "./beyond-bot";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const persistentSessionAge=2_147_000_000;
@@ -457,6 +458,18 @@ export async function dispatch(req:Request,parts:string[]) {
     if(req.method==="POST" && path==="backup/run"){
       const {runBackup}=await import("./backup");
       return json(await runBackup(req));
+    }
+    if(req.method==="POST" && path==="beyond-bot"){
+      await ensureNotificationSchema();
+      const auth=await (await store()).transaction(async db=>authenticate(db,req,true));
+      admin(auth);
+      const execute=async(method:string,operationPath:string,query:Record<string,string>,operationBody:Record<string,unknown>)=>{
+        const url=new URL(`/api/v1/${operationPath}`,req.url);
+        for(const [key,value] of Object.entries(query))url.searchParams.set(key,value);
+        const synthetic=new Request(url,{method,headers:req.headers});
+        return (await store()).transaction(async db=>data(db,await authenticate(db,synthetic,method!=="GET"),synthetic,operationPath.split("/"),operationBody));
+      };
+      return json(await beyondBot(auth,body,execute));
     }
     if(["policy","planning","payroll","saved-reports","attendance","exceptions","reports","adjustments","leave-rules","vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
     if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();

@@ -1,0 +1,955 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:pdfx/pdfx.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../data/api.dart';
+import '../data/session.dart';
+import '../i18n.dart';
+import 'common.dart';
+
+const _blue = Color(0xff0759ea);
+
+class _BotMessage {
+  _BotMessage({
+    required this.mine,
+    required this.text,
+    this.source = '',
+    this.cards = const [],
+    this.confirmation,
+    this.pdf,
+    this.options = const [],
+    this.audioData,
+    this.voiceSeconds,
+  });
+  final bool mine;
+  final String text;
+  final String source;
+  final List<dynamic> cards;
+  Json? confirmation;
+  final Json? pdf;
+  final List<dynamic> options;
+  String? audioData;
+  final int? voiceSeconds;
+  bool handled = false;
+}
+
+class BeyondBotPage extends StatefulWidget implements OwnPageHeader {
+  const BeyondBotPage({super.key, required this.session});
+  final Session session;
+  @override
+  State<BeyondBotPage> createState() => _BeyondBotPageState();
+}
+
+class _BeyondBotPageState extends State<BeyondBotPage> {
+  static const _channel = MethodChannel('beyond/bot_audio');
+  static const _events = EventChannel('beyond/bot_audio_events');
+  final _input = TextEditingController();
+  final _scroll = ScrollController();
+  final List<_BotMessage> _messages = [];
+  StreamSubscription<dynamic>? _eventSub;
+  bool _loading = false;
+  bool _voiceMode = false;
+  bool _recording = false;
+  bool _muted = false;
+  bool _speaking = false;
+  String _voiceState = 'listening';
+  String _liveTranscript = '';
+  double _level = 0;
+  int? _playingIndex;
+  List<String> _suggestions = const [];
+
+  bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  String _s(String ar, String en) => _ar ? ar : en;
+
+  @override
+  void initState() {
+    super.initState();
+    _eventSub = _events.receiveBroadcastStream().listen((event) {
+      if (!mounted || event is! Map) return;
+      setState(() {
+        if (event['transcript'] != null) _liveTranscript = event['transcript'].toString();
+        if (event['level'] != null) _level = (event['level'] as num).toDouble().clamp(0, 1);
+      });
+    }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    _eventSub?.cancel();
+    _input.dispose();
+    _scroll.dispose();
+    unawaited(_channel.invokeMethod('cancelRecording').catchError((_) => null));
+    unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
+    super.dispose();
+  }
+
+  void _toBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(_scroll.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
+      }
+    });
+  }
+
+  List<Json> _history() => _messages
+      .where((message) => message.text.trim().isNotEmpty)
+      .toList()
+      .reversed
+      .take(10)
+      .toList()
+      .reversed
+      .map((message) => {'role': message.mine ? 'user' : 'model', 'text': message.text})
+      .toList();
+
+  Future<Json> _call(Json body) async {
+    final result = await widget.session.api.json('beyond-bot', method: 'POST', body: {
+      'locale': _ar ? 'ar' : 'en',
+      ...body,
+    });
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  _BotMessage _fromResponse(Json data) {
+    final suggestions = data['suggestions'];
+    if (suggestions is List) {
+      _suggestions = suggestions.map((item) => item.toString()).toList();
+    }
+    return _BotMessage(
+      mine: false,
+      text: data['reply']?.toString() ?? '',
+      source: data['source']?.toString() ?? '',
+      cards: data['cards'] is List ? data['cards'] as List : const [],
+      confirmation: data['confirmation'] is Map
+          ? Map<String, dynamic>.from(data['confirmation'] as Map)
+          : null,
+      pdf: data['pdf'] is Map ? Map<String, dynamic>.from(data['pdf'] as Map) : null,
+      options: data['options'] is List ? data['options'] as List : const [],
+      audioData: data['audio'] is Map ? (data['audio'] as Map)['data']?.toString() : null,
+    );
+  }
+
+  Future<void> _sendText(String raw) async {
+    final text = raw.trim();
+    if (text.isEmpty || _loading) return;
+    _input.clear();
+    final history = _history();
+    setState(() {
+      _messages.add(_BotMessage(mine: true, text: text));
+      _loading = true;
+    });
+    _toBottom();
+    try {
+      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false});
+      if (!mounted) return;
+      setState(() => _messages.add(_fromResponse(data)));
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _toBottom();
+    }
+  }
+
+  Future<void> _confirm(_BotMessage message, bool confirm) async {
+    final id = message.confirmation?['id']?.toString();
+    if (id == null || _loading) return;
+    setState(() => _loading = true);
+    try {
+      final data = await _call({
+        'kind': confirm ? 'confirm' : 'cancel',
+        'confirmation_id': id,
+      });
+      if (!mounted) return;
+      setState(() {
+        message.handled = true;
+        _messages.add(_fromResponse(data));
+      });
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _toBottom();
+    }
+  }
+
+  Future<void> _playData(String data, {int? index}) async {
+    setState(() {
+      _speaking = true;
+      _playingIndex = index;
+      if (_voiceMode) _voiceState = 'speaking';
+    });
+    try {
+      await _channel.invokeMethod('playAudio', {'data': data});
+    } catch (_) {
+      if (mounted) notify(context, _s('تعذر تشغيل الصوت', 'Could not play audio'));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _speaking = false;
+          _playingIndex = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _listen(_BotMessage message, int index) async {
+    if (_speaking) {
+      await _channel.invokeMethod('stopAudio').catchError((_) => null);
+      return;
+    }
+    if (message.audioData != null) {
+      await _playData(message.audioData!, index: index);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final data = await _call({'kind': 'speak', 'text': message.text});
+      final audio = data['audio'];
+      if (audio is Map && audio['data'] != null) {
+        message.audioData = audio['data'].toString();
+        if (mounted) setState(() => _loading = false);
+        await _playData(message.audioData!, index: index);
+      } else if (mounted) {
+        notify(context, _s('الصوت غير متاح دلوقتي، الرد مكتوب قدامك', 'Voice is unavailable right now; the reply is written above'));
+      }
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openPdf(Json pdf) async {
+    setState(() => _loading = true);
+    try {
+      final rawQuery = pdf['query'] is Map ? pdf['query'] as Map : const {};
+      final query = rawQuery.map((key, value) => MapEntry(key.toString(), value.toString()));
+      final bytes = await widget.session.api.request('reports', query: query);
+      if (!mounted) return;
+      await Navigator.of(context).push(MaterialPageRoute(
+        builder: (_) => _BotPdfPreview(
+          bytes: Uint8List.fromList(bytes),
+          name: pdf['file_name']?.toString() ?? 'Beyond-Attendance.pdf',
+        ),
+      ));
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _startVoice() async {
+    setState(() {
+      _voiceMode = true;
+      _voiceState = 'listening';
+      _liveTranscript = '';
+      _muted = false;
+    });
+    await _startRecording();
+  }
+
+  Future<void> _startRecording() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('startRecording', {'locale': _ar ? 'ar-EG' : 'en-US'});
+      if (!mounted) return;
+      if (ok != true) throw const Failure('beyond_bot_microphone');
+      setState(() {
+        _recording = true;
+        _voiceState = 'listening';
+        _liveTranscript = '';
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _voiceMode = false;
+        _recording = false;
+      });
+      notify(context, error is Failure && error.code == 'beyond_bot_microphone'
+          ? _s('اسمح باستخدام المايك عشان تتكلم مع بيوند بوت', 'Allow microphone access to talk to Beyond Bot')
+          : issue(context, error));
+    }
+  }
+
+  Future<void> _stopAndSendVoice() async {
+    if (_speaking) {
+      await _channel.invokeMethod('stopAudio').catchError((_) => null);
+      return;
+    }
+    if (!_recording || _loading) return;
+    setState(() {
+      _recording = false;
+      _voiceState = 'thinking';
+      _loading = true;
+    });
+    try {
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>('stopRecording');
+      final path = result?['path']?.toString();
+      final seconds = (result?['duration'] as num?)?.round() ?? 0;
+      if (path == null) throw const Failure('beyond_bot_no_speech');
+      final bytes = await File(path).readAsBytes();
+      final data = await _call({
+        'kind': 'chat',
+        'history': _history(),
+        'speak': true,
+        'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
+      });
+      if (!mounted) return;
+      final transcript = data['transcript']?.toString() ?? _liveTranscript;
+      final reply = _fromResponse(data);
+      setState(() {
+        if (transcript.trim().isNotEmpty) {
+          _messages.add(_BotMessage(mine: true, text: transcript, voiceSeconds: seconds));
+        }
+        _messages.add(reply);
+        _loading = false;
+      });
+      _toBottom();
+      if (reply.audioData != null && _voiceMode) {
+        await _playData(reply.audioData!);
+      }
+      if (mounted && _voiceMode) {
+        await _startRecording();
+        if (_muted) {
+          await _channel.invokeMethod('setMuted', {'muted': true}).catchError((_) => null);
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        notify(context, issue(context, error));
+        if (_voiceMode) {
+          await _startRecording();
+          if (_muted) {
+            await _channel.invokeMethod('setMuted', {'muted': true}).catchError((_) => null);
+          }
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _closeVoice({required bool keyboard}) async {
+    if (_recording) {
+      await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+    }
+    await _channel.invokeMethod('stopAudio').catchError((_) => null);
+    if (!mounted) return;
+    setState(() {
+      _voiceMode = false;
+      _recording = false;
+      _speaking = false;
+    });
+    if (keyboard && _liveTranscript.trim().isNotEmpty) {
+      _input.text = _liveTranscript.trim();
+    }
+  }
+
+  Widget _logo(double size) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.14),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xff203651) : const Color(0xffedf3ff),
+        borderRadius: BorderRadius.circular(size * 0.32),
+      ),
+      child: Image.asset('assets/brand/mark.png', fit: BoxFit.contain),
+    );
+  }
+
+  Widget _header({required bool chat}) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      decoration: chat
+          ? BoxDecoration(border: Border(bottom: BorderSide(color: scheme.outlineVariant)))
+          : null,
+      child: Row(children: [
+        IconButton(
+          tooltip: _s('رجوع', 'Back'),
+          onPressed: () => Navigator.pop(context),
+          icon: Icon(_ar ? Icons.chevron_right : Icons.chevron_left),
+          style: IconButton.styleFrom(
+            minimumSize: const Size(44, 44),
+            side: BorderSide(color: scheme.outlineVariant),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        const SizedBox(width: 12),
+        if (chat) ...[_logo(40), const SizedBox(width: 10)],
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_s('بيوند بوت', 'Beyond Bot'),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          if (chat)
+            Text(_loading ? _s('بيفكر...', 'Thinking...') : _s('جاهز', 'Ready'),
+                style: const TextStyle(fontSize: 12, color: _blue)),
+        ])),
+        if (!chat)
+          IconButton(
+            tooltip: _s('محادثة جديدة', 'New conversation'),
+            onPressed: _messages.isEmpty ? null : () => setState(_messages.clear),
+            icon: const Icon(Icons.history_rounded),
+            style: IconButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              side: BorderSide(color: scheme.outlineVariant),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+      ]),
+    );
+  }
+
+  Widget _welcome() {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final suggestions = _suggestions.isNotEmpty
+        ? _suggestions
+        : [
+            _s('مين اتأخر النهارده؟', 'Who is late today?'),
+            _s('تقرير حضور المشروع', 'Project attendance report'),
+            _s('مواعيد تغيير الزيت الجاية', 'Upcoming oil changes'),
+            _s('عربية كل موظف', "Each employee's vehicle"),
+          ];
+    const icons = [Icons.schedule_rounded, Icons.bar_chart_rounded, Icons.water_drop_outlined, Icons.directions_car_outlined];
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
+      children: [
+        Align(alignment: AlignmentDirectional.centerStart, child: _logo(60)),
+        const SizedBox(height: 18),
+        Text(_s('أهلاً بيك، أنا بيوند بوت', 'Hello, I am Beyond Bot'),
+            style: const TextStyle(fontSize: 28, height: 1.4, fontWeight: FontWeight.w700)),
+        Text(_s('أقدر أساعدك في إيه؟', 'How can I help?'),
+            style: const TextStyle(fontSize: 28, height: 1.4, fontWeight: FontWeight.w700, color: _blue)),
+        const SizedBox(height: 10),
+        Text(_s('اسأل عن الحضور أو المشاريع أو سيارات الشركة، بالكتابة أو بالصوت.',
+                'Ask about attendance, projects, or company vehicles, by text or voice.'),
+            style: TextStyle(fontSize: 15, height: 1.7, color: muted)),
+        const SizedBox(height: 28),
+        Text(_s('اقتراحات سريعة', 'Quick suggestions'),
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: muted)),
+        const SizedBox(height: 12),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.45,
+          children: [
+            for (var i = 0; i < suggestions.length && i < 4; i++)
+              OutlinedButton(
+                onPressed: _loading ? null : () => _sendText(suggestions[i]),
+                style: OutlinedButton.styleFrom(
+                  alignment: AlignmentDirectional.centerStart,
+                  padding: const EdgeInsets.all(16),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Icon(icons[i], color: _blue, size: 24),
+                  const SizedBox(height: 10),
+                  Text(suggestions[i], style: TextStyle(fontSize: 14, height: 1.45, color: Theme.of(context).colorScheme.onSurface)),
+                ]),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _resultCards(_BotMessage message) {
+    if (message.cards.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Column(children: [
+      for (final rawCard in message.cards)
+        if (rawCard is Map)
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            decoration: BoxDecoration(
+              border: Border.all(color: scheme.outlineVariant),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if ((rawCard['title']?.toString() ?? '').isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(rawCard['title'].toString(),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                ),
+              for (final rawRow in (rawCard['rows'] as List? ?? const []))
+                if (rawRow is Map)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                    child: Row(children: [
+                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(rawRow['title']?.toString() ?? '',
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
+                        if ((rawRow['subtitle']?.toString() ?? '').isNotEmpty)
+                          Text(rawRow['subtitle'].toString(),
+                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                      ])),
+                      if ((rawRow['value']?.toString() ?? '').isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? const Color(0xff203651)
+                                : const Color(0xffeff6ff),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(rawRow['value'].toString(),
+                              style: const TextStyle(fontSize: 13, color: _blue)),
+                        ),
+                    ]),
+                  ),
+            ]),
+          ),
+    ]);
+  }
+
+  Widget _confirmationCard(_BotMessage message) {
+    final confirmation = message.confirmation;
+    if (confirmation == null) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    final danger = confirmation['danger'] == true;
+    final details = confirmation['details'] is List ? confirmation['details'] as List : const [];
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        border: Border.all(color: danger ? scheme.error : _blue),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text(_s('راجع العملية قبل التنفيذ', 'Review before executing'),
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text(confirmation['title']?.toString() ?? '', style: const TextStyle(fontSize: 14, height: 1.55)),
+        if (details.isNotEmpty) const SizedBox(height: 12),
+        for (final raw in details)
+          if (raw is Map)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SizedBox(width: 104, child: Text(raw['label']?.toString() ?? '',
+                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))),
+                Expanded(child: Text(raw['before']?.toString() ?? '—',
+                    style: const TextStyle(fontSize: 13))),
+                const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.arrow_forward_rounded, size: 16)),
+                Expanded(child: Text(raw['after']?.toString() ?? '—',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+              ]),
+            ),
+        const SizedBox(height: 8),
+        if (message.handled)
+          Text(_s('تم التعامل مع العملية دي', 'This operation was handled'),
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13))
+        else
+          Row(children: [
+            Expanded(child: FilledButton(
+              onPressed: _loading ? null : () => _confirm(message, true),
+              style: FilledButton.styleFrom(
+                backgroundColor: danger ? scheme.error : _blue,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                minimumSize: const Size(0, 50),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              child: Text(_s('تأكيد التنفيذ', 'Confirm')),
+            )),
+            const SizedBox(width: 10),
+            Expanded(child: OutlinedButton(
+              onPressed: _loading ? null : () => _confirm(message, false),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 50),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+              child: Text(_s('إلغاء', 'Cancel')),
+            )),
+          ]),
+      ]),
+    );
+  }
+
+  Widget _messageBubble(_BotMessage message, int index) {
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    if (message.mine) {
+      return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: Container(
+          constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
+          margin: const EdgeInsets.only(bottom: 14),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          decoration: const BoxDecoration(
+            color: _blue,
+            borderRadius: BorderRadiusDirectional.only(
+              topStart: Radius.circular(6), topEnd: Radius.circular(18),
+              bottomStart: Radius.circular(18), bottomEnd: Radius.circular(18),
+            ),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (message.voiceSeconds != null)
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.mic_rounded, color: Colors.white, size: 18),
+                const SizedBox(width: 6),
+                Text('0:${message.voiceSeconds!.toString().padLeft(2, '0')}',
+                    style: const TextStyle(color: Colors.white, fontSize: 13)),
+              ]),
+            Text(message.text, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.55)),
+          ]),
+        ),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Container(
+            constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.9),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(message.text, style: const TextStyle(fontSize: 15, height: 1.65)),
+              if (message.source.isNotEmpty) ...[
+                const SizedBox(height: 7),
+                Text('${_s('المصدر', 'Source')}: ${message.source}',
+                    style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
+              ],
+            ]),
+          ),
+        ),
+        _resultCards(message),
+        _confirmationCard(message),
+        if (message.pdf != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: OutlinedButton.icon(
+              onPressed: _loading ? null : () => _openPdf(message.pdf!),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
+              label: Text(_s('عرض الـPDF', 'Open PDF')),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 50),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              ),
+            ),
+          ),
+        if (message.options.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final option in message.options)
+                ActionChip(
+                  label: Text(option.toString()),
+                  onPressed: _loading ? null : () => _sendText(option.toString()),
+                ),
+            ]),
+          ),
+        Row(children: [
+          IconButton(
+            tooltip: _s('استمع للرد', 'Listen'),
+            onPressed: () => _listen(message, index),
+            icon: Icon(_playingIndex == index && _speaking ? Icons.stop_rounded : Icons.volume_up_outlined),
+          ),
+          IconButton(
+            tooltip: _s('نسخ', 'Copy'),
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: message.text));
+              if (mounted) notify(context, _s('اتنسخ الرد', 'Reply copied'), error: false);
+            },
+            icon: const Icon(Icons.copy_outlined),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _chat() {
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+      itemCount: _messages.length + (_loading ? 1 : 0),
+      itemBuilder: (context, index) {
+        if (index == _messages.length) {
+          return const Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: 16),
+              child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3, color: _blue)),
+            ),
+          );
+        }
+        return _messageBubble(_messages[index], index);
+      },
+    );
+  }
+
+  Widget _composer() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    final chips = _messages.isEmpty
+        ? const <String>[]
+        : [
+            _s('مين غايب؟', 'Who is absent?'),
+            _s('ملخص الأسبوع', 'Weekly summary'),
+            _s('صدّر PDF', 'Export PDF'),
+          ];
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (chips.isNotEmpty)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final chip in chips)
+                  ActionChip(
+                    label: Text(chip),
+                    onPressed: _loading ? null : () => _sendText(chip),
+                    backgroundColor: dark ? const Color(0xff203651) : const Color(0xffeff6ff),
+                    side: BorderSide(color: dark ? const Color(0xff364256) : const Color(0xffbfdbfe)),
+                    labelStyle: const TextStyle(color: _blue, fontSize: 13),
+                  ),
+              ]),
+            ),
+          if (chips.isNotEmpty) const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: Container(
+              height: 54,
+              decoration: BoxDecoration(
+                color: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
+                borderRadius: BorderRadius.circular(27),
+              ),
+              child: TextField(
+                controller: _input,
+                minLines: 1,
+                maxLines: 1,
+                textInputAction: TextInputAction.send,
+                onSubmitted: _sendText,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  hintText: _messages.isEmpty ? _s('اكتب سؤالك هنا...', 'Type your question...') : _s('اكتب رسالتك...', 'Type your message...'),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                ),
+              ),
+            )),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 54,
+              height: 54,
+              child: FilledButton(
+                onPressed: _loading
+                    ? null
+                    : () => _input.text.trim().isEmpty ? _startVoice() : _sendText(_input.text),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _blue,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: EdgeInsets.zero,
+                  shape: const CircleBorder(),
+                ),
+                child: Icon(_input.text.trim().isEmpty ? Icons.mic_rounded : Icons.arrow_upward_rounded, size: 24),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Widget _voice() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final status = _voiceState == 'speaking'
+        ? _s('بيوند بوت بيتكلم...', 'Beyond Bot is speaking...')
+        : _voiceState == 'thinking'
+            ? _s('بيفكر...', 'Thinking...')
+            : _muted
+                ? _s('المايك مكتوم', 'Microphone muted')
+                : _s('بسمعك...', 'Listening...');
+    final scale = MediaQuery.disableAnimationsOf(context) ? 1.0 : 1 + _level * 0.08;
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
+        child: Column(children: [
+          Row(children: [
+            IconButton(
+              tooltip: _s('إغلاق', 'Close'),
+              onPressed: () => _closeVoice(keyboard: false),
+              icon: const Icon(Icons.close_rounded),
+              style: IconButton.styleFrom(
+                minimumSize: const Size(44, 44),
+                side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+            Expanded(child: Text(_s('المحادثة الصوتية', 'Voice conversation'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+            const SizedBox(width: 44),
+          ]),
+          const Spacer(),
+          Transform.scale(
+            scale: scale,
+            child: Container(
+              width: 240,
+              height: 240,
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xff16283f) : const Color(0xffeff6ff),
+                shape: BoxShape.circle,
+              ),
+              child: Center(child: Container(
+                width: 180,
+                height: 180,
+                decoration: BoxDecoration(
+                  color: dark ? const Color(0xff203651) : const Color(0xffdbeafe),
+                  shape: BoxShape.circle,
+                ),
+                child: Center(child: Container(
+                  width: 120,
+                  height: 120,
+                  padding: const EdgeInsets.all(24),
+                  decoration: const BoxDecoration(color: _blue, shape: BoxShape.circle),
+                  child: Image.asset('assets/brand/mark.png', fit: BoxFit.contain),
+                )),
+              )),
+            ),
+          ),
+          const SizedBox(height: 36),
+          Text(status, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 76,
+            child: Text(
+              _liveTranscript.isEmpty ? '' : '«$_liveTranscript»',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 17, height: 1.7, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+          ),
+          const Spacer(),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            SizedBox(width: 58, height: 58, child: FilledButton.tonal(
+              onPressed: () => _closeVoice(keyboard: true),
+              style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
+              child: const Icon(Icons.keyboard_outlined),
+            )),
+            const SizedBox(width: 28),
+            SizedBox(width: 80, height: 80, child: FilledButton(
+              onPressed: _voiceState == 'thinking' ? null : _stopAndSendVoice,
+              style: FilledButton.styleFrom(
+                backgroundColor: _blue, foregroundColor: Colors.white,
+                padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0,
+              ),
+              child: Icon(_speaking ? Icons.stop_rounded : Icons.stop_rounded, size: 30),
+            )),
+            const SizedBox(width: 28),
+            SizedBox(width: 58, height: 58, child: FilledButton.tonal(
+              onPressed: () async {
+                final next = !_muted;
+                await _channel.invokeMethod('setMuted', {'muted': next}).catchError((_) => null);
+                if (mounted) setState(() => _muted = next);
+              },
+              style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
+              child: Icon(_muted ? Icons.mic_off_outlined : Icons.mic_none_rounded),
+            )),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_voiceMode) {
+      return Scaffold(body: _voice());
+    }
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Column(children: [
+          _header(chat: _messages.isNotEmpty),
+          Expanded(child: _messages.isEmpty ? _welcome() : _chat()),
+          _composer(),
+        ]),
+      ),
+    );
+  }
+}
+
+class _BotPdfPreview extends StatefulWidget {
+  const _BotPdfPreview({required this.bytes, required this.name});
+  final Uint8List bytes;
+  final String name;
+  @override
+  State<_BotPdfPreview> createState() => _BotPdfPreviewState();
+}
+
+class _BotPdfPreviewState extends State<_BotPdfPreview> {
+  late final PdfControllerPinch _controller =
+      PdfControllerPinch(document: PdfDocument.openData(widget.bytes));
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      appBar: AppBar(
+        elevation: 0,
+        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        title: Text(ar ? 'معاينة الطباعة' : 'Print preview'),
+      ),
+      body: PdfViewPinch(controller: _controller),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+          child: Row(children: [
+            Expanded(child: FilledButton(
+              onPressed: () => FilePicker.saveFile(fileName: widget.name, bytes: widget.bytes),
+              style: FilledButton.styleFrom(
+                backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0,
+                minimumSize: const Size(0, 52),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+              ),
+              child: Text(ar ? 'حفظ' : 'Save'),
+            )),
+            const SizedBox(width: 10),
+            Expanded(child: FilledButton.tonal(
+              onPressed: () => SharePlus.instance.share(ShareParams(
+                files: [XFile.fromData(widget.bytes, mimeType: 'application/pdf')],
+                fileNameOverrides: [widget.name],
+              )),
+              style: FilledButton.styleFrom(
+                elevation: 0,
+                backgroundColor: dark
+                    ? Theme.of(context).colorScheme.surfaceContainerHighest
+                    : const Color(0xfff0f2f5),
+                minimumSize: const Size(0, 52),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+              ),
+              child: Text(ar ? 'مشاركة' : 'Share'),
+            )),
+          ]),
+        ),
+      ),
+    );
+  }
+}

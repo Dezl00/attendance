@@ -10,6 +10,10 @@
 	<string>Beyond Attendance uses the camera when you choose to capture an image to attach to a work request.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Beyond Attendance accesses your photo library when you choose an image to attach to a work request.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Beyond Bot uses the microphone when you choose to ask a question by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Beyond Bot uses speech recognition to show your voice question as text while you speak.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Beyond Attendance uses your location only when you register attendance at a project.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

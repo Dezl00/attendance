@@ -9,6 +9,7 @@ import 'service_icon.dart';
 
 import 'employee_services.dart';
 import 'leave_notifications.dart';
+import 'beyond_bot.dart';
 
 const _blue = Color(0xff0860e8),
     _softBlue = Color(0xffedf3ff),
@@ -422,6 +423,63 @@ class AccountScreen extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (session.admin) ...[
+                  const SizedBox(height: 16),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(22),
+                    onTap: () => _open(context, 'Beyond Bot', BeyondBotPage(session: session)),
+                    child: Container(
+                      height: 104,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        border: Border.all(color: const Color(0xff0759ea), width: 1.5),
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: Row(children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            color: dark ? const Color(0xff203651) : _softBlue,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Image.asset('assets/brand/mark.png', fit: BoxFit.contain),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              Localizations.localeOf(context).languageCode == 'ar' ? 'بيوند بوت' : 'Beyond Bot',
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: ink),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              Localizations.localeOf(context).languageCode == 'ar'
+                                  ? 'اسأل عن الحضور والطلبات والسيارات'
+                                  : 'Ask about attendance, requests and vehicles',
+                              style: TextStyle(fontSize: 12.5, height: 1.45, color: muted),
+                            ),
+                          ],
+                        )),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: dark ? const Color(0xff203651) : _softBlue,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            Localizations.localeOf(context).languageCode == 'ar' ? 'تجريبي' : 'Beta',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xff0759ea)),
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 24),
                 Text(
                   t(context, 'Preferences'),
