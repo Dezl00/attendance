@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, one, Problem, requireThat, store } from "./db";
 import { admin, type Auth } from "./identity";
-import { riyadhDay } from "../lib/schedule";
+import { addDays, dateOf, iso, riyadhDay } from "../lib/schedule";
 
 export type BotExecute = (
   method: string,
@@ -498,6 +498,242 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   };
 }
 
+// Employee attendance reports must list EVERY day, never a summary:
+// type=monthly/weekly in reports.ts are grouped totals (present/absent
+// counts only), which is what the model kept choosing for «تقرير شهري»,
+// while type=employee returns one detail row per day. So report requests
+// for a named employee are detected and answered deterministically on
+// the server: resolve the employee, fetch type=employee for the exact
+// period, print each calendar day, totals only at the end. Long ranges
+// batch with an explicit «كمل» continuation, never a silent cut.
+type EmployeeReportRequest = {
+  kind: "monthly" | "daily" | "weekly" | "range";
+  from: string; to: string; nameQuery: string; offset: number;
+  titleAr: string; titleEn: string;
+};
+const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
+  [/يناير|january/i, 1, "يناير", "January"], [/فبراير|february/i, 2, "فبراير", "February"],
+  [/مارس|march/i, 3, "مارس", "March"], [/ابريل|أبريل|april/i, 4, "أبريل", "April"],
+  [/مايو|may/i, 5, "مايو", "May"], [/يونيو|يونية|june/i, 6, "يونيو", "June"],
+  [/يوليو|يولية|july/i, 7, "يوليو", "July"], [/اغسطس|أغسطس|august/i, 8, "أغسطس", "August"],
+  [/سبتمبر|september/i, 9, "سبتمبر", "September"], [/اكتوبر|أكتوبر|october/i, 10, "أكتوبر", "October"],
+  [/نوفمبر|november/i, 11, "نوفمبر", "November"], [/ديسمبر|december/i, 12, "ديسمبر", "December"],
+];
+const REPORT_STOPWORDS = new Set(("عاوز عايز اريد أريد هات جيب اعرض أعرض وريني وريّني تقرير تقارير حضور انصراف شهري الشهري شهر الشهر يومي اليومي اسبوعي الأسبوعي الاسبوعي موظف الموظف لموظف للموظف عن في بتاع آخر اخر كامل كله كل الايام الأيام ايام أيام تفاصيل مفصل لو سمحت يا بوت بيوند النهارده النهاردة اليوم امبارح أمس الماضي اللي فات الحالي ده هذا من الى إلى لحد حتى مشروع المشروع كام عدد " +
+  "report reports monthly daily weekly employee attendance for of the last this month today yesterday full details show give me please").split(/\s+/));
+function normalizeName(text: string): string {
+  return text.toLowerCase().replace(/[ً-ٰٟ]/g, "")
+    .replace(/[إأآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
+    .replace(/^(ال)/, "").replace(/\s+/g, " ").trim();
+}
+function reportDatesIn(message: string): string[] {
+  const found: string[] = [];
+  const push = (y: number, m: number, d: number) => {
+    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      const day = `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      if (iso(dateOf(day)) === day && !found.includes(day)) found.push(day);
+    }
+  };
+  for (const match of message.matchAll(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/g)) push(+match[1], +match[2], +match[3]);
+  for (const match of message.matchAll(/\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b/g)) push(+match[3], +match[2], +match[1]);
+  return found;
+}
+function reportNameQuery(message: string): string {
+  let cleaned = message
+    .replace(/\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b/g, " ")
+    .replace(/\b\d{1,2}[-/]\d{1,2}[-/]20\d{2}\b/g, " ")
+    .replace(/[؟?!.,،:؛"«»()]/g, " ");
+  for (const [re] of REPORT_MONTHS) cleaned = cleaned.replace(new RegExp(re.source, "gi"), " ");
+  const tokens = cleaned.split(/\s+/).map(token => token.replace(/^ل(?=[\u0600-\u06FF]{3,})/, ""))
+    .filter(token => token.length > 1 && !REPORT_STOPWORDS.has(token) && !REPORT_STOPWORDS.has(normalizeName(token))
+      && !/^\d+$/.test(token));
+  return tokens.join(" ").trim();
+}
+function detectEmployeeReport(message: string, history: Array<{ role: string; text: string }>): EmployeeReportRequest | null {
+  const today = riyadhDay();
+  if (/^(كمل|كمّل|اكمل|أكمل|الباقي|continue|more)(?=$|\s)/i.test(message.trim())) {
+    for (const item of [...history].reverse()) {
+      if (item.role !== "model") continue;
+      const header = item.text.match(/تقرير (شهري|يومي|أسبوعي|من تاريخ لتاريخ)[^—]*— (.+?) — من (\d{4}-\d{2}-\d{2}) إلى (\d{4}-\d{2}-\d{2})/)
+        ?? item.text.match(/(Monthly|Daily|Weekly|Date-range) report[^—]*— (.+?) — from (\d{4}-\d{2}-\d{2}) to (\d{4}-\d{2}-\d{2})/);
+      if (!header) continue;
+      const batch = item.text.match(/(?:من|from) (\d+) (?:إلى|to) (\d+) (?:من أصل|of) (\d+) (?:يوم|days)/i);
+      if (!batch) return null;
+      const kind = /شهري|Monthly/.test(header[1]) ? "monthly" : /يومي|Daily/.test(header[1]) ? "daily"
+        : /أسبوعي|Weekly/.test(header[1]) ? "weekly" : "range";
+      return { kind, from: header[3], to: header[4], nameQuery: header[2].trim(),
+        offset: Number(batch[2]), titleAr: `تقرير ${header[1]}`, titleEn: `${header[1]} report` };
+    }
+    return null;
+  }
+  if (!/(تقرير|report)/i.test(message)) return null;
+  const dates = reportDatesIn(message);
+  const nameQuery = reportNameQuery(message);
+  if (!nameQuery) return null;
+  if (dates.length >= 2 || /(من|from).+(إلى|الى|لحد|حتى|to)/i.test(message) && dates.length === 2) {
+    const [from, to] = dates[0] <= dates[1] ? [dates[0], dates[1]] : [dates[1], dates[0]];
+    return { kind: "range", from, to, nameQuery, offset: 0, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report" };
+  }
+  if (/(شهري|الشهر|شهر|monthly|month)/i.test(message)) {
+    const monthHit = REPORT_MONTHS.find(([re]) => re.test(message));
+    const numeric = message.match(/شهر\s*(\d{1,2})(?:\s*[/-]\s*(20\d{2}))?/)
+      ?? message.match(/\b(\d{1,2})\s*[/-]\s*(20\d{2})\b/);
+    let year = Number(today.slice(0, 4));
+    let month = Number(today.slice(5, 7));
+    if (monthHit) month = monthHit[1];
+    else if (numeric && Number(numeric[1]) >= 1 && Number(numeric[1]) <= 12) month = Number(numeric[1]);
+    const yearHit = message.match(/\b(20\d{2})\b/);
+    if (yearHit) year = Number(yearHit[1]);
+    if (/(الشهر اللي فات|الشهر الماضي|last month)/i.test(message)) {
+      month--; if (month === 0) { month = 12; year--; }
+    }
+    const from = `${year}-${String(month).padStart(2, "0")}-01`;
+    const to = iso(addDays(dateOf(month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`), -1));
+    const label = REPORT_MONTHS[month - 1];
+    return { kind: "monthly", from, to, nameQuery, offset: 0,
+      titleAr: `تقرير شهري ${label[2]} ${year}`, titleEn: `Monthly report ${label[3]} ${year}` };
+  }
+  if (/(اسبوعي|أسبوعي|الأسبوع|الاسبوع|آخر اسبوع|اخر أسبوع|weekly|last week)/i.test(message)) {
+    return { kind: "weekly", from: iso(addDays(dateOf(today), -6)), to: today, nameQuery, offset: 0,
+      titleAr: "تقرير أسبوعي", titleEn: "Weekly report" };
+  }
+  const day = dates[0] ?? (/(امبارح|أمس|yesterday)/i.test(message) ? iso(addDays(dateOf(today), -1)) : today);
+  return { kind: "daily", from: day, to: day, nameQuery, offset: 0, titleAr: "تقرير يومي", titleEn: "Daily report" };
+}
+async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportRequest, locale: string, employeeId = "") {
+  const ar = locale === "ar";
+  const ask = (reply: string) => ({ reply, lastLabel: "", total: 0,
+    modelData: { report: request.kind, from: request.from, to: request.to, needs_clarification: true, shown_count: 0 } });
+  const spanDays = Math.round((+dateOf(request.to) - +dateOf(request.from)) / 86400000) + 1;
+  if (spanDays > 366) {
+    return ask(ar ? "المدة دي أطول من سنة، حددلي مدة أقصر وأجيبهالك يوم بيوم."
+      : "That range is longer than a year; please give me a shorter range.");
+  }
+  // Resolve the employee by name across every page; never guess between
+  // matches and never invent a person who is not in the system.
+  let employee: Record<string, unknown> | null = null;
+  if (/^[0-9a-fA-F-]{36}$/.test(employeeId)) {
+    const detail = await executeJson(execute,
+      { method: "GET", path: `employees/${employeeId}`, query: {}, body: {}, summary: "" }).catch(() => null);
+    if (detail?.ok && detail.data && typeof detail.data === "object") {
+      const record = detail.data as Record<string, unknown>;
+      employee = { id: employeeId, name: String(record.name ?? request.nameQuery) };
+    }
+  }
+  if (!employee) {
+    let rows: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const result = await executeJson(execute,
+        { method: "GET", path: "employees", query: { view: "list", page: String(page) }, body: {}, summary: "" }).catch(() => null);
+      const pageRows = result?.ok ? rowsOf(result.data) : [];
+      rows = [...rows, ...pageRows];
+      if (pageRows.length < 80) break;
+    }
+    const query = normalizeName(request.nameQuery);
+    const queryTokens = query.split(" ").filter(Boolean);
+    const scored = rows.map(row => {
+      const name = normalizeName(String(row.name ?? ""));
+      const nameTokens = name.split(" ").filter(Boolean);
+      const exact = name === query;
+      const allIn = queryTokens.length > 0 && queryTokens.every(token =>
+        nameTokens.some(nameToken => nameToken === token || nameToken.startsWith(token) || token.startsWith(nameToken)));
+      return { row, score: exact ? 3 : allIn ? 2 : name.includes(query) && query.length > 2 ? 1 : 0 };
+    }).filter(item => item.score > 0).sort((x, y) => y.score - x.score);
+    const best = scored.filter(item => item.score === scored[0]?.score);
+    if (!scored.length) {
+      return ask(ar ? `ما لقيتش موظف بالاسم ده: «${request.nameQuery}». اكتبلي الاسم كامل زي ما هو في النظام.`
+        : `I could not find an employee named "${request.nameQuery}". Please write the full name as registered.`);
+    }
+    if (best.length > 1) {
+      const names = best.slice(0, 6).map((item, index) => `${index + 1}. ${String(item.row.name ?? "")}`).join("\n");
+      return ask(ar ? `في أكتر من موظف ينطبق عليهم «${request.nameQuery}»، قصدك مين؟\n${names}`
+        : `More than one employee matches "${request.nameQuery}". Which one?\n${names}`);
+    }
+    employee = best[0].row;
+  }
+  const name = String(employee.name ?? request.nameQuery);
+  // type=employee is the day-by-day detail; monthly/weekly types are
+  // grouped summaries and must not stand in for the full report.
+  let keys: string[] = [];
+  let detailRows: unknown[][] = [];
+  let total = 0;
+  for (let page = 1; page <= 3; page++) {
+    const result = await executeJson(execute, { method: "GET", path: "reports",
+      query: { type: "employee", employee: String(employee.id), from: request.from, to: request.to,
+        size: "200", page: String(page), locale }, body: {}, summary: "" }).catch(() => null);
+    if (!result?.ok || !result.data || typeof result.data !== "object") {
+      return ask(ar ? "ما قدرتش أجيب التقرير دلوقتي، جرّب تاني."
+        : "I could not fetch the report right now; please try again.");
+    }
+    const doc = result.data as Record<string, unknown>;
+    if (Array.isArray(doc.keys)) keys = doc.keys.map(String);
+    if (Array.isArray(doc.rows)) detailRows = [...detailRows, ...doc.rows as unknown[][]];
+    total = Number(doc.total ?? detailRows.length);
+    if (detailRows.length >= total || !Array.isArray(doc.rows) || doc.rows.length < 200) break;
+  }
+  const at = (row: unknown[], key: string) => {
+    const index = keys.indexOf(key);
+    return index >= 0 ? row[index] : null;
+  };
+  const byDay = new Map<string, unknown[]>();
+  for (const row of detailRows) {
+    const day = String(at(row, "day") ?? "");
+    if (day) byDay.set(day, row);
+  }
+  const weekday = new Intl.DateTimeFormat(ar ? "ar-EG-u-nu-latn" : "en-US",
+    { timeZone: "UTC", weekday: "long" });
+  const today = riyadhDay();
+  const lines: string[] = [];
+  const counts = { present: 0, late: 0, absent: 0, off: 0, leave: 0 };
+  for (let index = 0; index < spanDays; index++) {
+    const day = iso(addDays(dateOf(request.from), index));
+    const row = byDay.get(day);
+    const dayName = weekday.format(dateOf(day));
+    if (!row) {
+      lines.push(`${index + 1}. ${dayName} ${day} — ${day > today ? (ar ? "لسه" : "Upcoming") : (ar ? "لا توجد بيانات" : "No data")}`);
+      continue;
+    }
+    const status = String(at(row, "status") ?? (ar ? "لا توجد بيانات" : "No data"));
+    const inAt = at(row, "in_at"), outAt = at(row, "out_at"), net = at(row, "net"), charged = at(row, "charged");
+    if (inAt) counts.present++;
+    if (charged && String(charged) !== "00:00") counts.late++;
+    if (/غائب|Absent/.test(status)) counts.absent++;
+    if (/عطلة|Day off/.test(status)) counts.off++;
+    if (/إجازة|Leave/.test(status)) counts.leave++;
+    const parts = [status];
+    if (charged && String(charged) !== "00:00") parts.push(ar ? `متأخر ${charged}` : `late ${charged}`);
+    if (inAt) parts.push(ar ? `حضور ${inAt}` : `in ${inAt}`);
+    if (outAt) parts.push(ar ? `انصراف ${outAt}` : `out ${outAt}`);
+    if (net && String(net) !== "00:00") parts.push(ar ? `المدة ${net}` : `duration ${net}`);
+    lines.push(`${index + 1}. ${dayName} ${day} — ${parts.join(ar ? "، " : ", ")}`);
+  }
+  const offset = Math.min(request.offset, lines.length);
+  const batch: string[] = [];
+  let chars = 0;
+  for (const line of lines.slice(offset)) {
+    if (batch.length >= 62 || (batch.length && chars + line.length > 6_500)) break;
+    batch.push(line);
+    chars += line.length + 1;
+  }
+  const from = offset + 1, to = offset + batch.length, hasMore = to < lines.length;
+  const title = ar ? request.titleAr : request.titleEn;
+  const header = ar
+    ? `${title} — ${name} — من ${request.from} إلى ${request.to}${hasMore || offset ? `\nمن ${from} إلى ${to} من أصل ${lines.length} يوم — قول «كمل» وأكملك الباقي` : ""}:`
+    : `${title} — ${name} — from ${request.from} to ${request.to}${hasMore || offset ? `\nfrom ${from} to ${to} of ${lines.length} days — say "continue" for the rest` : ""}:`;
+  const totals = hasMore ? "" : ar
+    ? `\nالإجمالي: حاضر ${counts.present}، متأخر ${counts.late}، غائب ${counts.absent}، عطلة ${counts.off}، إجازة ${counts.leave}.`
+    : `\nTotals: present ${counts.present}, late ${counts.late}, absent ${counts.absent}, days off ${counts.off}, leave ${counts.leave}.`;
+  return {
+    reply: `${header}\n${batch.join("\n")}${totals}`,
+    lastLabel: batch[batch.length - 1] ?? "",
+    total: lines.length,
+    modelData: { report: request.kind, employee: name, from: request.from, to: request.to,
+      total_days: lines.length, shown_count: batch.length, batch_from: from, batch_to: to,
+      has_more: hasMore, counts },
+  };
+}
+
+
 function assertNoForbidden(value: unknown, depth = 0): void {
   requireThat(depth <= 8, 422, "invalid_fields");
   if (Array.isArray(value)) {
@@ -837,7 +1073,7 @@ W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrat
   attendance: {
     keywords: /حضور|انصراف|تأخير|اتأخر|غياب|اجازة|إجازة|تصحيح|بصمة|تقرير|تقارير|دوام|attendance|late|absence|leave|correction|report|check.?in|check.?out|overtime|exception|adjustment|خصم|انذار|إنذار|إضافي/i,
     text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);corrections(?all=1,page);leaves(?all=1);leaves/{id};leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,page,size);saved-reports.
-W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. PDF of existing report: export_report_pdf with same reports query (no format).`,
+W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. PDF of existing report: export_report_pdf with same reports query (no format). Employee report for a named employee (monthly/daily/weekly/range) must list every day: use type=employee with employee=uuid,from,to — never type=monthly/weekly, which are grouped summaries only.`,
   },
   vehicles: {
     keywords: /عربية|سيارة|سيارات|زيت|صيانة|عطل|حادث|لوحة|تامين|تأمين|vehicle|car|oil|maintenance|plate|insurance|mileage|عداد/i,
@@ -1863,6 +2099,25 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   // older messages were omitted so it asks instead of guessing.
   const historyItems = storedHistory.length ? storedHistory : input.history.slice(-12);
   timing.prepMs = Date.now() - timing.startedAt;
+  // Named-employee reports are answered deterministically day by day,
+  // with no Gemini round at all; voice requests take the same path in
+  // the tool loop below once the transcript is known.
+  const textReport = !input.audio ? detectEmployeeReport(message, historyItems) : null;
+  if (textReport) {
+    const toolStartedAt = Date.now();
+    const report = await fetchEmployeeReport(execute, textReport, locale);
+    timing.toolsMs = Date.now() - toolStartedAt;
+    const final = { reply: report.reply, confirmation: null, pdf: null };
+    const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
+    const speakStartedAt = Date.now();
+    const spoken = input.speak
+      ? await speak(final.reply, locale, settings, Date.now() + 6_000)
+      : { audio: null, voice_error: null, spoken_truncated: false };
+    timing.speakMs = Date.now() - speakStartedAt;
+    if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
+    console.info(`[beyond-bot] timing kind=chat report=${textReport.kind} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=0 tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=0 fallback=false`);
+    return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, transcript, usage: await usageToday(db, a) };
+  }
   const contents: any[] = [
     ...historyItems.map((item, index) => ({
       role: item.role,
@@ -1902,7 +2157,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         contents,
         tools: TOOLS,
         toolConfig: { functionCallingConfig: { mode: "ANY" } },
-        generationConfig: { temperature: 0.1, maxOutputTokens: wantsFullList(message, historyItems) || detectListFilter(message) ? 4000 : 900, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { temperature: 0.1, maxOutputTokens: wantsFullList(message, historyItems) || detectListFilter(message) || detectEmployeeReport(message, historyItems) ? 4000 : 900, thinkingConfig: { thinkingBudget: 0 } },
       }, deadline);
     } catch (error) {
       if (error instanceof Problem && error.code === "beyond_bot_quota") {
@@ -1975,6 +2230,11 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           pdf: { query, title: String(args.summary ?? "Beyond Attendance").slice(0, 160), file_name: `Beyond-Attendance-${riyadhDay()}.pdf` },
         };
       } else if (call.name === "finish_answer") {
+        const pendingReport = detectEmployeeReport(message, historyItems);
+        if (pendingReport && !fullListReply) {
+          const report = await fetchEmployeeReport(execute, pendingReport, locale).catch(() => null);
+          if (report) { fullListReply = report.reply; fullListLastLabel = report.lastLabel; }
+        }
         const pendingFilter = detectListFilter(message);
         if (pendingFilter?.field && !fullListReply) {
           // The model answered without fetching the list; run the
@@ -1986,7 +2246,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         }
         const resolved = await resolveCountTokens(String(args.reply ?? ""), db, locale);
         let reply = humanizeReply(resolved.text.slice(0, fullListReply ? 12000 : 3000), locale);
-        if (fullListReply && detectListFilter(message)) {
+        if (fullListReply && (detectListFilter(message) || detectEmployeeReport(message, historyItems))) {
           // Filter answers are computed on the server; the model's own
           // wording must never replace the matched count and names.
           reply = fullListReply;
@@ -1998,7 +2258,21 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         final = { reply, confirmation: null, pdf: null };
       } else if (call.name === "company_operation") {
         const op = validateOperation(args);
-        if (op.method === "GET") {
+        const reportRequest = op.method === "GET" ? detectEmployeeReport(message, historyItems) : null;
+        if (reportRequest) {
+          const toolStartedAt = Date.now();
+          const report = await fetchEmployeeReport(execute, reportRequest, locale,
+            String(op.query.employee ?? "")).catch(() => null);
+          timing.toolsMs += Date.now() - toolStartedAt;
+          if (report) {
+            fullListReply = report.reply;
+            fullListLastLabel = report.lastLabel;
+            readResults.push({ op, data: report.modelData });
+            responses.push({ functionResponse: { name: call.name, response: { ok: true, status: 200, data: report.modelData, total_count: report.total, shown_count: report.modelData.shown_count ?? report.total } } });
+          } else {
+            responses.push({ functionResponse: { name: call.name, response: { ok: false, status: 503, data: { error: "service_unavailable" } } } });
+          }
+        } else if (op.method === "GET") {
           const toolStartedAt = Date.now();
           const result = await executeJson(execute, op);
           const listFilter = detectListFilter(message);
