@@ -371,14 +371,25 @@ async function fetchFullList(execute: BotExecute, op: Operation, firstData: unkn
 // on the server, not by eyeballing the shown page: the bot once scanned
 // the visible sample, found nobody with mobile attendance, and asked for
 // specific names while it was enabled for at least 3 of 90 employees.
+// Every boolean on the full employee record (identity.ts safeFields plus
+// allow_multiple_devices from the employees list): active,
+// attendance_enabled, mobile_attendance, account_ready, change_required,
+// allow_multiple_devices. A question about any of them must filter every
+// record on the server; «الدخول من اكتر من جهاز» once fell through
+// because allow_multiple_devices was missing here, and the model
+// generalized «none» from the shown sample of 6 out of 90.
 const BOOLEAN_FILTERS: Array<{ field: string; re: RegExp; labelAr: string; labelEn: string }> = [
+  { field: "allow_multiple_devices", re: /((اكتر|أكتر|اكثر|أكثر) من جهاز|جهازين|اجهزة متعددة|أجهزة متعددة|عدة (اجهزة|أجهزة)|دخول.*اجهزة|multiple devices|more than one device|alternate device)/i,
+    labelAr: "اللي متاح ليهم الدخول من أكثر من جهاز", labelEn: "Those allowed to sign in from more than one device" },
   { field: "mobile_attendance", re: /(حضور من (اي|أي|اى|أى) مكان|صلاحية الحضور|مسموح.*حضور|سماح.*حضور|mobile attendance|check.?in from anywhere)/i,
     labelAr: "اللي ليهم صلاحية الحضور من أي مكان", labelEn: "Those allowed to check in from anywhere" },
-  { field: "attendance_enabled", re: /(تتبع الحضور|attendance tracking)/i,
+  { field: "attendance_enabled", re: /(تتبع الحضور|الحضور مفع|بيتسجل حضور|تسجيل الحضور مفع|attendance tracking)/i,
     labelAr: "اللي تتبع الحضور مفعّل ليهم", labelEn: "Those with attendance tracking enabled" },
-  { field: "account_ready", re: /(جاهز(ين)? للدخول|جاهز(ين)? لتسجيل|login ready|ready to log ?in)/i,
+  { field: "account_ready", re: /(جاهز(ين)? للدخول|جاهز(ين)? لتسجيل|حساباتهم جاهزة|login ready|ready to log ?in)/i,
     labelAr: "اللي حساباتهم جاهزة للدخول", labelEn: "Those whose accounts are ready to log in" },
-  { field: "active", re: /(حساب(هم|اتهم)? مفع|النشطين|نشطين|active (employees|accounts|users))/i,
+  { field: "change_required", re: /(مطلوب.*تغيير كلمة السر|لازم يغير.*كلمة السر|تغيير كلمة السر مطلوب|must change.*password|password change required)/i,
+    labelAr: "اللي مطلوب منهم تغيير كلمة السر", labelEn: "Those required to change their password" },
+  { field: "active", re: /(حساب(هم|اتهم)? مفع|النشطين|نشطين|موظف نشط|موظفين نشط|مفعلين|active (employees|accounts|users)?)/i,
     labelAr: "اللي حساباتهم مفعلة", labelEn: "Those with enabled accounts" },
 ];
 const STATUS_FILTERS: Array<{ re: RegExp; values: string[]; labelAr: string; labelEn: string }> = [
@@ -391,7 +402,7 @@ const STATUS_FILTERS: Array<{ re: RegExp; values: string[]; labelAr: string; lab
   { re: /(مفتوح|open)/i, values: ["open"], labelAr: "المفتوحين", labelEn: "Those open" },
   { re: /(مغلق|مقفول|closed)/i, values: ["closed"], labelAr: "المغلقين", labelEn: "Those closed" },
 ];
-type ListFilter = { field?: string; desired?: boolean; values?: string[]; textField?: "department" | "job_title" | "nationality" | "employee_type" | "gender" | "residency_status" | "marital_status" | "address_city" | "address_country"; textQuery?: string; labelAr: string; labelEn: string };
+type ListFilter = { unknown?: boolean; field?: string; desired?: boolean; values?: string[]; textField?: "department" | "job_title" | "nationality" | "employee_type" | "gender" | "residency_status" | "marital_status" | "address_city" | "address_country"; textQuery?: string; labelAr: string; labelEn: string };
 // Department and job title are free text: «السعودة» must match a stored
 // «سعودة», and ة/ه, ى/ي, hamza and spacing variants must not hide people.
 // The model once searched the raw text, found nobody, and only found the
@@ -459,8 +470,8 @@ function detectListFilter(message: string, history: Array<{ role: string; text: 
   // Count phrasings count too: «كام واحد ليه صلاحية الحضور من اي مكان»
   // slipped past a gate that only knew «مين/اللي ليهم», so no filter ran
   // and the fallback summarized the unfiltered first page three times.
-  if (!/(كام|كم|عدد|مين|من اللي|من لديه|اللي ليهم|اللي عندهم|اللي عنده|الموظفين اللي|الموظفين الذين|how many|count|who|which|list)/i.test(message)) return null;
-  const negated = /(مش مفع|غير مفع|ليس لديهم|مالهمش|ما ليهمش|مش مسموح|غير مسموح|not enabled|disabled)/i.test(message);
+  if (!/(كام|كم|عدد|مين|من اللي|من لديه|اللي ليه|اللي ليهم|اللي عندهم|اللي عنده|متاح|مسموح|الموظفين اللي|الموظفين الذين|how many|count|who|which|list|allowed|enabled)/i.test(message)) return null;
+  const negated = /(مش مفع|غير مفع|غير (ال)?نشط|مش نشط|مش متاح|غير متاح|معطل|موقوف|ليس لديهم|مالهمش|ما ليهمش|مش مسموح|غير مسموح|not enabled|disabled|inactive)/i.test(message);
   for (const filter of BOOLEAN_FILTERS) {
     if (filter.re.test(message)) {
       return { field: filter.field, desired: !negated,
@@ -471,9 +482,21 @@ function detectListFilter(message: string, history: Array<{ role: string; text: 
   for (const filter of STATUS_FILTERS) {
     if (filter.re.test(message)) return { values: filter.values, labelAr: filter.labelAr, labelEn: filter.labelEn };
   }
+  // A «who has/is allowed this property» question about a property the
+  // server does not know must say it could not verify, never let the
+  // model generalize «none» from the shown page.
+  if (/(صلاحية|خاصية|متاح|مسموح|مفعلة|مفعل|permission|allowed|enabled)/i.test(message)) {
+    return { unknown: true, labelAr: "الخاصية دي", labelEn: "that property" };
+  }
   return null;
 }
 async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: unknown, filter: ListFilter, message: string, history: Array<{ role: string; text: string }>, locale: string) {
+  if (filter.unknown) {
+    const reply = locale === "ar"
+      ? "ما قدرتش أتحقق من الخاصية دي دلوقتي. جرّب تسألني تاني بصيغة أوضح."
+      : "I could not verify that property right now. Please ask again in clearer words.";
+    return { modelData: { total_scanned: 0, total_count: 0, shown_count: 0, batch_from: 0, batch_to: 0, has_more: false, complete_scan: false, items: [] }, reply, lastLabel: "", total: 0 };
+  }
   // Reuse the full-list walker by asking it for labels is not enough: the
   // filter needs raw rows, so walk pages here the same bounded way.
   const rowsOfData = (data: unknown): Record<string, unknown>[] | null => {
@@ -1195,7 +1218,7 @@ const CATALOG_HEADER = `Existing operations only. R first to search/get real UUI
 const CATALOG_SECTIONS: Record<string, { keywords: RegExp; text: string }> = {
   employees: {
     keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|مسموح|صلاحية|من أي مكان|قسم|أقسام|وظيفة|مسمى|جنسية|جنسيات|هوية|إقامة|اقامة|جواز|بنك|عقد|تأمين|هاتف|جوال|رقم|employee|worker|staff|engineer|supervisor|hire|disable|enable|mobile_attendance|anywhere|department|job|nationality|passport|bank|contract|insurance|phone/i,
-    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. employees with no view and employees/{id} return ALL employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
+    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready, change_required=must change password, allow_multiple_devices=sign in from more than one device allowed. The server filters every boolean deterministically over all employees; never answer a who-has-this-property question from a shown sample. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. employees with no view and employees/{id} return ALL employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
 W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};PATCH employees/{id} only changed fields from same list;DELETE employees/{id};POST employees/bulk{action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};PATCH employees/{id}/devices{allow};POST employees/{id}/revoke{};POST employees/{id}/unbind{}.`,
   },
   attendance: {
@@ -1292,7 +1315,7 @@ A field missing from a tool result is UNKNOWN, never false, zero, or not allowed
 Never contradict a fact you established from a tool result earlier in this conversation unless a newer explicit tool result in this turn proves otherwise. The user scolding, doubting, or repeating a question is not evidence: re-check with a tool before reversing any answer, and if the re-check confirms the earlier fact, keep it and say so calmly.
 List results carry total_count (the real total in the system), shown_count (rows you can see), has_more and next_page when more exist; total_at_least means the true total is that or higher. A count question is answered from total_count only, never from how many rows are shown. When shown_count is smaller than the total, say plainly how many you are showing out of how many (for example: المعروض 15 من أصل 110) and when the user wants the full list the server fetches every page itself and returns items with batch_from/batch_to: list EVERY item numbered continuing from batch_from, never summarize or truncate the batch, and if has_more end by telling the user to say «كمل» for the rest; never claim a shown page is the whole list, and never invent placeholder entries for records you cannot see.
 Filter results (total_scanned with items) come from scanning EVERY record on the server: they are complete, so never ask for specific names, never generalize from a shown sample, and if items is empty say plainly that none of the scanned records match.
-Boolean and permission fields (active, attendance_enabled, mobile_attendance, account_ready, allow, archived, approve, resolve) must be spoken in plain words: in Arabic say مفعلة/غير مفعلة or مسموح/غير مسموح in the chosen dialect, never raw True/False/true/false and never English field names like mobile_attendance or attendance_enabled in an Arabic reply.
+Boolean and permission fields (active, attendance_enabled, mobile_attendance, account_ready, change_required, allow_multiple_devices, allow, archived, approve, resolve) must be spoken in plain words: in Arabic say مفعلة/غير مفعلة or مسموح/غير مسموح in the chosen dialect, never raw True/False/true/false and never English field names like mobile_attendance or attendance_enabled in an Arabic reply.
 For a write, propose the smallest complete operation. The server shows a confirmation card; do not claim it was executed.
 Never request or reveal passwords, password hashes, session/quick-login tokens, or API keys. The admin may see all other employee data returned to you (phone, national ID/residence, passport, bank account, contract, insurance) and you may quote it back to him exactly; never invent or alter a digit.
 Use Latin digits only. Times in replies use 12-hour format with صباحاً/مساءً in Arabic or AM/PM in English.
@@ -1331,6 +1354,12 @@ const FIELD_LABELS: Record<string, [string, string]> = {
   name: ["الاسم", "Name"], phone: ["رقم الجوال", "Phone"], employee_type: ["نوع الموظف", "Employee type"],
   role: ["الدور", "Role"], active: ["مفعّل", "Active"], attendance_enabled: ["الحضور مفعّل", "Attendance enabled"],
   mobile_attendance: ["حضور من أي مكان", "Check in from anywhere"], email: ["البريد", "Email"],
+  account_ready: ["الحساب جاهز للدخول", "Account ready to log in"],
+  allow_multiple_devices: ["الدخول من أكثر من جهاز", "Sign in from more than one device"],
+  change_required: ["مطلوب تغيير كلمة السر", "Password change required"],
+  employee_no: ["الرقم الوظيفي", "Employee number"],
+  contract_file_name: ["اسم ملف العقد", "Contract file name"], active_sessions: ["الجلسات النشطة", "Active sessions"],
+  created_at: ["تاريخ الإنشاء", "Created at"], last_login: ["آخر دخول", "Last login"],
   personal_email: ["البريد الشخصي", "Personal email"], department: ["القسم", "Department"],
   job_title: ["المسمى الوظيفي", "Job title"], bank_account: ["الحساب البنكي", "Bank account"],
   nationality: ["الجنسية", "Nationality"], national_id: ["رقم الهوية", "National ID"],
@@ -1710,6 +1739,9 @@ function humanizeReply(reply: string, locale: string): string {
     for (const key of Object.keys(FIELD_LABELS).sort((x, y) => y.length - x.length)) {
       out = out.replace(new RegExp(`\\b${key}\\b`, "g"), FIELD_LABELS[key][0]);
     }
+    // Any snake_case field name the label map does not know yet must not
+    // reach the admin raw either.
+    out = out.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, "البيان");
     out = out.replace(/\(\s*True\s*\)/gi, "(مفعلة)").replace(/\(\s*False\s*\)/gi, "(غير مفعلة)");
     out = out.replace(/\bTrue\b/g, "مفعلة").replace(/\bFalse\b/g, "غير مفعلة")
       .replace(/\btrue\b/g, "مفعلة").replace(/\bfalse\b/g, "غير مفعلة");
@@ -2368,7 +2400,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           if (report) { fullListReply = report.reply; fullListLastLabel = report.lastLabel; }
         }
         const pendingFilter = detectListFilter(message, historyItems);
-        if ((pendingFilter?.field || pendingFilter?.textField) && !fullListReply) {
+        if ((pendingFilter?.field || pendingFilter?.textField || pendingFilter?.unknown) && !fullListReply) {
           // The model answered without fetching the list; run the
           // deterministic filter now instead of trusting its wording.
           const filtered = await fetchFilteredList(execute,
