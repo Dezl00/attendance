@@ -479,8 +479,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     if (!mounted) return;
     if (voiceError == 'quota') {
       setState(() => _quotaBlocked = true);
-      notify(context, t(context,
-          'The voice quota is used up right now; the reply is written above. Try voice again later'));
+      notify(context, t(context, 'Voice is unavailable right now; the reply is written above'));
     } else {
       notify(context, t(context, 'Voice is unavailable right now; the reply is written above'));
     }
@@ -1019,7 +1018,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       height: size,
       padding: EdgeInsets.all(size * 0.14),
       decoration: BoxDecoration(
-        color: dark ? const Color(0xff203651) : const Color(0xffedf3ff),
+        border: Border.all(
+            color: dark ? const Color(0xff48484a) : const Color(0xffd9d9de)),
         borderRadius: BorderRadius.circular(size * 0.32),
       ),
       child: Image.asset('assets/brand/mark.png', fit: BoxFit.contain),
@@ -1056,10 +1056,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 _loading
                     ? t(context, 'Thinking...')
                     : _quotaBlocked
-                        ? t(context, 'Quota used up for now')
-                        : _usage == null
-                            ? t(context, 'Ready')
-                            : '${t(context, 'Ready')} · ${t(context, 'today')} ${(_usage?['messages'] as num?)?.round() ?? 0} ${t(context, 'messages')}',
+                        ? t(context, 'Unavailable right now')
+                        : t(context, 'Ready'),
                 style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -1095,43 +1093,33 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
 
-  String _usageLine() {
-    final usage = _usage;
-    if (usage == null) return t(context, 'No usage data yet today');
-    int n(String key) => (usage[key] as num?)?.round() ?? 0;
-    return _s(
-        'استخدام النهارده: ${n('messages')} رسالة · ${n('voice')} صوت/إملاء · ${n('speaker')} سماعة',
-        'Today: ${n('messages')} messages · ${n('voice')} voice/dictation · ${n('speaker')} speaker');
-  }
-
-  String? _quotaLine() {
-    final failedAt =
-        DateTime.tryParse(_usage?['quota_failed_at']?.toString() ?? '')?.toLocal();
-    if (failedAt == null) return null;
-    final hour12 = failedAt.hour % 12 == 0 ? 12 : failedAt.hour % 12;
-    final minute = failedAt.minute.toString().padLeft(2, '0');
-    final period = _ar
-        ? (failedAt.hour < 12 ? 'صباحاً' : 'مساءً')
-        : (failedAt.hour < 12 ? 'AM' : 'PM');
-    return _s('آخر فشل حصة النهارده: $hour12:$minute $period',
-        'Last quota failure today: $hour12:$minute $period');
-  }
-
-  // Assistant settings inside Beyond Bot itself (dialect, voice, today's
-  // usage and quota state), so they are discoverable without leaving to
-  // the admin settings page. Same server settings, sliding sheet.
+  // Assistant settings inside Beyond Bot itself (dialect and voice only),
+  // so they are discoverable without leaving to the admin settings page.
+  // Same server settings, sliding sheet. Opens instantly with the current
+  // values; the server refresh runs in the background and only updates
+  // the sheet if the user has not picked anything yet.
   Future<void> _openBotSettings() async {
-    await _refreshSettings();
-    if (!mounted) return;
     var dialect = _dialect;
     var voice = _voice;
     var busy = false;
+    var dirty = false;
+    var sheetOpen = true;
+    void Function(void Function())? sheetSet;
+    unawaited(_refreshSettings().then((_) {
+      if (sheetOpen && !dirty && mounted) {
+        sheetSet?.call(() {
+          dialect = _dialect;
+          voice = _voice;
+        });
+      }
+    }));
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) {
+          sheetSet = setSheetState;
           Future<void> save() async {
             setSheetState(() => busy = true);
             try {
@@ -1153,13 +1141,22 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             return Wrap(spacing: 8, runSpacing: 8, children: [
               for (final option in options)
                 ChoiceChip(
-                  label: Text(option.$2),
+                  label: Text(option.$2,
+                      style: TextStyle(
+                          fontSize: 14,
+                          color: value == option.$1 ? Colors.white : null)),
                   selected: value == option.$1,
-                  selectedColor: _blue.withValues(alpha: 0.16),
+                  selectedColor: _blue,
+                  checkmarkColor: Colors.white,
+                  side: BorderSide(
+                      color: value == option.$1
+                          ? _blue
+                          : Theme.of(context).colorScheme.outlineVariant),
                   materialTapTargetSize: MaterialTapTargetSize.padded,
                   onSelected: busy
                       ? null
                       : (_) {
+                          dirty = true;
                           setSheetState(() => onPick(option.$1));
                           save();
                         },
@@ -1167,7 +1164,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ]);
           }
 
-          final quota = _quotaLine();
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
@@ -1203,18 +1199,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       voice,
                       (value) => voice = value,
                     ),
-                    const SizedBox(height: 18),
-                    Text(_usageLine(),
-                        style: const TextStyle(
-                            fontSize: 13.5, fontWeight: FontWeight.w600)),
-                    if (quota != null) ...[
-                      const SizedBox(height: 6),
-                      Text(quota,
-                          style: TextStyle(
-                              fontSize: 13,
-                              color: Theme.of(context).colorScheme.error)),
-                    ],
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 14),
                     Text(
                       t(context, 'These settings apply to new replies and to listening to any older reply in the current voice.'),
                       style: TextStyle(
@@ -1228,6 +1213,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         },
       ),
     );
+    sheetOpen = false;
   }
 
   Future<void> _editMessage(_BotMessage message, int index) async {

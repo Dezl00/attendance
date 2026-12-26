@@ -2118,7 +2118,6 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
   String _dialect = 'egyptian';
   String _voice = 'female';
   bool _busy = false;
-  Map<String, dynamic>? _usage;
 
   @override
   void initState() {
@@ -2134,9 +2133,6 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
         setState(() {
           _dialect = settings['dialect']?.toString() ?? _dialect;
           _voice = settings['voice']?.toString() ?? _voice;
-          if (data['usage'] is Map) {
-            _usage = Map<String, dynamic>.from(data['usage'] as Map);
-          }
         });
       }
     } catch (_) {}
@@ -2162,9 +2158,17 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
     return Wrap(spacing: 8, runSpacing: 8, children: [
       for (final option in options)
         ChoiceChip(
-          label: Text(t(context, option.$2)),
+          label: Text(t(context, option.$2),
+              style: TextStyle(
+                  fontSize: 14,
+                  color: value == option.$1 ? Colors.white : null)),
           selected: value == option.$1,
-          selectedColor: const Color(0xff0759ea).withValues(alpha: 0.16),
+          selectedColor: const Color(0xff0759ea),
+          checkmarkColor: Colors.white,
+          side: BorderSide(
+              color: value == option.$1
+                  ? const Color(0xff0759ea)
+                  : Theme.of(context).colorScheme.outlineVariant),
           onSelected: _busy
               ? null
               : (_) {
@@ -2196,22 +2200,6 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
         _voice,
         (value) => _voice = value,
       ),
-      if (_usage != null) ...[
-        const SizedBox(height: 16),
-        Text(
-          t(c, 'Assistant usage today')
-              .replaceAll('{messages}', '${(_usage?['messages'] as num?)?.round() ?? 0}')
-              .replaceAll('{voice}', '${(_usage?['voice'] as num?)?.round() ?? 0}')
-              .replaceAll('{speaker}', '${(_usage?['speaker'] as num?)?.round() ?? 0}'),
-          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-        ),
-        if (_usage?['quota_failed_at'] != null) ...[
-          const SizedBox(height: 6),
-          Text(t(c, 'Assistant quota failed today'),
-              style: TextStyle(
-                  fontSize: 13, color: Theme.of(c).colorScheme.error)),
-        ],
-      ],
       const SizedBox(height: 12),
       Text(
         t(c, 'Assistant settings apply to new replies and to listening to any older reply in the current voice.'),
