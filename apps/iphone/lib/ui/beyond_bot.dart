@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfx/pdfx.dart';
@@ -97,6 +98,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Timer? _dictationTimer;
   String _dialect = 'egyptian';
   String _voice = 'female';
+  // Apply-first settings: a pick lands locally in the same frame and is
+  // authoritative for replies/speech at once; the server sync runs in
+  // the background and retries quietly until it lands.
+  static const _settingsStore = FlutterSecureStorage();
+  bool _settingsPending = false;
+  bool _settingsSyncing = false;
+  Timer? _settingsRetry;
   String? _lastReplyAudio;
   // Shortened last reply shown inside the voice screen itself, so the
   // answer is visible there and not only back in the chat.
@@ -154,7 +162,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _lastConversation = _cachedLastConversation;
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
-    unawaited(_refreshSettings());
+    unawaited(_loadLocalSettings());
     unawaited(_loadLastConversation());
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
@@ -274,6 +282,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
     _revealTimer?.cancel();
+    _settingsRetry?.cancel();
     _eventSub?.cancel();
     _voiceCache.clear();
     _lastReplyAudio = null;
@@ -390,13 +399,93 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _quotaBlocked = false;
   }
 
+  Future<void> _loadLocalSettings() async {
+    try {
+      final dialect = await _settingsStore.read(key: 'bot_dialect');
+      final voice = await _settingsStore.read(key: 'bot_voice');
+      _settingsPending =
+          await _settingsStore.read(key: 'bot_settings_pending') == '1';
+      if (mounted &&
+          (dialect == 'egyptian' || dialect == 'saudi' || dialect == 'fusha')) {
+        setState(() => _dialect = dialect!);
+      }
+      if (mounted && (voice == 'male' || voice == 'female')) {
+        setState(() => _voice = voice!);
+      }
+    } catch (_) {}
+    if (_settingsPending) {
+      unawaited(_syncSettings());
+    } else {
+      unawaited(_refreshSettings());
+    }
+  }
+
+  // Local pick first: tabs, replies and speech use it immediately; the
+  // server copy catches up in the background.
+  void _applySettingsLocally(String dialect, String voice) {
+    if (mounted) {
+      setState(() {
+        _dialect = dialect;
+        _voice = voice;
+      });
+    } else {
+      _dialect = dialect;
+      _voice = voice;
+    }
+    _settingsPending = true;
+    unawaited(() async {
+      try {
+        await _settingsStore.write(key: 'bot_dialect', value: dialect);
+        await _settingsStore.write(key: 'bot_voice', value: voice);
+        await _settingsStore.write(key: 'bot_settings_pending', value: '1');
+      } catch (_) {}
+    }());
+    unawaited(_syncSettings());
+  }
+
+  Future<void> _syncSettings() async {
+    if (_settingsSyncing || !_settingsPending) return;
+    _settingsSyncing = true;
+    final dialect = _dialect;
+    final voice = _voice;
+    try {
+      await _call(
+          {'kind': 'save_settings', 'dialect': dialect, 'voice': voice});
+      if (_dialect == dialect && _voice == voice) {
+        _settingsPending = false;
+        try {
+          await _settingsStore.write(key: 'bot_settings_pending', value: '0');
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Quiet retry later; the local choice stays in force meanwhile.
+      _settingsRetry?.cancel();
+      _settingsRetry =
+          Timer(const Duration(seconds: 30), () => unawaited(_syncSettings()));
+    } finally {
+      _settingsSyncing = false;
+      if (_settingsPending && _settingsRetry?.isActive != true) {
+        unawaited(_syncSettings());
+      }
+    }
+  }
+
   Future<void> _refreshSettings() async {
+    // A pending local pick outranks the server copy until it syncs.
+    if (_settingsPending) {
+      unawaited(_syncSettings());
+      return;
+    }
     try {
       final data = await _call({'kind': 'settings'});
       final settings = data['settings'];
-      if (settings is Map) {
+      if (settings is Map && !_settingsPending) {
         _dialect = settings['dialect']?.toString() ?? _dialect;
         _voice = settings['voice']?.toString() ?? _voice;
+        try {
+          await _settingsStore.write(key: 'bot_dialect', value: _dialect);
+          await _settingsStore.write(key: 'bot_voice', value: _voice);
+        } catch (_) {}
       }
       _applyUsage(data['usage']);
       if (mounted) setState(() {});
@@ -571,7 +660,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     });
     _toBottom();
     try {
-      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, if (_conversationId != null) 'conversation_id': _conversationId, if (quote != null) 'quote': quote.text});
+      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, 'dialect': _dialect, 'voice': _voice, if (_conversationId != null) 'conversation_id': _conversationId, if (quote != null) 'quote': quote.text});
       if (!mounted) return;
       mine.id = data['user_message_id']?.toString();
       _markSuccess();
@@ -770,7 +859,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     // show a typing bubble, which must not appear for listening.
     setState(() => _listenLoadingIndex = index);
     try {
-      final data = await _call({'kind': 'speak', 'text': message.text});
+      final data = await _call({'kind': 'speak', 'text': message.text, 'dialect': _dialect, 'voice': _voice});
       _applyUsage(data['usage']);
       final audio = data['audio'];
       if (audio is Map && audio['data'] != null) {
@@ -919,6 +1008,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'kind': 'chat',
         'history': _history(),
         'speak': true,
+        'dialect': _dialect,
+        'voice': _voice,
         'voice_seconds': seconds,
         if (_conversationId != null) 'conversation_id': _conversationId,
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
@@ -1045,6 +1136,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final bytes = _trimWavSilence(rawBytes);
       final data = await _call({
         'kind': 'transcribe',
+        'dialect': _dialect,
+        'voice': _voice,
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
       });
       if (!mounted) return;
@@ -1261,7 +1354,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Future<void> _openBotSettings() async {
     var dialect = _dialect;
     var voice = _voice;
-    var busy = false;
     var dirty = false;
     var sheetOpen = true;
     void Function(void Function())? sheetSet;
@@ -1280,21 +1372,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       builder: (sheetContext) => StatefulBuilder(
         builder: (context, setSheetState) {
           sheetSet = setSheetState;
-          Future<void> save() async {
-            setSheetState(() => busy = true);
-            try {
-              final data = await _call(
-                  {'kind': 'save_settings', 'dialect': dialect, 'voice': voice});
-              _dialect = dialect;
-              _voice = voice;
-              _applyUsage(data['usage']);
-              if (mounted) setState(() {});
-            } catch (error) {
-              if (mounted) notify(this.context, issue(this.context, error));
-            } finally {
-              if (sheetContext.mounted) setSheetState(() => busy = false);
-            }
-          }
 
           Widget choices(List<(String, String)> options, String value,
               ValueChanged<String> onPick) {
@@ -1313,13 +1390,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                           ? _blue
                           : Theme.of(context).colorScheme.outlineVariant),
                   materialTapTargetSize: MaterialTapTargetSize.padded,
-                  onSelected: busy
-                      ? null
-                      : (_) {
-                          dirty = true;
-                          setSheetState(() => onPick(option.$1));
-                          save();
-                        },
+                  onSelected: (_) {
+                    dirty = true;
+                    setSheetState(() => onPick(option.$1));
+                    _applySettingsLocally(dialect, voice);
+                  },
                 ),
             ]);
           }
@@ -1439,6 +1514,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'message': edited,
         'history': _history(),
         'speak': false,
+        'dialect': _dialect,
+        'voice': _voice,
         if (_conversationId != null) 'conversation_id': _conversationId,
         if (message.id != null && _conversationId != null) 'edit_message_id': message.id,
         if (message.quote.isNotEmpty) 'quote': message.quote,

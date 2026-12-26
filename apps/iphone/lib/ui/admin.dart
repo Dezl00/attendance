@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'dart:async';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
@@ -2117,7 +2119,12 @@ class _BotSettingsCard extends StatefulWidget {
 class _BotSettingsCardState extends State<_BotSettingsCard> {
   String _dialect = 'egyptian';
   String _voice = 'female';
-  bool _busy = false;
+  // Apply first, sync later: the tab flips in the same frame and the
+  // local choice is authoritative; the server copy catches up quietly.
+  static const _store = FlutterSecureStorage();
+  bool _pending = false;
+  bool _syncing = false;
+  Timer? _retry;
 
   @override
   void initState() {
@@ -2125,11 +2132,33 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
   Future<void> _load() async {
+    try {
+      final dialect = await _store.read(key: 'bot_dialect');
+      final voice = await _store.read(key: 'bot_voice');
+      _pending = await _store.read(key: 'bot_settings_pending') == '1';
+      if (mounted &&
+          (dialect == 'egyptian' || dialect == 'saudi' || dialect == 'fusha')) {
+        setState(() => _dialect = dialect!);
+      }
+      if (mounted && (voice == 'male' || voice == 'female')) {
+        setState(() => _voice = voice!);
+      }
+    } catch (_) {}
+    if (_pending) {
+      unawaited(_sync());
+      return;
+    }
     try {
       final data = await widget.session.api.json('beyond-bot', method: 'POST', body: {'kind': 'settings'});
       final settings = data is Map ? data['settings'] : null;
-      if (mounted && settings is Map) {
+      if (mounted && settings is Map && !_pending) {
         setState(() {
           _dialect = settings['dialect']?.toString() ?? _dialect;
           _voice = settings['voice']?.toString() ?? _voice;
@@ -2138,19 +2167,41 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
     } catch (_) {}
   }
 
-  Future<void> _save() async {
-    setState(() => _busy = true);
+  void _applyLocally() {
+    _pending = true;
+    unawaited(() async {
+      try {
+        await _store.write(key: 'bot_dialect', value: _dialect);
+        await _store.write(key: 'bot_voice', value: _voice);
+        await _store.write(key: 'bot_settings_pending', value: '1');
+      } catch (_) {}
+    }());
+    unawaited(_sync());
+  }
+
+  Future<void> _sync() async {
+    if (_syncing || !_pending) return;
+    _syncing = true;
+    final dialect = _dialect;
+    final voice = _voice;
     try {
       await widget.session.api.json('beyond-bot', method: 'POST', body: {
         'kind': 'save_settings',
-        'dialect': _dialect,
-        'voice': _voice,
+        'dialect': dialect,
+        'voice': voice,
       });
-      if (mounted) notify(context, t(context, 'Updated'), error: false);
-    } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      if (_dialect == dialect && _voice == voice) {
+        _pending = false;
+        try {
+          await _store.write(key: 'bot_settings_pending', value: '0');
+        } catch (_) {}
+      }
+    } catch (_) {
+      _retry?.cancel();
+      _retry = Timer(const Duration(seconds: 30), () => unawaited(_sync()));
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _syncing = false;
+      if (_pending && _retry?.isActive != true) unawaited(_sync());
     }
   }
 
@@ -2169,12 +2220,10 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
               color: value == option.$1
                   ? const Color(0xff0759ea)
                   : Theme.of(context).colorScheme.outlineVariant),
-          onSelected: _busy
-              ? null
-              : (_) {
-                  setState(() => onPick(option.$1));
-                  _save();
-                },
+          onSelected: (_) {
+            setState(() => onPick(option.$1));
+            _applyLocally();
+          },
         ),
     ]);
   }

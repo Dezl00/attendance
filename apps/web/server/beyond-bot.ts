@@ -1167,6 +1167,16 @@ async function loadBotSettings(db: any, a: Auth): Promise<BotSettings> {
   };
 }
 
+// A pick applied locally on the phone rides along with the request and
+// outranks the saved copy until the background sync lands.
+async function effectiveBotSettings(db: any, a: Auth, input: { dialect?: BotSettings["dialect"]; voice?: BotSettings["voice"] }): Promise<BotSettings> {
+  const saved = await loadBotSettings(db, a);
+  return {
+    dialect: input.dialect ?? saved.dialect,
+    voice: input.voice ?? saved.voice,
+  };
+}
+
 function dialectLabel(dialect: BotSettings["dialect"]): string {
   return dialect === "saudi" ? "Saudi Arabic" : dialect === "fusha" ? "Modern Standard Arabic (فصحى)" : "Egyptian Arabic";
 }
@@ -2249,7 +2259,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_transcribe' AND created_at>now()-interval '1 hour'", [a.id]);
     if (Number(recent?.n ?? 0) >= 40) { await recordQuotaFailure(db, a, "dictation"); throw new Problem(429, "beyond_bot_quota"); }
     await audit(db, a.id, "beyond_bot_transcribe", a.id, {});
-    const settings = await loadBotSettings(db, a);
+    const settings = await effectiveBotSettings(db, a, input);
     const startedAt = Date.now();
     let transcript: string;
     try {
@@ -2268,7 +2278,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_speak' AND created_at>now()-interval '1 hour'", [a.id]);
     if (Number(recent?.n ?? 0) >= 30) { await recordQuotaFailure(db, a, "speaker"); throw new Problem(429, "beyond_bot_quota"); }
     await audit(db, a.id, "beyond_bot_speak", a.id, {});
-    const settings = await loadBotSettings(db, a);
+    const settings = await effectiveBotSettings(db, a, input);
     const startedAt = Date.now();
     const spoken = await speak(input.text as string, locale, settings);
     if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
@@ -2281,7 +2291,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const db = await store();
   // Retention cleanup is not on the reply's critical path.
   void pruneOldConversations(db, a).catch(() => undefined);
-  const settingsPromise = loadBotSettings(db, a);
+  const settingsPromise = effectiveBotSettings(db, a, input);
   // 90 chats/hour overall stays (generous for one admin, bounds runaway
   // loops), with a tighter 30/hour subset for voice chats, which cost an
   // audio understanding call plus TTS on top of the text rounds.
