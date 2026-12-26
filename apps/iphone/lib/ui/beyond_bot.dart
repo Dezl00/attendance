@@ -3117,8 +3117,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                         padding: EdgeInsets.zero),
                     tooltip: t(context, 'Dictate'),
                     onPressed: _loading ? null : _startDictation,
-                    icon: Icon(Icons.mic_rounded,
-                        size: 27, color: _refSub(context)),
+                    icon: _MicIcon(size: 28, color: _refSub(context)),
                   ),
                 ),
                 ValueListenableBuilder<TextEditingValue>(
@@ -3413,6 +3412,59 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 }
 
 
+
+/// Mohamed's mic mark, drawn as strokes: a capsule on top, an arc
+/// under it, then a stem and base. Color follows light/dark via the
+/// caller (reference muted tone).
+class _MicIcon extends StatelessWidget {
+  const _MicIcon({required this.size, required this.color});
+  final double size;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        size: Size.square(size),
+        painter: _MicPainter(color),
+      );
+}
+
+class _MicPainter extends CustomPainter {
+  const _MicPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = w * 0.09
+      ..strokeCap = StrokeCap.round;
+    // Capsule.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.33, h * 0.06, w * 0.34, h * 0.52),
+        Radius.circular(w * 0.17),
+      ),
+      paint,
+    );
+    // Arc under the capsule (bottom half of the circle).
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(w * 0.5, h * 0.40), radius: w * 0.31),
+      0,
+      math.pi,
+      false,
+      paint,
+    );
+    // Stem and base.
+    canvas.drawLine(
+        Offset(w * 0.5, h * 0.71), Offset(w * 0.5, h * 0.84), paint);
+    canvas.drawLine(
+        Offset(w * 0.32, h * 0.90), Offset(w * 0.68, h * 0.90), paint);
+  }
+
+  @override
+  bool shouldRepaint(_MicPainter old) => old.color != color;
+}
 
 /// Light opacity pulse for the skeleton bubbles; static when the
 /// system asks for reduced motion.
