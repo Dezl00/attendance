@@ -13,6 +13,7 @@ import UIKit
   private var recordingURL: URL?
   private var recordingStartedAt: Date?
   private var muted = false
+  private let writeQueue = DispatchQueue(label: "beyond.bot.audio.write")
   private var player: AVAudioPlayer?
   private var playResult: FlutterResult?
   private var eventSink: FlutterEventSink?
@@ -109,80 +110,124 @@ import UIKit
 
   private func beginRecording(locale: String, captions: Bool) throws {
     _ = stopRecording()
-    let session = AVAudioSession.sharedInstance()
-    try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-    try session.setActive(true, options: .notifyOthersOnDeactivation)
+    do {
+      let session = AVAudioSession.sharedInstance()
+      try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+      try session.setActive(true, options: .notifyOthersOnDeactivation)
 
-    let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    let url = documents.appendingPathComponent("beyond-bot-voice.wav")
-    try? FileManager.default.removeItem(at: url)
-    recordingURL = url
+      let input = audioEngine.inputNode
+      let inputFormat = input.outputFormat(forBus: 0)
+      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+        throw NSError(domain: "BeyondBot", code: 2, userInfo: [NSLocalizedDescriptionKey: "No microphone input format"])
+      }
 
-    guard let outputFormat = AVAudioFormat(
-      commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true
-    ) else { throw NSError(domain: "BeyondBot", code: 1) }
-    audioFile = try AVAudioFile(forWriting: url, settings: outputFormat.settings)
+      let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      let url = documents.appendingPathComponent("beyond-bot-voice.wav")
+      try? FileManager.default.removeItem(at: url)
+      recordingURL = url
 
-    let input = audioEngine.inputNode
-    let inputFormat = input.outputFormat(forBus: 0)
-    guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
-      throw NSError(domain: "BeyondBot", code: 2)
-    }
+      guard let outputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true
+      ) else { throw NSError(domain: "BeyondBot", code: 1) }
+      // The two-argument AVAudioFile initializer defaults the processing
+      // format to non-interleaved Float32; writing the converter's Int16
+      // interleaved buffers into it traps inside CoreAudio (not a Swift
+      // error, so try? cannot catch it) on the first tap buffer. Pin the
+      // processing format to the exact format the converter produces.
+      let file = try AVAudioFile(
+        forWriting: url, settings: outputFormat.settings,
+        commonFormat: .pcmFormatInt16, interleaved: true
+      )
+      guard file.processingFormat.sampleRate == outputFormat.sampleRate,
+            file.processingFormat.channelCount == outputFormat.channelCount,
+            file.processingFormat.commonFormat == outputFormat.commonFormat,
+            file.processingFormat.isInterleaved == outputFormat.isInterleaved else {
+        throw NSError(domain: "BeyondBot", code: 3, userInfo: [NSLocalizedDescriptionKey: "Audio file format mismatch"])
+      }
+      audioFile = file
 
-    if captions, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)), recognizer.isAvailable {
-      let request = SFSpeechAudioBufferRecognitionRequest()
-      request.shouldReportPartialResults = true
-      recognitionRequest = request
-      recognitionTask = recognizer.recognitionTask(with: request) { [weak self] recognition, _ in
-        if let text = recognition?.bestTranscription.formattedString {
-          DispatchQueue.main.async { self?.eventSink?(["transcript": text]) }
+      var converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+      guard converter != nil else {
+        throw NSError(domain: "BeyondBot", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio converter unavailable"])
+      }
+
+      if captions, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)), recognizer.isAvailable {
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        recognitionRequest = request
+        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] recognition, _ in
+          if let text = recognition?.bestTranscription.formattedString {
+            DispatchQueue.main.async { self?.eventSink?(["transcript": text]) }
+          }
         }
       }
-    }
 
-    muted = false
-    recordingStartedAt = Date()
-    input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-      guard let self, !self.muted else { return }
-      self.recognitionRequest?.append(buffer)
-      if let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 {
-        var sum: Float = 0
-        for index in 0..<Int(buffer.frameLength) { sum += channel[index] * channel[index] }
-        let rms = sqrt(sum / Float(buffer.frameLength))
-        let level = min(1, max(0, Double(rms) * 8))
-        DispatchQueue.main.async { self.eventSink?(["level": level]) }
-      }
-      let ratio = outputFormat.sampleRate / inputFormat.sampleRate
-      let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 1024)
-      guard let converted = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }
-      var supplied = false
-      var conversionError: NSError?
-      converter.convert(to: converted, error: &conversionError) { _, status in
-        if supplied {
-          status.pointee = .noDataNow
-          return nil
+      muted = false
+      recordingStartedAt = Date()
+      // format: nil lets the tap deliver buffers in the hardware format;
+      // passing a format that differs from the hardware raises an ObjC
+      // exception. The converter is rebuilt if a buffer ever arrives in a
+      // different format than it was created for.
+      input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+        guard let self, !self.muted else { return }
+        guard buffer.frameLength > 0, buffer.format.sampleRate > 0, buffer.format.channelCount > 0 else { return }
+        self.recognitionRequest?.append(buffer)
+        if let channel = buffer.floatChannelData?[0] {
+          var sum: Float = 0
+          for index in 0..<Int(buffer.frameLength) { sum += channel[index] * channel[index] }
+          let rms = sqrt(sum / Float(buffer.frameLength))
+          let level = min(1, max(0, Double(rms) * 8))
+          DispatchQueue.main.async { self.eventSink?(["level": level]) }
         }
-        supplied = true
-        status.pointee = .haveData
-        return buffer
+        if converter == nil
+            || converter!.inputFormat.sampleRate != buffer.format.sampleRate
+            || converter!.inputFormat.channelCount != buffer.format.channelCount
+            || converter!.inputFormat.commonFormat != buffer.format.commonFormat
+            || converter!.inputFormat.isInterleaved != buffer.format.isInterleaved {
+          converter = AVAudioConverter(from: buffer.format, to: outputFormat)
+        }
+        guard let activeConverter = converter else { return }
+        let ratio = outputFormat.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio + 1024)
+        guard capacity > 0,
+              let converted = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }
+        var supplied = false
+        var conversionError: NSError?
+        activeConverter.convert(to: converted, error: &conversionError) { _, status in
+          if supplied {
+            status.pointee = .noDataNow
+            return nil
+          }
+          supplied = true
+          status.pointee = .haveData
+          return buffer
+        }
+        if conversionError != nil {
+          converter = nil
+          return
+        }
+        if converted.frameLength > 0 {
+          self.writeQueue.sync { try? file.write(from: converted) }
+        }
       }
-      if conversionError == nil, converted.frameLength > 0 {
-        try? self.audioFile?.write(from: converted)
-      }
+      audioEngine.prepare()
+      try audioEngine.start()
+    } catch {
+      // Never leave a tap or a running engine behind after a failed start:
+      // a leftover tap makes the next installTap raise an ObjC exception.
+      _ = stopRecording()
+      throw error
     }
-    audioEngine.prepare()
-    try audioEngine.start()
   }
 
   private func stopRecording() -> [String: Any]? {
-    if audioEngine.isRunning {
-      audioEngine.inputNode.removeTap(onBus: 0)
-      audioEngine.stop()
-    }
+    audioEngine.inputNode.removeTap(onBus: 0)
+    if audioEngine.isRunning { audioEngine.stop() }
     recognitionRequest?.endAudio()
     recognitionTask?.cancel()
     recognitionRequest = nil
     recognitionTask = nil
+    writeQueue.sync {}
     audioFile = nil
     let duration = recordingStartedAt.map { Date().timeIntervalSince($0) } ?? 0
     recordingStartedAt = nil
