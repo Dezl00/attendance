@@ -20,7 +20,7 @@ type Operation = {
 };
 
 const inputSchema = z.object({
-  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings", "last_conversation", "quick_count"]),
+  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings", "last_conversation", "quick_count", "live_token", "live_tool", "live_transcript"]),
   locale: z.enum(["ar", "en"]).default("ar"),
   message: z.string().trim().max(4000).optional(),
   audio: z.object({
@@ -35,6 +35,13 @@ const inputSchema = z.object({
   confirmation_id: z.uuid().optional(),
   conversation_id: z.uuid().optional(),
   voice_seconds: z.number().int().min(0).max(3600).optional(),
+  // Gemini Live prototype (branch only): tool name/args from the live
+  // session and transcript turns to persist. Args are untrusted model
+  // output and are validated again before any use.
+  tool_name: z.string().trim().max(60).optional(),
+  tool_args: z.record(z.string(), z.unknown()).optional(),
+  turns: z.array(z.object({ role: z.enum(["user", "model"]), text: z.string().trim().max(3000) })).max(50).optional(),
+  first_audio_ms: z.number().int().min(0).max(120_000).optional(),
   text: z.string().trim().max(3000).optional(),
   dialect: z.enum(["egyptian", "saudi", "fusha"]).optional(),
   voice: z.enum(["male", "female"]).optional(),
@@ -2110,6 +2117,74 @@ async function recordQuotaFailure(db: any, a: Auth, kind: string): Promise<void>
   try { await audit(db, a.id, "beyond_bot_quota", a.id, { kind }); } catch { /* never mask the quota error */ }
 }
 
+// ---- Gemini Live prototype (experimental branch; current voice stays) ----
+// The long-lived key never leaves the server: it mints a single-use
+// ephemeral token locked to this setup (model, instructions, tools), and
+// the app connects straight to Google over WebSocket. Vercel Functions can
+// hold WebSockets only pinned to one instance until maxDuration, so a
+// proxy would add latency and reconnect state for no gain; the documented
+// client-to-server pattern with ephemeral tokens is used instead. Tool
+// calls come back to this server (live_tool) under the admin session, so
+// counts are SQL and writes still need the on-screen confirmation card.
+const LIVE_MODEL = process.env.BEYOND_BOT_LIVE_MODEL || "gemini-live-1";
+function liveSetup(locale: string, settings: BotSettings) {
+  const dialect = settings.dialect === "saudi" ? "Saudi" : settings.dialect === "fusha" ? "Modern Standard Arabic" : "Egyptian";
+  return {
+    model: `models/${LIVE_MODEL}`,
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voice === "male" ? "Charon" : "Aoede" } } },
+    },
+    systemInstruction: { parts: [{ text: [
+      "You are Beyond Bot, the voice assistant inside the Beyond Attendance company system. Speak " + (locale === "ar" ? dialect + " Arabic" : "English") + ", short and natural.",
+      "Company topics only: employees, attendance, projects, vehicles, requests, salaries. Refuse anything else briefly.",
+      "NEVER state a company number from memory or guess it. For any count call get_company_stats first and say only the number it returns. If it returns unavailable, say so.",
+      "You cannot change anything yourself. To change data call propose_operation; the user confirms with an on-screen button before anything executes. Tell the user to review and tap confirm.",
+      "Never invent employees, projects, or features that do not exist in the system.",
+      "«قسم السيارات» means the vehicles module of the system (vehicle count, status, maintenance, oil), NOT an employee department value. Employee departments are free text on the employee record and never include vehicles. For any vehicle number call get_company_stats and use its vehicles fields.",
+    ].join("\n") }] },
+    tools: [{ functionDeclarations: [
+      { name: "get_company_stats", description: "Exact company counts computed by SQL on the server. Call before stating any number.", parameters: { type: "OBJECT", properties: {} } },
+      { name: "propose_operation", description: "Propose one company-system change for on-screen confirmation. Nothing executes until the user taps confirm.", parameters: { type: "OBJECT", properties: {
+        method: { type: "STRING", enum: ["POST", "PATCH", "DELETE"] },
+        path: { type: "STRING", description: "Existing API path, e.g. employees/<id>" },
+        body: { type: "OBJECT" },
+        summary: { type: "STRING", description: "Short Arabic summary shown on the confirmation card" },
+      }, required: ["method", "path", "summary"] } },
+    ] }],
+    realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600, prefixPaddingMs: 200 } },
+    inputAudioTranscription: {},
+    outputAudioTranscription: {},
+    sessionResumption: {},
+    contextWindowCompression: { slidingWindow: {} },
+  };
+}
+async function mintLiveToken(locale: string, settings: BotSettings) {
+  const setup = liveSetup(locale, settings);
+  let lastStatus = 0;
+  for (const key of geminiKeys()) {
+    try {
+      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
+        method: "POST",
+        headers: { "x-goog-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({
+          uses: 1,
+          expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
+          newSessionExpireTime: new Date(Date.now() + 2 * 60_000).toISOString(),
+          bidiGenerateContentSetup: setup,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      lastStatus = res.status;
+      if (!res.ok) continue;
+      const data: any = await res.json().catch(() => null);
+      if (data?.name) return { token: String(data.name), model: LIVE_MODEL };
+    } catch { /* try next key */ }
+  }
+  console.error(`[beyond-bot] live token mint failed http=${lastStatus}`);
+  requireThat(false, 503, "beyond_bot_unavailable");
+}
+
 export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Promise<unknown> {
   admin(a);
   const input = inputSchema.parse(body);
@@ -2262,6 +2337,58 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const replyMessageId = await saveBotMessage(db, conversationId, "model", final);
     console.info(`[beyond-bot] timing kind=quick_count total_ms=${Date.now() - startedAt} gemini_ms=0 rounds=0`);
     return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: null, voice_error: null, spoken_truncated: false, model_fallback: false, transcript: null, usage: await usageToday(db, a) };
+  }
+
+  if (input.kind === "live_token") {
+    const db = await store();
+    const settings = await effectiveBotSettings(db, a, input);
+    const minted: any = await mintLiveToken(locale, settings);
+    return { ...minted, ws_url: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained", audio: null, transcript: null };
+  }
+  if (input.kind === "live_tool") {
+    requireThat(input.tool_name, 422, "invalid_fields");
+    if (input.tool_name === "get_company_stats") {
+      const db = await store();
+      const counts = await coreCounts(db);
+      // «قسم السيارات» is the vehicles module, never an employee
+      // department value: vehicle numbers come from these SQL counts.
+      let vehicles: Record<string, number> | null = null;
+      try {
+        const row = await one(db, `SELECT
+          count(*) FILTER (WHERE archived_at IS NULL)::int AS total_vehicles,
+          count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived_vehicles,
+          count(*) FILTER (WHERE archived_at IS NULL AND assignee IS NOT NULL)::int AS assigned_vehicles,
+          count(*) FILTER (WHERE archived_at IS NULL AND oil_km IS NOT NULL AND oil_km + oil_interval <= km)::int AS oil_late,
+          count(*) FILTER (WHERE archived_at IS NULL AND oil_km IS NOT NULL AND oil_km + oil_interval > km AND oil_km + oil_interval - km <= oil_notice)::int AS oil_near,
+          count(*) FILTER (WHERE archived_at IS NULL AND insurance_end < CURRENT_DATE)::int AS insurance_expired,
+          (SELECT count(*)::int FROM vehicle_events WHERE kind IN ('maintenance','fault','accident') AND status = 'open') AS open_vehicle_reports
+          FROM vehicles`, []);
+        if (row) { vehicles = {}; for (const k of Object.keys(row)) vehicles[k] = Number(row[k]); }
+      } catch { vehicles = null; }
+      return { tool_result: counts ? { ...counts, vehicles } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
+    }
+    if (input.tool_name === "propose_operation") {
+      const args: any = input.tool_args ?? {};
+      const op = validateOperation({ method: args.method, path: args.path, body: args.body ?? {}, summary: args.summary });
+      const proposal = await createProposal(a, execute, [op], locale);
+      return { tool_result: { proposed: true, awaiting_user_confirmation: true }, confirmation: proposal.confirmation, reply: proposal.reply, audio: null, transcript: null };
+    }
+    requireThat(false, 422, "invalid_fields");
+  }
+  if (input.kind === "live_transcript") {
+    const db = await store();
+    let conversationId = input.conversation_id;
+    if (conversationId) await ownedConversation(db, a, conversationId);
+    else {
+      conversationId = randomUUID();
+      const title = (input.turns?.find(t => t.role === "user")?.text || "محادثة صوتية مباشرة").slice(0, 80);
+      await db.query("INSERT INTO beyond_bot_conversations(id,actor,title) VALUES($1,$2,$3)", [conversationId, a.id, title]);
+    }
+    for (const turn of input.turns ?? []) {
+      if (turn.text) await saveBotMessage(db, conversationId, turn.role, { text: turn.text });
+    }
+    if (input.first_audio_ms != null) console.info(`[beyond-bot] timing kind=live first_audio_ms=${input.first_audio_ms}`);
+    return { conversation_id: conversationId, audio: null, transcript: null };
   }
 
   if (input.kind === "settings") {
