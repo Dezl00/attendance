@@ -171,6 +171,27 @@ const FALLBACK_MODEL = "gemini-2.5-flash-lite";
 const CALL_TIMEOUT_MS = 18_000;
 const REQUEST_BUDGET_MS = 42_000;
 
+// Thinking budgets differ per model family: gemini-2.5-flash accepts 0
+// (thinking off), gemini-2.5-flash-lite requires at least 512, and
+// gemini-2.5-pro at least 128. Sending 0 to the fallback model is rejected
+// with HTTP 400, so normalize per model instead of trusting the payload.
+function payloadForModel(model: string, payload: unknown): unknown {
+  if (!payload || typeof payload !== "object") return payload;
+  const body = payload as Record<string, any>;
+  const config = body.generationConfig;
+  if (!config?.thinkingConfig) return payload;
+  const budget = Number(config.thinkingConfig.thinkingBudget ?? 0);
+  let normalized: number | null = budget;
+  if (model.includes("flash-lite")) normalized = Math.max(512, budget);
+  else if (model.includes("pro")) normalized = Math.max(128, budget);
+  else if (!model.includes("flash")) normalized = null;
+  if (normalized === budget) return payload;
+  const generationConfig = { ...config };
+  if (normalized == null) delete generationConfig.thinkingConfig;
+  else generationConfig.thinkingConfig = { ...config.thinkingConfig, thinkingBudget: normalized };
+  return { ...body, generationConfig };
+}
+
 async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
   let response: Response;
   try {
@@ -179,19 +200,28 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       {
         method: "POST",
         headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(payloadForModel(model, payload)),
         signal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
       },
     );
-  } catch {
+  } catch (error) {
     // Timeout and network failures surface as a clean unavailable error so
     // the caller can fall back instead of hanging on one stuck call.
+    console.error(`[beyond-bot] gemini network failure model=${model} error=${error instanceof Error ? error.name : "unknown"}`);
     throw new Problem(503, "beyond_bot_unavailable");
   }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const status = response.status === 429 ? 429 : response.status === 404 ? 404 : 503;
-    throw new Problem(status, status === 429 ? "beyond_bot_quota" : "beyond_bot_unavailable");
+    const apiError = (data as any)?.error ?? {};
+    const message = String(apiError.message ?? "").replace(/\s+/g, " ").slice(0, 200);
+    // Safe one-line diagnostic: model, HTTP status and Google's own error
+    // status/message only — never the key, the user payload, or company data.
+    console.error(`[beyond-bot] gemini http failure model=${model} http=${response.status} status=${String(apiError.status ?? "")} message=${message}`);
+    if (response.status === 429) throw new Problem(429, "beyond_bot_quota");
+    const keyOrSetup = response.status === 401 || response.status === 403
+      || /api[_ ]?key|SERVICE_DISABLED|PERMISSION_DENIED|UNAUTHENTICATED/i.test(`${apiError.status ?? ""} ${message}`);
+    if (keyOrSetup) throw new Problem(503, "beyond_bot_setup");
+    throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
   }
   return data;
 }
@@ -202,7 +232,8 @@ async function geminiText(payload: unknown, deadline = Date.now() + REQUEST_BUDG
   try {
     return await gemini(primary, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
   } catch (error) {
-    const retryable = error instanceof Problem && [404, 429, 503].includes(error.status);
+    const retryable = error instanceof Problem && [404, 429, 503].includes(error.status)
+      && error.code !== "beyond_bot_setup";
     if (retryable && primary !== fallback && deadline - Date.now() > 4_000) {
       return gemini(fallback, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
     }
@@ -352,8 +383,8 @@ const TOOLS = [{
         options: { type: "ARRAY", items: { type: "STRING" } },
       }, required: ["question"] },
     },
-    { name: "refuse_out_of_scope", description: "Use for anything not about this company's data or existing system operations.", parameters: { type: "OBJECT", properties: {} } },
-    { name: "company_help", description: "Use only for a greeting or asking what Beyond Bot can do in this company system.", parameters: { type: "OBJECT", properties: {} } },
+    { name: "refuse_out_of_scope", description: "Use for anything not about this company's data or existing system operations." },
+    { name: "company_help", description: "Use only for a greeting or asking what Beyond Bot can do in this company system." },
   ],
 }];
 
@@ -595,6 +626,9 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       generationConfig: { temperature: 0.1, maxOutputTokens: 900, thinkingConfig: { thinkingBudget: 0 } },
     }, deadline);
     const calls = partsOf(data).filter(part => part.functionCall).map(part => part.functionCall);
+    if (!calls.length) {
+      console.error(`[beyond-bot] gemini returned no function call finish=${String(data?.candidates?.[0]?.finishReason ?? "")} block=${String(data?.promptFeedback?.blockReason ?? "")}`);
+    }
     requireThat(calls.length, 503, "beyond_bot_unavailable");
     const modelParts = partsOf(data);
     const responses: any[] = [];
