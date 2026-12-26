@@ -62,11 +62,13 @@ const inputSchema = z.object({
 
 const UUID = "[0-9a-fA-F-]{36}";
 const READ_PATHS = [
-  /^me$/, /^dashboard$/, /^contracts$/, /^notifications\/audience$/, /^notifications\/sent$/,
+  /^me$/, /^me\/devices$/, /^session\/overview$/, /^app\/version$/,
+  /^dashboard$/, /^contracts$/, /^notifications\/audience$/, /^notifications\/sent$/,
   /^notifications$/, /^leave-rules$/, /^leaves$/, new RegExp(`^leaves/${UUID}$`),
-  /^complaints$/, /^salaries$/, /^projects$/, /^employees$/,
+  /^complaints$/, new RegExp(`^complaints/${UUID}$`), /^salaries$/, /^projects$/, /^employees$/,
   new RegExp(`^employees/${UUID}$`), new RegExp(`^employees/${UUID}/devices$`),
   /^attendance\/week$/, /^attendance\/today$/, /^attendance\/history$/, /^events$/,
+  new RegExp(`^events/${UUID}$`),
   /^corrections$/, /^planning$/, /^payroll$/, /^saved-reports$/, /^policy$/,
   /^policy\/history$/, /^exceptions$/, /^adjustments$/, /^audit$/, /^reports$/,
   /^vehicles$/, /^vehicles\/people$/, new RegExp(`^vehicles/${UUID}$`),
@@ -1540,12 +1542,12 @@ const CATALOG_HEADER = `Existing operations only. R first to search/get real UUI
 const CATALOG_SECTIONS: Record<string, { keywords: RegExp; text: string }> = {
   employees: {
     keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|مسموح|صلاحية|من أي مكان|قسم|أقسام|وظيفة|مسمى|جنسية|جنسيات|هوية|إقامة|اقامة|جواز|بنك|عقد|تأمين|هاتف|جوال|رقم|employee|worker|staff|engineer|supervisor|hire|disable|enable|mobile_attendance|anywhere|department|job|nationality|passport|bank|contract|insurance|phone/i,
-    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready, change_required=must change password, allow_multiple_devices=sign in from more than one device allowed. The server filters every boolean deterministically over all employees; never answer a who-has-this-property question from a shown sample. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. employees with no view and employees/{id} return ALL employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
+    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready, change_required=must change password, allow_multiple_devices=sign in from more than one device allowed. The server filters every boolean deterministically over all employees; never answer a who-has-this-property question from a shown sample. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. employees with no view and employees/{id} return ALL employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login,change_required. hired_on/left_on are NOT on the employee record: get them from planning (employees list there). allow_multiple_devices is on employees list views; fetch employees(?view=devices) if missing. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
 W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};PATCH employees/{id} only changed fields from same list;DELETE employees/{id};POST employees/bulk{action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};PATCH employees/{id}/devices{allow};POST employees/{id}/revoke{};POST employees/{id}/unbind{}.`,
   },
   attendance: {
     keywords: /حضور|انصراف|تأخير|اتأخر|غياب|اجازة|إجازة|تصحيح|بصمة|تقرير|تقارير|دوام|attendance|late|absence|leave|correction|report|check.?in|check.?out|overtime|exception|adjustment|خصم|انذار|إنذار|إضافي/i,
-    text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);corrections(?all=1,page);leaves(?all=1);leaves/{id};leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,page,size);saved-reports.
+    text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);events/{id};corrections(?all=1,page);leaves(?all=1);leaves/{id};leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,employee_type,region,in_project,out_project,active,auto_closed,corrected,outside,min_late,source,layout,signature,sort,order,columns,locale,page,size);saved-reports.
 W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. ANY report request (monthly/daily/weekly/range, employee or general) must issue a PDF for the stated period: use export_report_pdf with the same reports query (no format), in addition to the detailed text. If the period is not stated, ask for it or state the default period you used in the reply. Employee report for a named employee (monthly/daily/weekly/range) must list every day: use type=employee with employee=uuid,from,to — never type=monthly/weekly, which are grouped summaries only.`,
   },
   vehicles: {
@@ -1555,7 +1557,7 @@ W POST vehicles{make,model,plate,vin,insurer,insurance_end,oil_interval,oil_noti
   },
   projects: {
     keywords: /مشروع|مشاريع|موقع|عقد|عقود|project|site|contract|dashboard|لوحة|ملخص/i,
-    text: `R dashboard(?view=overview);projects(?all=1);contracts(?q,status=active|soon|expired|pending|missing,page).
+    text: `R dashboard(?view=overview);projects(?all=1);contracts(?q,profession,status=active|soon|expired|pending|missing,page).
 W POST projects,PATCH projects/{id}{name,code,region,address,description,latitude,longitude,radius,start_time,end_time,active};DELETE projects/{id}.`,
   },
   money: {
@@ -1565,7 +1567,7 @@ W POST salaries{user_id,period=YYYY-MM|YYYY-MM-DD,amount="1234.50",note};POST pa
   },
   comms: {
     keywords: /اشعار|إشعار|شكوى|شكاوى|رسالة|ابعت|ارسل|أرسل|notification|complaint|send|message|حسابي|اعدادات|إعدادات|preferences|theme|اللغة|المظهر/i,
-    text: `R me;notifications/audience;notifications/sent;notifications(?inbox=1);complaints(?all=1).
+    text: `R me;me/devices;session/overview;app/version (force-update minimum builds and store links);notifications/audience;notifications/sent;notifications(?inbox=1);complaints(?all=1);complaints/{id}.
 W PATCH preferences{locale,theme};PATCH notifications/read-all;PATCH notifications/{id}/read;DELETE notifications/{id};POST notifications/send{audience=all|selected,recipientIds?,title,body,imageUrl?};POST complaints{subject,message};POST complaints/{id}/review{resolve,response}.`,
   },
   policy: {
@@ -1575,13 +1577,11 @@ W PATCH policy: R policy first, send full current fields changed + reason;POST p
   },
 };
 
-function catalogFor(requestText: string | null): string {
-  const sections = Object.values(CATALOG_SECTIONS);
-  if (!requestText) return [CATALOG_HEADER, ...sections.map(section => section.text)].join("\n");
-  const matched = sections.filter(section => section.keywords.test(requestText));
-  if (!matched.length) return [CATALOG_HEADER, ...sections.map(section => section.text)].join("\n");
-  return [CATALOG_HEADER, ...matched.map(section => section.text),
-    "Other company domains also exist; if the request clearly needs one not detailed above, ask_clarification instead of inventing fields."].join("\n");
+function catalogFor(_requestText: string | null): string {
+  // Always the full catalog: keyword narrowing hid whole domains from the
+  // model (a question matching one domain could not reach another), which
+  // read to the admin as «مش عارف». ~6k chars is cheap insurance.
+  return [CATALOG_HEADER, ...Object.values(CATALOG_SECTIONS).map(section => section.text)].join("\n");
 }
 
 const TOOLS = [{
