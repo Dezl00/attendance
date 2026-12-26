@@ -1128,7 +1128,10 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       keyCooldownUntil.set(`${scope}:${keyIndexOf(keys[index] as string)}`, Date.now() + KEY_COOLDOWN_QUOTA_MS);
     }
     else if (keyOrSetup) {
-      lastProblem = new Problem(503, "beyond_bot_setup");
+      // Keys exist on the server but Google rejected this one: that is
+      // unavailability after rotating through the rest, never the
+      // "still being set up" message, which is only for no keys at all.
+      lastProblem = new Problem(503, "beyond_bot_unavailable");
       keyCooldownUntil.set(`auth:${keyIndexOf(keys[index] as string)}`, Date.now() + KEY_COOLDOWN_AUTH_MS);
     }
     else if (response.status >= 500) {
@@ -1530,6 +1533,48 @@ async function fetchVehicleFollowUp(
   }
   add("الحالة", "State", car.state);
   return { reply: lines.join("\n") };
+}
+
+// Complaints questions («فيه شكاوي؟») answer deterministically from the
+// complaints list, so they work even when every Gemini key is down.
+async function fetchComplaintsAnswer(
+  execute: BotExecute,
+  message: string,
+  locale: string,
+): Promise<{ reply: string } | null> {
+  if (!/(شكاو|شكوى|شكاوي|complaints?)/i.test(message)) return null;
+  if (/(قدم|اعمل|انشئ|أنشئ|سجل|submit|create|new complaint)/i.test(message)) return null;
+  const ar = locale === "ar";
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const result = await executeJson(execute,
+      { method: "GET", path: "complaints", query: { all: "1", page: String(page) }, body: {}, summary: "" })
+      .catch(() => null);
+    if (!result?.ok) return null;
+    const pageRows = rowsOf(result.data);
+    rows.push(...pageRows);
+    if (pageRows.length < 80) break;
+  }
+  if (!rows.length) {
+    return { reply: ar ? "مفيش شكاوي مسجلة في النظام." : "There are no complaints in the system." };
+  }
+  const open = rows.filter(row => String(row.status ?? "") === "review");
+  const statusLabel = (row: Record<string, unknown>) => {
+    const status = String(row.status ?? "");
+    if (!ar) return status;
+    return status === "review" ? "قيد المراجعة" : status === "resolved" ? "تمت معالجتها" : status === "rejected" ? "مغلقة" : status;
+  };
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(مين|اذكر|قائمة|who|list)/i.test(message);
+  const header = ar
+    ? `فيه ${rows.length} شكوى في النظام، منهم ${open.length} قيد المراجعة.`
+    : `There are ${rows.length} complaints, ${open.length} still in review.`;
+  if (countOnly) return { reply: header };
+  const listed = rows.slice(0, 10).map((row, index) => {
+    const day = String(row.created_at ?? "").slice(0, 10);
+    return `${index + 1}. ${row.subject ?? ""}${row.name ? ` — ${row.name}` : ""} (${statusLabel(row)}${day ? `، ${day}` : ""})`;
+  }).join("\n");
+  return { reply: `${header}${rows.length > 10 ? (ar ? `\nأحدث 10:` : `\nLatest 10:`) : ""}\n${listed}` };
 }
 
 function rowsOf(data: unknown): Record<string, unknown>[] {
@@ -2218,25 +2263,44 @@ function liveSetup(locale: string, settings: BotSettings) {
 }
 async function mintLiveToken(locale: string, settings: BotSettings) {
   const setup = liveSetup(locale, settings);
+  const allKeys = geminiKeys();
+  const nowMs = Date.now();
+  const cooled = (i: number) => Math.max(
+    keyCooldownUntil.get(`text:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0) > nowMs;
+  const order = allKeys.map((_, i) => i)
+    .sort((x, y) => Number(cooled(x)) - Number(cooled(y)));
   let lastStatus = 0;
-  for (const key of geminiKeys()) {
+  for (const index of order) {
     try {
       const res = await fetch("https://generativelanguage.googleapis.com/v1beta/auth_tokens", {
         method: "POST",
-        headers: { "x-goog-api-key": key, "content-type": "application/json" },
+        headers: { "x-goog-api-key": allKeys[index] as string, "content-type": "application/json" },
         body: JSON.stringify({
           uses: 1,
           expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
           newSessionExpireTime: new Date(Date.now() + 2 * 60_000).toISOString(),
           bidiGenerateContentSetup: setup,
         }),
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(6_000),
       });
       lastStatus = res.status;
-      if (!res.ok) continue;
+      if (!res.ok) {
+        console.error(`[beyond-bot] live token key=${index + 1}/${allKeys.length} http=${res.status}`);
+        if (res.status === 401 || res.status === 403) {
+          keyCooldownUntil.set(`auth:${index}`, Date.now() + KEY_COOLDOWN_AUTH_MS);
+        } else if (res.status === 429) {
+          keyCooldownUntil.set(`text:${index}`, Date.now() + KEY_COOLDOWN_QUOTA_MS);
+        }
+        continue;
+      }
       const data: any = await res.json().catch(() => null);
-      if (data?.name) return { token: String(data.name), model: LIVE_MODEL };
-    } catch { /* try next key */ }
+      if (data?.name) {
+        keyCooldownUntil.delete(`auth:${index}`);
+        return { token: String(data.name), model: LIVE_MODEL, setup };
+      }
+    } catch (error) {
+      console.error(`[beyond-bot] live token key=${index + 1}/${allKeys.length} error=${error instanceof Error ? error.name : "unknown"}`);
+    }
   }
   console.error(`[beyond-bot] live token mint failed http=${lastStatus}`);
   requireThat(false, 503, "beyond_bot_unavailable");
@@ -2549,7 +2613,6 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { reply: input.text, confirmation: null, pdf: null, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, transcript: null, usage: await usageToday(db, a) };
   }
 
-  geminiKeys();
   if (input.audio) validateAudio(input.audio);
   const db = await store();
   // Retention cleanup is not on the reply's critical path.
@@ -2648,6 +2711,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   // the tool loop below once the transcript is known.
   const vehicleFollowUp = !input.audio
     ? await fetchVehicleFollowUp(execute, message, historyItems, locale).catch(() => null)
+      ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
     : null;
   if (vehicleFollowUp) {
     const final = { reply: vehicleFollowUp.reply, confirmation: null, pdf: null };
@@ -2658,7 +2722,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       : { audio: null, voice_error: null, spoken_truncated: false };
     timing.speakMs = Date.now() - speakStartedAt;
     if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
-    console.info(`[beyond-bot] timing kind=chat vehicle_follow_up total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=0 rounds=0 fallback=false`);
+    console.info(`[beyond-bot] timing kind=chat deterministic total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=0 rounds=0 fallback=false`);
     return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, transcript, usage: await usageToday(db, a) };
   }
   const textReport = !input.audio ? detectEmployeeReport(message, historyItems) : null;
@@ -2707,6 +2771,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return basis ? catalogFor(basis) : catalogFor(null);
   };
 
+  geminiKeys();
   for (let round = 0; round < 3 && !final && deadline - Date.now() > 3_000; round++) {
     timing.rounds = round + 1;
     const geminiStartedAt = Date.now();
@@ -2750,7 +2815,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       }
     }
     if (input.audio && round === 0 && transcript) {
-      const spokenFollowUp = await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null);
+      const spokenFollowUp = await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null)
+        ?? await fetchComplaintsAnswer(execute, transcript, locale).catch(() => null);
       if (spokenFollowUp) {
         final = { reply: spokenFollowUp.reply, confirmation: null, pdf: null };
         calls.length = 0;

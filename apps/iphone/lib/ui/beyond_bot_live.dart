@@ -43,6 +43,9 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
   int? _firstAudioMs;
   bool _awaitingFirstAudio = false;
   bool _setupDone = false;
+  String _errorReason = '';
+  Timer? _connectTimer;
+  bool _stopping = false;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
 
@@ -54,29 +57,59 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
 
   Future<Json> _api(Map<String, dynamic> body) async {
     final result = await widget.session.api
-        .json('beyond-bot', method: 'POST', body: body);
+        .json('beyond-bot', method: 'POST', body: body)
+        .timeout(const Duration(seconds: 12));
     return (result as Map).cast<String, dynamic>();
   }
 
   Future<void> _start() async {
-    setState(() => _state = 'connecting');
+    _stopping = false;
+    _setupDone = false;
+    setState(() {
+      _state = 'connecting';
+      _errorReason = '';
+    });
+    // Hard connect deadline: «بيتصل...» must never hang. If the session
+    // is not listening within 15s, say why and offer retry/fallback.
+    _connectTimer?.cancel();
+    _connectTimer = Timer(const Duration(seconds: 15), () {
+      if (!_setupDone && _state == 'connecting') {
+        _fail(_ar
+            ? 'الاتصال أخد وقت أطول من اللازم'
+            : 'Connection timed out');
+      }
+    });
     try {
       final minted = await _api({'kind': 'live_token', 'locale': _ar ? 'ar' : 'en'});
       final token = minted['token']?.toString() ?? '';
       final url = minted['ws_url']?.toString() ?? '';
       if (token.isEmpty || url.isEmpty) throw Exception('no token');
       final ws = await WebSocket.connect(
-          '$url?access_token=${Uri.encodeQueryComponent(token)}');
+              '$url?access_token=${Uri.encodeQueryComponent(token)}')
+          .timeout(const Duration(seconds: 8));
       _ws = ws;
-      _setupDone = false;
-      // Constrained tokens carry the setup; still send it so the session
-      // starts identically if constraints are relaxed server-side.
+      // Send the exact setup the server locked into the token; a
+      // model-only frame left the session waiting forever.
+      final setup = minted['setup'];
       ws.add(jsonEncode({
-        'setup': {'model': 'models/${minted['model']}'}
+        'setup': setup is Map
+            ? setup.cast<String, dynamic>()
+            : {'model': 'models/${minted['model']}'}
       }));
       _wsSub = ws.listen(_onFrame,
-          onError: (_) => _fail(), onDone: () => _fail());
-      final ok = await _channel.invokeMethod<bool>('liveStart');
+          onError: (_) => _fail(_ar
+              ? 'الاتصال اتقطع'
+              : 'Connection dropped'),
+          onDone: () {
+            if (!_stopping && _state != 'idle' && _state != 'error') {
+              _fail(_ar
+                  ? 'الجلسة اتقفلت قبل ما تبدأ'
+                  : 'Session closed before it started');
+            }
+          });
+      final ok = await _channel
+          .invokeMethod<bool>('liveStart')
+          .timeout(const Duration(seconds: 5));
       if (ok != true) throw Exception('mic');
       _eventSub = _events.receiveBroadcastStream().listen((event) {
         if (event is Map && event['live_pcm'] is String && _setupDone) {
@@ -90,18 +123,27 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
           }));
         }
       });
-    } catch (_) {
-      _fail();
+    } on TimeoutException {
+      _fail(_ar ? 'الاتصال أخد وقت أطول من اللازم' : 'Connection timed out');
+    } catch (error) {
+      _fail(_ar
+          ? 'ما قدرناش نبدأ الجلسة المباشرة دلوقتي'
+          : 'Could not start the live session right now');
     }
   }
 
-  void _fail() {
-    if (!mounted || _state == 'idle') return;
+  void _fail([String reason = '']) {
+    if (!mounted || _state == 'idle' || _state == 'error') return;
+    _connectTimer?.cancel();
     _teardown(save: true);
-    setState(() => _state = 'error');
+    setState(() {
+      _state = 'error';
+      _errorReason = reason;
+    });
   }
 
   Future<void> _teardown({required bool save}) async {
+    _connectTimer?.cancel();
     await _eventSub?.cancel();
     _eventSub = null;
     await _wsSub?.cancel();
@@ -126,6 +168,7 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
   }
 
   Future<void> _stop() async {
+    _stopping = true;
     await _teardown(save: true);
     if (mounted) setState(() => _state = 'idle');
   }
@@ -139,7 +182,16 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
     }
     if (frame['setupComplete'] != null) {
       _setupDone = true;
+      _connectTimer?.cancel();
       if (mounted) setState(() => _state = 'listening');
+      return;
+    }
+    if (frame['error'] != null) {
+      final err = frame['error'];
+      final message = err is Map ? err['message']?.toString() ?? '' : '';
+      _fail(message.isNotEmpty
+          ? message
+          : (_ar ? 'الجلسة المباشرة اترفضت' : 'Live session was rejected'));
       return;
     }
     final toolCall = frame['toolCall'];
@@ -261,8 +313,8 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
       'listening' => _ar ? 'بسمعك، اتكلم' : 'Listening, speak',
       'speaking' => _ar ? 'بيتكلم، قاطعه بالكلام' : 'Speaking, talk to interrupt',
       'error' => _ar
-          ? 'المحادثة المباشرة غير متاحة دلوقتي، الصوت العادي شغال كاحتياطي'
-          : 'Live voice unavailable now; regular voice still works',
+          ? 'المحادثة المباشرة غير متاحة في الوقت الحالي${_errorReason.isNotEmpty ? ' — $_errorReason' : ''}'
+          : 'Live voice unavailable right now${_errorReason.isNotEmpty ? ' — $_errorReason' : ''}',
       _ => _ar ? 'محادثة صوتية مباشرة (تجريبي)' : 'Live voice (experimental)',
     };
     return Scaffold(
@@ -343,11 +395,26 @@ class _BeyondBotLivePageState extends State<BeyondBotLivePage> {
               child: FilledButton(
                 onPressed: _state == 'idle' || _state == 'error' ? _start : _stop,
                 style: FilledButton.styleFrom(backgroundColor: _blue),
-                child: Text(_state == 'idle' || _state == 'error'
-                    ? (_ar ? 'ابدأ المحادثة المباشرة' : 'Start live voice')
-                    : (_ar ? 'إنهاء' : 'End')),
+                child: Text(_state == 'error'
+                    ? (_ar ? 'إعادة المحاولة' : 'Retry')
+                    : _state == 'idle'
+                        ? (_ar ? 'ابدأ المحادثة المباشرة' : 'Start live voice')
+                        : (_ar ? 'إنهاء' : 'End')),
               ),
             ),
+            if (_state == 'error') ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: Text(_ar
+                      ? 'الرجوع للصوت العادي'
+                      : 'Back to regular voice'),
+                ),
+              ),
+            ],
           ],
         ),
       ),
