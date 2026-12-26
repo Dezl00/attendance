@@ -124,6 +124,18 @@ const arabic = <String, String>{
       'سيُعتمد هذا التثبيت عند أول تسجيل دخول.',
   'Required': 'حقل مطلوب',
   'Enter at least 10 characters': 'أدخل 10 أحرف على الأقل',
+  'Forgot password?': 'نسيت كلمة السر؟',
+  'Enter your registered mobile number and we will send a code by SMS.':
+      'اكتب رقم جوالك المسجل وهنبعتلك كود في رسالة.',
+  'If the number is registered, a code was sent by SMS. Enter it and choose a new password.':
+      'لو الرقم مسجل، الكود اتبعت في رسالة. اكتبه واختار كلمة سر جديدة.',
+  'Send code': 'إرسال الكود',
+  'Verification code': 'كود التحقق',
+  'Confirm new password': 'تأكيد كلمة السر الجديدة',
+  'Resend code': 'إعادة إرسال الكود',
+  'Enter the code from the message': 'اكتب الكود اللي وصلك في الرسالة',
+  'Passwords do not match': 'كلمتا السر مش متطابقتين',
+  'Password changed. Sign in now.': 'اتغيرت كلمة السر. سجّل دخولك دلوقتي.',
   'Check in': 'تسجيل الحضور',
   'Check out': 'تسجيل الانصراف',
   'Completed': 'مكتمل',
@@ -421,6 +433,18 @@ const failures = <String, List<String>>{
   'device_blocked': [
     'Ask an administrator to approve this installation.',
     'اطلب من المسؤول اعتماد هذا التثبيت.',
+  ],
+  'invalid_code': [
+    'The code is wrong. Check it and try again.',
+    'الكود غلط. راجعه وحاول تاني.',
+  ],
+  'code_expired': [
+    'The code expired. Request a new one.',
+    'الكود انتهى. اطلب كود جديد.',
+  ],
+  'too_many_attempts': [
+    'Too many wrong attempts. Request a new code later.',
+    'محاولات غلط كتير. اطلب كود جديد بعد شوية.',
   ],
   'rate_limited': [
     'Too many attempts. Try later.',

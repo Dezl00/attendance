@@ -13,6 +13,7 @@ import { contractOverview } from "./contracts";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
+import { confirmPasswordReset, requestPasswordReset, resetConfirmSchema, resetRequestSchema } from "./password-reset";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const persistentSessionAge=2_147_000_000;
@@ -483,6 +484,12 @@ export async function dispatch(req:Request,parts:string[]) {
         await audit(db,row.id,"login",row.device);
         return json({token,installation:req.headers.get("x-installation"),user:await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[row.id])});
       });
+    }
+    if(req.method==="POST" && path==="auth/password-reset/request"){
+      return json(await requestPasswordReset(req,resetRequestSchema.parse(body)));
+    }
+    if(req.method==="POST" && path==="auth/password-reset/confirm"){
+      return json(await confirmPasswordReset(req,resetConfirmSchema.parse(body)));
     }
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);

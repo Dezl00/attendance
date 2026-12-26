@@ -855,7 +855,22 @@ class _LoginState extends State<Login> {
                           ? t(context, 'Required')
                           : null,
                     ),
-                    const SizedBox(height: 24),
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: () => showModalBottomSheet<void>(
+                          context: context,
+                          isScrollControlled: true,
+                          showDragHandle: true,
+                          builder: (_) => _ForgotPasswordSheet(
+                            session: widget.session,
+                            initialPhone: phone.text,
+                          ),
+                        ),
+                        child: Text(t(context, 'Forgot password?')),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final side = (constraints.maxWidth * .15)
@@ -953,6 +968,374 @@ class _LoginState extends State<Login> {
       ),
     ),
   );
+}
+
+class _ForgotPasswordSheet extends StatefulWidget {
+  const _ForgotPasswordSheet({required this.session, required this.initialPhone});
+  final Session session;
+  final String initialPhone;
+  @override
+  State<_ForgotPasswordSheet> createState() => _ForgotPasswordSheetState();
+}
+
+class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
+  late final phone = TextEditingController(
+    text: widget.initialPhone
+        .replaceAll(RegExp(r'\D'), '')
+        .replaceFirst(RegExp(r'^(966|0)'), ''),
+  );
+  final codeBoxes = List.generate(6, (_) => TextEditingController());
+  final codeFocus = List.generate(6, (_) => FocusNode());
+  final password = TextEditingController();
+  final confirm = TextEditingController();
+  int step = 0;
+  int resendIn = 0;
+  bool busy = false;
+  bool visible = false;
+  Timer? timer;
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    phone.dispose();
+    for (final c in codeBoxes) {
+      c.dispose();
+    }
+    for (final f in codeFocus) {
+      f.dispose();
+    }
+    password.dispose();
+    confirm.dispose();
+    super.dispose();
+  }
+
+  void _countdown() {
+    timer?.cancel();
+    setState(() => resendIn = 60);
+    timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || resendIn <= 1) {
+        t.cancel();
+        if (mounted) setState(() => resendIn = 0);
+      } else {
+        setState(() => resendIn--);
+      }
+    });
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await action();
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _request() => _run(() async {
+        if (phone.text.trim().isEmpty) {
+          notify(context, t(context, 'Required'));
+          return;
+        }
+        await widget.session.api.json(
+          'auth/password-reset/request',
+          method: 'POST',
+          body: {
+            'phone': '+966${phone.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0'), '')}',
+            'locale': widget.session.locale,
+          },
+        );
+        if (!mounted) return;
+        setState(() => step = 1);
+        _countdown();
+      });
+
+  Future<void> _confirm() => _run(() async {
+        final digits = codeBoxes.map((c) => c.text).join();
+        if (digits.length < 6) {
+          notify(context, t(context, 'Enter the code from the message'));
+          return;
+        }
+        if (password.text.length < 10) {
+          notify(context, t(context, 'Enter at least 10 characters'));
+          return;
+        }
+        if (password.text != confirm.text) {
+          notify(context, t(context, 'Passwords do not match'));
+          return;
+        }
+        await widget.session.api.json(
+          'auth/password-reset/confirm',
+          method: 'POST',
+          body: {
+            'phone': '+966${phone.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0'), '')}',
+            'code': digits,
+            'password': password.text,
+          },
+        );
+        if (!mounted) return;
+        notify(context, t(context, 'Password changed. Sign in now.'),
+            error: false);
+        Navigator.of(context).pop();
+      });
+
+  void _codeChanged(int index, String value) {
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 1) {
+      // Paste: spread the whole code across the boxes from the first one.
+      for (var i = 0; i < 6; i++) {
+        codeBoxes[i].text = i < digits.length ? digits[i] : '';
+      }
+      final filled = digits.length.clamp(0, 6);
+      if (filled >= 6) {
+        _codeComplete();
+      } else {
+        codeFocus[filled].requestFocus();
+      }
+      return;
+    }
+    codeBoxes[index].text = digits;
+    if (digits.isNotEmpty && index < 5) {
+      codeFocus[index + 1].requestFocus();
+    } else if (digits.isNotEmpty && index == 5) {
+      _codeComplete();
+    }
+  }
+
+  void _codeComplete() {
+    if (password.text.length >= 10 && password.text == confirm.text) {
+      _confirm();
+    } else {
+      FocusScope.of(context).nextFocus();
+    }
+  }
+
+  Widget _codeBox(int index) => Focus(
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.backspace &&
+              codeBoxes[index].text.isEmpty &&
+              index > 0) {
+            codeBoxes[index - 1].clear();
+            codeFocus[index - 1].requestFocus();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TextField(
+          controller: codeBoxes[index],
+          focusNode: codeFocus[index],
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          autofillHints:
+              index == 0 ? const [AutofillHints.oneTimeCode] : null,
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
+          decoration: InputDecoration(
+            counterText: '',
+            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            border:
+                OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Color(0xff0759ea), width: 2),
+            ),
+          ),
+          onChanged: (value) => _codeChanged(index, value),
+        ),
+      );
+
+  Widget _primary(String label, VoidCallback? onPressed) => SizedBox(
+        height: 54,
+        child: FilledButton(
+          onPressed: busy ? null : onPressed,
+          style: FilledButton.styleFrom(
+            backgroundColor: const Color(0xff0759ea),
+            foregroundColor: Colors.white,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          child: busy
+              ? const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : Text(label, style: const TextStyle(fontSize: 16)),
+        ),
+      );
+
+  InputDecoration _decoration(String label) => InputDecoration(
+        labelText: label,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, 20 + bottom),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t(context, 'Forgot password?'),
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                t(
+                  context,
+                  step == 0
+                      ? 'Enter your registered mobile number and we will send a code by SMS.'
+                      : 'If the number is registered, a code was sent by SMS. Enter it and choose a new password.',
+                ),
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 20),
+              if (step == 0) ...[
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Container(
+                    height: 58,
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? const Color(0xff48484a)
+                            : const Color(0xffd9d9de),
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 14),
+                        const _SaudiFlag(),
+                        const SizedBox(width: 8),
+                        const Text(
+                          '+966',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: TextField(
+                            controller: phone,
+                            keyboardType: TextInputType.phone,
+                            textDirection: TextDirection.ltr,
+                            autofillHints: const [
+                              AutofillHints.telephoneNumber
+                            ],
+                            style: const TextStyle(fontSize: 17),
+                            decoration: const InputDecoration(
+                              hintText: '05',
+                              hintStyle: TextStyle(color: Color(0xffb6b6bc)),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              contentPadding:
+                                  EdgeInsets.symmetric(horizontal: 14),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                _primary(t(context, 'Send code'), _request),
+              ] else ...[
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < 6; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(child: _codeBox(i)),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: password,
+                  obscureText: !visible,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofillHints: const [AutofillHints.newPassword],
+                  decoration: _decoration(t(context, 'New password')).copyWith(
+                    suffixIcon: IconButton(
+                      onPressed: () => setState(() => visible = !visible),
+                      icon: Icon(visible
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: confirm,
+                  obscureText: !visible,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  autofillHints: const [AutofillHints.newPassword],
+                  decoration:
+                      _decoration(t(context, 'Confirm new password')),
+                ),
+                const SizedBox(height: 20),
+                _primary(t(context, 'Change password'), _confirm),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: busy || resendIn > 0 ? null : _request,
+                  child: Text(
+                    resendIn > 0
+                        ? '${t(context, 'Resend code')} ($resendIn)'
+                        : t(context, 'Resend code'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SaudiFlag extends StatelessWidget {
+  const _SaudiFlag();
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 28,
+        height: 19,
+        decoration: BoxDecoration(
+          color: const Color(0xff165d31),
+          borderRadius: BorderRadius.circular(3),
+        ),
+        child: CustomPaint(painter: _SaudiFlagPainter()),
+      );
+}
+
+class _SaudiFlagPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final white = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    // Shahada line and sword, kept abstract and flat at this size.
+    canvas.drawLine(Offset(size.width * .22, size.height * .38),
+        Offset(size.width * .78, size.height * .38), white);
+    canvas.drawLine(Offset(size.width * .28, size.height * .68),
+        Offset(size.width * .72, size.height * .68), white);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 class _RetainedTab extends StatefulWidget {
