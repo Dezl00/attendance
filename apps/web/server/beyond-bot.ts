@@ -1913,5 +1913,5 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   timing.speakMs = Date.now() - speakStartedAt;
   if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, input.audio ? "voice" : "speaker");
   console.info(`[beyond-bot] timing kind=chat voice=${!!input.audio} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=${timing.geminiMs} tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=${timing.rounds} fallback=${usedFallback}`);
-  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, // user asked never to see a fallback-model note transcript, usage: await usageToday(db, a) };
+  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, transcript, usage: await usageToday(db, a) };
 }
