@@ -484,8 +484,27 @@ const COUNTRY_TO_DEMONYM: Record<string, string> = {
   "مالي": "مالي", "mali": "مالي",
   "سنغال": "سنغالي", "senegal": "سنغالي",
 };
+// «والسعوديين» is «السعوديين» with the conjunction و glued on: a bare
+// follow-up once searched for the literal «والسعوديين» and found nobody.
+// Strip glued clitic prefixes (و/ف/ب/ل/ك + ال, لل, or و/ف before a known
+// demonym) from filter values before matching or display.
+function stripCliticPrefix(token: string): string {
+  let t = token;
+  if (/^لل.+/.test(t) && t.length > 4) t = "ال" + t.slice(2);
+  const withAl = t.match(/^[وفبلك](ال.+)$/);
+  if (withAl) return withAl[1];
+  const bare = t.match(/^[وف](.+)$/);
+  if (bare && KNOWN_DEMONYMS.has(canonicalGroupKey("nationality", bare[1]))) return bare[1];
+  return t;
+}
 function canonicalGroupKey(field: string, value: unknown): string {
-  let norm = normalizeArabicText(String(value ?? ""));
+  let norm = normalizeArabicText(String(value ?? ""))
+    .split(" ").map(token => {
+      const withAl = token.match(/^[وفبلك](ال.+)$/);
+      if (withAl) return withAl[1].slice(2);
+      if (/^لل.+/.test(token) && token.length > 4) return token.slice(2);
+      return token;
+    }).join(" ");
   if (!norm) return "";
   if (field === "nationality" && COUNTRY_TO_DEMONYM[norm]) return COUNTRY_TO_DEMONYM[norm];
   const folded = norm.split(" ").map(token => {
@@ -502,10 +521,11 @@ function canonicalGroupKey(field: string, value: unknown): string {
   return folded;
 }
 const KNOWN_DEMONYMS = new Set(Object.values(COUNTRY_TO_DEMONYM));
-const TEXT_FILTER_STOP = new Set(("كام كم عدد مين من اللي فيهم موجود موجودين موظف موظفين الموظفين الذين عنده عندهم ليهم فيه فيها ده دي هذا هذه لو سمحت يا بوت بيوند " +
+const TEXT_FILTER_STOP = new Set(("كام كم عدد مين من اللي فيهم موجود موجودين موظف موظفين الموظفين الذين عنده عندهم ليهم فيه فيها ده دي هذا هذه لو سمحت يا بوت بيوند اذكرهم اذكر كمل الباقي القائمة قائمة كاملة كلهم جميعهم اعرض هات جيب وريني " +
   "how many count who list employees in the of department job title").split(/\s+/));
 function cleanTextQuery(raw: string): string {
   const tokens = raw.replace(/[؟?!.,،:؛"«»()]/g, " ").split(/\s+/).filter(Boolean)
+    .map(token => stripCliticPrefix(token))
     .filter(token => !TEXT_FILTER_STOP.has(token) && !TEXT_FILTER_STOP.has(normalizeArabicText(token)));
   return tokens.slice(0, 4).join(" ").trim();
 }
@@ -526,7 +546,8 @@ function detectTextFilter(message: string): ListFilter | null {
   }
   if (/(جنسيات|nationalities)/i.test(message)) return null;
   if (/(كام|كم|عدد|مين|how many|who)/i.test(message)) {
-    for (const token of message.replace(/[؟?!.,،:؛"«»()]/g, " ").split(/\s+/).filter(Boolean)) {
+    for (const rawToken of message.replace(/[؟?!.,،:؛"«»()]/g, " ").split(/\s+/).filter(Boolean)) {
+      const token = stripCliticPrefix(rawToken);
       if (KNOWN_DEMONYMS.has(canonicalGroupKey("nationality", token))) {
         return { textField: "nationality", textQuery: token,
           labelAr: `اللي جنسيتهم «${token}»`, labelEn: `Those with nationality "${token}"` };
@@ -548,9 +569,33 @@ function detectTextFilter(message: string): ListFilter | null {
   }
   return null;
 }
+const LIST_FOLLOWUP_RE = /^(اذكرهم|اذكر|كمل|كمّل|اكمل|أكمل|الباقي|اعرضهم|هاتهم|جيبهم|وريني|القائمة كاملة|قائمة كاملة|كلهم|جميعهم|list them|name them|show them|continue|more)(?=$|[\s؟?!.,،])/i;
 function detectListFilter(message: string, history: Array<{ role: string; text: string }> = []): ListFilter | null {
   const textFilter = detectTextFilter(message);
   if (textFilter) return textFilter;
+  // «اذكرهم»/«كمل» inherit the last filter discussed (nationality,
+  // department, job title, boolean property, status) and list only the
+  // matches with their count; with no earlier filter they list everyone.
+  // «اذكرهم» after Saudi talk once returned the full 90-employee list.
+  if (LIST_FOLLOWUP_RE.test(message.trim()) && !cleanTextQuery(message)) {
+    for (let index = history.length - 1; index >= 0; index--) {
+      const item = history[index];
+      if (item.role !== "user") continue;
+      if (LIST_FOLLOWUP_RE.test(item.text.trim())) continue;
+      const inherited = detectListFilter(item.text, history.slice(0, index));
+      if (inherited && !inherited.unknown) return inherited;
+      const negated = /(مش مفع|غير مفع|غير (ال)?نشط|مش نشط|مش متاح|غير متاح|معطل|موقوف|مش مسموح|غير مسموح|not enabled|disabled|inactive)/i.test(item.text);
+      for (const filter of BOOLEAN_FILTERS) {
+        if (filter.re.test(item.text)) return { field: filter.field, desired: !negated,
+          labelAr: negated ? filter.labelAr.replace("ليهم", "مش مفعلة ليهم") : filter.labelAr,
+          labelEn: negated ? filter.labelEn + " (disabled)" : filter.labelEn };
+      }
+      for (const filter of STATUS_FILTERS) {
+        if (filter.re.test(item.text)) return { values: filter.values, labelAr: filter.labelAr, labelEn: filter.labelEn };
+      }
+    }
+    return null;
+  }
   // A bare department name («السعودة») right after department talk is a
   // department question, not a name search.
   const bare = /(الشركة|عندنا|كلهم|الكل|السيارات|العربيات|vehicles|cars|company|in total|overall)/i.test(message) ? "" : cleanTextQuery(message);
@@ -709,7 +754,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   const hasMore = to < labels.length;
   // Count questions («كام/كم/عدد») get the number only, never a name
   // list; names come only when asked («مين/اذكرهم/قائمة»).
-  const wantsNames = /(مين|من اللي|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
+  const wantsNames = /(مين|من اللي|اذكر|أسماء|اسماء|قائمة|كمل|الباقي|who|list|names|continue|more)/i.test(message);
   const countOnly = filter.textField
     ? !wantsNames
     : /(كام|كم|عدد|how many|count)/i.test(message) && !wantsNames;
