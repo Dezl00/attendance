@@ -787,10 +787,17 @@ function validateOperation(raw: Record<string, unknown>): Operation {
   };
 }
 
-function geminiKey(): string {
-  const key = process.env.GEMINI_API_KEY?.trim();
-  requireThat(key, 503, "beyond_bot_setup");
-  return key as string;
+// Key rotation: GEMINI_API_KEY stays first, then every key in the
+// comma-separated GEMINI_API_KEYS list, in order, deduplicated. Values are
+// read from the server environment only and never logged; logs carry the
+// key's position in the list (key=2/5), never the key itself.
+function geminiKeys(): string[] {
+  const keys = [process.env.GEMINI_API_KEY ?? "", ...(process.env.GEMINI_API_KEYS ?? "").split(/[,\s]+/)]
+    .map(key => key.trim())
+    .filter(Boolean);
+  const unique = [...new Set(keys)];
+  requireThat(unique.length, 503, "beyond_bot_setup");
+  return unique;
 }
 
 // Google closed the 2.5 family to new users (live 404 on 2026-12-26:
@@ -829,39 +836,57 @@ function payloadForModel(model: string, payload: unknown): unknown {
 
 async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
   const startedAt = Date.now();
-  let response: Response;
-  try {
-    response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
-        body: JSON.stringify(payloadForModel(model, payload)),
-        signal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
-      },
-    );
-  } catch (error) {
-    // Timeout and network failures surface as a clean unavailable error so
-    // the caller can fall back instead of hanging on one stuck call.
-    console.error(`[beyond-bot] gemini network failure model=${model} error=${error instanceof Error ? error.name : "unknown"}`);
-    throw new Problem(503, "beyond_bot_unavailable");
-  }
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
+  const deadline = startedAt + Math.max(1_000, timeoutMs);
+  const keys = geminiKeys();
+  const body = JSON.stringify(payloadForModel(model, payload));
+  let lastProblem: Problem | null = null;
+  // Try each key in order inside the same request: a quota wall (429) or a
+  // rejected key moves straight to the next key, for text, voice and
+  // dictation alike, since every Gemini call goes through here. Only when
+  // every key is exhausted does the caller see the quota/setup error.
+  for (let index = 0; index < keys.length; index++) {
+    const remaining = deadline - Date.now();
+    if (remaining < 500 && lastProblem) break;
+    let response: Response;
+    try {
+      response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": keys[index] as string },
+          body,
+          signal: AbortSignal.timeout(Math.max(1_000, remaining)),
+        },
+      );
+    } catch (error) {
+      // Timeout and network failures surface as a clean unavailable error so
+      // the caller can fall back instead of hanging on one stuck call.
+      console.error(`[beyond-bot] gemini network failure model=${model} key=${index + 1}/${keys.length} error=${error instanceof Error ? error.name : "unknown"}`);
+      throw new Problem(503, "beyond_bot_unavailable");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      // Safe stage timing: model, key position and duration only, never the
+      // key value, payload or company data.
+      console.info(`[beyond-bot] timing gemini model=${model} key=${index + 1}/${keys.length} ms=${Date.now() - startedAt}`);
+      return data;
+    }
     const apiError = (data as any)?.error ?? {};
     const message = String(apiError.message ?? "").replace(/\s+/g, " ").slice(0, 200);
-    // Safe one-line diagnostic: model, HTTP status and Google's own error
-    // status/message only — never the key, the user payload, or company data.
-    console.error(`[beyond-bot] gemini http failure model=${model} http=${response.status} status=${String(apiError.status ?? "")} message=${message}`);
-    if (response.status === 429) throw new Problem(429, "beyond_bot_quota");
+    // Safe one-line diagnostic: model, key position, HTTP status and
+    // Google's own error status/message only — never the key, the user
+    // payload, or company data.
+    console.error(`[beyond-bot] gemini http failure model=${model} key=${index + 1}/${keys.length} http=${response.status} status=${String(apiError.status ?? "")} message=${message}`);
     const keyOrSetup = response.status === 401 || response.status === 403
       || /api[_ ]?key|SERVICE_DISABLED|PERMISSION_DENIED|UNAUTHENTICATED/i.test(`${apiError.status ?? ""} ${message}`);
-    if (keyOrSetup) throw new Problem(503, "beyond_bot_setup");
-    throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
+    if (response.status === 429) lastProblem = new Problem(429, "beyond_bot_quota");
+    else if (keyOrSetup) lastProblem = new Problem(503, "beyond_bot_setup");
+    else throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
+    if (index + 1 < keys.length) {
+      console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${index + 1}/${keys.length} reason=${lastProblem.code}`);
+    }
   }
-  // Safe stage timing: model + duration only, never payload or company data.
-  console.info(`[beyond-bot] timing gemini model=${model} ms=${Date.now() - startedAt}`);
-  return data;
+  throw lastProblem ?? new Problem(503, "beyond_bot_unavailable");
 }
 
 type GeminiResult = { data: any; model: string; fallback: boolean };
@@ -1973,7 +1998,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   }
   if (input.kind === "transcribe") {
     requireThat(input.audio, 422, "invalid_fields");
-    geminiKey();
+    geminiKeys();
     const db = await store();
     // Dictation is a paid audio call like voice chat: its own hourly cap
     // so repeated dictation cannot drain the shared quota unnoticed.
@@ -2007,7 +2032,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { reply: input.text, confirmation: null, pdf: null, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, transcript: null, usage: await usageToday(db, a) };
   }
 
-  geminiKey();
+  geminiKeys();
   if (input.audio) validateAudio(input.audio);
   const db = await store();
   await pruneOldConversations(db, a);
