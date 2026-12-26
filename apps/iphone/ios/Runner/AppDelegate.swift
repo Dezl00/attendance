@@ -24,6 +24,15 @@ import UIKit
   private var liveEngine: AVAudioEngine?
   private var livePlayer: AVAudioPlayerNode?
   private var liveGeneration = 0
+  // Jitter buffer for Live playback: chunks used to be scheduled the
+  // instant they arrived, so any network hiccup emptied the queue and
+  // the reply stuttered into silence every few words. Hold the first
+  // ~350ms, then play; if the queue ever drains mid-reply, re-buffer
+  // ~350ms once instead of stuttering chunk by chunk.
+  private var livePending = Data()
+  private var livePlaying = false
+  private var liveQueuedFrames = 0
+  private var liveBufferTimer: DispatchWorkItem?
 
   override func application(
     _ application: UIApplication,
@@ -89,6 +98,9 @@ import UIKit
         result(nil)
       case "liveFlush":
         self.liveFlush()
+        result(nil)
+      case "liveTurnEnd":
+        self.liveFlushPending()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -482,8 +494,8 @@ import UIKit
     livePlayer = player
   }
 
-  private func livePlay(base64: String) {
-    guard let player = livePlayer, let data = Data(base64Encoded: base64), data.count >= 2,
+  private func liveSchedule(_ data: Data) {
+    guard let player = livePlayer, data.count >= 2,
           let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true)
     else { return }
     let frames = AVAudioFrameCount(data.count / 2)
@@ -493,18 +505,64 @@ import UIKit
     data.withUnsafeBytes { raw in
       if let base = raw.baseAddress { memcpy(channel, base, Int(frames) * 2) }
     }
+    liveQueuedFrames += Int(frames)
     if !player.isPlaying { player.play() }
-    player.scheduleBuffer(buffer, completionHandler: nil)
+    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      DispatchQueue.main.async {
+        guard let self else { return }
+        self.liveQueuedFrames = max(0, self.liveQueuedFrames - Int(frames))
+        // Queue drained: next chunk re-buffers instead of stuttering.
+        if self.liveQueuedFrames == 0 { self.livePlaying = false }
+      }
+    }
+  }
+
+  private func liveFlushPending() {
+    liveBufferTimer?.cancel()
+    liveBufferTimer = nil
+    guard !livePending.isEmpty else { return }
+    let data = livePending
+    livePending = Data()
+    livePlaying = true
+    liveSchedule(data)
+  }
+
+  private func livePlay(base64: String) {
+    guard livePlayer != nil, let data = Data(base64Encoded: base64), data.count >= 2 else { return }
+    if livePlaying {
+      liveSchedule(data)
+      return
+    }
+    livePending.append(data)
+    // 16800 bytes = 350ms at 24kHz Int16 mono.
+    if livePending.count >= 16800 {
+      liveFlushPending()
+    } else if liveBufferTimer == nil {
+      // Short reply tail: never hold it hostage to the threshold.
+      let item = DispatchWorkItem { [weak self] in self?.liveFlushPending() }
+      liveBufferTimer = item
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: item)
+    }
   }
 
   private func liveFlush() {
     // Barge-in: drop everything queued so the model stops mid-sentence.
+    liveBufferTimer?.cancel()
+    liveBufferTimer = nil
+    livePending = Data()
+    livePlaying = false
+    liveQueuedFrames = 0
     livePlayer?.stop()
     livePlayer?.play()
   }
 
   private func liveStop() {
     liveGeneration += 1
+    liveBufferTimer?.cancel()
+    liveBufferTimer = nil
+    livePending = Data()
+    livePlaying = false
+    liveQueuedFrames = 0
     livePlayer?.stop()
     if let engine = liveEngine {
       engine.inputNode.removeTap(onBus: 0)

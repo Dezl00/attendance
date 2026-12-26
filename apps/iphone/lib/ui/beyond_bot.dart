@@ -1263,6 +1263,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       }
     }
     if (c['turnComplete'] == true) {
+      // Release any jitter-buffered tail so the reply ends complete.
+      unawaited(_channel.invokeMethod('liveTurnEnd').catchError((_) => null));
       if (_livePendingUser.trim().isNotEmpty) {
         _liveTurns.add({'role': 'user', 'text': _livePendingUser.trim()});
         _liveSpeechEndedAt = DateTime.now();

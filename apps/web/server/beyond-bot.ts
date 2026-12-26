@@ -2660,6 +2660,7 @@ function liveSetup(locale: string, settings: BotSettings) {
       "NEVER state a company number from memory or guess it. For any count call get_company_stats first and say only the number it returns. If it returns unavailable, say so.",
       "You cannot change anything yourself. To change data call propose_operation; the user confirms with an on-screen button before anything executes. Tell the user to review and tap confirm.",
       "Never invent employees, projects, or features that do not exist in the system.",
+      "Speak the whole reply in one continuous flow; do not pause mid-answer or split it into pieces.",
       "When names are asked («اذكر/مين/مين هم/أسماء»), list EVERY matching name in the reply text with the count; never list a sample and never say the rest remain. A PDF is only an addition to an explicit report request («تقرير»), never a substitute for names in the text.",
       "«قسم السيارات» means the vehicles module of the system (vehicle count, status, maintenance, oil), NOT an employee department value. Employee departments are free text on the employee record and never include vehicles. For any vehicle number call get_company_stats and use its vehicles fields.",
     ].join("\n") }] },
@@ -2673,7 +2674,17 @@ function liveSetup(locale: string, settings: BotSettings) {
         summary: { type: "STRING", description: "Short Arabic summary shown on the confirmation card" },
       }, required: ["method", "path", "summary"] } },
     ] }],
-    realtimeInputConfig: { automaticActivityDetection: { silenceDurationMs: 600, prefixPaddingMs: 200 } },
+    realtimeInputConfig: { automaticActivityDetection: {
+      // 600ms cut him off mid-sentence (any natural pause ended the
+      // turn, then his continuation interrupted the reply). He asked:
+      // listen, reply 1s after he stops, never cut him. LOW end
+      // sensitivity + 1000ms silence; LOW start sensitivity so the
+      // speaker's own echo does not barge in on the reply.
+      startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
+      endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+      silenceDurationMs: 1000,
+      prefixPaddingMs: 300,
+    } },
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     sessionResumption: {},
