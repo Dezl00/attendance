@@ -368,7 +368,7 @@ async function fetchFullList(execute: BotExecute, op: Operation, firstData: unkn
 // the visible sample, found nobody with mobile attendance, and asked for
 // specific names while it was enabled for at least 3 of 90 employees.
 const BOOLEAN_FILTERS: Array<{ field: string; re: RegExp; labelAr: string; labelEn: string }> = [
-  { field: "mobile_attendance", re: /(حضور من (اي|أي) مكان|صلاحية الحضور|mobile attendance|check.?in from anywhere)/i,
+  { field: "mobile_attendance", re: /(حضور من (اي|أي|اى|أى) مكان|صلاحية الحضور|مسموح.*حضور|سماح.*حضور|mobile attendance|check.?in from anywhere)/i,
     labelAr: "اللي ليهم صلاحية الحضور من أي مكان", labelEn: "Those allowed to check in from anywhere" },
   { field: "attendance_enabled", re: /(تتبع الحضور|attendance tracking)/i,
     labelAr: "اللي تتبع الحضور مفعّل ليهم", labelEn: "Those with attendance tracking enabled" },
@@ -389,8 +389,11 @@ const STATUS_FILTERS: Array<{ re: RegExp; values: string[]; labelAr: string; lab
 ];
 type ListFilter = { field?: string; desired?: boolean; values?: string[]; labelAr: string; labelEn: string };
 function detectListFilter(message: string): ListFilter | null {
-  if (!/(مين|من اللي|من لديه|اللي ليهم|اللي عندهم|اللي عنده|who|which|list)/i.test(message)) return null;
-  const negated = /(مش مفع|غير مفع|ليس لديهم|مالهمش|ما ليهمش|not enabled|disabled)/i.test(message);
+  // Count phrasings count too: «كام واحد ليه صلاحية الحضور من اي مكان»
+  // slipped past a gate that only knew «مين/اللي ليهم», so no filter ran
+  // and the fallback summarized the unfiltered first page three times.
+  if (!/(كام|كم|عدد|مين|من اللي|من لديه|اللي ليهم|اللي عندهم|اللي عنده|الموظفين اللي|الموظفين الذين|how many|count|who|which|list)/i.test(message)) return null;
+  const negated = /(مش مفع|غير مفع|ليس لديهم|مالهمش|ما ليهمش|مش مسموح|غير مسموح|not enabled|disabled)/i.test(message);
   for (const filter of BOOLEAN_FILTERS) {
     if (filter.re.test(message)) {
       return { field: filter.field, desired: !negated,
@@ -417,16 +420,27 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   };
   let query = { ...op.query };
   let rows = rowsOfData(firstData);
-  if (!rows) return null;
-  // view=options omits every boolean; refetch the list view so the field
-  // is actually present before judging anyone by it.
-  if (filter.field && op.path === "employees" && !rows.some(row => filter.field! in row)) {
-    query = { ...query, view: "list", page: "1" };
-    const refetched = await executeJson(execute, { ...op, query }).catch(() => null);
+  // Boolean filters are employee fields. Whatever operation the model
+  // chose (a single employee, view=options which omits every boolean, a
+  // narrowed search), fetch the plain employees list view from page 1 so
+  // the field is present and every employee is scanned, never a sample.
+  if (filter.field) {
+    query = { view: "list", page: "1" };
+    const listOp: Operation = { method: "GET", path: "employees", query, body: {}, summary: op.summary };
+    const refetched = await executeJson(execute, listOp).catch(() => null);
     const refetchedRows = refetched?.ok ? rowsOfData(refetched.data) : null;
-    if (refetchedRows) rows = refetchedRows;
+    if (refetchedRows) { rows = refetchedRows; op = listOp; }
   }
-  if (filter.field && !rows.some(row => filter.field! in row)) return null;
+  if (!rows) return null;
+  if (filter.field && !rows.some(row => filter.field! in row)) {
+    // Never fall through to an unfiltered summary: say it could not be
+    // verified instead of showing the first page as if it were the answer.
+    const label = locale === "ar" ? filter.labelAr : filter.labelEn;
+    const reply = locale === "ar"
+      ? `ما قدرتش أتحقق من ${label} دلوقتي. جرّب تسألني تاني.`
+      : `I could not verify ${label} right now. Please ask again.`;
+    return { modelData: { total_scanned: 0, total_count: 0, shown_count: 0, batch_from: 0, batch_to: 0, has_more: false, complete_scan: false, items: [] }, reply, lastLabel: "", total: 0 };
+  }
   const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   const size = pageSizeOf(op);
@@ -1278,21 +1292,29 @@ function humanizeReply(reply: string, locale: string): string {
 // instead of pointing at a card that is not shown.
 function summarizeResults(results: Array<{ op: Operation; data: unknown }>, locale: string): string {
   const lines: string[] = [];
+  // The model may repeat the same list operation several rounds; the
+  // fallback once printed the identical first page three times. Keep
+  // each distinct result block once, keyed by its row identities.
+  const seen = new Set<string>();
   for (const { op, data } of results.slice(-3)) {
+    const block: string[] = [];
     const rows = rowsOf(data).slice(0, 8);
     if (rows.length) {
-      lines.push(op.summary + ":");
+      const signature = rows.map(row => String(row.id ?? row.name ?? row.title ?? row.plate ?? row.code ?? "")).join("|");
+      if (signature && seen.has(signature)) continue;
+      if (signature) seen.add(signature);
+      block.push(op.summary + ":");
       for (const row of rows) {
         const title = row.name ?? row.title ?? row.plate ?? row.subject ?? row.code ?? row.day ?? row.work_day ?? "";
         const parts = [title, row.project ?? row.assignee_name ?? row.department ?? row.job_title ?? row.make ?? row.kind ?? "",
           row.in_at ?? row.status ?? row.state ?? row.amount ?? row.km ?? row.start_day ?? row.period ?? ""]
           .map(value => String(sanitize(value))).filter(value => value && value !== "—");
-        if (parts.length) lines.push("- " + parts.join(" — "));
+        if (parts.length) block.push("- " + parts.join(" — "));
       }
       const meta = listMeta(data);
       const total = Number(meta.total_count ?? meta.total_at_least ?? meta.total ?? rowsOf(data).length);
       if (total > rows.length) {
-        lines.push(locale === "ar" ? `- المعروض ${rows.length} من أصل ${total} في النظام` : `- showing ${rows.length} of ${total} in the system`);
+        block.push(locale === "ar" ? `- المعروض ${rows.length} من أصل ${total} في النظام` : `- showing ${rows.length} of ${total} in the system`);
       }
     } else if (data && typeof data === "object" && !Array.isArray(data)) {
       const entries = Object.entries(data as Record<string, unknown>)
@@ -1301,16 +1323,18 @@ function summarizeResults(results: Array<{ op: Operation; data: unknown }>, loca
           && String(value).length <= 80)
         .slice(0, 8);
       if (entries.length) {
-        lines.push(op.summary + ":");
+        block.push(op.summary + ":");
         for (const [key, value] of entries) {
         const label = FIELD_LABELS[key]?.[locale === "ar" ? 0 : 1] ?? key;
         const shown = typeof value === "boolean"
           ? (locale === "ar" ? (value ? "مفعلة" : "غير مفعلة") : (value ? "enabled" : "disabled"))
           : String(sanitize(value));
-        lines.push(`- ${label}: ${shown}`);
+        block.push(`- ${label}: ${shown}`);
       }
       }
     }
+    const text = block.join("\n");
+    if (text && !seen.has(text)) { seen.add(text); lines.push(...block); }
   }
   const body = lines.join("\n").slice(0, 1800);
   if (!body) {
@@ -1831,8 +1855,21 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           pdf: { query, title: String(args.summary ?? "Beyond Attendance").slice(0, 160), file_name: `Beyond-Attendance-${riyadhDay()}.pdf` },
         };
       } else if (call.name === "finish_answer") {
+        const pendingFilter = detectListFilter(message);
+        if (pendingFilter?.field && !fullListReply) {
+          // The model answered without fetching the list; run the
+          // deterministic filter now instead of trusting its wording.
+          const filtered = await fetchFilteredList(execute,
+            { method: "GET", path: "employees", query: { view: "list", page: "1" }, body: {}, summary: "" },
+            [], pendingFilter, message, historyItems, locale).catch(() => null);
+          if (filtered) { fullListReply = filtered.reply; fullListLastLabel = filtered.lastLabel; }
+        }
         let reply = humanizeReply(String(args.reply ?? "").slice(0, fullListReply ? 12000 : 3000), locale);
-        if (fullListReply && (!fullListLastLabel || !reply.includes(fullListLastLabel))) {
+        if (fullListReply && detectListFilter(message)) {
+          // Filter answers are computed on the server; the model's own
+          // wording must never replace the matched count and names.
+          reply = fullListReply;
+        } else if (fullListReply && (!fullListLastLabel || !reply.includes(fullListLastLabel))) {
           reply = fullListReply;
         } else if (!reply.trim() || !grounded(reply, readResults, message)) {
           reply = fullListReply ?? summarizeResults(readResults, locale);
