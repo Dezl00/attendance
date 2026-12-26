@@ -92,17 +92,17 @@ function mask(value: unknown): string {
 }
 
 function sanitize(value: unknown, depth = 0): unknown {
-  if (depth > 6) return "[…]";
-  if (Array.isArray(value)) return value.slice(0, 30).map(item => sanitize(item, depth + 1));
+  if (depth > 5) return "[…]";
+  if (Array.isArray(value)) return value.slice(0, 15).map(item => sanitize(item, depth + 1));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 60)) {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
       if (FORBIDDEN_KEYS.has(key) || key.endsWith("_data") && key !== "data") continue;
       out[key] = SENSITIVE_KEYS.has(key) && item != null && item !== "" ? mask(item) : sanitize(item, depth + 1);
     }
     return out;
   }
-  if (typeof value === "string") return value.slice(0, 800);
+  if (typeof value === "string") return value.slice(0, 400);
   return value;
 }
 
@@ -166,16 +166,28 @@ function geminiKey(): string {
   return key as string;
 }
 
-async function gemini(model: string, payload: unknown): Promise<any> {
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(55_000),
-    },
-  );
+const DEFAULT_MODEL = "gemini-2.5-flash";
+const FALLBACK_MODEL = "gemini-2.5-flash-lite";
+const CALL_TIMEOUT_MS = 18_000;
+const REQUEST_BUDGET_MS = 42_000;
+
+async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-goog-api-key": geminiKey() },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(Math.max(1_000, timeoutMs)),
+      },
+    );
+  } catch {
+    // Timeout and network failures surface as a clean unavailable error so
+    // the caller can fall back instead of hanging on one stuck call.
+    throw new Problem(503, "beyond_bot_unavailable");
+  }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const status = response.status === 429 ? 429 : response.status === 404 ? 404 : 503;
@@ -184,13 +196,15 @@ async function gemini(model: string, payload: unknown): Promise<any> {
   return data;
 }
 
-async function geminiText(payload: unknown): Promise<any> {
-  const primary = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+async function geminiText(payload: unknown, deadline = Date.now() + REQUEST_BUDGET_MS): Promise<any> {
+  const primary = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const fallback = primary === DEFAULT_MODEL ? FALLBACK_MODEL : DEFAULT_MODEL;
   try {
-    return await gemini(primary, payload);
+    return await gemini(primary, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
   } catch (error) {
-    if (error instanceof Problem && [404, 429, 503].includes(error.status) && primary !== "gemini-2.5-flash") {
-      return gemini("gemini-2.5-flash", payload);
+    const retryable = error instanceof Problem && [404, 429, 503].includes(error.status);
+    if (retryable && primary !== fallback && deadline - Date.now() > 4_000) {
+      return gemini(fallback, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
     }
     throw error;
   }
@@ -203,7 +217,7 @@ function textOf(data: any): string {
   return partsOf(data).map(part => part.text ?? "").join("").trim();
 }
 
-async function transcribe(audio: { mime: string; data: string }, locale: string): Promise<string> {
+async function transcribe(audio: { mime: string; data: string }, locale: string, deadline: number): Promise<string> {
   requireThat(/^audio\/(mp4|m4a|x-m4a|aac|wav|mpeg|ogg|webm)/.test(audio.mime), 422, "invalid_fields");
   const data = await geminiText({
     contents: [{ role: "user", parts: [
@@ -212,8 +226,8 @@ async function transcribe(audio: { mime: string; data: string }, locale: string)
         : "Transcribe this speech exactly. Return only the transcript." },
       { inlineData: { mimeType: audio.mime, data: audio.data } },
     ] }],
-    generationConfig: { temperature: 0 },
-  });
+    generationConfig: { temperature: 0, maxOutputTokens: 500, thinkingConfig: { thinkingBudget: 0 } },
+  }, deadline);
   const text = textOf(data);
   requireThat(text, 422, "beyond_bot_no_speech");
   return text.slice(0, 4000);
@@ -230,7 +244,7 @@ function wavFromPcm(pcm: Buffer, sampleRate = 24000): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-async function speak(text: string, locale: string): Promise<{ mime: string; data: string } | null> {
+async function speak(text: string, locale: string, deadline = Date.now() + 20_000): Promise<{ mime: string; data: string } | null> {
   const clean = text.replace(/[*_#>`]/g, "").slice(0, 1800);
   if (!clean) return null;
   const payload = {
@@ -246,7 +260,8 @@ async function speak(text: string, locale: string): Promise<{ mime: string; data
   };
   for (const model of [process.env.GEMINI_TTS_MODEL?.trim() || "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]) {
     try {
-      const data = await gemini(model, payload);
+      if (deadline - Date.now() < 3_000) break;
+      const data = await gemini(model, payload, Math.min(12_000, deadline - Date.now()));
       const part = partsOf(data).find(item => item.inlineData?.data);
       if (!part) continue;
       const mime = String(part.inlineData.mimeType ?? "audio/wav");
@@ -555,29 +570,30 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   requireThat(Number(recent?.n ?? 0) < 90, 429, "beyond_bot_quota");
   await audit(db, a.id, "beyond_bot_chat", a.id, { voice: !!input.audio });
 
+  const deadline = Date.now() + REQUEST_BUDGET_MS;
   let transcript: string | null = null;
   let message = input.message ?? "";
   if (input.audio) {
-    transcript = await transcribe(input.audio, locale);
+    transcript = await transcribe(input.audio, locale, deadline);
     message = transcript;
   }
   requireThat(message.trim(), 422, "invalid_fields");
 
   const contents: any[] = [
-    ...input.history.slice(-10).map(item => ({ role: item.role, parts: [{ text: item.text }] })),
+    ...input.history.slice(-6).map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 1000) }] })),
     { role: "user", parts: [{ text: message }] },
   ];
   const readResults: Array<{ op: Operation; data: unknown }> = [];
   let final: any = null;
 
-  for (let round = 0; round < 5 && !final; round++) {
+  for (let round = 0; round < 3 && !final && deadline - Date.now() > 3_000; round++) {
     const data = await geminiText({
       systemInstruction: { parts: [{ text: systemPrompt(locale) }] },
       contents,
       tools: TOOLS,
       toolConfig: { functionCallingConfig: { mode: "ANY" } },
-      generationConfig: { temperature: 0.1, maxOutputTokens: 1600 },
-    });
+      generationConfig: { temperature: 0.1, maxOutputTokens: 900, thinkingConfig: { thinkingBudget: 0 } },
+    }, deadline);
     const calls = partsOf(data).filter(part => part.functionCall).map(part => part.functionCall);
     requireThat(calls.length, 503, "beyond_bot_unavailable");
     const modelParts = partsOf(data);
@@ -635,7 +651,9 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           const result = await executeJson(execute, op);
           const safe = sanitize(result.data);
           if (result.ok) readResults.push({ op, data: safe });
-          responses.push({ functionResponse: { name: call.name, response: { ok: result.ok, status: result.status, data: safe, row_count: rowsOf(safe).length } } });
+          const compact = JSON.stringify(safe).length <= 14_000 ? safe
+            : { truncated: true, rows: rowsOf(safe).slice(0, 10) };
+          responses.push({ functionResponse: { name: call.name, response: { ok: result.ok, status: result.status, data: compact, row_count: rowsOf(safe).length } } });
         } else {
           writes.push(op);
           responses.push({ functionResponse: { name: call.name, response: { proposed: true, awaiting_confirmation: true } } });
@@ -655,7 +673,21 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     }
   }
 
-  requireThat(final, 503, "beyond_bot_unavailable");
-  const audio = input.speak ? await speak(final.reply, locale) : null;
+  if (!final) {
+    final = readResults.length
+      ? {
+          reply: locale === "ar"
+            ? "دي البيانات اللي لقيتها في النظام، راجع الكارت اللي تحت. ولو عاوز تفاصيل أكتر اسألني عن جزء محدد."
+            : "Here is the data I found in the system. Review the card below, or ask about a specific part for more detail.",
+          source: readResults[readResults.length - 1]?.op.source ?? "", cards: buildCards(readResults), confirmation: null, pdf: null,
+        }
+      : {
+          reply: locale === "ar"
+            ? "الرد اتأخر عليا المرة دي. جرّب تسألني تاني بصيغة أقصر."
+            : "That took too long this time. Please ask again in a shorter form.",
+          source: "", cards: [], confirmation: null, pdf: null,
+        };
+  }
+  const audio = input.speak ? await speak(final.reply, locale, Math.max(deadline, Date.now() + 12_000)) : null;
   return { ...final, suggestions, audio, transcript };
 }
