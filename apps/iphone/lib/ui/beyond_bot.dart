@@ -123,6 +123,22 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // Shortened last reply shown inside the voice screen itself, so the
   // answer is visible there and not only back in the chat.
   String _voiceReplyText = '';
+  // Gemini Live is the primary (only) voice conversation: one WebSocket,
+  // mic PCM up and model PCM down, barge-in by speaking. The key stays on
+  // the server, which mints a single-use token locked to the setup.
+  WebSocket? _liveWs;
+  StreamSubscription<dynamic>? _liveWsSub;
+  bool _liveSetupDone = false;
+  bool _liveStopping = false;
+  Timer? _liveConnectTimer;
+  final List<Map<String, String>> _liveTurns = [];
+  String _livePendingUser = '';
+  String _livePendingBot = '';
+  Json? _liveConfirmation;
+  bool _liveConfirming = false;
+  DateTime? _liveSpeechEndedAt;
+  int? _liveFirstAudioMs;
+  bool _liveAwaitingFirstAudio = false;
   // Suggestions are frozen at first frame (see didChangeDependencies):
   // server lists arriving after entry used to swap the cards in a blink.
   List<String>? _frozenSuggestions;
@@ -192,6 +208,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       if (!mounted || event is! Map) return;
       if (event['interrupted'] == true) {
         _onAudioInterrupted();
+        return;
+      }
+      if (event['live_pcm'] is String) {
+        if (_voiceMode && _liveSetupDone && !_muted) {
+          _liveWs?.add(jsonEncode({
+            'realtimeInput': {
+              'audio': {'data': event['live_pcm'], 'mimeType': 'audio/pcm;rate=16000'}
+            }
+          }));
+        }
         return;
       }
       if (event['level'] != null) {
@@ -285,6 +311,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _onAudioInterrupted({bool notifyUser = true}) {
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
+    unawaited(_teardownLive(save: true));
     if (!mounted) return;
     final wasActive = _recording || _dictating || _voiceMode || _speaking;
     setState(() {
@@ -307,6 +334,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _dictationTimer?.cancel();
     _revealTimer?.cancel();
     _settingsRetry?.cancel();
+    unawaited(_teardownLive(save: true));
     _eventSub?.cancel();
     _voiceCache.clear();
     _lastReplyAudio = null;
@@ -961,11 +989,280 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _subscribeEvents();
     setState(() {
       _voiceMode = true;
-      _voiceState = 'listening';
+      _voiceState = 'connecting';
       _muted = false;
       _voiceReplyText = '';
     });
-    await _startRecording();
+    await _startLive();
+  }
+
+  Future<void> _startLive() async {
+    _liveStopping = false;
+    _liveSetupDone = false;
+    _liveTurns.clear();
+    _livePendingUser = '';
+    _livePendingBot = '';
+    _liveConfirmation = null;
+    _liveFirstAudioMs = null;
+    _liveAwaitingFirstAudio = false;
+    if (mounted) {
+      setState(() {
+        _voiceState = 'connecting';
+        _voiceReplyText = '';
+      });
+    }
+    _heardNotifier.value = '';
+    _liveConnectTimer?.cancel();
+    _liveConnectTimer = Timer(const Duration(seconds: 15), () {
+      if (!_liveSetupDone && _voiceMode && _voiceState == 'connecting') {
+        _failLive(_s('الاتصال أخد وقت أطول من اللازم', 'Connection timed out'));
+      }
+    });
+    try {
+      final minted = await _call({
+        'kind': 'live_token',
+        'dialect': _dialect,
+        'voice': _voice,
+        if (_conversationId != null) 'conversation_id': _conversationId,
+      }).timeout(const Duration(seconds: 12));
+      final token = minted['token']?.toString() ?? '';
+      final url = minted['ws_url']?.toString() ?? '';
+      if (token.isEmpty || url.isEmpty) throw const Failure('beyond_bot_unavailable');
+      final ws = await WebSocket.connect(
+              '$url?access_token=${Uri.encodeQueryComponent(token)}')
+          .timeout(const Duration(seconds: 8));
+      if (!_voiceMode || _liveStopping) {
+        await ws.close();
+        return;
+      }
+      _liveWs = ws;
+      final setup = minted['setup'];
+      ws.add(jsonEncode({
+        'setup': setup is Map
+            ? Map<String, dynamic>.from(setup)
+            : {'model': 'models/${minted['model']}'}
+      }));
+      _liveWsSub = ws.listen(_onLiveFrame,
+          onError: (_) => _failLive(_s('الاتصال اتقطع', 'Connection dropped')),
+          onDone: () {
+            if (!_liveStopping && _voiceMode && _voiceState != 'error') {
+              _failLive(_s('الجلسة اتقفلت', 'Session closed'));
+            }
+          });
+      final ok = await _channel
+          .invokeMethod<bool>('liveStart')
+          .timeout(const Duration(seconds: 5));
+      if (ok != true) throw const Failure('beyond_bot_microphone');
+      await _channel.invokeMethod('setMuted', {'muted': false}).catchError((_) => null);
+    } catch (error) {
+      _failLive(error is Failure && error.code == 'beyond_bot_microphone'
+          ? _micError(error, dictation: false)
+          : _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+    }
+  }
+
+  void _failLive(String reason) {
+    if (!mounted || !_voiceMode || _voiceState == 'error') return;
+    _liveConnectTimer?.cancel();
+    unawaited(_teardownLive(save: true));
+    setState(() {
+      _voiceState = 'error';
+      _voiceReplyText = reason;
+      _speaking = false;
+    });
+    _levelNotifier.value = 0;
+  }
+
+  Future<void> _teardownLive({required bool save}) async {
+    _liveConnectTimer?.cancel();
+    _liveSetupDone = false;
+    final sub = _liveWsSub;
+    _liveWsSub = null;
+    await sub?.cancel();
+    final ws = _liveWs;
+    _liveWs = null;
+    await ws?.close().catchError((_) => null);
+    await _channel.invokeMethod('liveStop').catchError((_) => null);
+    if (_livePendingUser.trim().isNotEmpty) {
+      _liveTurns.add({'role': 'user', 'text': _livePendingUser.trim()});
+      _livePendingUser = '';
+    }
+    if (_livePendingBot.trim().isNotEmpty) {
+      _liveTurns.add({'role': 'model', 'text': _livePendingBot.trim()});
+      _livePendingBot = '';
+    }
+    if (save && _liveTurns.isNotEmpty) {
+      final turns = List<Map<String, String>>.of(_liveTurns);
+      _liveTurns.clear();
+      try {
+        final data = await _call({
+          'kind': 'live_transcript',
+          'turns': turns,
+          if (_conversationId != null) 'conversation_id': _conversationId,
+          if (_liveFirstAudioMs != null) 'first_audio_ms': _liveFirstAudioMs,
+        });
+        final cid = data['conversation_id']?.toString();
+        if (cid != null && cid.isNotEmpty) _conversationId = cid;
+        if (mounted) {
+          setState(() {
+            for (final turn in turns) {
+              _messages.add(_BotMessage(mine: turn['role'] == 'user', text: turn['text'] ?? ''));
+            }
+          });
+          _toBottom();
+        }
+      } catch (_) {}
+    }
+  }
+
+  void _onLiveFrame(dynamic raw) {
+    Map<String, dynamic> frame;
+    try {
+      frame = Map<String, dynamic>.from(jsonDecode(raw.toString()) as Map);
+    } catch (_) {
+      return;
+    }
+    if (frame['setupComplete'] != null) {
+      _liveSetupDone = true;
+      _liveConnectTimer?.cancel();
+      if (mounted && _voiceMode) setState(() => _voiceState = 'listening');
+      return;
+    }
+    if (frame['error'] != null) {
+      final err = frame['error'];
+      final message = err is Map ? err['message']?.toString() ?? '' : '';
+      _failLive(message.isNotEmpty ? message : _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+      return;
+    }
+    final toolCall = frame['toolCall'];
+    if (toolCall is Map) {
+      unawaited(_handleLiveToolCall(Map<String, dynamic>.from(toolCall)));
+      return;
+    }
+    final content = frame['serverContent'];
+    if (content is! Map) return;
+    final c = Map<String, dynamic>.from(content);
+    if (c['interrupted'] == true) {
+      // Barge-in: speaking over the model drops queued playback at once.
+      unawaited(_channel.invokeMethod('liveFlush').catchError((_) => null));
+      if (mounted) {
+        setState(() {
+          _voiceState = 'listening';
+          _speaking = false;
+        });
+      }
+    }
+    final input = c['inputTranscription'];
+    if (input is Map && input['text'] is String) {
+      _livePendingUser += input['text'] as String;
+      _heardNotifier.value = _livePendingUser;
+    }
+    final output = c['outputTranscription'];
+    if (output is Map && output['text'] is String) {
+      _livePendingBot += output['text'] as String;
+      if (mounted) setState(() => _voiceReplyText = _livePendingBot);
+    }
+    final turn = c['modelTurn'];
+    if (turn is Map) {
+      final parts = turn['parts'];
+      if (parts is List) {
+        for (final part in parts) {
+          if (part is Map && part['inlineData'] is Map) {
+            final data = (part['inlineData'] as Map)['data'];
+            if (data is String && data.isNotEmpty) {
+              if (_liveAwaitingFirstAudio && _liveSpeechEndedAt != null) {
+                _liveFirstAudioMs =
+                    DateTime.now().difference(_liveSpeechEndedAt!).inMilliseconds;
+                _liveAwaitingFirstAudio = false;
+              }
+              unawaited(_channel.invokeMethod('livePlay', {'data': data}).catchError((_) => null));
+              if (mounted && _voiceState != 'speaking') {
+                setState(() {
+                  _voiceState = 'speaking';
+                  _speaking = true;
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+    if (c['turnComplete'] == true) {
+      if (_livePendingUser.trim().isNotEmpty) {
+        _liveTurns.add({'role': 'user', 'text': _livePendingUser.trim()});
+        _liveSpeechEndedAt = DateTime.now();
+        _liveAwaitingFirstAudio = true;
+      }
+      if (_livePendingBot.trim().isNotEmpty) {
+        _liveTurns.add({'role': 'model', 'text': _livePendingBot.trim()});
+      }
+      _livePendingUser = '';
+      _livePendingBot = '';
+      _heardNotifier.value = '';
+      if (mounted) {
+        setState(() {
+          _voiceState = 'listening';
+          _speaking = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _handleLiveToolCall(Map<String, dynamic> toolCall) async {
+    final calls = toolCall['functionCalls'];
+    if (calls is! List) return;
+    if (mounted) setState(() => _voiceState = 'thinking');
+    final responses = <Map<String, dynamic>>[];
+    for (final call in calls) {
+      if (call is! Map) continue;
+      final name = call['name']?.toString() ?? '';
+      final args = call['args'] is Map
+          ? Map<String, dynamic>.from(call['args'] as Map)
+          : <String, dynamic>{};
+      Map<String, dynamic> result;
+      try {
+        final data = await _call({
+          'kind': 'live_tool',
+          'tool_name': name,
+          'tool_args': args,
+          if (_conversationId != null) 'conversation_id': _conversationId,
+        });
+        result = data['tool_result'] is Map
+            ? Map<String, dynamic>.from(data['tool_result'] as Map)
+            : {'unavailable': true};
+        if (data['confirmation'] is Map && mounted) {
+          setState(() =>
+              _liveConfirmation = Map<String, dynamic>.from(data['confirmation'] as Map));
+        }
+      } catch (_) {
+        result = {'unavailable': true};
+      }
+      responses.add({'id': call['id'], 'name': name, 'response': result});
+    }
+    _liveWs?.add(jsonEncode({
+      'toolResponse': {'functionResponses': responses}
+    }));
+    if (mounted && _voiceMode && _voiceState == 'thinking') {
+      setState(() => _voiceState = 'listening');
+    }
+  }
+
+  Future<void> _confirmLive(bool approve) async {
+    final confirmation = _liveConfirmation;
+    if (confirmation == null || _liveConfirming) return;
+    setState(() => _liveConfirming = true);
+    try {
+      await _call({
+        'kind': approve ? 'confirm' : 'cancel',
+        'confirmation_id': confirmation['id'],
+        if (_conversationId != null) 'conversation_id': _conversationId,
+      });
+      if (mounted) setState(() => _liveConfirmation = null);
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _liveConfirming = false);
+    }
   }
 
   Future<void> _startRecording() async {
@@ -1303,8 +1600,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Future<void> _closeVoice({required bool keyboard}) async {
+    _liveStopping = true;
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
+    await _teardownLive(save: true);
     if (_recording) {
       await _channel.invokeMethod('cancelRecording').catchError((_) => null);
     }
@@ -2640,13 +2939,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Widget _voiceScreen() {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final status = _voiceState == 'speaking'
-        ? t(context, 'Beyond Bot is speaking...')
-        : _voiceState == 'thinking'
-            ? t(context, 'Thinking...')
-            : _muted
-                ? t(context, 'Microphone muted')
-                : t(context, 'Listening...');
+    final status = _voiceState == 'connecting'
+        ? _s('بيتصل...', 'Connecting...')
+        : _voiceState == 'error'
+            ? _s('غير متاح في الوقت الحالي', 'Unavailable right now')
+            : _voiceState == 'speaking'
+                ? t(context, 'Beyond Bot is speaking...')
+                : _voiceState == 'thinking'
+                    ? t(context, 'Thinking...')
+                    : _muted
+                        ? t(context, 'Microphone muted')
+                        : t(context, 'Listening...');
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
@@ -2700,6 +3003,33 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ),
           ),
           const Spacer(),
+          if (_liveConfirmation != null) ...[
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(_liveConfirmation!['title']?.toString() ?? '',
+                    style: const TextStyle(fontSize: 14, height: 1.55)),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: FilledButton(
+                    onPressed: _liveConfirming ? null : () => _confirmLive(true),
+                    style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
+                    child: Text(_s('تأكيد التنفيذ', 'Confirm')),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(child: OutlinedButton(
+                    onPressed: _liveConfirming ? null : () => _confirmLive(false),
+                    child: Text(_s('إلغاء', 'Cancel')),
+                  )),
+                ]),
+              ]),
+            ),
+            const SizedBox(height: 20),
+          ],
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Tooltip(
               message: t(context, 'Type instead of voice'),
@@ -2714,7 +3044,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   ? t(context, 'Stop speaking')
                   : t(context, 'Stop and send'),
               child: SizedBox(width: 80, height: 80, child: FilledButton(
-              onPressed: _voiceState == 'thinking' ? null : _stopAndSendVoice,
+              onPressed: _voiceState == 'error'
+                  ? () => unawaited(_startLive())
+                  : _voiceState == 'speaking'
+                      ? () {
+                          unawaited(_channel.invokeMethod('liveFlush').catchError((_) => null));
+                          setState(() {
+                            _voiceState = 'listening';
+                            _speaking = false;
+                          });
+                        }
+                      : () => _closeVoice(keyboard: false),
               style: FilledButton.styleFrom(
                 backgroundColor: _blue, foregroundColor: Colors.white,
                 padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0,

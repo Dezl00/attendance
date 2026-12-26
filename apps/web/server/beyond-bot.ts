@@ -1004,6 +1004,18 @@ function geminiKeys(): string[] {
   return unique;
 }
 
+// Mohamed's key split: the first two keys are for voice only (Live +
+// TTS + dictation) and the last two for text only, rotating inside each
+// pool with remembered state. With fewer than four keys the pools share
+// safely instead of failing: 1 key serves both, 2 keys split one/one,
+// 3 keys give voice the first two and text the last one.
+function keyPoolIndices(scope: "text" | "tts" | "live", total: number): number[] {
+  if (total <= 1) return [0];
+  if (total === 2) return scope === "text" ? [1] : [0];
+  if (total === 3) return scope === "text" ? [2] : [0, 1];
+  return scope === "text" ? [total - 2, total - 1] : [0, 1];
+}
+
 // Google closed the 2.5 family to new users (live 404 on 2026-12-26:
 // "use models/gemini-3.5-flash-lite"). The fallback is the other stable
 // Flash-Lite on Google's current models page, gemini-3.1-flash-lite.
@@ -1048,7 +1060,7 @@ function payloadForModel(model: string, payload: unknown): unknown {
 // State is kept per scope: a key whose TTS quota is exhausted can still
 // answer text, and vice versa. Auth rejection cools both scopes.
 const keyCooldownUntil = new Map<string, number>();
-const lastGoodKeyIndex: Record<string, number> = { text: 0, tts: 0 };
+const lastGoodKeyIndex: Record<string, number> = { text: -1, tts: -1, live: -1 };
 const KEY_COOLDOWN_AUTH_MS = 6 * 60 * 60_000;
 const KEY_COOLDOWN_QUOTA_MS = 60 * 60_000;
 const KEY_COOLDOWN_TRANSIENT_MS = 5 * 60_000;
@@ -1057,16 +1069,18 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(1_000, timeoutMs);
   const allKeys = geminiKeys();
+  const pool = keyPoolIndices(scope, allKeys.length);
   const nowMs = Date.now();
-  const startAt = Math.min(lastGoodKeyIndex[scope] ?? 0, Math.max(0, allKeys.length - 1));
-  const order = allKeys.map((_, i) => (startAt + i) % allKeys.length);
+  const lastGood = lastGoodKeyIndex[scope] ?? -1;
+  const startPos = Math.max(0, pool.indexOf(lastGood));
+  const order = pool.map((_, i) => pool[(startPos + i) % pool.length] as number);
   const cooledAt = (i: number) => Math.max(keyCooldownUntil.get(`${scope}:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0);
   const fresh = order.filter(i => cooledAt(i) <= nowMs).map(i => allKeys[i] as string);
   const cooled = order.filter(i => cooledAt(i) > nowMs).map(i => allKeys[i] as string);
   // Fast switching without re-validation: cooled keys are not retried
   // while a healthy key exists. They are only re-checked when every
   // fresh key also fails in this request, or after their cooldown ends.
-  const keys = fresh.length ? fresh : allKeys;
+  const keys = fresh.length ? fresh : order.map(i => allKeys[i] as string);
   const keyIndexOf = (key: string) => allKeys.indexOf(key);
   const body = JSON.stringify(payloadForModel(model, payload));
   let lastProblem: Problem | null = null;
@@ -2219,7 +2233,7 @@ async function recordQuotaFailure(db: any, a: Auth, kind: string): Promise<void>
   try { await audit(db, a.id, "beyond_bot_quota", a.id, { kind }); } catch { /* never mask the quota error */ }
 }
 
-// ---- Gemini Live prototype (experimental branch; current voice stays) ----
+// ---- Gemini Live: the primary voice conversation ----
 // The long-lived key never leaves the server: it mints a single-use
 // ephemeral token locked to this setup (model, instructions, tools), and
 // the app connects straight to Google over WebSocket. Vercel Functions can
@@ -2228,7 +2242,7 @@ async function recordQuotaFailure(db: any, a: Auth, kind: string): Promise<void>
 // client-to-server pattern with ephemeral tokens is used instead. Tool
 // calls come back to this server (live_tool) under the admin session, so
 // counts are SQL and writes still need the on-screen confirmation card.
-const LIVE_MODEL = process.env.BEYOND_BOT_LIVE_MODEL || "gemini-live-1";
+const LIVE_MODEL = process.env.BEYOND_BOT_LIVE_MODEL || "gemini-4-live";
 function liveSetup(locale: string, settings: BotSettings) {
   const dialect = settings.dialect === "saudi" ? "Saudi" : settings.dialect === "fusha" ? "Modern Standard Arabic" : "Egyptian";
   return {
@@ -2239,7 +2253,8 @@ function liveSetup(locale: string, settings: BotSettings) {
     },
     systemInstruction: { parts: [{ text: [
       "You are Beyond Bot, the voice assistant inside the Beyond Attendance company system. Speak " + (locale === "ar" ? dialect + " Arabic" : "English") + ", short and natural.",
-      "Company topics only: employees, attendance, projects, vehicles, requests, salaries. Refuse anything else briefly.",
+      "Company topics only: employees, attendance, projects, vehicles, requests, complaints, salaries. Refuse anything else briefly.",
+      "For complaints questions call get_company_stats and use its complaints fields (total_complaints, complaints_in_review); never guess whether complaints exist.",
       "NEVER state a company number from memory or guess it. For any count call get_company_stats first and say only the number it returns. If it returns unavailable, say so.",
       "You cannot change anything yourself. To change data call propose_operation; the user confirms with an on-screen button before anything executes. Tell the user to review and tap confirm.",
       "Never invent employees, projects, or features that do not exist in the system.",
@@ -2264,11 +2279,14 @@ function liveSetup(locale: string, settings: BotSettings) {
 async function mintLiveToken(locale: string, settings: BotSettings) {
   const setup = liveSetup(locale, settings);
   const allKeys = geminiKeys();
+  const pool = keyPoolIndices("live", allKeys.length);
   const nowMs = Date.now();
   const cooled = (i: number) => Math.max(
-    keyCooldownUntil.get(`text:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0) > nowMs;
-  const order = allKeys.map((_, i) => i)
-    .sort((x, y) => Number(cooled(x)) - Number(cooled(y)));
+    keyCooldownUntil.get(`live:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0) > nowMs;
+  const lastGood = lastGoodKeyIndex.live ?? -1;
+  const startPos = Math.max(0, pool.indexOf(lastGood));
+  const rotated = pool.map((_, i) => pool[(startPos + i) % pool.length] as number);
+  const order = [...rotated.filter(i => !cooled(i)), ...rotated.filter(i => cooled(i))];
   let lastStatus = 0;
   for (const index of order) {
     try {
@@ -2289,13 +2307,15 @@ async function mintLiveToken(locale: string, settings: BotSettings) {
         if (res.status === 401 || res.status === 403) {
           keyCooldownUntil.set(`auth:${index}`, Date.now() + KEY_COOLDOWN_AUTH_MS);
         } else if (res.status === 429) {
-          keyCooldownUntil.set(`text:${index}`, Date.now() + KEY_COOLDOWN_QUOTA_MS);
+          keyCooldownUntil.set(`live:${index}`, Date.now() + KEY_COOLDOWN_QUOTA_MS);
         }
         continue;
       }
       const data: any = await res.json().catch(() => null);
       if (data?.name) {
         keyCooldownUntil.delete(`auth:${index}`);
+        keyCooldownUntil.delete(`live:${index}`);
+        lastGoodKeyIndex.live = index;
         return { token: String(data.name), model: LIVE_MODEL, setup };
       }
     } catch (error) {
@@ -2514,7 +2534,15 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           FROM vehicles`, []);
         if (row) { vehicles = {}; for (const k of Object.keys(row)) vehicles[k] = Number(row[k]); }
       } catch { vehicles = null; }
-      return { tool_result: counts ? { ...counts, vehicles } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
+      let complaints: Record<string, number> | null = null;
+      try {
+        const row = await one(db, `SELECT count(*)::int AS total_complaints,
+          count(*) FILTER (WHERE status = 'review')::int AS complaints_in_review,
+          count(*) FILTER (WHERE status = 'resolved')::int AS complaints_resolved
+          FROM complaints`, []);
+        if (row) { complaints = {}; for (const k of Object.keys(row)) complaints[k] = Number(row[k]); }
+      } catch { complaints = null; }
+      return { tool_result: counts ? { ...counts, vehicles, complaints } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "propose_operation") {
       const args: any = input.tool_args ?? {};

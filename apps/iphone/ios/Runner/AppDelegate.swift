@@ -422,6 +422,7 @@ import UIKit
   }
 
   private func beginLive() throws {
+    muted = false
     if liveEngine != nil { return }
     finishPlayback(completed: false)
     let session = AVAudioSession.sharedInstance()
@@ -459,9 +460,20 @@ import UIKit
         supplied = true; status.pointee = .haveData; return buffer
       }
       guard error == nil, converted.frameLength > 0, let channel = converted.int16ChannelData?[0] else { return }
+      // Level for the pulsing circles, same decibel scale as recording.
+      var sum = 0.0
+      let frames = Int(converted.frameLength)
+      for i in 0..<frames { let v = Double(channel[i]) / 32768.0; sum += v * v }
+      let rms = sqrt(sum / Double(max(1, frames)))
+      let db = rms > 0 ? 20 * log10(rms) : -50
+      let level = min(1, max(0, (db + 50) / 50))
+      if self.muted {
+        DispatchQueue.main.async { self.eventSink?(["level": 0.0]) }
+        return
+      }
       let data = Data(bytes: channel, count: Int(converted.frameLength) * 2)
       let encoded = data.base64EncodedString()
-      DispatchQueue.main.async { self.eventSink?(["live_pcm": encoded]) }
+      DispatchQueue.main.async { self.eventSink?(["live_pcm": encoded, "level": level]) }
     }
     engine.prepare()
     try engine.start()
