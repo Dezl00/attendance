@@ -441,6 +441,10 @@ function detectTextFilter(message: string): ListFilter | null {
   const dept = message.match(/(?:قسم|department)\s+([^؟?]+)/i);
   if (dept) {
     const query = cleanTextQuery(dept[1]);
+    // «قسم السيارات» is the vehicles module of the system, never an
+    // employee department value: let it fall through to the vehicle
+    // count tokens / vehicles catalog instead of filtering employees.
+    if (/^(ال)?(سيارات|عربيات|vehicles|cars)(\s|$)/i.test(query.trim())) return null;
     if (query) return { textField: "department", textQuery: query,
       labelAr: `اللي في قسم «${query}»`, labelEn: `Those in department "${query}"` };
   }
@@ -464,7 +468,7 @@ function detectListFilter(message: string, history: Array<{ role: string; text: 
   if (textFilter) return textFilter;
   // A bare department name («السعودة») right after department talk is a
   // department question, not a name search.
-  const bare = /(الشركة|عندنا|كلهم|الكل|company|in total|overall)/i.test(message) ? "" : cleanTextQuery(message);
+  const bare = /(الشركة|عندنا|كلهم|الكل|السيارات|العربيات|vehicles|cars|company|in total|overall)/i.test(message) ? "" : cleanTextQuery(message);
   if (bare && bare.split(" ").length <= 3
     && history.slice(-4).some(item => /(قسم|أقسام|department)/i.test(item.text))) {
     return { textField: "department", textQuery: bare,
@@ -596,14 +600,18 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   const header = !labels.length
     ? (locale === "ar" ? `فحصت كل السجلات (${scanned})، ولا يوجد ${label}.` : `I checked all ${scanned} records; none match: ${label}.`)
     : offset === 0
-      ? (locale === "ar" ? `${label}: ${labels.length} من أصل ${scanned}${hasMore ? ` — دي أول ${to}، قول «كمل» وأكملك الباقي` : ""}:` : `${label}: ${labels.length} of ${scanned}${hasMore ? ` — first ${to}, say "continue" for the rest` : ""}:`)
+      ? (locale === "ar" ? `${label}: ${labels.length} من أصل ${scanned}${countOnly ? "." : hasMore ? ` — دي أول ${to}، قول «كمل» وأكملك الباقي:` : ":"}` : `${label}: ${labels.length} of ${scanned}${countOnly ? "." : hasMore ? ` — first ${to}, say "continue" for the rest:` : ":"}`)
       : (locale === "ar" ? `من ${from} إلى ${to} من أصل ${labels.length}${hasMore ? " — قول «كمل» وأكملك الباقي" : ""}:` : `From ${from} to ${to} of ${labels.length}${hasMore ? ' — say "continue" for the rest' : ""}:`);
-  const numbered = batch.map((item, index) => `${offset + index + 1}. ${item}`).join("\n");
+  // Count questions («كام/كم/عدد») get the number only, never a name
+  // list; names come only when asked («مين/اذكرهم/قائمة»).
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(مين|من اللي|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
+  const numbered = countOnly ? "" : batch.map((item, index) => `${offset + index + 1}. ${item}`).join("\n");
   return {
     modelData: {
-      total_scanned: scanned, total_count: labels.length, shown_count: batch.length,
+      total_scanned: scanned, total_count: labels.length, shown_count: countOnly ? 0 : batch.length,
       ...(suggestions.length ? { suggestions } : {}),
-      batch_from: from, batch_to: to, has_more: hasMore, complete_scan: complete, items: batch,
+      batch_from: from, batch_to: to, has_more: hasMore, complete_scan: complete, items: countOnly ? [] : batch,
     },
     reply: (numbered ? `${header}\n${numbered}` : header)
       + (suggestions.length
@@ -1030,21 +1038,28 @@ function payloadForModel(model: string, payload: unknown): unknown {
 // Now rotation starts at the last good key, a rejected key cools for 6h,
 // a quota wall for 1h, timeout/5xx for 5 minutes. Cooled keys are still
 // tried last if every other key also fails, and a success clears the mark.
-const keyCooldownUntil = new Map<number, number>();
-let lastGoodKeyIndex = 0;
+// State is kept per scope: a key whose TTS quota is exhausted can still
+// answer text, and vice versa. Auth rejection cools both scopes.
+const keyCooldownUntil = new Map<string, number>();
+const lastGoodKeyIndex: Record<string, number> = { text: 0, tts: 0 };
 const KEY_COOLDOWN_AUTH_MS = 6 * 60 * 60_000;
 const KEY_COOLDOWN_QUOTA_MS = 60 * 60_000;
 const KEY_COOLDOWN_TRANSIENT_MS = 5 * 60_000;
 
-async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
+async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS, scope: "text" | "tts" = "text"): Promise<any> {
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(1_000, timeoutMs);
   const allKeys = geminiKeys();
   const nowMs = Date.now();
-  const order = allKeys.map((_, i) => (lastGoodKeyIndex + i) % allKeys.length);
-  const fresh = order.filter(i => (keyCooldownUntil.get(i) ?? 0) <= nowMs).map(i => allKeys[i] as string);
-  const cooled = order.filter(i => (keyCooldownUntil.get(i) ?? 0) > nowMs).map(i => allKeys[i] as string);
-  const keys = fresh.length ? [...fresh, ...cooled] : allKeys;
+  const startAt = Math.min(lastGoodKeyIndex[scope] ?? 0, Math.max(0, allKeys.length - 1));
+  const order = allKeys.map((_, i) => (startAt + i) % allKeys.length);
+  const cooledAt = (i: number) => Math.max(keyCooldownUntil.get(`${scope}:${i}`) ?? 0, keyCooldownUntil.get(`auth:${i}`) ?? 0);
+  const fresh = order.filter(i => cooledAt(i) <= nowMs).map(i => allKeys[i] as string);
+  const cooled = order.filter(i => cooledAt(i) > nowMs).map(i => allKeys[i] as string);
+  // Fast switching without re-validation: cooled keys are not retried
+  // while a healthy key exists. They are only re-checked when every
+  // fresh key also fails in this request, or after their cooldown ends.
+  const keys = fresh.length ? fresh : allKeys;
   const keyIndexOf = (key: string) => allKeys.indexOf(key);
   const body = JSON.stringify(payloadForModel(model, payload));
   let lastProblem: Problem | null = null;
@@ -1052,7 +1067,9 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
   // rejected key moves straight to the next key, for text, voice and
   // dictation alike, since every Gemini call goes through here. Only when
   // every key is exhausted does the caller see the quota/setup error.
-  for (let index = 0; index < keys.length; index++) {
+  const passes = fresh.length && cooled.length ? [keys, cooled] : [keys];
+  for (const passKeys of passes) for (let index = 0; index < passKeys.length; index++) {
+    const keys = passKeys;
     const remaining = deadline - Date.now();
     if (remaining < 500 && lastProblem) break;
     let response: Response;
@@ -1075,7 +1092,7 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       // Timeout/network on one key rotates to the next key in the same
       // request (live: TTS died on a TimeoutError with 3 keys unused).
       lastProblem = new Problem(503, "beyond_bot_unavailable");
-      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
+      keyCooldownUntil.set(`${scope}:${keyIndexOf(keys[index] as string)}`, Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
       if (index + 1 < keys.length) {
         console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} reason=network`);
       }
@@ -1083,8 +1100,9 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
     }
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
-      keyCooldownUntil.delete(keyIndexOf(keys[index] as string));
-      lastGoodKeyIndex = keyIndexOf(keys[index] as string);
+      keyCooldownUntil.delete(`${scope}:${keyIndexOf(keys[index] as string)}`);
+      keyCooldownUntil.delete(`auth:${keyIndexOf(keys[index] as string)}`);
+      lastGoodKeyIndex[scope] = keyIndexOf(keys[index] as string);
       // Safe stage timing: model, key position and duration only, never the
       // key value, payload or company data.
       console.info(`[beyond-bot] timing gemini model=${model} key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} ms=${Date.now() - startedAt}`);
@@ -1100,17 +1118,17 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       || /api[_ ]?key|SERVICE_DISABLED|PERMISSION_DENIED|UNAUTHENTICATED/i.test(`${apiError.status ?? ""} ${message}`);
     if (response.status === 429) {
       lastProblem = new Problem(429, "beyond_bot_quota");
-      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_QUOTA_MS);
+      keyCooldownUntil.set(`${scope}:${keyIndexOf(keys[index] as string)}`, Date.now() + KEY_COOLDOWN_QUOTA_MS);
     }
     else if (keyOrSetup) {
       lastProblem = new Problem(503, "beyond_bot_setup");
-      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_AUTH_MS);
+      keyCooldownUntil.set(`auth:${keyIndexOf(keys[index] as string)}`, Date.now() + KEY_COOLDOWN_AUTH_MS);
     }
     else if (response.status >= 500) {
       // Transient Google-side failure (503 high demand etc.) also rotates
       // to the next key instead of dying on the first one.
       lastProblem = new Problem(503, "beyond_bot_unavailable");
-      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
+      keyCooldownUntil.set(`${scope}:${keyIndexOf(keys[index] as string)}`, Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
     }
     else throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
     if (index + 1 < keys.length) {
@@ -1283,7 +1301,7 @@ function spokenText(text: string, cap = 700): { text: string; truncated: boolean
 // the second model into the same wall. Only a missing model (404) or a
 // transient failure may fall back, inside a short total deadline: worst
 // case about 5s + 3.5s instead of the old 16s of silence.
-async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 12_000): Promise<SpeakResult> {
+async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 16_000): Promise<SpeakResult> {
   const { text: clean, truncated } = spokenText(text);
   if (!clean) return { audio: null, voice_error: null, spoken_truncated: false };
   const payload = {
@@ -1300,7 +1318,7 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
     const model = models[index];
     if (!model) break;
     try {
-      const data = await gemini(model, payload, Math.min(index === 0 ? 8_000 : 4_000, remaining));
+      const data = await gemini(model, payload, Math.min(index === 0 ? 10_000 : 6_000, remaining), "tts");
       const part = partsOf(data).find(item => item.inlineData?.data);
       if (!part) continue;
       const mime = String(part.inlineData.mimeType ?? "audio/wav");
@@ -1315,8 +1333,12 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
       const code = error instanceof Problem ? error.code : "";
       // Quota and setup errors are definitive: the second model shares the
       // same quota/key, so retrying only adds silent waiting.
-      if (code === "beyond_bot_quota") return { audio: null, voice_error: "quota", spoken_truncated: truncated };
-      if (code === "beyond_bot_setup") return { audio: null, voice_error: "unavailable", spoken_truncated: truncated };
+      // Every key was already rotated inside gem(); still try the
+      // second TTS model before giving up, inside the 16s deadline.
+      if (code === "beyond_bot_quota" || code === "beyond_bot_setup") {
+        console.error(`[beyond-bot] tts fallback model=${model} code=${code}`);
+        continue;
+      }
       console.error(`[beyond-bot] tts fallback model=${model} code=${code || "transient"}`);
       /* 404/transient: fall through to the second model if time remains. */
     }
@@ -1773,6 +1795,13 @@ const COUNT_TOKEN_MEANINGS: Record<string, string> = {
   departments_count: "distinct non-empty department text values on employees; there is no departments table, department is a free-text field on the employee",
   nationalities_count: "distinct non-empty nationality text values on employees",
   job_titles_count: "distinct non-empty job title text values on employees",
+  total_vehicles: "vehicles in the vehicles module (not archived); «قسم السيارات» means this module, never an employee department",
+  archived_vehicles: "archived vehicles",
+  assigned_vehicles: "vehicles assigned to an employee (not archived)",
+  oil_late_vehicles: "vehicles overdue for an oil change (not archived)",
+  oil_near_vehicles: "vehicles nearing an oil change (not archived)",
+  insurance_expired_vehicles: "vehicles with expired insurance (not archived)",
+  open_vehicle_reports: "open maintenance/fault/accident vehicle reports",
 };
 async function coreCounts(db: any): Promise<Record<string, number> | null> {
   try {
@@ -1796,6 +1825,23 @@ async function coreCounts(db: any): Promise<Record<string, number> | null> {
       const value = Number(row[key]);
       if (Number.isFinite(value)) out[key] = value;
     }
+    // Vehicle counts come from the vehicles module by SQL, separately so
+    // a vehicles problem never breaks the employee counts.
+    try {
+      const v = await one(db, `SELECT
+        count(*) FILTER (WHERE archived_at IS NULL)::int AS total_vehicles,
+        count(*) FILTER (WHERE archived_at IS NOT NULL)::int AS archived_vehicles,
+        count(*) FILTER (WHERE archived_at IS NULL AND assignee IS NOT NULL)::int AS assigned_vehicles,
+        count(*) FILTER (WHERE archived_at IS NULL AND oil_km IS NOT NULL AND oil_km + oil_interval <= km)::int AS oil_late_vehicles,
+        count(*) FILTER (WHERE archived_at IS NULL AND oil_km IS NOT NULL AND oil_km + oil_interval > km AND oil_km + oil_interval - km <= oil_notice)::int AS oil_near_vehicles,
+        count(*) FILTER (WHERE archived_at IS NULL AND insurance_end < CURRENT_DATE)::int AS insurance_expired_vehicles,
+        (SELECT count(*)::int FROM vehicle_events WHERE kind IN ('maintenance','fault','accident') AND status = 'open') AS open_vehicle_reports
+        FROM vehicles`, []);
+      if (v) for (const key of Object.keys(COUNT_TOKEN_MEANINGS)) {
+        const value = Number(v[key]);
+        if (Number.isFinite(value)) out[key] = value;
+      }
+    } catch { /* vehicle tokens resolve to unavailable */ }
     return out;
   } catch { return null; }
 }
@@ -1816,7 +1862,7 @@ async function resolveCountTokens(reply: string, db: any, locale: string): Promi
 }
 function countTokenPrompt(): string {
   const lines = Object.entries(COUNT_TOKEN_MEANINGS).map(([name, meaning]) => `{${name}} = ${meaning}`).join("; ");
-  return `Core counts: never write these numbers yourself and never fetch a list just to count them. Put the token in your finish_answer reply and the server substitutes the real SQL value at reply time: ${lines}. If the question only needs core counts, call finish_answer immediately in the first turn with the tokens (no company_operation). «Active employee» means role=employee, active=true, not deleted; admins and the owner are counted separately, never inside the employee count. Departments have no table: department is free text on the employee, so never invent a department list or hierarchy; {departments_count} is only the count of distinct non-empty department values. If information is missing or the question is ambiguous, say so or ask_clarification; never guess.`;
+  return `Core counts: never write these numbers yourself and never fetch a list just to count them. Put the token in your finish_answer reply and the server substitutes the real SQL value at reply time: ${lines}. If the question only needs core counts, call finish_answer immediately in the first turn with the tokens (no company_operation). «Active employee» means role=employee, active=true, not deleted; admins and the owner are counted separately, never inside the employee count. Departments have no table: department is free text on the employee, so never invent a department list or hierarchy; {departments_count} is only the count of distinct non-empty department values. «قسم السيارات» means the vehicles module of the system, NOT an employee department: answer its counts with the vehicle tokens and its details from the vehicles operations, never by filtering employees by department. Count questions get the number only; list names only when explicitly asked. If information is missing or the question is ambiguous, say so or ask_clarification; never guess.`;
 }
 
 // A reply number is grounded when it appears in the tool evidence or the
@@ -2392,7 +2438,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
     const speakStartedAt = Date.now();
     const spoken = input.speak
-      ? await speak(final.reply, locale, settings, Date.now() + 9_000)
+      ? await speak(final.reply, locale, settings, Date.now() + 16_000)
       : { audio: null, voice_error: null, spoken_truncated: false };
     timing.speakMs = Date.now() - speakStartedAt;
     if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
@@ -2657,7 +2703,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const [replyMessageId, spoken, usage] = await Promise.all([
     saveBotMessage(db, conversationId as string, "model", final),
     input.speak
-      ? speak(final.reply, locale, settings, Date.now() + 9_000)
+      ? speak(final.reply, locale, settings, Date.now() + 16_000)
       : Promise.resolve({ audio: null, voice_error: null, spoken_truncated: false } as SpeakResult),
     usageToday(db, a),
   ]);

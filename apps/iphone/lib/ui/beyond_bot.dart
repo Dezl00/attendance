@@ -714,12 +714,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   void _notifyVoiceError(Object? voiceError) {
     if (!mounted) return;
-    if (voiceError == 'quota') {
-      setState(() => _quotaBlocked = true);
-      notify(context, t(context, 'Voice is unavailable right now; the reply is written above'));
-    } else {
-      notify(context, t(context, 'Voice is unavailable right now; the reply is written above'));
-    }
+    if (voiceError == 'quota') setState(() => _quotaBlocked = true);
+    // The unavailable banner belongs to the voice screen only; it must
+    // not pop over the chat.
+    if (!_voiceMode) return;
+    notify(context, t(context, 'Voice is unavailable right now; the reply is written above'));
   }
 
   // 16 kHz mono Int16 WAV is about 32 KB per second; anything under roughly
@@ -841,23 +840,28 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Future<void> _listen(_BotMessage message, int index) async {
-    if (_speaking) {
+    // One tap does it: the button becomes the loader immediately, with
+    // no settings refresh eating the first tap (dialect/voice are kept
+    // locally and applied instantly). Tapping the playing reply stops
+    // it; tapping another reply stops the current one and plays the
+    // new one in the same tap.
+    if (_speaking && _playingIndex == index) {
       await _channel.invokeMethod('stopAudio').catchError((_) => null);
       return;
     }
     if (_listenLoadingIndex != null || _recording || _dictating) return;
-    // Listening always uses the current dialect/voice, even for old
-    // replies, so refresh settings before trusting the cache key.
-    await _refreshSettings();
-    if (!mounted) return;
+    setState(() => _listenLoadingIndex = index);
+    if (_speaking) {
+      await _channel.invokeMethod('stopAudio').catchError((_) => null);
+      if (!mounted) return;
+    }
+    unawaited(_refreshSettings());
     final cached = _voiceCache[_voiceKey(message.text)];
     if (cached != null) {
+      if (mounted) setState(() => _listenLoadingIndex = null);
       await _playData(cached, index: index);
       return;
     }
-    // The speaker button itself becomes the loader; _loading would also
-    // show a typing bubble, which must not appear for listening.
-    setState(() => _listenLoadingIndex = index);
     try {
       final data = await _call({'kind': 'speak', 'text': message.text, 'dialect': _dialect, 'voice': _voice});
       _applyUsage(data['usage']);
@@ -1471,6 +1475,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             minLines: 1,
             maxLines: 5,
             decoration: InputDecoration(
+              filled: false,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
             ),
           ),
@@ -2396,8 +2401,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               onSubmitted: _sendText,
               decoration: InputDecoration(
                 hintText: _messages.isEmpty ? t(context, 'Type your question...') : t(context, 'Type your message...'),
-                filled: true,
-                fillColor: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
+                filled: false,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(27),
                   borderSide: BorderSide(
