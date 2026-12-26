@@ -63,8 +63,13 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   String _voiceState = 'listening';
   String _liveTranscript = '';
   double _level = 0;
+  Timer? _silenceTimer;
+  DateTime? _recordStartedAt;
+  DateTime? _lastLoudAt;
+  bool _heardSpeech = false;
   int? _playingIndex;
   List<String> _suggestions = const [];
+  String? _conversationId;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
   String _s(String ar, String en) => _ar ? ar : en;
@@ -76,13 +81,20 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       if (!mounted || event is! Map) return;
       setState(() {
         if (event['transcript'] != null) _liveTranscript = event['transcript'].toString();
-        if (event['level'] != null) _level = (event['level'] as num).toDouble().clamp(0, 1);
+        if (event['level'] != null) {
+          _level = (event['level'] as num).toDouble().clamp(0, 1);
+          if (_recording && !_muted && _level >= 0.12) {
+            _heardSpeech = true;
+            _lastLoudAt = DateTime.now();
+          }
+        }
       });
     }, onError: (_) {});
   }
 
   @override
   void dispose() {
+    _silenceTimer?.cancel();
     _eventSub?.cancel();
     _input.dispose();
     _scroll.dispose();
@@ -118,7 +130,28 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  _BotMessage _fromStored(Json data) {
+    final message = _BotMessage(
+      mine: data['role']?.toString() == 'user',
+      text: data['text']?.toString() ?? '',
+      source: data['source']?.toString() ?? '',
+      cards: data['cards'] is List ? data['cards'] as List : const [],
+      confirmation: data['confirmation'] is Map
+          ? Map<String, dynamic>.from(data['confirmation'] as Map)
+          : null,
+      pdf: data['pdf'] is Map ? Map<String, dynamic>.from(data['pdf'] as Map) : null,
+      options: data['options'] is List ? data['options'] as List : const [],
+      voiceSeconds: (data['voice_seconds'] as num?)?.round(),
+    );
+    message.handled = data['handled'] == true;
+    return message;
+  }
+
   _BotMessage _fromResponse(Json data) {
+    final conversationId = data['conversation_id']?.toString();
+    if (conversationId != null && conversationId.isNotEmpty) {
+      _conversationId = conversationId;
+    }
     final suggestions = data['suggestions'];
     if (suggestions is List) {
       _suggestions = suggestions.map((item) => item.toString()).toList();
@@ -148,7 +181,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     });
     _toBottom();
     try {
-      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false});
+      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, if (_conversationId != null) 'conversation_id': _conversationId});
       if (!mounted) return;
       setState(() => _messages.add(_fromResponse(data)));
     } catch (error) {
@@ -167,6 +200,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       final data = await _call({
         'kind': confirm ? 'confirm' : 'cancel',
         'confirmation_id': id,
+        if (_conversationId != null) 'conversation_id': _conversationId,
       });
       if (!mounted) return;
       setState(() {
@@ -267,6 +301,27 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         _recording = true;
         _voiceState = 'listening';
         _liveTranscript = '';
+        _level = 0;
+        _heardSpeech = false;
+        _recordStartedAt = DateTime.now();
+        _lastLoudAt = null;
+      });
+      _silenceTimer?.cancel();
+      _silenceTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+        if (!mounted || !_recording || _loading || _muted) return;
+        final now = DateTime.now();
+        final started = _recordStartedAt;
+        if (started == null) return;
+        final elapsed = now.difference(started);
+        // Auto-send: real speech heard, then about 1.2s of silence.
+        if (_heardSpeech &&
+            elapsed >= const Duration(milliseconds: 800) &&
+            _lastLoudAt != null &&
+            now.difference(_lastLoudAt!) >= const Duration(milliseconds: 1200)) {
+          _stopAndSendVoice();
+        } else if (elapsed >= const Duration(seconds: 60) && _heardSpeech) {
+          _stopAndSendVoice();
+        }
       });
     } catch (error) {
       if (!mounted) return;
@@ -286,6 +341,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       return;
     }
     if (!_recording || _loading) return;
+    _silenceTimer?.cancel();
     setState(() {
       _recording = false;
       _voiceState = 'thinking';
@@ -301,6 +357,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         'kind': 'chat',
         'history': _history(),
         'speak': true,
+        'voice_seconds': seconds,
+        if (_liveTranscript.trim().isNotEmpty) 'live_transcript': _liveTranscript.trim(),
+        if (_conversationId != null) 'conversation_id': _conversationId,
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
       });
       if (!mounted) return;
@@ -339,6 +398,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
   Future<void> _closeVoice({required bool keyboard}) async {
+    _silenceTimer?.cancel();
     if (_recording) {
       await _channel.invokeMethod('cancelRecording').catchError((_) => null);
     }
@@ -395,10 +455,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             Text(_loading ? _s('بيفكر...', 'Thinking...') : _s('جاهز', 'Ready'),
                 style: const TextStyle(fontSize: 12, color: _blue)),
         ])),
-        if (!chat)
-          IconButton(
-            tooltip: _s('محادثة جديدة', 'New conversation'),
-            onPressed: _messages.isEmpty ? null : () => setState(_messages.clear),
+        IconButton(
+            tooltip: _s('سجل المحادثات', 'Conversation history'),
+            onPressed: _loading ? null : _openHistory,
             icon: const Icon(Icons.history_rounded),
             style: IconButton.styleFrom(
               minimumSize: const Size(44, 44),
@@ -407,6 +466,161 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             ),
           ),
       ]),
+    );
+  }
+
+
+  void _newConversation() {
+    setState(() {
+      _messages.clear();
+      _conversationId = null;
+      _input.clear();
+    });
+  }
+
+  String _historyTime(String raw) {
+    final parsed = DateTime.tryParse(raw)?.toLocal();
+    if (parsed == null) return '';
+    final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
+    final minute = parsed.minute.toString().padLeft(2, '0');
+    final period = _ar
+        ? (parsed.hour < 12 ? 'صباحاً' : 'مساءً')
+        : (parsed.hour < 12 ? 'AM' : 'PM');
+    return '${parsed.day}/${parsed.month}/${parsed.year} · $hour12:$minute $period';
+  }
+
+  Future<void> _loadConversation(String id) async {
+    setState(() => _loading = true);
+    try {
+      final data = await _call({'kind': 'conversation', 'conversation_id': id});
+      if (!mounted) return;
+      final rows = data['messages'] is List ? data['messages'] as List : const [];
+      setState(() {
+        _conversationId = id;
+        _messages
+          ..clear()
+          ..addAll(rows.whereType<Map>().map(
+              (row) => _fromStored(Map<String, dynamic>.from(row))));
+      });
+      _toBottom();
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openHistory() async {
+    final scheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        var future = _call({'kind': 'conversations'});
+        return StatefulBuilder(builder: (context, setSheetState) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Expanded(child: Text(_s('سجل المحادثات', 'Conversation history'),
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+                  FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetContext);
+                      _newConversation();
+                    },
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(_s('محادثة جديدة', 'New conversation')),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _blue,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      minimumSize: const Size(0, 44),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 14),
+                SizedBox(height: MediaQuery.sizeOf(sheetContext).height * 0.62, child: FutureBuilder<Json>(
+                  future: future,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 36),
+                        child: Center(child: _TypingBubble()),
+                      );
+                    }
+                    if (snapshot.hasError) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Text(_s('تعذر تحميل السجل، جرّب تاني', 'Could not load history, try again'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: scheme.onSurfaceVariant)),
+                      );
+                    }
+                    final rows = snapshot.data?['conversations'] is List
+                        ? snapshot.data!['conversations'] as List
+                        : const [];
+                    if (rows.isEmpty) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Text(_s('لسه مفيش محادثات قديمة', 'No previous conversations yet'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: scheme.onSurfaceVariant)),
+                      );
+                    }
+                    return ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: rows.length,
+                      separatorBuilder: (_, __) => Divider(height: 1, color: scheme.outlineVariant),
+                      itemBuilder: (context, index) {
+                        final row = Map<String, dynamic>.from(rows[index] as Map);
+                        final id = row['id']?.toString() ?? '';
+                        final title = (row['title']?.toString() ?? '').trim();
+                        final last = (row['last_message']?.toString() ?? '').trim();
+                        return ListTile(
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                          title: Text(title.isEmpty ? _s('محادثة', 'Conversation') : title,
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            if (last.isNotEmpty)
+                              Text(last, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+                            Text(_historyTime(row['updated_at']?.toString() ?? ''),
+                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                          ]),
+                          trailing: IconButton(
+                            tooltip: _s('حذف المحادثة', 'Delete conversation'),
+                            icon: Icon(Icons.delete_outline_rounded, color: scheme.error),
+                            onPressed: () async {
+                              try {
+                                await _call({'kind': 'delete_conversation', 'conversation_id': id});
+                                if (_conversationId == id) _newConversation();
+                                setSheetState(() {
+                                  future = _call({'kind': 'conversations'});
+                                });
+                              } catch (error) {
+                                if (mounted) notify(this.context, issue(this.context, error));
+                              }
+                            },
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            _loadConversation(id);
+                          },
+                        );
+                      },
+                    );
+                  },
+                )),
+              ]),
+            ),
+          );
+        });
+      },
     );
   }
 
@@ -732,6 +946,10 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
               height: 54,
               decoration: BoxDecoration(
                 color: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
+                border: Border.all(
+                  color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
+                  width: 1.2,
+                ),
                 borderRadius: BorderRadius.circular(27),
               ),
               child: TextField(
@@ -744,6 +962,8 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
                 decoration: InputDecoration(
                   hintText: _messages.isEmpty ? _s('اكتب سؤالك هنا...', 'Type your question...') : _s('اكتب رسالتك...', 'Type your message...'),
                   border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
                 ),
               ),
@@ -781,7 +1001,6 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             : _muted
                 ? _s('المايك مكتوم', 'Microphone muted')
                 : _s('بسمعك...', 'Listening...');
-    final scale = MediaQuery.disableAnimationsOf(context) ? 1.0 : 1 + _level * 0.08;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
@@ -803,31 +1022,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             const SizedBox(width: 44),
           ]),
           const Spacer(),
-          Transform.scale(
-            scale: scale,
-            child: Container(
-              width: 240,
-              height: 240,
-              decoration: BoxDecoration(
-                color: dark ? const Color(0xff16283f) : const Color(0xffeff6ff),
-                shape: BoxShape.circle,
-              ),
-              child: Center(child: Container(
-                width: 180,
-                height: 180,
-                decoration: BoxDecoration(
-                  color: dark ? const Color(0xff203651) : const Color(0xffdbeafe),
-                  shape: BoxShape.circle,
-                ),
-                child: Center(child: Container(
-                  width: 120,
-                  height: 120,
-                  padding: const EdgeInsets.all(24),
-                  decoration: const BoxDecoration(color: _blue, shape: BoxShape.circle),
-                  child: Image.asset('assets/brand/mark.png', fit: BoxFit.contain),
-                )),
-              )),
-            ),
+          _VoiceFace(
+            state: _muted ? 'muted' : _voiceState,
+            level: _level,
           ),
           const SizedBox(height: 36),
           Text(status, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
@@ -888,6 +1085,175 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       ),
     );
   }
+}
+
+
+/// Abstract flat white circular face for voice mode: two eyes and a simple
+/// mouth, drawn in code. It reacts to the conversation state — pupils track
+/// the voice level while listening, drift while thinking, and the mouth
+/// opens and closes while speaking. It blinks on its own.
+class _VoiceFace extends StatefulWidget {
+  const _VoiceFace({required this.state, required this.level});
+  final String state;
+  final double level;
+  @override
+  State<_VoiceFace> createState() => _VoiceFaceState();
+}
+
+class _VoiceFaceState extends State<_VoiceFace>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3200),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return Semantics(
+      label: ar ? 'وجه بيوند بوت' : 'Beyond Bot face',
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) => CustomPaint(
+          size: const Size(240, 240),
+          painter: _VoiceFacePainter(
+            state: widget.state,
+            level: widget.level,
+            t: _controller.value,
+            dark: dark,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VoiceFacePainter extends CustomPainter {
+  _VoiceFacePainter({
+    required this.state,
+    required this.level,
+    required this.t,
+    required this.dark,
+  });
+  final String state;
+  final double level;
+  final double t;
+  final bool dark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = size.width / 2 - 4;
+    final breathe = state == 'listening' ? level * 6 : math.sin(t * 2 * math.pi) * 2;
+    final facePaint = Paint()..color = Colors.white;
+    canvas.drawCircle(center, radius + breathe * 0.4, facePaint);
+    if (!dark) {
+      canvas.drawCircle(
+        center,
+        radius + breathe * 0.4,
+        Paint()
+          ..color = const Color(0xffd1d5db)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+    final ink = Paint()..color = const Color(0xff1c1c1e);
+    // Blink: eyelids close briefly once per cycle.
+    final blinkPhase = (t * 1.0) % 1.0;
+    final blink = blinkPhase > 0.94
+        ? math.sin((blinkPhase - 0.94) / 0.06 * math.pi)
+        : 0.0;
+    final eyeY = center.dy - radius * 0.18;
+    final eyeDx = radius * 0.34;
+    var pupilShift = Offset.zero;
+    if (state == 'listening') {
+      pupilShift = Offset(math.sin(t * 2 * math.pi) * 4, -level * 4);
+    } else if (state == 'thinking') {
+      pupilShift = Offset(math.sin(t * 2 * math.pi) * 9, -7);
+    }
+    for (final side in [-1.0, 1.0]) {
+      final eyeCenter = Offset(center.dx + side * eyeDx, eyeY) + pupilShift;
+      final eyeR = state == 'listening' ? 11.0 + level * 5 : 11.0;
+      final eyeH = math.max(1.5, eyeR * (1 - blink * 0.92));
+      if (state == 'muted') {
+        canvas.drawLine(
+          Offset(eyeCenter.dx - 11, eyeCenter.dy),
+          Offset(eyeCenter.dx + 11, eyeCenter.dy),
+          Paint()
+            ..color = const Color(0xff1c1c1e)
+            ..strokeWidth = 4
+            ..strokeCap = StrokeCap.round,
+        );
+      } else {
+        canvas.drawOval(
+          Rect.fromCenter(center: eyeCenter, width: eyeR * 2, height: eyeH * 2),
+          ink,
+        );
+        if (blink < 0.5) {
+          canvas.drawCircle(
+            eyeCenter + const Offset(3.5, -3.5),
+            3.2,
+            Paint()..color = Colors.white,
+          );
+        }
+      }
+    }
+    final mouthCenter = Offset(center.dx, center.dy + radius * 0.34);
+    final mouthPaint = Paint()
+      ..color = const Color(0xff1c1c1e)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round;
+    if (state == 'speaking') {
+      final open = 8 + 20 * (math.sin(t * 4 * math.pi).abs());
+      canvas.drawOval(
+        Rect.fromCenter(center: mouthCenter, width: 44, height: open * 2),
+        Paint()..color = const Color(0xff1c1c1e),
+      );
+    } else if (state == 'thinking') {
+      canvas.drawCircle(mouthCenter, 7, mouthPaint);
+    } else if (state == 'muted') {
+      canvas.drawLine(
+        Offset(mouthCenter.dx - 18, mouthCenter.dy),
+        Offset(mouthCenter.dx + 18, mouthCenter.dy),
+        mouthPaint,
+      );
+    } else {
+      final smile = 34.0 + level * 22;
+      canvas.drawArc(
+        Rect.fromCenter(
+          center: Offset(mouthCenter.dx, mouthCenter.dy - 14),
+          width: smile * 2,
+          height: 56,
+        ),
+        math.pi * 0.15,
+        math.pi * 0.7,
+        false,
+        mouthPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_VoiceFacePainter old) =>
+      old.state != state || old.level != level || old.t != t || old.dark != dark;
 }
 
 /// Modern typing indicator: a small gray pill with three light dots that
