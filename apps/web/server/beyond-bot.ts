@@ -290,11 +290,7 @@ async function speak(text: string, locale: string, deadline = Date.now() + 12_00
   const clean = text.replace(/[*_#>`]/g, "").slice(0, 700);
   if (!clean) return null;
   const payload = {
-    contents: [{ role: "user", parts: [{
-      text: locale === "ar"
-        ? `انطق النص اللي جاي باللهجة المصرية الطبيعية، بصوت دافئ وواضح وبسرعة عادية، من غير ما تقرا التعليمات دي: ${clean}`
-        : `Say this warmly and naturally, clear and calm, at a normal pace: ${clean}`,
-    }] }],
+    contents: [{ role: "user", parts: [{ text: clean }] }],
     generationConfig: {
       responseModalities: ["AUDIO"],
       speechConfig: { languageCode: locale === "ar" ? "ar-EG" : "en-US", voiceConfig: { prebuiltVoiceConfig: { voiceName: "Aoede" } } },
