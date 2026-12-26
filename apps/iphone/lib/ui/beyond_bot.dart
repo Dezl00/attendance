@@ -1023,7 +1023,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     await _startLive();
   }
 
-  Future<void> _startLive() async {
+  int? _liveKeyIndex;
+  int _liveAttempt = 0;
+
+  Future<void> _startLive({bool retry = false, bool manual = false}) async {
+    if (!retry || manual) _liveAttempt = 0;
     _liveStopping = false;
     _liveSetupDone = false;
     _liveTurns.clear();
@@ -1040,11 +1044,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
     _heardNotifier.value = '';
     _liveConnectTimer?.cancel();
-    _liveConnectTimer = Timer(const Duration(seconds: 15), () {
-      if (!_liveSetupDone && _voiceMode && _voiceState == 'connecting') {
-        _failLive(_s('الاتصال أخد وقت أطول من اللازم', 'Connection timed out'));
-      }
-    });
+    // The setup timer starts only after the setup frame is sent (see
+    // below): mic + token + socket are sequential stages and a single
+    // 15s budget from the start fired on slow networks before
+    // setupComplete had a chance to arrive.
     try {
       // Mic first: circles pulse with his voice even while connecting.
       final micOk = await _channel
@@ -1056,8 +1059,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'kind': 'live_token',
         'dialect': _dialect,
         'voice': _voice,
+        // Retry mints with the NEXT key, never the one that just failed.
+        if (retry && _liveKeyIndex != null) 'skip_key_index': _liveKeyIndex,
         if (_conversationId != null) 'conversation_id': _conversationId,
       }).timeout(const Duration(seconds: 12));
+      _liveKeyIndex = (minted['key_index'] as num?)?.toInt();
       final token = minted['token']?.toString() ?? '';
       final url = minted['ws_url']?.toString() ?? '';
       if (token.isEmpty || url.isEmpty) throw const Failure('beyond_bot_unavailable');
@@ -1075,22 +1081,49 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ? Map<String, dynamic>.from(setup)
             : {'model': 'models/${minted['model']}'}
       }));
+      _liveConnectTimer = Timer(const Duration(seconds: 20), () {
+        if (!_liveSetupDone && _voiceMode && _voiceState == 'connecting') {
+          _retryOrFailLive(
+              _s('الاتصال أخد وقت أطول من اللازم', 'Connection timed out'));
+        }
+      });
       _liveWsSub = ws.listen(_onLiveFrame,
-          onError: (_) => _failLive(_s('الاتصال اتقطع', 'Connection dropped')),
+          onError: (_) => _retryOrFailLive(
+              _s('الاتصال اتقطع', 'Connection dropped')),
           onDone: () {
             if (!_liveStopping && _voiceMode && _voiceState != 'error') {
               final code = ws.closeCode;
               final reason = ws.closeReason ?? '';
-              _failLive(_s(
+              _retryOrFailLive(_s(
                   'الجلسة اتقفلت${code != null ? ' ($code)' : ''}${reason.isNotEmpty ? ': $reason' : ''}',
                   'Session closed${code != null ? ' ($code)' : ''}${reason.isNotEmpty ? ': $reason' : ''}'));
             }
           });
     } catch (error) {
-      _failLive(error is Failure && error.code == 'beyond_bot_microphone'
-          ? _micError(error, dictation: false)
-          : _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+      if (error is Failure && error.code == 'beyond_bot_microphone') {
+        _failLive(_micError(error, dictation: false));
+      } else {
+        _retryOrFailLive(
+            _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+      }
     }
+  }
+
+  // One automatic retry with the next key before showing the error;
+  // the manual retry button also skips the last key used.
+  void _retryOrFailLive(String reason) {
+    if (!_voiceMode || _liveStopping || _voiceState == 'error') return;
+    if (!_liveSetupDone && _liveAttempt < 1) {
+      _liveAttempt++;
+      unawaited(() async {
+        await _teardownLive(save: false);
+        if (_voiceMode && !_liveStopping) {
+          await _startLive(retry: true);
+        }
+      }());
+      return;
+    }
+    _failLive(reason);
   }
 
   void _failLive(String reason) {
@@ -1150,7 +1183,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _onLiveFrame(dynamic raw) {
     Map<String, dynamic> frame;
     try {
-      frame = Map<String, dynamic>.from(jsonDecode(raw.toString()) as Map);
+      // Gemini Live sends JSON as BINARY WebSocket frames: dart:io
+      // delivers those as List<int>, and jsonDecode(raw.toString())
+      // silently dropped every frame including setupComplete, so the
+      // session sat on «بيتصل» until the connect timer fired even
+      // though the token minted fine (Vercel logs 2026-12-26).
+      final text = raw is String
+          ? raw
+          : raw is List<int>
+              ? utf8.decode(raw)
+              : raw.toString();
+      frame = Map<String, dynamic>.from(jsonDecode(text) as Map);
     } catch (_) {
       return;
     }
@@ -2749,30 +2792,41 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         };
     Widget chip(String label, int i, VoidCallback onTap) {
       final (bg, fg, border) = chipStyle(i);
-      return SizedBox(
-        height: 40,
-        child: OutlinedButton(
-          onPressed: _loading ? null : onTap,
-          style: OutlinedButton.styleFrom(
-            backgroundColor: bg,
-            foregroundColor: fg,
-            side: BorderSide(color: border),
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(22)),
+      // Opaque gesture area taller than the visual chip: every tab
+      // responds, including near its edges while the row moves.
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _loading ? null : onTap,
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: border),
+                borderRadius: BorderRadius.circular(22),
+              ),
+              child: Text(label,
+                  maxLines: 1,
+                  style: TextStyle(fontSize: 12, color: fg)),
+            ),
           ),
-          child: Text(label,
-              maxLines: 1, style: const TextStyle(fontSize: 12)),
         ),
       );
     }
 
-    final rowA = <Widget>[
+    // Chip specs, not built widgets: each marquee copy builds its own
+    // fresh chip instances. Reusing the same widget instances in both
+    // copies left some chips unresponsive to taps.
+    final rowA = <Widget Function()>[
       for (var i = 0; i < suggestions.length; i++)
-        chip(suggestions[i], i, () => _fillInput(suggestions[i])),
-      chip(t(context, "Today's attendance summary"), 4,
+        () => chip(suggestions[i], i, () => _fillInput(suggestions[i])),
+      () => chip(t(context, "Today's attendance summary"), 4,
           () => _fillInput(t(context, "Today's attendance summary"))),
-      chip(_s('سيارات الشركة', 'Company vehicles'), 5,
+      () => chip(_s('سيارات الشركة', 'Company vehicles'), 5,
           () => _fillInput(_s('سيارات الشركة', 'Company vehicles'))),
     ];
     // Quick counts stay in one row (row B), answered from SQL directly.
@@ -2781,14 +2835,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       ('active', t(context, 'Active employees')),
       ('projects', t(context, 'Project count')),
     ];
-    final rowB = <Widget>[
+    final rowB = <Widget Function()>[
       for (var i = 0; i < quick.length; i++)
-        chip(quick[i].$2, i + 2, () => _fillInput(quick[i].$2)),
-      chip(_s('حضور المشاريع', 'Project attendance'), 5,
+        () => chip(quick[i].$2, i + 2, () => _fillInput(quick[i].$2)),
+      () => chip(_s('حضور المشاريع', 'Project attendance'), 5,
           () => _fillInput(_s('حضور المشاريع', 'Project attendance'))),
-      chip(_s('غياب النهارده', "Today's absence"), 3,
+      () => chip(_s('غياب النهارده', "Today's absence"), 3,
           () => _fillInput(_s('غياب النهارده', "Today's absence"))),
-      chip(t(context, 'Pending correction requests'), 4,
+      () => chip(t(context, 'Pending correction requests'), 4,
           () => _fillInput(t(context, 'Pending correction requests'))),
     ];
     return Column(children: [
@@ -2810,16 +2864,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     height: 1.4,
                     fontWeight: FontWeight.w700,
                     color: _refBlue)),
-            // No gap before the rows (Mohamed: remove it entirely).
-            // Rows touch both screen edges: cancel the 18px page padding.
+            // Balanced gap under the title (Mohamed: rows were stuck
+            // to the title). Rows still touch both screen edges.
+            const SizedBox(height: 18),
             SizedBox(
-              height: 88,
+              height: 96,
               child: OverflowBox(
                 maxWidth: MediaQuery.sizeOf(context).width,
-                maxHeight: 88,
+                maxHeight: 96,
                 child: SizedBox(
                   width: MediaQuery.sizeOf(context).width,
-                  height: 88,
+                  height: 96,
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     _MarqueeRow(chips: rowA, seconds: 24),
                     const SizedBox(height: 8),
@@ -3329,7 +3384,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ),
           if (_voiceState == 'error') ...[
             FilledButton.icon(
-              onPressed: () => unawaited(_startLive()),
+              onPressed: () => unawaited(_startLive(retry: true, manual: true)),
               style: FilledButton.styleFrom(
                   backgroundColor: _blue, foregroundColor: Colors.white,
                   elevation: 0, minimumSize: const Size(0, 50),
@@ -3382,7 +3437,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   : t(context, 'Stop and send'),
               child: SizedBox(width: 80, height: 80, child: FilledButton(
               onPressed: _voiceState == 'error'
-                  ? () => unawaited(_startLive())
+                  ? () => unawaited(_startLive(retry: true, manual: true))
                   : _voiceState == 'speaking'
                       ? () {
                           unawaited(_channel.invokeMethod('liveFlush').catchError((_) => null));
@@ -3650,7 +3705,7 @@ Widget _shimmerBlock(BuildContext context, double t,
 class _MarqueeRow extends StatefulWidget {
   const _MarqueeRow(
       {required this.chips, required this.seconds, this.reverse = false});
-  final List<Widget> chips;
+  final List<Widget Function()> chips;
   final int seconds;
   final bool reverse;
   @override
@@ -3696,8 +3751,8 @@ class _MarqueeRowState extends State<_MarqueeRow>
           key: key,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final chip in widget.chips) ...[
-              chip,
+            for (final buildChip in widget.chips) ...[
+              buildChip(),
               const SizedBox(width: 8)
             ],
           ],
@@ -3711,8 +3766,18 @@ class _MarqueeRowState extends State<_MarqueeRow>
     // welcome blank under the title. Here dx stays within
     // [-halfWidth, 0], the second copy always covers the viewport,
     // and before the first measure dx is 0 so chips show immediately.
-    return SizedBox(
-      height: 40,
+    // Pause while a finger is down: a chip sliding under the finger
+    // between down and up cancelled some taps.
+    return Listener(
+      onPointerDown: (_) => _controller.stop(),
+      onPointerUp: (_) {
+        if (!reduced && mounted) _controller.repeat();
+      },
+      onPointerCancel: (_) {
+        if (!reduced && mounted) _controller.repeat();
+      },
+      child: SizedBox(
+      height: 44,
       child: ClipRect(
         child: AnimatedBuilder(
           animation: _controller,
@@ -3738,6 +3803,7 @@ class _MarqueeRowState extends State<_MarqueeRow>
             );
           },
         ),
+      ),
       ),
     );
   }

@@ -56,6 +56,8 @@ const inputSchema = z.object({
   before_message_id: z.string().transform(value => /^[0-9a-fA-F-]{36}$/.test(value) ? value : undefined).optional(),
   pinned: z.boolean().optional(),
   quick: z.enum(["employees", "active", "projects"]).optional(),
+  // Live retry: mint with the next key, skipping the one that failed.
+  skip_key_index: z.number().transform(value => Math.max(0, Math.min(20, Math.round(value)))).optional(),
 });
 
 const UUID = "[0-9a-fA-F-]{36}";
@@ -2259,7 +2261,10 @@ function liveSetup(locale: string, settings: BotSettings) {
     model: `models/${LIVE_MODEL}`,
     generationConfig: {
       responseModalities: ["AUDIO"],
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voice === "male" ? "Charon" : "Aoede" } } },
+      speechConfig: {
+        voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voice === "male" ? "Charon" : "Aoede" } },
+        languageCode: locale === "ar" ? (settings.dialect === "saudi" ? "ar-SA" : "ar-EG") : "en-US",
+      },
     },
     systemInstruction: { parts: [{ text: [
       "You are Beyond Bot, the voice assistant inside the Beyond Attendance company system. Speak " + (locale === "ar" ? dialect + " Arabic" : "English") + ", short and natural.",
@@ -2275,7 +2280,7 @@ function liveSetup(locale: string, settings: BotSettings) {
       { name: "propose_operation", description: "Propose one company-system change for on-screen confirmation. Nothing executes until the user taps confirm.", parameters: { type: "OBJECT", properties: {
         method: { type: "STRING", enum: ["POST", "PATCH", "DELETE"] },
         path: { type: "STRING", description: "Existing API path, e.g. employees/<id>" },
-        body: { type: "OBJECT" },
+        body: { type: "OBJECT", properties: {} },
         summary: { type: "STRING", description: "Short Arabic summary shown on the confirmation card" },
       }, required: ["method", "path", "summary"] } },
     ] }],
@@ -2286,7 +2291,7 @@ function liveSetup(locale: string, settings: BotSettings) {
     contextWindowCompression: { slidingWindow: {} },
   };
 }
-async function mintLiveToken(locale: string, settings: BotSettings) {
+async function mintLiveToken(locale: string, settings: BotSettings, skipKeyIndex?: number) {
   const setup = liveSetup(locale, settings);
   const allKeys = geminiKeys();
   const { primary, fallback } = keyPools("live", allKeys.length);
@@ -2297,7 +2302,10 @@ async function mintLiveToken(locale: string, settings: BotSettings) {
   const startPos = Math.max(0, primary.indexOf(lastGood));
   const rotatedPrimary = primary.map((_, i) => primary[(startPos + i) % primary.length] as number);
   const rotated = [...rotatedPrimary, ...fallback];
-  const order = [...rotated.filter(i => !cooled(i)), ...rotated.filter(i => cooled(i))];
+  const ordered = [...rotated.filter(i => !cooled(i)), ...rotated.filter(i => cooled(i))];
+  // Retry after a failed session tries the NEXT key first.
+  const order = skipKeyIndex == null ? ordered
+    : [...ordered.filter(i => i !== skipKeyIndex), ...ordered.filter(i => i === skipKeyIndex)];
   let lastStatus = 0;
   for (const index of order) {
     try {
@@ -2327,7 +2335,8 @@ async function mintLiveToken(locale: string, settings: BotSettings) {
         keyCooldownUntil.delete(`auth:${index}`);
         keyCooldownUntil.delete(`live:${index}`);
         lastGoodKeyIndex.live = index;
-        return { token: String(data.name), model: LIVE_MODEL, setup };
+        console.info(`[beyond-bot] live token minted key=${index + 1}/${allKeys.length} model=${LIVE_MODEL}`);
+        return { token: String(data.name), model: LIVE_MODEL, setup, key_index: index };
       }
     } catch (error) {
       console.error(`[beyond-bot] live token key=${index + 1}/${allKeys.length} error=${error instanceof Error ? error.name : "unknown"}`);
@@ -2522,7 +2531,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   if (input.kind === "live_token") {
     const db = await store();
     const settings = await effectiveBotSettings(db, a, input);
-    const minted: any = await mintLiveToken(locale, settings);
+    const minted: any = await mintLiveToken(locale, settings, input.skip_key_index);
     return { ...minted, ws_url: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained", audio: null, transcript: null };
   }
   if (input.kind === "live_tool") {
