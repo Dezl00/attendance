@@ -682,7 +682,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const rows = (await db.query(
       "SELECT role,text FROM beyond_bot_messages WHERE conversation_id=$1 ORDER BY created_at DESC LIMIT 6",
       [conversationId])).rows;
-    storedHistory = rows.reverse();
+    storedHistory = rows.reverse().map((row: any) => ({ role: String(row.role), text: String(row.text) }));
   } else {
     conversationId = randomUUID();
     await db.query(
