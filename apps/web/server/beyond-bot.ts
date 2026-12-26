@@ -109,6 +109,10 @@ type BotContext = {
 const botContext = new AsyncLocalStorage<BotContext>();
 const ctx = (): BotContext | undefined => botContext.getStore();
 const DEFAULT_PERMISSIONS: BotPermissions = { can_use: true, can_write: true, can_danger: true, can_live: true, can_sensitive: true };
+// No request context (or an unreadable permission gate) means NO
+// permissions, never the admin defaults: write/danger/sensitive checks
+// fail closed instead of inheriting full access by accident.
+const NO_PERMISSIONS: BotPermissions = { can_use: false, can_write: false, can_danger: false, can_live: false, can_sensitive: false };
 // One documented employee scope everywhere (counts, groups, filters, lists):
 // role='employee' AND not deleted. "Active" is a separate flag, and admins /
 // the owner are never inside the employee count. Nationality/department/job
@@ -293,9 +297,17 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
         const docKeys = Array.isArray(record.keys) ? record.keys.map(String) : null;
         out[entryKey] = Array.isArray(item) && (entryKey === "rows" || entryKey === "list")
           ? item.slice(0, 15).map(row => Array.isArray(row) && docKeys
-            ? row.map((cell, index) => ALL_SENSITIVE_KEYS.has(docKeys[index] ?? "") && item.length > 1
-                && !(docKeys[index] === "amount" && allowedSensitiveKeys(ctx()?.question ?? "").has("amount"))
-                ? "—" : typeof cell === "string" ? localizeTime(cell, docKeys[index] ?? "") : cell)
+            ? row.map((cell, index) => {
+                const cellKey = docKeys[index] ?? "";
+                // A sensitive cell needs the same explicit-request +
+                // can_sensitive check in a ONE-row report as in a list:
+                // row count alone must never let it through unchecked.
+                if (ALL_SENSITIVE_KEYS.has(cellKey)
+                    && ((item.length > 1 && cellKey !== "amount")
+                      || !allowedSensitiveKeys(ctx()?.question ?? "").has(cellKey))) return "—";
+                if (ALL_SENSITIVE_KEYS.has(cellKey)) noteSensitiveRead([cellKey]);
+                return typeof cell === "string" ? localizeTime(cell, cellKey) : cell;
+              })
             : sanitize(row, depth + 1, entryKey, item.length > 1))
           : SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey, inList);
       }
@@ -309,10 +321,14 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
     for (const [entryKey, item] of Object.entries(value as Record<string, unknown>).slice(0, 64)) {
       if (entryKey === "rows" && docKeys && Array.isArray(item)) {
         out[entryKey] = item.slice(0, 15).map(row => Array.isArray(row)
-          ? row.map((cell, index) => ALL_SENSITIVE_KEYS.has(docKeys[index] ?? "")
-              && ((item.length > 1 && docKeys[index] !== "amount")
-                || !allowedSensitiveKeys(ctx()?.question ?? "").has(docKeys[index] ?? ""))
-              ? "—" : typeof cell === "string" ? localizeTime(cell, docKeys[index] ?? "") : cell)
+          ? row.map((cell, index) => {
+              const cellKey = docKeys[index] ?? "";
+              if (ALL_SENSITIVE_KEYS.has(cellKey)
+                  && ((item.length > 1 && cellKey !== "amount")
+                    || !allowedSensitiveKeys(ctx()?.question ?? "").has(cellKey))) return "—";
+              if (ALL_SENSITIVE_KEYS.has(cellKey)) noteSensitiveRead([cellKey]);
+              return typeof cell === "string" ? localizeTime(cell, cellKey) : cell;
+            })
           : sanitize(row, depth + 1, entryKey, item.length > 1));
         continue;
       }
@@ -438,21 +454,30 @@ async function annotateList(execute: BotExecute, op: Operation, data: unknown): 
 // batch is bounded by items and characters; anything beyond it is an
 // explicit «قول كمل» continuation at a fixed offset, never a silent cut.
 const FULL_LIST_RE = /(اذكرهم|اذكر كل|كلهم|جميعهم|القائمة كاملة|قائمة كاملة|اعرض الكل|هات الكل|جيب الكل|كل الموظفين|كل المشاريع|كل السيارات|كل العربيات|أسماء كل|اسماء كل|list all|all of them|full list|name them|show all)/i;
-const CONTINUE_LIST_RE = /^(كمل|كمّل|اكمل|أكمل|الباقي|continue|more)\b/i;
+// \b is ASCII-only in JS: «كمل» at end of message has no word boundary
+// after ل, so the old \b never matched Arabic and «كمل» repeated the
+// first batch. An explicit end/space/punctuation lookahead works for
+// Arabic and still rejects "moreover"/«كملوا»-style longer words.
+const CONTINUE_LIST_RE = /^(كمل|كمّل|اكمل|أكمل|الباقي|continue|more)(?=$|[\s؟?!.,،:؛])/i;
 const LIST_BATCH_ITEMS = 500;
 const LIST_BATCH_CHARS = 11_000;
 
 // A deterministic shortcut must never hijack a write request or a compound
 // question («مين اتأخر وعدّل راتب فلان»): those go to the model, which can
 // read first and then propose the write for confirmation.
-const WRITE_INTENT_RE = /(عدّل|عدل|غيّر|غير|بدّل|احذف|امسح|شيل|عطّل|عطل|فعّل|فعل|اوقف|أوقف|وقف|شغّل|وافق|ارفض|ابعت|أرسل|ارسل|انشئ|أنشئ|ضيف|أضف|سجّل|سجل|حدّث|حدث|انقل|اسند|أسند|راجع و|approve|reject|delete|disable|enable|create|add|edit|update|change|send|assign|archive)/i;
+// English verbs are word-bounded («address» contains "add", "exchange"
+// contains "change" — neither is a write request); Arabic verbs match as
+// stems because clitics attach (واعتمد، فالغي). Missing everyday verbs
+// (اعتمد/الغي/اخصم/زود/أرشف…) once let write requests slip into the
+// deterministic read paths and get answered as if they were questions.
+const WRITE_INTENT_RE = /(عدّل|عدل|غيّر|غير|بدّل|احذف|امسح|شيل|عطّل|عطل|فعّل|فعل|اوقف|أوقف|وقف|شغّل|وافق|اعتمد|ارفض|الغي|ألغي|إلغي|ابعت|أرسل|ارسل|انشئ|أنشئ|ضيف|أضف|سجّل|سجل|حدّث|حدث|انقل|اسند|أسند|اخصم|زوّد|زود|قلّل|قلل|نقّص|أرشف|ارشف|جدّد|مدّد|اقفل|صحّح|صحح|صلّح|استرجع|عيّن|راجع و|\b(approve|reject|delete|disable|enable|create|add|edit|update|change|send|assign|archive|cancel|deduct|renew|close|fix|restore)\b)/i;
 function hasWriteIntent(message: string): boolean {
   // Nouns that merely mention a feature are not write requests.
   const cleaned = message
-    .replace(/(صلاحية|خاصية|حالة|طلبات?|تقرير|قائمة|أسماء|اسماء|مفعّل|مفعلة|مفعلين|مفعل|معطلة|معطل|غير\s*(مفعلة|نشطين|نشط|متاح|مسجل|ال\S+)|من غير|سجل (الحضور|التدقيق|الشكاوي|الطلبات|السيارات|الصيانة|البلاغات)|مسجلين|مسجل|معدل|بالفعل|فعلاً|فعلا|موقف|عطل (السيارة|العربية|سيارة)|حدث)/g, " ");
+    .replace(/(صلاحية|خاصية|حالة|طلبات?|تقرير|قائمة|أسماء|اسماء|مفعّل|مفعلة|مفعلين|مفعل|معطلة|معطل|غير\s*(مفعلة|نشطين|نشط|متاح|مسجل|ال\S+)|من غير|سجل (الحضور|التدقيق|الشكاوي|الطلبات|السيارات|الصيانة|البلاغات)|مسجلين|مسجل|معدل|بالفعل|فعلاً|فعلا|موقف|عطل (السيارة|العربية|سيارة)|حدث|المعتمد|معتمدين|اعتماد|الإلغاء|الالغاء|ملغي|ملغية|الخصم|خصومات|الأرشيف|ارشيف|المؤرشفة|مؤرشفة|التجديد|تجديد|التصحيح|تصحيح|طلبات التصحيح)/g, " ");
   return WRITE_INTENT_RE.test(cleaned)
     && !/^(مين|من|كام|كم|عدد|هل|ايه|إيه|ما|who|how many|list)/i.test(message.trim())
-      || /(و|ثم|وبعدين|and then)\s*(عدّل|عدل|غيّر|غير|احذف|عطّل|فعّل|وافق|ارفض|ابعت|ارسل|ضيف|سجل|approve|reject|delete|edit|send)/i.test(message);
+      || /(و|ثم|وبعدين|and then)\s*(عدّل|عدل|غيّر|غير|احذف|عطّل|فعّل|وافق|اعتمد|ارفض|الغي|ألغي|اخصم|ابعت|ارسل|ضيف|سجل|\b(approve|reject|delete|edit|send|cancel|deduct)\b)/i.test(message);
 }
 function isCompound(message: string): boolean {
   const questions = (message.match(/[؟?]/g) ?? []).length;
@@ -538,7 +563,7 @@ function wantsFullList(message: string, history: Array<{ role: string; text: str
   // «اذكرهم» after a count, or «كمل» after a batch, refers to the list
   // already under discussion.
   if (CONTINUE_LIST_RE.test(message.trim())) return true;
-  return /^(اذكر|اعرض|هات|جيب|قول|اكتب|وريني|list|show|name)\b/i.test(message.trim())
+  return /^(اذكر|اعرض|هات|جيب|قول|اكتب|وريني|list|show|name)(?=$|[\s؟?!.,،:؛])/i.test(message.trim())
     && history.some(item => /(من أصل|العدد الإجمالي|total)/i.test(item.text));
 }
 function listBatchOffset(message: string, history: Array<{ role: string; text: string }>): number {
@@ -581,6 +606,7 @@ function rowLabel(op: Operation, row: Record<string, unknown>, wantsDetails: boo
   if (!parts.length) {
     const fallback = Object.entries(row).find(([key, value]) =>
       !/(_id|^id)$/.test(key) && !FORBIDDEN_KEYS.has(key) && !SENSITIVE_KEYS.has(key)
+      && !ALL_SENSITIVE_KEYS.has(key)
       && (typeof value === "string" || typeof value === "number") && String(value).length <= 160);
     if (fallback) parts = [String(fallback[1])];
   }
@@ -2291,11 +2317,39 @@ ${conversationStateSummary()}
 ${catalog}${olderOmitted ? "\nOlder messages in this conversation were omitted for length; if the user refers to something not shown, ask them to restate it." : ""}`;
 }
 
+// Guidance per API error, handed to the model WITH the tool result so a
+// 404/409/422 becomes a recoverable step (search again, fix the fields,
+// explain the conflict) instead of exploding the whole conversation.
+function apiErrorGuidance(status: number, code: string): string {
+  if (status === 404 || code === "not_found") {
+    return "The record was not found (wrong or stale UUID). Search the list endpoint first, take a real UUID from its rows, and retry once. If it is still missing, tell the user plainly it does not exist; never invent a record.";
+  }
+  if (status === 409) {
+    return "Conflict: the record changed or the operation clashes with its current state. Re-read the record, explain the current state to the user, and only retry with values that fit it. Never claim the change was made.";
+  }
+  if (status === 422 || status === 400) {
+    return "The fields were rejected as invalid. Fix body_json/query using the catalog field names and real values from a GET, then retry once. Never mention validation, fields or error codes to the user.";
+  }
+  if (status === 401 || status === 403) {
+    return "Not permitted for this account. Tell the user plainly this needs a permission they do not have; do not retry and do not refer them to settings or support.";
+  }
+  return "The service failed for this operation. Retry once with the same catalog operation; if it fails again, tell the user it could not be completed right now.";
+}
 async function executeJson(execute: BotExecute, op: Operation): Promise<{
   ok: boolean; status: number; data: unknown;
   error: { code: string; status: number } | null;
 }> {
-  const response = await execute(op.method, op.path, op.query, op.body);
+  // The internal executor calls the API handler directly, so API errors
+  // arrive as thrown Problems, not error Responses. Convert them here,
+  // once, into an ordinary not-ok result every caller already handles.
+  let response: Response;
+  try {
+    response = await execute(op.method, op.path, op.query, op.body);
+  } catch (error) {
+    const status = error instanceof Problem ? error.status : 503;
+    const code = error instanceof Problem ? error.code : "service_unavailable";
+    return { ok: false, status, data: { error: code }, error: { code, status } };
+  }
   const text = await response.text();
   let data: unknown = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { error: "service_unavailable" }; }
@@ -2370,6 +2424,9 @@ async function fetchComplaintsAnswer(
   locale: string,
 ): Promise<{ reply: string } | null> {
   if (!/(شكاو|شكوى|شكاوي|complaints?)/i.test(message)) return null;
+  // «تقرير الشكاوي» is a report/PDF request: never hijack it into a
+  // plain list with no PDF attached.
+  if (/(تقرير|pdf|report)/i.test(message)) return null;
   if (/(قدم|اعمل|انشئ|أنشئ|سجل شكوى|submit|create|new complaint)/i.test(message)) return null;
   const ar = locale === "ar";
   const rows: Record<string, unknown>[] = [];
@@ -2775,33 +2832,49 @@ async function fetchAttendanceState(
 // (it once read «موعد حضورهم امتى» as a department name and scanned 86
 // records for it).
 type GroupAttribute = "shift" | "checkin" | "checkout" | "phone" | "nationality" | "department" | "job_title" | "email" | "employee_no" | "employee_type" | "active" | "contract_end" | "insurance_expiry" | "last_login" | "created_at" | "hired_on" | "left_on" | "late_today" | "net_today";
-function detectGroupAttribute(message: string): GroupAttribute | null {
+// ALL attributes asked in one follow-up, in spoken order: «أرقامهم
+// وجنسياتهم» once returned phones only and silently dropped the
+// nationalities. Employee numbers are matched before phones («أرقامهم
+// الوظيفية» is not a phone request), and a recorded check-in/out today
+// suppresses the scheduled-shift reading of the same words.
+function detectGroupAttributes(message: string): GroupAttribute[] {
   if (!GROUP_ATTRIBUTE_RE.test(message)
-    && !/(أرقام|ارقام|تليفونات|جوالات|جنسيات|أقسام|اقسام|مسميات|دوام|موعد حضور|ايميلات|إيميلات|أرقامهم الوظيفية|انواعهم|أنواعهم|حساباتهم مفعلة|عقودهم|تأمينهم|آخر دخول|اخر دخول|تاريخ تعيينهم|اتعينوا امتى|تأخيرهم|اتأخروا قد ايه|ساعاتهم|phones?|nationalities|departments|job titles|shift|emails)/i.test(message)) return null;
-  // Actual attendance today («كل واحد منهم حضر امتى اليوم؟») is not the
-  // scheduled shift («موعد حضورهم امتى»): past-tense verbs or an explicit
-  // today/yesterday mean the recorded check-in/out time per member. This
-  // phrasing once matched no attribute at all, fell to the model, and the
-  // fallback summary dumped «المعروض 8 من أصل 72» plus an empty-report line.
-  if (/(انصرف(وا)?\s+(امتى|إمتى|متى)|انصرافهم\s+(اليوم|النهارده|النهاردة|امبارح|أمس)|مشيوا\s+(امتى|إمتى|متى)|when did they leave|check.?out times?)/i.test(message)) return "checkout";
-  if (/(حضر(وا)?\s+(امتى|إمتى|متى)|بصم(وا)?\s+(امتى|إمتى|متى)|وصلوا\s+(امتى|إمتى|متى)|جم\s+(امتى|إمتى|متى)|كل واحد منهم\s+حضر|مين منهم حضر|حضروا ولا|سجل حضورهم|(حضورهم|انصرافهم)\s+(اليوم|النهارده|النهاردة|امبارح|أمس)|when did they (check|arrive)|check.?in times?)/i.test(message)) return "checkin";
-  if (/(أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|هواتفهم|أرقام|ارقام|تليفونات|جوالات|phones?)/i.test(message)) return "phone";
-  if (/(جنسياتهم|جنسيات|nationalities)/i.test(message)) return "nationality";
-  if (/(أقسامهم|اقسامهم|أقسام|اقسام|departments)/i.test(message)) return "department";
-  if (/(مسمياتهم|وظائفهم|مسميات|job titles)/i.test(message)) return "job_title";
-  if (/(ايميلاتهم|إيميلاتهم|ايميلات|إيميلات|emails)/i.test(message)) return "email";
-  if (/(أرقامهم الوظيفية|ارقامهم الوظيفية|الرقم الوظيفي بتاعهم|employee numbers)/i.test(message)) return "employee_no";
-  if (/(انواعهم|أنواعهم|نوعهم ايه|employee types)/i.test(message)) return "employee_type";
-  if (/(حساباتهم مفعلة|حساباتهم شغالة|نشطين ولا|active or not)/i.test(message)) return "active";
-  if (/(عقودهم بتخلص|عقودهم تنتهي|نهاية عقودهم|contract ends)/i.test(message)) return "contract_end";
-  if (/(تأمينهم بيخلص|تأمينهم ينتهي|انتهاء تأمينهم|insurance expir)/i.test(message)) return "insurance_expiry";
-  if (/(آخر دخول|اخر دخول|آخر مرة دخلوا|last login)/i.test(message)) return "last_login";
-  if (/(تاريخ تعيينهم|اتعينوا امتى|اتعينوا إمتى|hired when|hire dates)/i.test(message)) return "hired_on";
-  if (/(سابوا الشغل امتى|تاريخ تركهم|left when)/i.test(message)) return "left_on";
-  if (/(اتأخروا قد ايه|تأخيرهم قد ايه|مدة تأخيرهم|how late)/i.test(message)) return "late_today";
-  if (/(ساعاتهم النهارده|اشتغلوا قد ايه|صافي ساعاتهم|hours today)/i.test(message)) return "net_today";
-  if (/(موعد|دوام|حضورهم|انصرافهم|بيحضروا|بييجوا|shift|when do they)/i.test(message)) return "shift";
-  return null;
+    && !/(أرقام|ارقام|تليفونات|جوالات|جنسيات|أقسام|اقسام|مسميات|دوام|موعد حضور|ايميلات|إيميلات|أرقامهم الوظيفية|انواعهم|أنواعهم|حساباتهم مفعلة|عقودهم|تأمينهم|آخر دخول|اخر دخول|تاريخ تعيينهم|اتعينوا امتى|تأخيرهم|اتأخروا قد ايه|ساعاتهم|phones?|nationalities|departments|job titles|shift|emails)/i.test(message)) return [];
+  const table: Array<[GroupAttribute, RegExp]> = [
+    ["checkout", /(انصرف(وا)?\s+(امتى|إمتى|متى)|انصرافهم\s+(اليوم|النهارده|النهاردة|امبارح|أمس)|مشيوا\s+(امتى|إمتى|متى)|when did they leave|check.?out times?)/i],
+    ["checkin", /(حضر(وا)?\s+(امتى|إمتى|متى)|بصم(وا)?\s+(امتى|إمتى|متى)|وصلوا\s+(امتى|إمتى|متى)|جم\s+(امتى|إمتى|متى)|كل واحد منهم\s+حضر|مين منهم حضر|حضروا ولا|سجل حضورهم|(حضورهم|انصرافهم)\s+(اليوم|النهارده|النهاردة|امبارح|أمس)|when did they (check|arrive)|check.?in times?)/i],
+    ["employee_no", /(أرقامهم الوظيفية|ارقامهم الوظيفية|الرقم الوظيفي بتاعهم|employee numbers)/i],
+    ["phone", /(أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|هواتفهم|أرقام|ارقام|تليفونات|جوالات|phones?)/i],
+    ["nationality", /(جنسياتهم|جنسيات|nationalities)/i],
+    ["department", /(أقسامهم|اقسامهم|أقسام|اقسام|departments)/i],
+    ["job_title", /(مسمياتهم|وظائفهم|مسميات|job titles)/i],
+    ["email", /(ايميلاتهم|إيميلاتهم|ايميلات|إيميلات|emails)/i],
+    ["employee_type", /(انواعهم|أنواعهم|نوعهم ايه|employee types)/i],
+    ["active", /(حساباتهم مفعلة|حساباتهم شغالة|نشطين ولا|active or not)/i],
+    ["contract_end", /(عقودهم بتخلص|عقودهم تنتهي|نهاية عقودهم|contract ends)/i],
+    ["insurance_expiry", /(تأمينهم بيخلص|تأمينهم ينتهي|انتهاء تأمينهم|insurance expir)/i],
+    ["last_login", /(آخر دخول|اخر دخول|آخر مرة دخلوا|last login)/i],
+    ["hired_on", /(تاريخ تعيينهم|اتعينوا امتى|اتعينوا إمتى|hired when|hire dates)/i],
+    ["left_on", /(سابوا الشغل امتى|تاريخ تركهم|left when)/i],
+    ["late_today", /(اتأخروا قد ايه|تأخيرهم قد ايه|مدة تأخيرهم|how late)/i],
+    ["net_today", /(ساعاتهم النهارده|اشتغلوا قد ايه|صافي ساعاتهم|hours today)/i],
+    ["shift", /(موعد|دوام|حضورهم|انصرافهم|بيحضروا|بييجوا|shift|when do they)/i],
+  ];
+  // «أرقامهم الوظيفية» must not also count as phones.
+  const phoneText = message.replace(/(أرقامهم|ارقامهم)\s+الوظيفية/g, " ");
+  const found: Array<{ attribute: GroupAttribute; at: number }> = [];
+  for (const [attribute, re] of table) {
+    const match = (attribute === "phone" ? phoneText : message).match(re);
+    if (match?.index != null) found.push({ attribute, at: match.index });
+  }
+  const hasPunch = found.some(item => item.attribute === "checkin" || item.attribute === "checkout");
+  return found
+    .filter(item => !(hasPunch && item.attribute === "shift"))
+    .sort((x, y) => x.at - y.at)
+    .map(item => item.attribute);
+}
+function detectGroupAttribute(message: string): GroupAttribute | null {
+  return detectGroupAttributes(message)[0] ?? null;
 }
 async function fetchAllEmployeeRows(execute: BotExecute): Promise<Record<string, unknown>[]> {
   const rows: Record<string, unknown>[] = [];
@@ -2917,8 +2990,13 @@ async function fetchGroupFollowUp(
   execute: BotExecute, message: string,
   history: Array<{ role: string; text: string }>, locale: string,
 ): Promise<{ reply: string } | null> {
-  const attribute = detectGroupAttribute(message);
+  const attributes = detectGroupAttributes(message);
+  const attribute = attributes[0];
   if (!attribute) return null;
+  const specialAttributes = attributes.filter(item =>
+    item === "checkin" || item === "checkout" || item === "shift");
+  const fieldAttributes = attributes.filter(item => !(specialAttributes as GroupAttribute[]).includes(item));
+  const specialReplies: string[] = [];
   if (/(تقرير|pdf|report)/i.test(message)) return null;
   if (/(كل|each|every)\s+(جنسية|جنسيه|قسم|مسمى|مسمي)/i.test(message)) return null;
   // An explicit group in the same sentence («أرقام موظفي المكتب») wins;
@@ -2972,7 +3050,9 @@ async function fetchGroupFollowUp(
       end_time: resolved.project.end_time ? String(resolved.project.end_time) : undefined } } : {}),
     last_question: message, last_attribute: attribute,
   });
-  if (attribute === "checkin" || attribute === "checkout") {
+  for (const specialAttribute of specialAttributes) {
+  if (specialAttribute === "checkin" || specialAttribute === "checkout") {
+    const attribute = specialAttribute;
     // Recorded check-in/out per member for the day, from the attendance
     // report rows (in_at/out_at already Riyadh 12-hour wall times).
     // Members with no row or no punch say so explicitly; the whole group
@@ -3022,11 +3102,11 @@ async function fetchGroupFollowUp(
           : `no ${attribute === "checkin" ? "check-in" : "check-out"} recorded${entry?.status ? ` (${entry.status})` : ""}`);
       return `${index + 1}. ${name} — ${value}`;
     });
-    return { reply: ar
+    specialReplies.push(ar
       ? `${verbAr} ${resolved.label} ${whenAr} (${resolved.names.length} موظف):\n${lines.join("\n")}`
-      : `${attribute === "checkin" ? "Check-in" : "Check-out"} of ${resolved.label} ${whenEn} (${resolved.names.length} employees):\n${lines.join("\n")}` };
+      : `${attribute === "checkin" ? "Check-in" : "Check-out"} of ${resolved.label} ${whenEn} (${resolved.names.length} employees):\n${lines.join("\n")}`);
   }
-  if (attribute === "shift") {
+  if (specialAttribute === "shift") {
     // Scheduled shift per member from today's attendance report rows
     // (shift_start/shift_end are Riyadh wall times), grouped by identical
     // times; the project shift is the fallback for members with no row.
@@ -3066,30 +3146,39 @@ async function fetchGroupFollowUp(
       : `Shift of ${resolved.label} (${resolved.names.length} employees):`;
     if (byShift.size === 1) {
       const [shift, names] = [...byShift.entries()][0];
-      return { reply: ar
+      specialReplies.push(ar
         ? `${header}\nمن ${shift}.\n${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}`
-        : `${header}\n${shift}.\n${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}` };
+        : `${header}\n${shift}.\n${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}`);
+    } else {
+      const lines = [...byShift.entries()].map(([shift, names]) =>
+        `${shift}:\n${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}`);
+      specialReplies.push(`${header}\n${lines.join("\n")}`);
     }
-    const lines = [...byShift.entries()].map(([shift, names]) =>
-      `${shift}:\n${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}`);
-    return { reply: `${header}\n${lines.join("\n")}` };
   }
+  }
+  if (!fieldAttributes.length) return { reply: specialReplies.join("\n\n") };
   // Hire/left dates live on planning, late/net today on the attendance
-  // report; every other attribute is a field on the employee row.
-  let extraByName: Map<string, unknown> | null = null;
-  if (attribute === "hired_on" || attribute === "left_on") {
+  // report; every other attribute is a field on the employee row. A
+  // compound follow-up («أرقامهم وجنسياتهم») renders every attribute
+  // asked on the same numbered line, never just the first one matched.
+  const extraByAttribute = new Map<GroupAttribute, Map<string, unknown>>();
+  if (fieldAttributes.includes("hired_on") || fieldAttributes.includes("left_on")) {
     const planning = await executeJson(execute,
       { method: "GET", path: "planning", query: {}, body: {}, summary: "" }).catch(() => null);
     const employees = planning?.ok && planning.data && typeof planning.data === "object"
       ? (planning.data as Record<string, unknown>).employees : null;
     if (Array.isArray(employees)) {
-      extraByName = new Map(employees.filter(row => row && typeof row === "object")
-        .map(row => [normalizeArabicText(String((row as Record<string, unknown>).name ?? "")),
-          (row as Record<string, unknown>)[attribute]]));
+      for (const attr of ["hired_on", "left_on"] as const) {
+        if (!fieldAttributes.includes(attr)) continue;
+        extraByAttribute.set(attr, new Map(employees.filter(row => row && typeof row === "object")
+          .map(row => [normalizeArabicText(String((row as Record<string, unknown>).name ?? "")),
+            (row as Record<string, unknown>)[attr]])));
+      }
     }
   }
-  if (attribute === "late_today" || attribute === "net_today") {
-    extraByName = new Map();
+  for (const attr of ["late_today", "net_today"] as const) {
+    if (!fieldAttributes.includes(attr)) continue;
+    const byNameExtra = new Map<string, unknown>();
     for (let page = 1; page <= 20; page++) {
       const result = await executeJson(execute,
         { method: "GET", path: "reports",
@@ -3099,39 +3188,50 @@ async function fetchGroupFollowUp(
       const doc = result.data as Record<string, unknown>;
       const keys = Array.isArray(doc.keys) ? doc.keys.map(String) : [];
       const nameAt = keys.indexOf("name");
-      const valueAt = keys.indexOf(attribute === "late_today" ? "charged" : "net");
+      const valueAt = keys.indexOf(attr === "late_today" ? "charged" : "net");
       if (Array.isArray(doc.rows) && nameAt >= 0 && valueAt >= 0) {
         for (const row of doc.rows as unknown[]) {
-          if (Array.isArray(row)) extraByName.set(normalizeArabicText(String(row[nameAt] ?? "")), row[valueAt]);
+          if (Array.isArray(row)) byNameExtra.set(normalizeArabicText(String(row[nameAt] ?? "")), row[valueAt]);
         }
       }
       if (page * 200 >= Number(doc.total ?? 0)) break;
     }
+    extraByAttribute.set(attr, byNameExtra);
   }
-  const field = attribute === "phone" ? "phone" : attribute;
-  const labelAr = attribute === "phone" ? "أرقام" : attribute === "nationality" ? "جنسيات"
-    : attribute === "department" ? "أقسام" : attribute === "email" ? "إيميلات"
-    : attribute === "employee_no" ? "الأرقام الوظيفية" : attribute === "employee_type" ? "أنواع"
-    : attribute === "active" ? "حالة حسابات" : attribute === "contract_end" ? "نهاية عقود"
-    : attribute === "insurance_expiry" ? "انتهاء تأمين" : attribute === "last_login" ? "آخر دخول"
-    : attribute === "hired_on" ? "تاريخ تعيين" : attribute === "left_on" ? "تاريخ ترك عمل"
-    : attribute === "late_today" ? "تأخير النهارده" : attribute === "net_today" ? "صافي ساعات النهارده"
-    : "مسميات";
+  const labels: Partial<Record<GroupAttribute, [string, string]>> = {
+    phone: ["أرقام", "Phones"], nationality: ["جنسيات", "Nationalities"],
+    department: ["أقسام", "Departments"], email: ["إيميلات", "Emails"],
+    employee_no: ["الأرقام الوظيفية", "Employee numbers"],
+    employee_type: ["أنواع", "Employee types"], active: ["حالة حسابات", "Account states"],
+    contract_end: ["نهاية عقود", "Contract ends"],
+    insurance_expiry: ["انتهاء تأمين", "Insurance expiry"],
+    last_login: ["آخر دخول", "Last login"], hired_on: ["تاريخ تعيين", "Hire dates"],
+    left_on: ["تاريخ ترك عمل", "Left dates"], late_today: ["تأخير النهارده", "Late today"],
+    net_today: ["صافي ساعات النهارده", "Net hours today"], job_title: ["مسميات", "Job titles"],
+  };
   const byName = new Map(resolved.rows.map(row =>
     [normalizeArabicText(String(row.name ?? "")), row]));
+  const shownFor = (attr: GroupAttribute, key: string): string => {
+    const field = attr === "phone" ? "phone" : attr;
+    const extra = extraByAttribute.get(attr);
+    const value = extra ? extra.get(key) : byName.get(key)?.[field];
+    return value == null || String(value).trim() === "" ? (ar ? "غير مسجل" : "not registered")
+      : attr === "active" ? (value ? (ar ? "مفعّل" : "active") : (ar ? "غير مفعّل" : "inactive"))
+      : attr === "employee_type" ? (VALUE_LABELS[String(value)]?.[ar ? 0 : 1] ?? String(value))
+      : displayValue(value, locale, field);
+  };
+  const header = ar
+    ? `${fieldAttributes.map(attr => labels[attr]?.[0] ?? attr).join(" و")} ${resolved.label} (${resolved.names.length} موظف):`
+    : `${fieldAttributes.map(attr => labels[attr]?.[1] ?? attr).join(" and ")} of ${resolved.label} (${resolved.names.length} employees):`;
   const lines = resolved.names.map((name, index) => {
     const key = normalizeArabicText(name.replace(/\s*\([^)]*\)\s*$/, ""));
-    const row = byName.get(key);
-    const value = extraByName ? extraByName.get(key) : row?.[field];
-    const shown = value == null || String(value).trim() === "" ? (ar ? "غير مسجل" : "not registered")
-      : attribute === "active" ? (value ? (ar ? "مفعّل" : "active") : (ar ? "غير مفعّل" : "inactive"))
-      : attribute === "employee_type" ? (VALUE_LABELS[String(value)]?.[ar ? 0 : 1] ?? String(value))
-      : displayValue(value, locale, field);
-    return `${index + 1}. ${name} — ${shown}`;
+    const values = fieldAttributes.map(attr => fieldAttributes.length > 1
+      ? `${labels[attr]?.[ar ? 0 : 1] ?? attr}: ${shownFor(attr, key)}`
+      : shownFor(attr, key));
+    return `${index + 1}. ${name} — ${values.join("، ")}`;
   });
-  return { reply: ar
-    ? `${labelAr} ${resolved.label} (${resolved.names.length} موظف):\n${lines.join("\n")}`
-    : `${attribute} of ${resolved.label} (${resolved.names.length} employees):\n${lines.join("\n")}` };
+  const fieldReply = `${header}\n${lines.join("\n")}`;
+  return { reply: specialReplies.length ? `${specialReplies.join("\n\n")}\n\n${fieldReply}` : fieldReply };
 }
 
 // Projects list/count/details deterministically: «كام مشروع متوقف» is a
@@ -3643,6 +3743,8 @@ async function groupBreakdown(db: any, field: GroupField) {
   };
 }
 async function fetchGroupCounts(db: any, message: string, locale: string): Promise<{ reply: string } | null> {
+  // «تقرير جنسيات الموظفين» is a report request, not a bare aggregation.
+  if (/(تقرير|pdf|report)/i.test(message)) return null;
   const field = detectGroupCounts(message);
   if (!field) return null;
   const ar = locale === "ar";
@@ -3664,6 +3766,63 @@ async function fetchGroupCounts(db: any, message: string, locale: string): Promi
   return { reply: ar
     ? `${names[field][0]} ${groups.length} ${names[field][1]} من أصل ${total} موظف، وعدد كل ${names[field][1]}:\n${listed}${missingLine}`
     : `${groups.length} distinct ${field.replace("_", " ")} values across ${total} employees:\n${listed}${missingLine}` };
+}
+
+// The two most basic questions («كام موظف؟» / «اذكر كل الموظفين») answer
+// deterministically from SQL / the full paged list, before the model:
+// a count must never depend on a token the model may or may not emit,
+// and a full list must never come back as a shown sample. Narrow on
+// purpose: any filter, group, period or report wording passes through
+// to its own path untouched. «كمل» after such a list continues at the
+// saved offset on the same endpoint, also without the model.
+async function fetchGenericEmployeesAnswer(
+  db: any, execute: BotExecute, message: string,
+  history: Array<{ role: string; text: string }>, locale: string,
+): Promise<{ reply: string } | null> {
+  if (/(تقرير|pdf|report)/i.test(message)) return null;
+  const ar = locale === "ar";
+  if (CONTINUE_LIST_RE.test(message.trim())) {
+    const saved = ctx()?.continuation;
+    const path = saved?.kind === "list" ? saved.fingerprint : "";
+    if (!/^(employees|vehicles|projects|complaints|salaries|contracts|leaves|corrections)$/.test(path)) return null;
+    const op: Operation = { method: "GET", path, query: { page: "1" }, body: {}, summary: "" };
+    const first = await executeJson(execute, op).catch(() => null);
+    if (!first?.ok) return null;
+    const full = await fetchFullList(execute, op, first.data, message, history, locale).catch(() => null);
+    return full ? { reply: full.reply } : null;
+  }
+  if (!/(موظف|employees)/i.test(message)) return null;
+  if (GROUP_ATTRIBUTE_RE.test(message) || detectGroupCounts(message)) return null;
+  if (/(قسم|مشروع|مشاريع|جنسية|جنسيات|مسمى|مسميات|متأخر|غائب|غايب|حاضر|إجازة|اجازة|سيار|عربي|شكاو|راتب|رواتب|عقد|عقود|طلبات|النهارده|النهاردة|اليوم|امبارح|الشهر|department|project|nationality|late|absent|present|leave|vehicle|complaint|salary|contract|today|yesterday|month)/i.test(message)) return null;
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(مين|اذكر|اعرض|قائمة|أسماء|اسماء|who|list|name)/i.test(message);
+  const filter = detectListFilter(message, history);
+  if (filter && !(countOnly && filter.field === "active" && !filter.textField && !filter.unknown)) return null;
+  if (countOnly) {
+    const counts = await coreCounts(db);
+    if (!counts || counts.total_employees == null) return null;
+    if (/(غير نشط|غير النشط|مش نشط|inactive)/i.test(message)) {
+      return { reply: ar
+        ? `الموظفين غير النشطين ${counts.inactive_employees} من أصل ${counts.total_employees} موظف.`
+        : `Inactive employees: ${counts.inactive_employees} of ${counts.total_employees}.` };
+    }
+    if (/(نشط|نشطين|active)/i.test(message)) {
+      return { reply: ar
+        ? `الموظفين النشطين ${counts.active_employees} من أصل ${counts.total_employees} موظف.`
+        : `Active employees: ${counts.active_employees} of ${counts.total_employees}.` };
+    }
+    return { reply: ar
+      ? `عدد الموظفين ${counts.total_employees}، منهم النشطين ${counts.active_employees}. الأدمن ${counts.admin_count} والمالك ${counts.owner_count} محسوبين لوحدهم، وإجمالي الحسابات ${counts.total_accounts}.`
+      : `Employees: ${counts.total_employees}, of whom ${counts.active_employees} are active. Admins (${counts.admin_count}) and the owner (${counts.owner_count}) are counted separately; total accounts: ${counts.total_accounts}.` };
+  }
+  const listAll = /(اذكر|اعرض|استعراض|هات|جيب|وريني|قائمة|أسماء|اسماء|list|show|name)/i.test(message)
+    && /(كل الموظفين|الموظفين كلهم|جميع الموظفين|كلهم|all employees|every employee)/i.test(message);
+  if (!listAll) return null;
+  const op: Operation = { method: "GET", path: "employees", query: { page: "1" }, body: {}, summary: "" };
+  const first = await executeJson(execute, op).catch(() => null);
+  if (!first?.ok) return null;
+  const full = await fetchFullList(execute, op, first.data, message, history, locale).catch(() => null);
+  return full ? { reply: full.reply } : null;
 }
 
 function rowsOf(data: unknown): Record<string, unknown>[] {
@@ -3692,6 +3851,7 @@ async function deterministicAnswer(
   if (!deterministicAllowed(message)) return null;
   return await fetchGroupFollowUp(execute, message, history, locale).catch(() => null)
     ?? await fetchGroupCounts(db, message, locale).catch(() => null)
+    ?? await fetchGenericEmployeesAnswer(db, execute, message, history, locale).catch(() => null)
     ?? await fetchAttendanceState(execute, message, history, locale).catch(() => null)
     ?? await fetchProjectEmployees(execute, message, history, locale).catch(() => null)
     ?? await fetchProjectsAnswer(execute, message, locale).catch(() => null)
@@ -4024,7 +4184,7 @@ async function createProposal(a: Auth, execute: BotExecute, ops: Operation[], lo
   requireThat(ops.length > 0, 422, "beyond_bot_invalid_operation");
   // A GET "proposal" is rejected here, early, never at confirm time.
   requireThat(ops.every(op => op.method !== "GET"), 422, "beyond_bot_invalid_operation");
-  const permissions = ctx()?.permissions ?? DEFAULT_PERMISSIONS;
+  const permissions = ctx()?.permissions ?? NO_PERMISSIONS;
   requireThat(permissions.can_write, 403, "beyond_bot_forbidden");
   const danger = isDanger(ops);
   if (danger) requireThat(permissions.can_danger, 403, "beyond_bot_forbidden");
@@ -4113,7 +4273,7 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
   };
   // Stronger confirmation for dangerous writes when the operator enables
   // it (app must send danger_ack/confirm_text); permission always applies.
-  const permissions = ctx()?.permissions ?? DEFAULT_PERMISSIONS;
+  const permissions = ctx()?.permissions ?? NO_PERMISSIONS;
   if (claimed.danger && !permissions.can_danger) {
     return failClaim({ ok: false, error: { code: "beyond_bot_forbidden" }, partial: false, executed: [], not_executed: claimed.operations.map(op => op.summary) },
       locale === "ar" ? "ما عندكش صلاحية تنفيذ عملية خطرة من البوت." : "You do not have permission for dangerous bot operations.");
@@ -4126,6 +4286,12 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
   }
   // Refuse if the underlying state changed since the card was prepared.
   const ops = claimed.operations.map(raw => validateOperation(raw as unknown as Record<string, unknown>));
+  // can_write is re-checked at confirm time, not only when the card was
+  // prepared: a permission revoked in between must stop the execution.
+  if (!permissions.can_write) {
+    return failClaim({ ok: false, error: { code: "beyond_bot_forbidden" }, partial: false, executed: [], not_executed: ops.map(op => op.summary) },
+      locale === "ar" ? "ما عندكش صلاحية تنفيذ عمليات كتابة من البوت، فما نفذتش حاجة." : "You do not have permission for bot write operations, so nothing was executed.");
+  }
   if (claimed.fingerprint) {
     const nowFingerprint = await stateFingerprint(execute, ops);
     const alreadyStarted = claimed.progress.some(item => item.status === "done");
@@ -4750,11 +4916,18 @@ async function botGate(db: any, a: Auth, kind: string): Promise<BotPermissions> 
       "SELECT can_use,can_write,can_danger,can_live,can_sensitive FROM beyond_bot_permissions WHERE actor=$1",
       [a.id]);
     if (row) permissions = {
-      can_use: row.can_use !== false, can_write: row.can_write !== false,
-      can_danger: row.can_danger !== false, can_live: row.can_live !== false,
-      can_sensitive: row.can_sensitive !== false,
+      can_use: row.can_use === true, can_write: row.can_write === true,
+      can_danger: row.can_danger === true, can_live: row.can_live === true,
+      can_sensitive: row.can_sensitive === true,
     };
-  } catch { /* pre-migration: env switch + defaults */ }
+  } catch {
+    // Fail closed: if the gate itself cannot be read we cannot prove the
+    // actor is allowed, so nothing beyond read-only history kinds runs.
+    // (A readable gate with no permission row still means the documented
+    // admin defaults above.)
+    permissions = { ...NO_PERMISSIONS };
+    dbDisabled = true;
+  }
   const readOnlyKinds = ["conversations", "conversation", "last_conversation", "settings",
     "save_settings", "cancel", "pin_conversation", "delete_conversation"];
   if ((envDisabled || dbDisabled) && !readOnlyKinds.includes(kind)) {
@@ -5306,7 +5479,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       const safe = sanitize(annotated);
       const compact = compactForModel(safe);
       const meta = listMeta(safe);
-      return { tool_result: { ok: result.ok, status: result.status, data: compact, total_count: meta.total_count ?? meta.total_at_least ?? rowsOf(safe).length, shown_count: rowsOf(compact).length }, confirmation: null, audio: null, transcript: null };
+      return { tool_result: { ok: result.ok, status: result.status, ...(result.error ? { error: result.error, error_code: result.error.code, guidance: apiErrorGuidance(result.status, result.error.code) } : {}), data: compact, total_count: meta.total_count ?? meta.total_at_least ?? rowsOf(safe).length, shown_count: rowsOf(compact).length }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "propose_operation") {
       const args: any = input.tool_args ?? {};
@@ -5858,7 +6031,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
             }
             const compact = compactForModel(safe);
             const meta = listMeta(safe);
-            responses.push({ functionResponse: { name: call.name, response: { ok: result.ok, status: result.status, ...(result.error ? { error: result.error } : {}), data: compact, ...(meta.total_at_least != null ? { total_at_least: meta.total_at_least, count_incomplete: true } : { total_count: meta.total_count ?? rowsOf(safe).length }), shown_count: rowsOf(compact).length } } });
+            responses.push({ functionResponse: { name: call.name, response: { ok: result.ok, status: result.status, ...(result.error ? { error: result.error, error_code: result.error.code, guidance: apiErrorGuidance(result.status, result.error.code) } : {}), data: compact, ...(meta.total_at_least != null ? { total_at_least: meta.total_at_least, count_incomplete: true } : { total_count: meta.total_count ?? rowsOf(safe).length }), shown_count: rowsOf(compact).length } } });
           }
         } else {
           writes.push(op);
@@ -5870,7 +6043,18 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
     }
 
     if (writes.length) {
-      const proposal = await createProposal(a, execute, writes, locale, input.idempotency_key);
+      let proposal: Awaited<ReturnType<typeof createProposal>>;
+      try {
+        proposal = await createProposal(a, execute, writes, locale, input.idempotency_key);
+      } catch (error) {
+        const code = error instanceof Problem ? error.code : "service_unavailable";
+        console.error(`[beyond-bot] proposal rejected code=${code}`);
+        final = { reply: code === "beyond_bot_forbidden"
+          ? (locale === "ar" ? "ما عندكش صلاحية تنفيذ عمليات كتابة من البوت." : "You do not have permission for bot write operations.")
+          : (locale === "ar" ? "ما قدرتش أجهز العملية دي بالبيانات دي. راجع الطلب وقولّي تاني بصيغة أوضح." : "I could not prepare that operation with these details. Please restate the request more clearly."),
+          confirmation: null, pdf: null };
+        break;
+      }
       final = final?.reply && !final.confirmation
         ? { ...proposal, reply: `${final.reply}\n${proposal.reply}`,
             ...(final.pdf ? { pdf: final.pdf } : {}) }
