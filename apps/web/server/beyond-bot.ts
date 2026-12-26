@@ -21,7 +21,7 @@ type Operation = {
 };
 
 const inputSchema = z.object({
-  kind: z.enum(["chat", "confirm", "cancel", "speak", "conversations", "conversation", "delete_conversation"]),
+  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation"]),
   locale: z.enum(["ar", "en"]).default("ar"),
   message: z.string().trim().max(4000).optional(),
   audio: z.object({
@@ -257,6 +257,22 @@ function partsOf(data: any): any[] {
 }
 function textOf(data: any): string {
   return partsOf(data).map(part => part.text ?? "").join("").trim();
+}
+
+async function transcribeOnly(audio: { mime: string; data: string }, locale: string): Promise<string> {
+  requireThat(/^audio\/(mp4|m4a|x-m4a|aac|wav|mpeg|ogg|webm)/.test(audio.mime), 422, "invalid_fields");
+  const data = await geminiText({
+    contents: [{ role: "user", parts: [
+      { text: locale === "ar"
+        ? "اكتب نص الكلام ده بالحرف باللهجة المصرية لو المتكلم بيتكلم مصري. رجّع النص بس من غير شرح."
+        : "Transcribe this speech exactly. Return only the transcript." },
+      { inlineData: { mimeType: audio.mime, data: audio.data } },
+    ] }],
+    generationConfig: { temperature: 0, maxOutputTokens: 500 },
+  }, Date.now() + 15_000);
+  const text = textOf(data);
+  requireThat(text, 422, "beyond_bot_no_speech");
+  return text.slice(0, 4000);
 }
 
 function wavFromPcm(pcm: Buffer, sampleRate = 24000): Buffer {
@@ -650,6 +666,12 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const result = { reply: locale === "ar" ? "تمام، لغيت العملية ومفيش حاجة اتنفذت." : "Cancelled. Nothing was executed.", source: "", cards: [], confirmation: null, pdf: null };
     await appendReplyIfConversation(a, input.conversation_id, result);
     return { ...result, conversation_id: input.conversation_id ?? null, suggestions, audio: null, transcript: null };
+  }
+  if (input.kind === "transcribe") {
+    requireThat(input.audio, 422, "invalid_fields");
+    geminiKey();
+    const transcript = await transcribeOnly(input.audio as { mime: string; data: string }, locale);
+    return { reply: "", source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: null, transcript };
   }
   if (input.kind === "speak") {
     requireThat(input.text, 422, "invalid_fields");

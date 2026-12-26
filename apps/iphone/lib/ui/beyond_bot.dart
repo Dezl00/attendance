@@ -61,7 +61,8 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   bool _muted = false;
   bool _speaking = false;
   String _voiceState = 'listening';
-  String _liveTranscript = '';
+  bool _dictating = false;
+  bool _dictationBusy = false;
   double _level = 0;
   Timer? _silenceTimer;
   DateTime? _recordStartedAt;
@@ -80,7 +81,6 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
       setState(() {
-        if (event['transcript'] != null) _liveTranscript = event['transcript'].toString();
         if (event['level'] != null) {
           _level = (event['level'] as num).toDouble().clamp(0, 1);
           if (_recording && !_muted && _level >= 0.12) {
@@ -286,7 +286,6 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     setState(() {
       _voiceMode = true;
       _voiceState = 'listening';
-      _liveTranscript = '';
       _muted = false;
     });
     await _startRecording();
@@ -294,21 +293,20 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
 
   Future<void> _startRecording() async {
     try {
-      final ok = await _channel.invokeMethod<bool>('startRecording', {'locale': _ar ? 'ar-EG' : 'en-US'});
+      final ok = await _channel.invokeMethod<bool>('startRecording');
       if (!mounted) return;
       if (ok != true) throw const Failure('beyond_bot_microphone');
       setState(() {
         _recording = true;
         _voiceState = 'listening';
-        _liveTranscript = '';
-        _level = 0;
+          _level = 0;
         _heardSpeech = false;
         _recordStartedAt = DateTime.now();
         _lastLoudAt = null;
       });
       _silenceTimer?.cancel();
       _silenceTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
-        if (!mounted || !_recording || _loading || _muted) return;
+        if (!mounted || !_voiceMode || !_recording || _loading || _muted) return;
         final now = DateTime.now();
         final started = _recordStartedAt;
         if (started == null) return;
@@ -358,12 +356,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         'history': _history(),
         'speak': true,
         'voice_seconds': seconds,
-        if (_liveTranscript.trim().isNotEmpty) 'live_transcript': _liveTranscript.trim(),
         if (_conversationId != null) 'conversation_id': _conversationId,
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
       });
       if (!mounted) return;
-      final transcript = data['transcript']?.toString() ?? _liveTranscript;
+      final transcript = data['transcript']?.toString() ?? '';
       final reply = _fromResponse(data);
       setState(() {
         if (transcript.trim().isNotEmpty) {
@@ -397,6 +394,161 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     }
   }
 
+
+  Future<void> _startDictation() async {
+    if (_loading || _dictating || _recording) return;
+    setState(() => _dictating = true);
+    try {
+      final ok = await _channel.invokeMethod<bool>('startRecording');
+      if (!mounted) return;
+      if (ok != true) throw const Failure('beyond_bot_microphone');
+      setState(() {
+        _recording = true;
+        _level = 0;
+        _recordStartedAt = DateTime.now();
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _dictating = false;
+        _recording = false;
+      });
+      notify(context, error is Failure && error.code == 'beyond_bot_microphone'
+          ? _s('اسمح باستخدام المايك عشان تملي رسالتك', 'Allow microphone access to dictate')
+          : issue(context, error));
+    }
+  }
+
+  Future<void> _cancelDictation() async {
+    _silenceTimer?.cancel();
+    await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+    if (mounted) {
+      setState(() {
+        _dictating = false;
+        _recording = false;
+        _level = 0;
+      });
+    }
+  }
+
+  Future<void> _finishDictation({required bool send}) async {
+    if (!_dictating || _dictationBusy) return;
+    setState(() => _dictationBusy = true);
+    try {
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>('stopRecording');
+      final path = result?['path']?.toString();
+      if (path == null) throw const Failure('beyond_bot_no_speech');
+      final bytes = await File(path).readAsBytes();
+      final data = await _call({
+        'kind': 'transcribe',
+        'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
+      });
+      if (!mounted) return;
+      final transcript = data['transcript']?.toString().trim() ?? '';
+      setState(() {
+        _dictating = false;
+        _recording = false;
+        _level = 0;
+      });
+      if (transcript.isEmpty) {
+        notify(context, _s('ما سمعتش كلام واضح، جرّب تاني', 'I did not hear clear speech, try again'));
+        return;
+      }
+      if (send) {
+        await _sendText(transcript);
+      } else {
+        final existing = _input.text.trim();
+        _input.text = existing.isEmpty ? transcript : '$existing $transcript';
+        _input.selection = TextSelection.collapsed(offset: _input.text.length);
+        setState(() {});
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _dictating = false;
+          _recording = false;
+        });
+        notify(context, issue(context, error));
+      }
+    } finally {
+      if (mounted) setState(() => _dictationBusy = false);
+    }
+  }
+
+  Widget _waveBars({required Color color, double scale = 1}) {
+    const heights = [8.0, 16.0, 22.0, 16.0, 8.0];
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      for (var i = 0; i < heights.length; i++) ...[
+        if (i > 0) SizedBox(width: 3 * scale),
+        Container(
+          width: 3.5 * scale,
+          height: heights[i] * scale,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+        ),
+      ],
+    ]);
+  }
+
+  Widget _dictationBar(bool dark) {
+    return Container(
+      height: 54,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xff2c2c2e) : const Color(0xfff1f5f9),
+        border: Border.all(
+          color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
+          width: 1.2,
+        ),
+        borderRadius: BorderRadius.circular(27),
+      ),
+      child: Row(children: [
+        IconButton(
+          tooltip: _s('إلغاء', 'Cancel'),
+          onPressed: _dictationBusy ? null : _cancelDictation,
+          icon: const Icon(Icons.close_rounded),
+        ),
+        Expanded(
+          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            for (var i = 0; i < 24; i++) ...[
+              if (i > 0) const SizedBox(width: 3),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 120),
+                width: 3,
+                height: 4 + 26 * (_level * (0.45 + 0.55 * ((i * 37 % 10) / 10))).clamp(0, 1),
+                decoration: BoxDecoration(
+                  color: dark ? Colors.white70 : _blue,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ]),
+        ),
+        IconButton(
+          tooltip: _s('إيقاف وتحويل لنص', 'Stop and convert to text'),
+          onPressed: _dictationBusy ? null : () => _finishDictation(send: false),
+          icon: _dictationBusy
+              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.stop_rounded),
+        ),
+        SizedBox(
+          width: 42,
+          height: 42,
+          child: FilledButton(
+            onPressed: _dictationBusy ? null : () => _finishDictation(send: true),
+            style: FilledButton.styleFrom(
+              backgroundColor: _blue,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: EdgeInsets.zero,
+              shape: const CircleBorder(),
+            ),
+            child: const Icon(Icons.arrow_upward_rounded, size: 22),
+          ),
+        ),
+      ]),
+    );
+  }
+
   Future<void> _closeVoice({required bool keyboard}) async {
     _silenceTimer?.cancel();
     if (_recording) {
@@ -409,9 +561,6 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       _recording = false;
       _speaking = false;
     });
-    if (keyboard && _liveTranscript.trim().isNotEmpty) {
-      _input.text = _liveTranscript.trim();
-    }
   }
 
   Widget _logo(double size) {
@@ -799,7 +948,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (message.mine) {
       return Align(
-        alignment: AlignmentDirectional.centerStart,
+        alignment: _ar ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
         child: Container(
           constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.82),
           margin: const EdgeInsets.only(bottom: 14),
@@ -828,7 +977,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Align(
-          alignment: AlignmentDirectional.centerStart,
+          alignment: _ar ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
           child: Container(
             constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.9),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -872,7 +1021,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
                 ),
             ]),
           ),
-        Row(children: [
+        Row(mainAxisAlignment: _ar ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
           IconButton(
             tooltip: _s('استمع للرد', 'Listen'),
             onPressed: () => _listen(message, index),
@@ -898,9 +1047,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       itemCount: _messages.length + (_loading ? 1 : 0),
       itemBuilder: (context, index) {
         if (index == _messages.length) {
-          return const Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Padding(
+          return Align(
+            alignment: _ar ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
+            child: const Padding(
               padding: EdgeInsets.only(bottom: 16),
               child: _TypingBubble(),
             ),
@@ -941,7 +1090,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
               ]),
             ),
           if (chips.isNotEmpty) const SizedBox(height: 12),
-          Row(children: [
+          if (_dictating) _dictationBar(dark) else Row(children: [
             Expanded(child: Container(
               height: 54,
               decoration: BoxDecoration(
@@ -965,6 +1114,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                  suffixIcon: IconButton(
+                    tooltip: _s('إملاء صوتي', 'Dictate'),
+                    onPressed: _loading ? null : _startDictation,
+                    icon: const Icon(Icons.mic_none_rounded),
+                  ),
                 ),
               ),
             )),
@@ -983,7 +1137,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
                   padding: EdgeInsets.zero,
                   shape: const CircleBorder(),
                 ),
-                child: Icon(_input.text.trim().isEmpty ? Icons.mic_rounded : Icons.arrow_upward_rounded, size: 24),
+                child: _input.text.trim().isEmpty
+                    ? _waveBars(color: Colors.white)
+                    : const Icon(Icons.arrow_upward_rounded, size: 24),
               ),
             ),
           ]),
@@ -1032,7 +1188,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           SizedBox(
             height: 76,
             child: Text(
-              _liveTranscript.isEmpty ? '' : '«$_liveTranscript»',
+              _voiceState == 'listening' && !_muted ? _s('اتكلم، وأول ما تسكت هبدأ على طول', 'Speak, and I will start as soon as you pause') : '',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 17, height: 1.7, color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),

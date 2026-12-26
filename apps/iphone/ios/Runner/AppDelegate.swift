@@ -1,14 +1,11 @@
 import AVFoundation
 import Flutter
 import LocalAuthentication
-import Speech
 import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, FlutterStreamHandler, AVAudioPlayerDelegate {
   private let audioEngine = AVAudioEngine()
-  private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-  private var recognitionTask: SFSpeechRecognitionTask?
   private var audioFile: AVAudioFile?
   private var recordingURL: URL?
   private var recordingStartedAt: Date?
@@ -55,7 +52,7 @@ import UIKit
       let args = call.arguments as? [String: Any] ?? [:]
       switch call.method {
       case "startRecording":
-        self.startRecording(locale: args["locale"] as? String ?? "ar-EG", result: result)
+        self.startRecording(result: result)
       case "stopRecording":
         result(self.stopRecording())
       case "cancelRecording":
@@ -86,29 +83,27 @@ import UIKit
     return nil
   }
 
-  private func startRecording(locale: String, result: @escaping FlutterResult) {
+  private func startRecording(result: @escaping FlutterResult) {
     AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
       guard let self else { return }
       guard micGranted else {
         DispatchQueue.main.async { result(false) }
         return
       }
-      SFSpeechRecognizer.requestAuthorization { status in
-        DispatchQueue.main.async {
-          // Live captions are best-effort; recording still works if speech
-          // recognition was declined, and Gemini transcribes the audio.
-          do {
-            try self.beginRecording(locale: locale, captions: status == .authorized)
-            result(true)
-          } catch {
-            result(FlutterError(code: "beyond_bot_microphone", message: error.localizedDescription, details: nil))
-          }
+      DispatchQueue.main.async {
+        // Raw microphone capture only: all understanding and voice output
+        // happen on the server with Gemini.
+        do {
+          try self.beginRecording()
+          result(true)
+        } catch {
+          result(FlutterError(code: "beyond_bot_microphone", message: error.localizedDescription, details: nil))
         }
       }
     }
   }
 
-  private func beginRecording(locale: String, captions: Bool) throws {
+  private func beginRecording() throws {
     _ = stopRecording()
     do {
       let session = AVAudioSession.sharedInstance()
@@ -151,17 +146,6 @@ import UIKit
         throw NSError(domain: "BeyondBot", code: 4, userInfo: [NSLocalizedDescriptionKey: "Audio converter unavailable"])
       }
 
-      if captions, let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)), recognizer.isAvailable {
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        recognitionRequest = request
-        recognitionTask = recognizer.recognitionTask(with: request) { [weak self] recognition, _ in
-          if let text = recognition?.bestTranscription.formattedString {
-            DispatchQueue.main.async { self?.eventSink?(["transcript": text]) }
-          }
-        }
-      }
-
       muted = false
       recordingStartedAt = Date()
       // format: nil lets the tap deliver buffers in the hardware format;
@@ -171,7 +155,6 @@ import UIKit
       input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
         guard let self, !self.muted else { return }
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0, buffer.format.channelCount > 0 else { return }
-        self.recognitionRequest?.append(buffer)
         if let channel = buffer.floatChannelData?[0] {
           var sum: Float = 0
           for index in 0..<Int(buffer.frameLength) { sum += channel[index] * channel[index] }
@@ -223,10 +206,6 @@ import UIKit
   private func stopRecording() -> [String: Any]? {
     audioEngine.inputNode.removeTap(onBus: 0)
     if audioEngine.isRunning { audioEngine.stop() }
-    recognitionRequest?.endAudio()
-    recognitionTask?.cancel()
-    recognitionRequest = nil
-    recognitionTask = nil
     writeQueue.sync {}
     audioFile = nil
     let duration = recordingStartedAt.map { Date().timeIntervalSince($0) } ?? 0
