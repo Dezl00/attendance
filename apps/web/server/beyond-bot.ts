@@ -2284,15 +2284,26 @@ async function fetchProjectEmployees(
   let text = message;
   // «مين هم» after a project count inherits that project.
   if (LIST_FOLLOWUP_RE.test(message.trim()) && !/(مشروع|project)/i.test(message)) {
-    const prior = [...history].reverse().find(item => item.role === "user" && /(مشروع|project)/i.test(item.text));
+    const prior = [...history].reverse().find(item => item.role === "user"
+      && (/(مشروع|project)/i.test(item.text) || /(?:موظفين|موظفي|الموظفين)\s+(?:في\s+)?(?!قسم\s)/i.test(item.text)));
     if (!prior) return null;
     text = prior.text;
   }
   const match = text.match(/(?:مشروع|project)\s+([^؟?]+)/i);
-  if (!match) return null;
-  if (!/(مين|اذكر|أسماء|اسماء|اللي|موظف|كام|كم|عدد|who|list|names|how many|count)/i.test(text)) return null;
-  const query = cleanTextQuery(match[1].replace(/(النهارده|النهاردة|اليوم|امبارح|أمس|today|yesterday)/gi, " "));
+  // «موظفي المكتب» names no قسم: المكتب is a project its employees are
+  // assigned to, not a department value, so searching the department
+  // field alone found nobody among 86 records. «موظفي X» (without the
+  // explicit word قسم) therefore searches project AND department
+  // together; no matching project falls through to the department
+  // filter unchanged.
+  const employeesOf = match ? null
+    : text.match(/(?:موظفين|موظفي|الموظفين)\s+(?:في\s+)?(?!قسم\s)([^؟?]+)/i);
+  if (!match && !employeesOf) return null;
+  if (!/(مين|اذكر|أسماء|اسماء|اللي|موظف|كام|كم|عدد|استعراض|اعرض|هات|جيب|وريني|who|list|names|how many|count)/i.test(text)) return null;
+  const query = cleanTextQuery((match ?? employeesOf)![1].replace(/(النهارده|النهاردة|اليوم|امبارح|أمس|today|yesterday)/gi, " "));
   if (!query) return null;
+  if (employeesOf && (/^(الشركة|شركة|النظام|نظام|كلهم|الكل|عندنا|نشطين|النشطين|متأخرين|المتأخرين|غائبين|الغائبين|حاضرين|الحاضرين|company|system|active|late|absent|present)(\s|$)/i.test(query)
+    || KNOWN_DEMONYMS.has(canonicalGroupKey("nationality", query)))) return null;
   const ar = locale === "ar";
   const projectsResult = await executeJson(execute,
     { method: "GET", path: "projects", query: { all: "1" }, body: {}, summary: "" }).catch(() => null);
@@ -2302,12 +2313,15 @@ async function fetchProjectEmployees(
   const exact = projects.filter(row => normalizeArabicText(String(row.name ?? "")) === needle);
   const partial = exact.length ? exact : projects.filter(row => arabicTextMatches(row.name, query));
   if (!partial.length) {
+    // «موظفي X» with no such project may still be a department.
+    if (employeesOf) return null;
     const all = projects.map(row => String(row.name ?? "")).filter(Boolean);
     return { reply: ar
       ? `ما لقيتش مشروع بالاسم ده: «${query}». المشاريع الموجودة:\n${all.map((name, i) => `${i + 1}. ${name}`).join("\n")}`
       : `No project named "${query}". Existing projects:\n${all.map((name, i) => `${i + 1}. ${name}`).join("\n")}` };
   }
   if (partial.length > 1) {
+    if (employeesOf && !exact.length) return null;
     const all = partial.map(row => String(row.name ?? "")).filter(Boolean);
     return { reply: ar
       ? `في أكتر من مشروع ينطبق عليهم «${query}»، قصدك أنهي؟\n${all.map((name, i) => `${i + 1}. ${name}`).join("\n")}`
@@ -2316,15 +2330,50 @@ async function fetchProjectEmployees(
   const project = partial[0];
   const yesterday = /(امبارح|أمس|yesterday)/i.test(text);
   const day = yesterday ? iso(addDays(dateOf(riyadhDay()), -1)) : riyadhDay();
-  const names = await fetchReportNames(execute,
+  const projectNames = await fetchReportNames(execute,
     { type: "attendance", project: String(project.id), from: day, to: day, locale });
-  if (!names) return null;
+  if (!projectNames) return null;
+  // «موظفي X» unions the project assignment with any department of the
+  // same name, so neither source alone can hide people.
+  let names = projectNames;
+  let departmentMatched = false;
+  if (employeesOf) {
+    const employeeRows: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const result = await executeJson(execute,
+        { method: "GET", path: "employees", query: { page: String(page) }, body: {}, summary: "" })
+        .catch(() => null);
+      if (!result?.ok) break;
+      const pageRows = rowsOf(result.data);
+      employeeRows.push(...pageRows);
+      if (pageRows.length < 80) break;
+    }
+    const scoped = employeeRows.filter(row => !("role" in row) || row.role === "employee");
+    let matched = scoped.filter(row =>
+      canonicalGroupKey("department", row.department) === canonicalGroupKey("department", query));
+    if (!matched.length) {
+      matched = scoped.filter(row => arabicTextMatches(
+        canonicalGroupKey("department", row.department),
+        canonicalGroupKey("department", query)));
+    }
+    departmentMatched = matched.length > 0;
+    const seen = new Set(names.map(name => normalizeArabicText(name.replace(/\s*\([^)]*\)\s*$/, ""))));
+    for (const row of matched) {
+      const name = String(row.name ?? "").trim();
+      if (name && !seen.has(normalizeArabicText(name))) { names.push(name); seen.add(normalizeArabicText(name)); }
+    }
+    names = names.sort((x, y) => x.localeCompare(y, "ar"));
+  }
   const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
-    && !/(مين|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
+    && !/(مين|اذكر|أسماء|اسماء|قائمة|استعراض|اعرض|who|list|names)/i.test(message);
   const when = yesterday ? (ar ? "امبارح" : "yesterday") : (ar ? "النهارده" : "today");
-  const header = ar
-    ? `اللي في مشروع «${project.name}» ${when}: ${names.length} موظف${countOnly || !names.length ? "." : ":"}`
-    : `Employees in project "${project.name}" ${when}: ${names.length}${countOnly || !names.length ? "." : ":"}`;
+  const header = employeesOf
+    ? (ar
+      ? `موظفي «${project.name}» (مشروع${departmentMatched ? " وقسم" : ""}): ${names.length} موظف${countOnly || !names.length ? "." : ":"}`
+      : `Employees of "${project.name}" (project${departmentMatched ? " and department" : ""}): ${names.length}${countOnly || !names.length ? "." : ":"}`)
+    : (ar
+      ? `اللي في مشروع «${project.name}» ${when}: ${names.length} موظف${countOnly || !names.length ? "." : ":"}`
+      : `Employees in project "${project.name}" ${when}: ${names.length}${countOnly || !names.length ? "." : ":"}`);
   return { reply: namesReply(header, names, countOnly) };
 }
 async function fetchAttendanceState(
