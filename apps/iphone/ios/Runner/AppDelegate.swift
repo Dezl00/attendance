@@ -5,7 +5,9 @@ import UIKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate, FlutterStreamHandler, AVAudioPlayerDelegate {
-  private let audioEngine = AVAudioEngine()
+  private var audioEngine: AVAudioEngine?
+  private var startingRecording = false
+  private var recordingGeneration = 0
   private var audioFile: AVAudioFile?
   private var recordingURL: URL?
   private var recordingStartedAt: Date?
@@ -104,6 +106,12 @@ import UIKit
   }
 
   private func beginRecording() throws {
+    // One start at a time: a second start while the first is settling
+    // would install a second tap on bus 0, which raises an ObjC
+    // exception that Swift cannot catch and crashes the app.
+    guard !startingRecording else { return }
+    startingRecording = true
+    defer { startingRecording = false }
     _ = stopRecording()
     // Playback switches the session to .playback; leaving a player or that
     // category behind makes the input node report a zero format below.
@@ -113,35 +121,25 @@ import UIKit
       try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
       try session.setActive(true, options: .notifyOthersOnDeactivation)
 
-      // Root cause of "No microphone input format": the shared engine was
-      // stopped (and the session category had just changed, e.g. after
-      // playing a reply), so inputNode still carried a stale zero format.
-      // Reset and prepare the graph after activating the session, then
-      // read the format; retry once with a fresh session activation if
-      // the hardware format has not settled yet.
-      var resolvedFormat: AVAudioFormat?
-      for attempt in 0..<3 {
-        if attempt > 0 {
-          try? session.setActive(false, options: .notifyOthersOnDeactivation)
-          try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-          try session.setActive(true, options: .notifyOthersOnDeactivation)
-        }
-        audioEngine.reset()
-        audioEngine.prepare()
-        let input = audioEngine.inputNode
-        var candidate = input.outputFormat(forBus: 0)
-        if candidate.sampleRate <= 0 || candidate.channelCount == 0 {
-          candidate = input.inputFormat(forBus: 0)
-        }
-        if candidate.sampleRate > 0, candidate.channelCount > 0 {
-          resolvedFormat = candidate
-          break
-        }
+      // Crash root cause in build 53: the shared engine was reset() and
+      // then prepare() was called before inputNode was ever touched.
+      // After reset the graph is empty, and prepare() on an empty graph
+      // raises an ObjC exception (inputNode/outputNode == nullptr) that
+      // try/catch cannot catch, so entering voice mode crashed. A fresh
+      // engine per recording also avoids stale taps and stale hardware
+      // formats from the previous session category. Order matters:
+      // activate the session, touch inputNode, remove any tap, read the
+      // format, install the tap, and only then prepare + start.
+      let engine = AVAudioEngine()
+      let input = engine.inputNode
+      input.removeTap(onBus: 0)
+      var inputFormat = input.outputFormat(forBus: 0)
+      if inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0 {
+        inputFormat = input.inputFormat(forBus: 0)
       }
-      guard let inputFormat = resolvedFormat else {
+      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
         throw NSError(domain: "BeyondBot", code: 2, userInfo: [NSLocalizedDescriptionKey: "No microphone input format"])
       }
-      let input = audioEngine.inputNode
 
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       let url = documents.appendingPathComponent("beyond-bot-voice.wav")
@@ -151,11 +149,9 @@ import UIKit
       guard let outputFormat = AVAudioFormat(
         commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true
       ) else { throw NSError(domain: "BeyondBot", code: 1) }
-      // The two-argument AVAudioFile initializer defaults the processing
-      // format to non-interleaved Float32; writing the converter's Int16
-      // interleaved buffers into it traps inside CoreAudio (not a Swift
-      // error, so try? cannot catch it) on the first tap buffer. Pin the
-      // processing format to the exact format the converter produces.
+      // Pin the file processing format to the exact format the converter
+      // produces; the two-argument initializer defaults to Float32 and
+      // writing Int16 buffers into it traps inside CoreAudio.
       let file = try AVAudioFile(
         forWriting: url, settings: outputFormat.settings,
         commonFormat: .pcmFormatInt16, interleaved: true
@@ -175,20 +171,30 @@ import UIKit
 
       muted = false
       recordingStartedAt = Date()
+      recordingGeneration += 1
+      let generation = recordingGeneration
       // format: nil lets the tap deliver buffers in the hardware format;
       // passing a format that differs from the hardware raises an ObjC
       // exception. The converter is rebuilt if a buffer ever arrives in a
       // different format than it was created for.
       input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
-        guard let self, !self.muted else { return }
+        guard let self, !self.muted, self.recordingGeneration == generation else { return }
         guard buffer.frameLength > 0, buffer.format.sampleRate > 0, buffer.format.channelCount > 0 else { return }
+        var rms: Float = 0
         if let channel = buffer.floatChannelData?[0] {
           var sum: Float = 0
           for index in 0..<Int(buffer.frameLength) { sum += channel[index] * channel[index] }
-          let rms = sqrt(sum / Float(buffer.frameLength))
-          let level = min(1, max(0, Double(rms) * 8))
-          DispatchQueue.main.async { self.eventSink?(["level": level]) }
+          rms = sqrt(sum / Float(buffer.frameLength))
+        } else if let channel = buffer.int16ChannelData?[0] {
+          var sum: Float = 0
+          for index in 0..<Int(buffer.frameLength) {
+            let sample = Float(channel[index]) / 32768
+            sum += sample * sample
+          }
+          rms = sqrt(sum / Float(buffer.frameLength))
         }
+        let level = min(1, max(0, Double(rms) * 8))
+        DispatchQueue.main.async { self.eventSink?(["level": level]) }
         if converter == nil
             || converter!.inputFormat.sampleRate != buffer.format.sampleRate
             || converter!.inputFormat.channelCount != buffer.format.channelCount
@@ -217,22 +223,31 @@ import UIKit
           return
         }
         if converted.frameLength > 0 {
-          self.writeQueue.sync { try? file.write(from: converted) }
+          self.writeQueue.sync {
+            // Ignore buffers from a recording that already stopped, so
+            // nothing writes into a closed file.
+            guard self.recordingGeneration == generation else { return }
+            try? file.write(from: converted)
+          }
         }
       }
-      audioEngine.prepare()
-      try audioEngine.start()
+      audioEngine = engine
+      engine.prepare()
+      try engine.start()
     } catch {
-      // Never leave a tap or a running engine behind after a failed start:
-      // a leftover tap makes the next installTap raise an ObjC exception.
+      // Never leave a tap or a running engine behind after a failed start.
       _ = stopRecording()
       throw error
     }
   }
 
   private func stopRecording() -> [String: Any]? {
-    audioEngine.inputNode.removeTap(onBus: 0)
-    if audioEngine.isRunning { audioEngine.stop() }
+    recordingGeneration += 1
+    if let engine = audioEngine {
+      engine.inputNode.removeTap(onBus: 0)
+      if engine.isRunning { engine.stop() }
+    }
+    audioEngine = nil
     writeQueue.sync {}
     audioFile = nil
     let duration = recordingStartedAt.map { Date().timeIntervalSince($0) } ?? 0

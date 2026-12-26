@@ -73,6 +73,10 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   DateTime? _lastLoudAt;
   bool _heardSpeech = false;
   int? _playingIndex;
+  int? _listenLoadingIndex;
+  Timer? _dictationTimer;
+  int _dictationSeconds = 0;
+  final List<double> _levelHistory = List.filled(24, 0);
   List<String> _suggestions = const [];
   String? _conversationId;
   bool _showScrollDown = false;
@@ -108,6 +112,8 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       setState(() {
         if (event['level'] != null) {
           _level = (event['level'] as num).toDouble().clamp(0, 1);
+          _levelHistory.removeAt(0);
+          _levelHistory.add(_level);
           if (_recording && !_muted && _level >= 0.12) {
             _heardSpeech = true;
             _lastLoudAt = DateTime.now();
@@ -120,6 +126,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   @override
   void dispose() {
     _silenceTimer?.cancel();
+    _dictationTimer?.cancel();
     _revealTimer?.cancel();
     _eventSub?.cancel();
     _input.dispose();
@@ -333,13 +340,15 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       await _playData(message.audioData!, index: index);
       return;
     }
-    setState(() => _loading = true);
+    // The speaker button itself becomes the loader; _loading would also
+    // show a typing bubble, which must not appear for listening.
+    setState(() => _listenLoadingIndex = index);
     try {
       final data = await _call({'kind': 'speak', 'text': message.text});
       final audio = data['audio'];
       if (audio is Map && audio['data'] != null) {
         message.audioData = audio['data'].toString();
-        if (mounted) setState(() => _loading = false);
+        if (mounted) setState(() => _listenLoadingIndex = null);
         await _playData(message.audioData!, index: index);
       } else if (mounted) {
         notify(context, _s('الصوت غير متاح دلوقتي، الرد مكتوب قدامك', 'Voice is unavailable right now; the reply is written above'));
@@ -347,7 +356,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     } catch (error) {
       if (mounted) notify(context, issue(context, error));
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) setState(() => _listenLoadingIndex = null);
     }
   }
 
@@ -372,6 +381,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
   Future<void> _startVoice() async {
+    if (_voiceMode || _recording || _dictating) return;
     setState(() {
       _voiceMode = true;
       _voiceState = 'listening';
@@ -484,7 +494,13 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
 
   Future<void> _startDictation() async {
     if (_loading || _dictating || _recording) return;
-    setState(() => _dictating = true);
+    setState(() {
+      _dictating = true;
+      _dictationSeconds = 0;
+      for (var i = 0; i < _levelHistory.length; i++) {
+        _levelHistory[i] = 0;
+      }
+    });
     try {
       final ok = await _channel.invokeMethod<bool>('startRecording');
       if (!mounted) return;
@@ -494,7 +510,17 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         _level = 0;
         _recordStartedAt = DateTime.now();
       });
+      _dictationTimer?.cancel();
+      _dictationTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+        final started = _recordStartedAt;
+        if (!mounted || !_dictating || started == null) return;
+        final seconds = DateTime.now().difference(started).inSeconds;
+        if (seconds != _dictationSeconds) {
+          setState(() => _dictationSeconds = seconds);
+        }
+      });
     } catch (error) {
+      _dictationTimer?.cancel();
       if (!mounted) return;
       setState(() {
         _dictating = false;
@@ -505,6 +531,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
   Future<void> _cancelDictation() async {
+    _dictationTimer?.cancel();
     _silenceTimer?.cancel();
     await _channel.invokeMethod('cancelRecording').catchError((_) => null);
     if (mounted) {
@@ -516,8 +543,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     }
   }
 
-  Future<void> _finishDictation({required bool send}) async {
+  Future<void> _finishDictation() async {
     if (!_dictating || _dictationBusy) return;
+    _dictationTimer?.cancel();
     setState(() => _dictationBusy = true);
     try {
       final result = await _channel.invokeMethod<Map<dynamic, dynamic>>('stopRecording');
@@ -539,14 +567,12 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         notify(context, _s('ما سمعتش كلام واضح، جرّب تاني', 'I did not hear clear speech, try again'));
         return;
       }
-      if (send) {
-        await _sendText(transcript);
-      } else {
-        final existing = _input.text.trim();
-        _input.text = existing.isEmpty ? transcript : '$existing $transcript';
-        _input.selection = TextSelection.collapsed(offset: _input.text.length);
-        setState(() {});
-      }
+      // Manual send only: the transcript lands in the field and waits
+      // for the user to press send himself.
+      final existing = _input.text.trim();
+      _input.text = existing.isEmpty ? transcript : '$existing $transcript';
+      _input.selection = TextSelection.collapsed(offset: _input.text.length);
+      setState(() {});
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -575,9 +601,12 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
   Widget _dictationBar(bool dark) {
+    final minutes = _dictationSeconds ~/ 60;
+    final seconds = (_dictationSeconds % 60).toString().padLeft(2, '0');
     return Container(
       height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 8),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: dark ? const Color(0xff2c2c2e) : const Color(0xfff1f5f9),
         border: Border.all(
@@ -592,14 +621,17 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           onPressed: _dictationBusy ? null : _cancelDictation,
           icon: const Icon(Icons.close_rounded),
         ),
+        Text('$minutes:$seconds',
+            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        const SizedBox(width: 10),
         Expanded(
           child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            for (var i = 0; i < 24; i++) ...[
+            for (var i = 0; i < _levelHistory.length; i++) ...[
               if (i > 0) const SizedBox(width: 3),
               AnimatedContainer(
                 duration: const Duration(milliseconds: 120),
                 width: 3,
-                height: 4 + 26 * (_level * (0.45 + 0.55 * ((i * 37 % 10) / 10))).clamp(0, 1),
+                height: 4 + 26 * _levelHistory[i].clamp(0, 1),
                 decoration: BoxDecoration(
                   color: dark ? Colors.white70 : _blue,
                   borderRadius: BorderRadius.circular(2),
@@ -610,25 +642,10 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         ),
         IconButton(
           tooltip: _s('إيقاف وتحويل لنص', 'Stop and convert to text'),
-          onPressed: _dictationBusy ? null : () => _finishDictation(send: false),
+          onPressed: _dictationBusy ? null : _finishDictation,
           icon: _dictationBusy
               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.stop_rounded),
-        ),
-        SizedBox(
-          width: 42,
-          height: 42,
-          child: FilledButton(
-            onPressed: _dictationBusy ? null : () => _finishDictation(send: true),
-            style: FilledButton.styleFrom(
-              backgroundColor: _blue,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              padding: EdgeInsets.zero,
-              shape: const CircleBorder(),
-            ),
-            child: const Icon(Icons.arrow_upward_rounded, size: 22),
-          ),
         ),
       ]),
     );
@@ -636,6 +653,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
 
   Future<void> _closeVoice({required bool keyboard}) async {
     _silenceTimer?.cancel();
+    _dictationTimer?.cancel();
     if (_recording) {
       await _channel.invokeMethod('cancelRecording').catchError((_) => null);
     }
@@ -979,56 +997,6 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     );
   }
 
-  Widget _resultCards(_BotMessage message) {
-    if (message.cards.isEmpty) return const SizedBox.shrink();
-    final scheme = Theme.of(context).colorScheme;
-    return Column(children: [
-      for (final rawCard in message.cards)
-        if (rawCard is Map)
-          Container(
-            margin: const EdgeInsets.only(top: 10),
-            decoration: BoxDecoration(
-              border: Border.all(color: scheme.outlineVariant),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if ((rawCard['title']?.toString() ?? '').isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: Text(rawCard['title'].toString(),
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                ),
-              for (final rawRow in (rawCard['rows'] as List? ?? const []))
-                if (rawRow is Map)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                    child: Row(children: [
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(rawRow['title']?.toString() ?? '',
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
-                        if ((rawRow['subtitle']?.toString() ?? '').isNotEmpty)
-                          Text(rawRow['subtitle'].toString(),
-                              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                      ])),
-                      if ((rawRow['value']?.toString() ?? '').isNotEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Theme.of(context).brightness == Brightness.dark
-                                ? const Color(0xff203651)
-                                : const Color(0xffeff6ff),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(rawRow['value'].toString(),
-                              style: const TextStyle(fontSize: 13, color: _blue)),
-                        ),
-                    ]),
-                  ),
-            ]),
-          ),
-    ]);
-  }
-
   Widget _confirmationCard(_BotMessage message) {
     final confirmation = message.confirmation;
     if (confirmation == null) return const SizedBox.shrink();
@@ -1154,15 +1122,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(_visibleText(message, index), style: const TextStyle(fontSize: 15, height: 1.65)),
-              if (message.source.isNotEmpty && !_isRevealing(index)) ...[
-                const SizedBox(height: 7),
-                Text('${_s('المصدر', 'Source')}: ${message.source}',
-                    style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant)),
-              ],
             ]),
           ),
         ),
-        if (!_isRevealing(index)) _resultCards(message),
         if (!_isRevealing(index)) _confirmationCard(message),
         if (message.pdf != null && !_isRevealing(index))
           Padding(
@@ -1190,9 +1152,13 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           ),
         if (!_isRevealing(index)) Row(mainAxisAlignment: _ar ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
           IconButton(
-            tooltip: _s('استمع للرد', 'Listen'),
-            onPressed: () => _listen(message, index),
-            icon: Icon(_playingIndex == index && _speaking ? Icons.stop_rounded : Icons.volume_up_outlined),
+            tooltip: _playingIndex == index && _speaking
+                ? _s('إيقاف', 'Stop')
+                : _s('استمع للرد', 'Listen'),
+            onPressed: _listenLoadingIndex == index ? null : () => _listen(message, index),
+            icon: _listenLoadingIndex == index
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : Icon(_playingIndex == index && _speaking ? Icons.stop_rounded : Icons.volume_up_outlined),
           ),
           IconButton(
             tooltip: _s('نسخ', 'Copy'),
@@ -1224,22 +1190,10 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           );
         }
         final message = _messages[index];
-        return Dismissible(
+        return _SwipeReply(
           key: ValueKey('bot-msg-$index-${message.id ?? message.hashCode}'),
-          direction: DismissDirection.startToEnd,
-          confirmDismiss: (_) async {
-            setState(() => _quote = message);
-            return false;
-          },
-          background: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: const BoxDecoration(color: _blue, shape: BoxShape.circle),
-              child: const Icon(Icons.reply_rounded, color: Colors.white, size: 20),
-            ),
-          ),
+          rtl: _ar,
+          onReply: () => setState(() => _quote = message),
           child: _messageBubble(message, index),
         );
       },
@@ -1275,34 +1229,43 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
               ]),
             ),
           if (_dictating) _dictationBar(dark) else Row(children: [
-            Expanded(child: Container(
-              height: 54,
-              decoration: BoxDecoration(
-                color: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
-                border: Border.all(
-                  color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
-                  width: 1.2,
-                ),
-                borderRadius: BorderRadius.circular(27),
-              ),
-              child: TextField(
-                controller: _input,
-                minLines: 1,
-                maxLines: 1,
-                textInputAction: TextInputAction.send,
-                onSubmitted: _sendText,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  hintText: _messages.isEmpty ? _s('اكتب سؤالك هنا...', 'Type your question...') : _s('اكتب رسالتك...', 'Type your message...'),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-                  suffixIcon: IconButton(
-                    tooltip: _s('إملاء صوتي', 'Dictate'),
-                    onPressed: _loading ? null : _startDictation,
-                    icon: const Icon(Icons.mic_none_rounded),
+            Expanded(child: TextField(
+              controller: _input,
+              minLines: 1,
+              maxLines: 1,
+              textInputAction: TextInputAction.send,
+              onSubmitted: _sendText,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: _messages.isEmpty ? _s('اكتب سؤالك هنا...', 'Type your question...') : _s('اكتب رسالتك...', 'Type your message...'),
+                filled: true,
+                fillColor: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(27),
+                  borderSide: BorderSide(
+                    color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
+                    width: 1.2,
                   ),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(27),
+                  borderSide: BorderSide(
+                    color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
+                    width: 1.2,
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(27),
+                  borderSide: BorderSide(
+                    color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
+                    width: 1.2,
+                  ),
+                ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                suffixIcon: IconButton(
+                  tooltip: _s('إملاء صوتي', 'Dictate'),
+                  onPressed: _loading ? null : _startDictation,
+                  icon: const Icon(Icons.mic_none_rounded),
                 ),
               ),
             )),
@@ -1466,6 +1429,63 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 }
 
+
+
+/// Short, smooth swipe-to-reply: the bubble follows the finger for at
+/// most 56px with resistance, springs back naturally, and quotes the
+/// message past a 40px threshold. No icon behind the bubble.
+class _SwipeReply extends StatefulWidget {
+  const _SwipeReply({super.key, required this.rtl, required this.onReply, required this.child});
+  final bool rtl;
+  final VoidCallback onReply;
+  final Widget child;
+  @override
+  State<_SwipeReply> createState() => _SwipeReplyState();
+}
+
+class _SwipeReplyState extends State<_SwipeReply> {
+  double _offset = 0;
+  bool _dragging = false;
+
+  void _update(DragUpdateDetails details) {
+    // Swipe toward the reply side: right in Arabic, left in English.
+    final delta = widget.rtl ? details.delta.dx : -details.delta.dx;
+    setState(() {
+      _dragging = true;
+      // Resistance past the limit keeps the motion short and soft.
+      final next = _offset + delta;
+      _offset = next <= 56 ? next.clamp(0, 56) : 56 + (next - 56) * 0.25;
+      _offset = _offset.clamp(0, 64);
+    });
+  }
+
+  void _end(DragEndDetails details) {
+    if (_offset >= 40) widget.onReply();
+    setState(() {
+      _dragging = false;
+      _offset = 0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dx = widget.rtl ? _offset : -_offset;
+    return GestureDetector(
+      onHorizontalDragUpdate: _update,
+      onHorizontalDragEnd: _end,
+      onHorizontalDragCancel: () => setState(() {
+        _dragging = false;
+        _offset = 0;
+      }),
+      child: AnimatedContainer(
+        duration: _dragging ? Duration.zero : const Duration(milliseconds: 260),
+        curve: Curves.easeOutBack,
+        transform: Matrix4.translationValues(dx, 0, 0),
+        child: widget.child,
+      ),
+    );
+  }
+}
 
 /// Abstract flat white circular face for voice mode: two eyes and a simple
 /// mouth, drawn in code. It reacts to the conversation state — pupils track
