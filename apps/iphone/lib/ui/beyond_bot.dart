@@ -1474,6 +1474,369 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ]);
           }
 
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(t(context, 'Assistant settings'),
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 16),
+                    Text(t(context, 'Assistant dialect'),
+                        style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 8),
+                    choices(
+                      [
+                        ('egyptian', t(context, 'Egyptian')),
+                        ('saudi', t(context, 'Saudi')),
+                        ('fusha', t(context, 'Fusha')),
+                      ],
+                      dialect,
+                      (value) => dialect = value,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(t(context, 'Assistant voice'),
+                        style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 8),
+                    choices(
+                      [
+                        ('male', t(context, 'Male voice')),
+                        ('female', t(context, 'Female voice')),
+                      ],
+                      voice,
+                      (value) => voice = value,
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      t(context, 'These settings apply to new replies and to listening to any older reply in the current voice.'),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.5,
+                          color: _mutedFor(context)),
+                    ),
+                  ]),
+            ),
+          );
+        },
+      ),
+    );
+    sheetOpen = false;
+  }
+
+  Future<void> _editMessage(_BotMessage message, int index) async {
+    if (!message.mine || _loading) return;
+    final afterCount = _messages.length - index - 1;
+    final controller = TextEditingController(text: message.text);
+    final edited = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(sheetContext).bottom + 20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(t(context, 'Edit message'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 14),
+          TextField(
+            controller: controller,
+            autofocus: true,
+            minLines: 1,
+            maxLines: 5,
+            decoration: InputDecoration(
+              filled: false,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+          ),
+          if (afterCount > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              _s('تنبيه: التعديل هيمسح $afterCount رسالة بعد الرسالة دي من المحادثة، ومفيش تراجع.',
+                  'Note: editing deletes $afterCount message(s) after this one, with no undo.'),
+              style: TextStyle(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: Theme.of(sheetContext).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 52,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(sheetContext, controller.text.trim()),
+              style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
+              child: Text(afterCount > 0
+                  ? t(context, 'Save and delete what follows')
+                  : t(context, 'Save and send')),
+            ),
+          ),
+        ]),
+      ),
+    );
+    controller.dispose();
+    if (edited == null || edited.isEmpty || edited == message.text || !mounted) return;
+    final replacement = _BotMessage(mine: true, text: edited, id: message.id, quote: message.quote);
+    setState(() {
+      _messages.removeRange(index, _messages.length);
+      _messages.add(replacement);
+      _loading = true;
+    });
+    _toBottom();
+    try {
+      final data = await _call({
+        'kind': 'chat',
+        'message': edited,
+        'history': _history(),
+        'speak': false,
+        'dialect': _dialect,
+        'voice': _voice,
+        if (_conversationId != null) 'conversation_id': _conversationId,
+        if (message.id != null && _conversationId != null) 'edit_message_id': message.id,
+        if (message.quote.isNotEmpty) 'quote': message.quote,
+      });
+      if (!mounted) return;
+      replacement.id = data['user_message_id']?.toString() ?? replacement.id;
+      _addReply(_fromResponse(data));
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _toBottom();
+    }
+  }
+
+  void _newConversation() {
+    _clearVoiceCache();
+    setState(() {
+      _messages.clear();
+      _hasMoreOlder = false;
+      _totalMessages = 0;
+      _conversationId = null;
+      _quote = null;
+      _input.clear();
+    });
+  }
+
+  String _historyTime(String raw, {bool timeOnly = false}) {
+    final parsed = DateTime.tryParse(raw)?.toLocal();
+    if (parsed == null) return '';
+    final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
+    final minute = parsed.minute.toString().padLeft(2, '0');
+    final period = _ar
+        ? (parsed.hour < 12 ? 'صباحاً' : 'مساءً')
+        : (parsed.hour < 12 ? 'AM' : 'PM');
+    if (timeOnly) return '$hour12:$minute $period';
+    return '${parsed.day}/${parsed.month}/${parsed.year} · $hour12:$minute $period';
+  }
+
+  Future<void> _loadConversation(String id) async {
+    setState(() => _loading = true);
+    try {
+      final data = await _call(
+          {'kind': 'conversation', 'conversation_id': id, 'limit': 50});
+      if (!mounted) return;
+      final rows = data['messages'] is List ? data['messages'] as List : const [];
+      _clearVoiceCache();
+      setState(() {
+        _conversationId = id;
+        _hasMoreOlder = data['has_more_older'] == true;
+        _totalMessages = (data['total_messages'] as num?)?.round() ?? rows.length;
+        _messages
+          ..clear()
+          ..addAll(rows.whereType<Map>().map(
+              (row) => _fromStored(Map<String, dynamic>.from(row))));
+      });
+      _toBottom();
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _loadOlderMessages() async {
+    final id = _conversationId;
+    final firstId = _messages.isEmpty ? null : _messages.first.id;
+    if (id == null || firstId == null || _loadingOlder || !_hasMoreOlder) return;
+    setState(() => _loadingOlder = true);
+    final beforeExtent =
+        _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
+    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    try {
+      final data = await _call({
+        'kind': 'conversation',
+        'conversation_id': id,
+        'limit': 50,
+        'before_message_id': firstId,
+      });
+      if (!mounted) return;
+      final rows = data['messages'] is List ? data['messages'] as List : const [];
+      setState(() {
+        _hasMoreOlder = data['has_more_older'] == true;
+        _totalMessages =
+            (data['total_messages'] as num?)?.round() ?? _totalMessages;
+        _messages.insertAll(
+            0,
+            rows.whereType<Map>().map(
+                (row) => _fromStored(Map<String, dynamic>.from(row))));
+      });
+      // Keep the reader where they were: shift by the added height.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) {
+          final delta = _scroll.position.maxScrollExtent - beforeExtent;
+          _scroll.jumpTo(beforePixels + delta);
+        }
+      });
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
+  Future<void> _openHistory() async {
+    final scheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final searchController = TextEditingController();
+        Timer? debounce;
+        var rows = <Map<String, dynamic>>[];
+        var total = 0;
+        var hasMore = false;
+        var loading = true;
+        var loadingMore = false;
+        var failed = false;
+        var query = '';
+        var started = false;
+        return StatefulBuilder(builder: (context, setSheetState) {
+          Future<void> load({bool reset = true}) async {
+            if (reset) {
+              setSheetState(() {
+                loading = true;
+                failed = false;
+              });
+            } else {
+              setSheetState(() => loadingMore = true);
+            }
+            try {
+              final data = await _call({
+                'kind': 'conversations',
+                'limit': 30,
+                'offset': reset ? 0 : rows.length,
+                if (query.isNotEmpty) 'search': query,
+              });
+              if (!sheetContext.mounted) return;
+              final page = data['conversations'] is List
+                  ? (data['conversations'] as List)
+                      .whereType<Map>()
+                      .map((row) => Map<String, dynamic>.from(row))
+                      .toList()
+                  : <Map<String, dynamic>>[];
+              _applyUsage(data['usage']);
+              setSheetState(() {
+                rows = reset ? page : [...rows, ...page];
+                total = (data['total'] as num?)?.round() ?? rows.length;
+                hasMore = data['has_more'] == true;
+                loading = false;
+                loadingMore = false;
+              });
+            } catch (_) {
+              if (!sheetContext.mounted) return;
+              setSheetState(() {
+                loading = false;
+                loadingMore = false;
+                failed = reset;
+              });
+            }
+          }
+
+          if (!started) {
+            started = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (sheetContext.mounted) load();
+            });
+          }
+
+          Future<void> togglePin(Map<String, dynamic> row) async {
+            final id = row['id']?.toString() ?? '';
+            final pinned = row['pinned'] != true;
+            try {
+              await _call({
+                'kind': 'pin_conversation',
+                'conversation_id': id,
+                'pinned': pinned,
+              });
+              await load();
+            } catch (error) {
+              if (mounted) notify(this.context, issue(this.context, error));
+            }
+          }
+
+          Future<void> deleteRow(Map<String, dynamic> row) async {
+            final id = row['id']?.toString() ?? '';
+            final count = (row['message_count'] as num?)?.round() ?? 0;
+            final confirmed = await showModalBottomSheet<bool>(
+              context: sheetContext,
+              showDragHandle: true,
+              builder: (confirmContext) => SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(t(context, 'Delete conversation?'),
+                            style: const TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        Text(
+                          _s('هيتمسح $count رسالة نهائياً ومفيش تراجع.',
+                              '$count message(s) will be deleted permanently, with no undo.'),
+                          style: const TextStyle(fontSize: 14, height: 1.55),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          height: 52,
+                          child: FilledButton(
+                            onPressed: () =>
+                                Navigator.pop(confirmContext, true),
+                            style: FilledButton.styleFrom(
+                                backgroundColor: scheme.error,
+                                foregroundColor: Colors.white,
+                                elevation: 0),
+                            child:
+                                Text(t(context, 'Delete permanently')),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 52,
+                          child: OutlinedButton(
+                            onPressed: () =>
+                                Navigator.pop(confirmContext, false),
+                            child: Text(t(context, 'Cancel')),
+                          ),
+                        ),
+                      ]),
+                ),
+              ),
+            );
+            if (confirmed != true) return;
+            try {
+              await _call(
+                  {'kind': 'delete_conversation', 'conversation_id': id});
+              if (_conversationId == id) _newConversation();
+              await load();
+            } catch (error) {
+              if (mounted) notify(this.context, issue(this.context, error));
+            }
+          }
+
           // Reference history sheet: grouped pinned / today / yesterday
           // / earlier, 66px rows, 15 radius, pinned tinted.
           final now = DateTime.now();
