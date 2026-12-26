@@ -86,13 +86,16 @@ type ConversationGroupState = {
   field?: string; desired?: boolean; values?: string[];
   attendance_state?: string;
   member_ids?: string[]; member_names?: string[]; total?: number;
-  source_question?: string;
+  source_question?: string; day?: string;
 };
 type ConversationState = {
   version: 1;
   group?: ConversationGroupState;
   employee?: { id?: string; name: string; source_question?: string };
   project?: { id?: string; name: string; start_time?: string; end_time?: string };
+  vehicle?: { id?: string; label: string; plate?: string };
+  complaint?: { id?: string; subject: string };
+  report?: { kind: string; from: string; to: string; name_query?: string };
   last_question?: string; last_attribute?: string; updated_at?: string;
 };
 type BotContext = {
@@ -115,11 +118,11 @@ const READ_PATHS = [
   /^me$/, /^me\/devices$/, /^session\/overview$/, /^app\/version$/,
   /^dashboard$/, /^contracts$/, /^notifications\/audience$/, /^notifications\/sent$/,
   /^notifications$/, /^leave-rules$/, /^leaves$/, new RegExp(`^leaves/${UUID}$`),
-  /^complaints$/, new RegExp(`^complaints/${UUID}$`), /^salaries$/, /^projects$/, /^employees$/,
+  /^complaints$/, new RegExp(`^complaints/${UUID}$`), /^salaries$/, /^projects$/, new RegExp(`^projects/${UUID}$`), /^employees$/,
   new RegExp(`^employees/${UUID}$`), new RegExp(`^employees/${UUID}/devices$`),
   /^attendance\/week$/, /^attendance\/today$/, /^attendance\/history$/, /^events$/,
   new RegExp(`^events/${UUID}$`),
-  /^corrections$/, /^planning$/, /^payroll$/, /^saved-reports$/, /^policy$/,
+  /^corrections$/, new RegExp(`^corrections/${UUID}$`), /^planning$/, /^payroll$/, /^saved-reports$/, /^policy$/,
   /^policy\/history$/, /^exceptions$/, /^adjustments$/, /^audit$/, /^reports$/,
   /^vehicles$/, /^vehicles\/people$/, new RegExp(`^vehicles/${UUID}$`),
   new RegExp(`^vehicles/${UUID}/events$`),
@@ -260,8 +263,20 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
   if (Array.isArray(value)) {
     // Never cut a list silently: a bare 15-row array made the model claim
     // 15 employees total when the page held 80 of 70+. Long arrays carry
-    // their real length and how many rows are shown.
-    const shown = value.slice(0, 15).map(item => sanitize(item, depth + 1, key, value.length > 1));
+    // their real length and how many rows are shown. Nested lists
+    // (planning employees, dashboard) put rows whose name the admin
+    // actually mentioned first, so a named employee beyond row 15 is
+    // never reported missing.
+    let ordered = value;
+    const question = normalizeArabicText(ctx()?.question ?? "");
+    if (value.length > 15 && question) {
+      const mentioned = value.filter(item => item && typeof item === "object"
+        && typeof (item as Record<string, unknown>).name === "string"
+        && normalizeArabicText(String((item as Record<string, unknown>).name)).split(" ")
+          .filter(token => token.length > 2).some(token => question.includes(token)));
+      if (mentioned.length) ordered = [...mentioned, ...value.filter(item => !mentioned.includes(item))];
+    }
+    const shown = ordered.slice(0, 15).map(item => sanitize(item, depth + 1, key, value.length > 1));
     return value.length > 15
       ? { total_count: value.length, shown_count: shown.length, truncated: true, rows: shown }
       : shown;
@@ -279,6 +294,7 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
         out[entryKey] = Array.isArray(item) && (entryKey === "rows" || entryKey === "list")
           ? item.slice(0, 15).map(row => Array.isArray(row) && docKeys
             ? row.map((cell, index) => ALL_SENSITIVE_KEYS.has(docKeys[index] ?? "") && item.length > 1
+                && !(docKeys[index] === "amount" && allowedSensitiveKeys(ctx()?.question ?? "").has("amount"))
                 ? "—" : typeof cell === "string" ? localizeTime(cell, docKeys[index] ?? "") : cell)
             : sanitize(row, depth + 1, entryKey, item.length > 1))
           : SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey, inList);
@@ -294,7 +310,8 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
       if (entryKey === "rows" && docKeys && Array.isArray(item)) {
         out[entryKey] = item.slice(0, 15).map(row => Array.isArray(row)
           ? row.map((cell, index) => ALL_SENSITIVE_KEYS.has(docKeys[index] ?? "")
-              && (item.length > 1 || !allowedSensitiveKeys(ctx()?.question ?? "").has(docKeys[index] ?? ""))
+              && ((item.length > 1 && docKeys[index] !== "amount")
+                || !allowedSensitiveKeys(ctx()?.question ?? "").has(docKeys[index] ?? ""))
               ? "—" : typeof cell === "string" ? localizeTime(cell, docKeys[index] ?? "") : cell)
           : sanitize(row, depth + 1, entryKey, item.length > 1));
         continue;
@@ -304,7 +321,11 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
       if (ALL_SENSITIVE_KEYS.has(entryKey)) {
         // Lists never carry sensitive fields; a single record carries only
         // the groups the admin explicitly asked for in this question.
-        if (inList || !allowedSensitiveKeys(ctx()?.question ?? "").has(entryKey)) continue;
+        // Salary amount is the one exception: an explicit salary question
+        // («إجمالي رواتب الشهر») is unanswerable if every amount is
+        // stripped from the list, so amounts pass (audited) only then.
+        const explicit = allowedSensitiveKeys(ctx()?.question ?? "").has(entryKey);
+        if (!explicit || (inList && entryKey !== "amount")) continue;
         noteSensitiveRead([entryKey]);
       }
       out[entryKey] = SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey, inList);
@@ -372,7 +393,7 @@ async function annotateList(execute: BotExecute, op: Operation, data: unknown): 
   // Only these endpoints actually honour page=; others (projects,
   // vehicles/people) return their whole (capped) array, so their length
   // is the total and re-fetching page 2 would recount the same rows.
-  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications|events)$/.test(op.path)
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:/sent)?|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   let total = Number.isFinite(existingTotal) ? existingTotal : (paged ? (page - 1) * size : 0) + rows.length;
   let hasMore = rows.length >= size && (paged || op.path === "vehicles/people");
@@ -428,7 +449,7 @@ const WRITE_INTENT_RE = /(عدّل|عدل|غيّر|غير|بدّل|احذف|ام
 function hasWriteIntent(message: string): boolean {
   // Nouns that merely mention a feature are not write requests.
   const cleaned = message
-    .replace(/(صلاحية|خاصية|حالة|طلبات?|تقرير|قائمة|أسماء|اسماء|مفعّل|مفعلة|مفعلين|مفعل|معطلة|معطل|غير\s*(مفعلة|نشطين|نشط|متاح|مسجل)|من غير|سجل الحضور|سجل التدقيق|مسجلين|مسجل|معدل|بالفعل|حدث)/g, " ");
+    .replace(/(صلاحية|خاصية|حالة|طلبات?|تقرير|قائمة|أسماء|اسماء|مفعّل|مفعلة|مفعلين|مفعل|معطلة|معطل|غير\s*(مفعلة|نشطين|نشط|متاح|مسجل|ال\S+)|من غير|سجل (الحضور|التدقيق|الشكاوي|الطلبات|السيارات|الصيانة|البلاغات)|مسجلين|مسجل|معدل|بالفعل|فعلاً|فعلا|موقف|عطل (السيارة|العربية|سيارة)|حدث)/g, " ");
   return WRITE_INTENT_RE.test(cleaned)
     && !/^(مين|من|كام|كم|عدد|هل|ايه|إيه|ما|who|how many|list)/i.test(message.trim())
       || /(و|ثم|وبعدين|and then)\s*(عدّل|عدل|غيّر|غير|احذف|عطّل|فعّل|وافق|ارفض|ابعت|ارسل|ضيف|سجل|approve|reject|delete|edit|send)/i.test(message);
@@ -437,6 +458,7 @@ function isCompound(message: string): boolean {
   const questions = (message.match(/[؟?]/g) ?? []).length;
   if (questions >= 2) return true;
   return /\sو(مين|كام|كم|ايه|إيه|هل|اذكر|هات|جيب)\s/.test(message)
+    || /\sو(المتأخرين|المتأخر|الغائبين|الغائب|الحاضرين|الحاضر|المشاريع|السيارات|العربيات|الشكاوي|الطلبات|الرواتب|الإجازات|الاجازات)(\s|$|؟)/.test(message)
     || /\b(and also|also tell|plus)\b/i.test(message);
 }
 const deterministicAllowed = (message: string): boolean =>
@@ -507,6 +529,12 @@ function conversationStateSummary(): string {
 
 function wantsFullList(message: string, history: Array<{ role: string; text: string }>): boolean {
   if (FULL_LIST_RE.test(message)) return true;
+  // «اعرض الموظفين» / «ايه المشاريع النشطة؟» / «قائمة السيارات» are list
+  // requests even without «كلهم»: a sample answer to them reads as the
+  // whole list.
+  if (/(اعرض|استعراض|اذكر|هات|جيب|وريني|قائمة|list|show)/i.test(message)
+      && /(موظف|مشروع|مشاريع|سيار|عربي|شكاو|طلبات|رواتب|عقود|إشعار|اشعار|employees|projects|vehicles|complaints|requests|salaries|contracts)/i.test(message)) return true;
+  if (/^(ايه|إيه|ما هي|what are)\s+(ال)?(مشاريع|سيارات|عربيات|موظفين|شكاوي|طلبات|عقود)/i.test(message.trim())) return true;
   // «اذكرهم» after a count, or «كمل» after a batch, refers to the list
   // already under discussion.
   if (CONTINUE_LIST_RE.test(message.trim())) return true;
@@ -571,7 +599,7 @@ async function fetchFullList(execute: BotExecute, op: Operation, firstData: unkn
   };
   let rows = rowsOfData(firstData);
   if (!rows) return null;
-  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications|events)$/.test(op.path)
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:/sent)?|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   const size = pageSizeOf(op);
   let complete = true;
@@ -802,6 +830,31 @@ function cleanTextQuery(raw: string): string {
 const QUESTION_SENTENCE_RE = /(امتى|إمتى|متى|ايه|إيه|كام|كم|مين|فين|ازاي|إزاي|ليه|هل|موعد|دوام|حضورهم|انصرافهم|أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|جنسياتهم|أقسامهم|اقسامهم|مسمياتهم|وظائفهم|ايميلاتهم|إيميلاتهم|when|what|how|who|where|why|their|them)/i;
 const GROUP_ATTRIBUTE_RE = /(موعد حضورهم|حضورهم|انصرافهم|دوامهم|مواعيد دوامهم|بيحضروا|بييجوا|حضر(وا)?\s+(امتى|إمتى|متى)|انصرف(وا)?\s+(امتى|إمتى|متى)|بصم(وا)?\s+(امتى|إمتى|متى)|وصلوا\s+(امتى|إمتى|متى)|جم\s+(امتى|إمتى|متى)|كل واحد منهم|مين منهم حضر|حضروا ولا|سجل حضورهم|أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|هواتفهم|جنسياتهم|أقسامهم|اقسامهم|مسمياتهم|وظائفهم|ايميلاتهم|إيميلاتهم|their (shift|check|phone|phones|nationalit|department|job)|when did they (check|arrive|leave)|when do they)/i;
 function detectTextFilter(message: string): ListFilter | null {
+  // Employee type / gender / city / marital status are stored fields too:
+  // «كام عامل؟» «المهندسين كام» «اللي ساكنين في الرياض» «المتجوزين» filter
+  // deterministically instead of depending on the model eyeballing a page.
+  if (/(موظف|كام|كم|عدد|مين|اللي|اعرض|اذكر|هات)/.test(message)) {
+    const typeHit = /(^|\s)(ال)?(عمال|عاملين)(\s|$|؟)/.test(message) ? ["worker", "العمال", "Workers"]
+      : /(^|\s)(ال)?(مشرفين|مشرفون)(\s|$|؟)/.test(message) ? ["supervisor", "المشرفين", "Supervisors"]
+      : /(نوع الموظف|employee type)/i.test(message) && /(مهندس|engineer)/i.test(message) ? ["engineer", "المهندسين (نوع موظف)", "Engineers (employee type)"]
+      : /(إداريين|اداريين|administrative)/i.test(message) ? ["administrative", "الإداريين", "Administrative staff"] : null;
+    if (typeHit) return { textField: "employee_type", textQuery: typeHit[0],
+      labelAr: typeHit[1], labelEn: typeHit[2] };
+    if (/(^|\s)(ال)?(ذكور|رجالة|رجال)(\s|$|؟)/.test(message)) return { textField: "gender", textQuery: "male",
+      labelAr: "الذكور", labelEn: "Male employees" };
+    if (/(^|\s)(ال)?(إناث|اناث|ستات|نساء)(\s|$|؟)/.test(message)) return { textField: "gender", textQuery: "female",
+      labelAr: "الإناث", labelEn: "Female employees" };
+    if (/(متجوزين|متزوجين|متزوجون)/.test(message)) return { textField: "marital_status", textQuery: "متزوج",
+      labelAr: "المتزوجين", labelEn: "Married employees" };
+    if (/(عزاب|أعزب|اعزب|غير متزوج)/.test(message)) return { textField: "marital_status", textQuery: "أعزب",
+      labelAr: "غير المتزوجين", labelEn: "Unmarried employees" };
+    const city = message.match(/(?:ساكنين|ساكن|مقيمين|مقيم|عنوانهم|في مدينة|مدينة)\s+(?:في\s+)?([^؟?]+)/);
+    if (city && /(ساكن|مقيم|عنوان|مدينة)/.test(message)) {
+      const query = cleanTextQuery(city[1]);
+      if (query && !QUESTION_SENTENCE_RE.test(query)) return { textField: "address_city", textQuery: query,
+        labelAr: `اللي ساكنين في «${query}»`, labelEn: `Those living in "${query}"` };
+    }
+  }
   // General count questions («كم عدد الموظفين في الشركة/عندنا/كلهم») are
   // total-count questions answered by the count symbols, never a
   // department filter: «الشركة» is not a department. A department filter
@@ -861,6 +914,11 @@ function detectTextFilter(message: string): ListFilter | null {
 }
 const LIST_FOLLOWUP_RE = /^(اذكرهم|اذكر|كمل|كمّل|اكمل|أكمل|الباقي|اعرضهم|هاتهم|جيبهم|وريني|مين هم|مين هما|هم مين|هما مين|أسمائهم|اسمائهم|أسماءهم|القائمة كاملة|قائمة كاملة|كلهم|جميعهم|list them|name them|show them|who are they|continue|more)(?=$|[\s؟?!.,،])/i;
 function detectListFilter(message: string, history: Array<{ role: string; text: string }> = []): ListFilter | null {
+  // A vehicle/project/complaint/request/salary question is never an
+  // employee status filter: «السيارات في الصيانة كام» and «المشاريع
+  // النشطة كام» once scanned employees for status=maintenance/active.
+  if (/(سيارات|عربيات|مشاريع|شكاوي|شكاوى|طلبات|رواتب|عقود|إشعارات|اشعارات|vehicles|projects|complaints|salaries|contracts)/i.test(message)
+      && !/(موظف|employees)/i.test(message)) return null;
   const textFilter = detectTextFilter(message);
   if (textFilter) return textFilter;
   // «اذكرهم»/«كمل» inherit the last filter discussed (nationality,
@@ -977,7 +1035,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
       : `I could not verify ${label} right now. Please ask again.`;
     return { modelData: { total_scanned: 0, total_count: 0, shown_count: 0, batch_from: 0, batch_to: 0, has_more: false, complete_scan: false, items: [] }, reply, lastLabel: "", total: 0 };
   }
-  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications|events)$/.test(op.path)
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:/sent)?|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   const size = pageSizeOf(op);
   let complete = true;
@@ -1132,7 +1190,7 @@ async function fetchDeterministicListFilter(execute: BotExecute, message: string
 type EmployeeReportRequest = {
   kind: "monthly" | "daily" | "weekly" | "range";
   from: string; to: string; nameQuery: string; offset: number;
-  titleAr: string; titleEn: string; pdf?: boolean; pronoun?: boolean; general?: boolean; askName?: boolean; askPeriod?: boolean;
+  titleAr: string; titleEn: string; pdf?: boolean; pronoun?: boolean; general?: boolean; askName?: boolean; askPeriod?: boolean; reportType?: string; projectQuery?: string; departmentQuery?: string;
 };
 const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
   [/يناير|january/i, 1, "يناير", "January"], [/فبراير|february/i, 2, "فبراير", "February"],
@@ -1294,19 +1352,36 @@ function detectEmployeeReport(message: string, history: Array<{ role: string; te
   // «عاوز تقرير شهري ليه PDF»: ليه is a pronoun for the last employee
   // mentioned, never a name; it once resolved to a nonexistent employee.
   const pronoun = /(^|\s)(ليه|له|لها|ليها|ليهم)(\s|$)|\bfor (him|her)\b/i.test(message);
-  const pdf = true; // «اما اقول تقرير علطول يصدر Pdf مع المدة اللي هقولهاله»
+  // «اما اقول تقرير علطول يصدر Pdf» — unless he explicitly says no PDF.
+  const pdf = !/(من غير pdf|بدون pdf|من غير ملف|بدون ملف|no pdf|without pdf)/i.test(message);
+  // Typed/scope reports are not an employee named «الغياب»: «تقرير
+  // الغياب/التأخير/الإضافي/مشروع X/قسم X» is a general report of that
+  // type/scope.
+  const typed = /(تقرير\s+(ال)?غياب|absence report)/i.test(message) ? "absence"
+    : /(تقرير\s+(ال)?تأخير|تقرير المتأخرين|late report)/i.test(message) ? "late"
+    : /(تقرير\s+(ال)?إضافي|تقرير\s+(ال)?اضافي|overtime report)/i.test(message) ? "overtime"
+    : /(تقرير الانصراف المبكر|early report)/i.test(message) ? "early" : null;
+  const projectScope = message.match(/(?:تقرير|report)[^؟?]*?(?:مشروع|project)\s+([^؟?]+)/i);
+  const deptScope = message.match(/(?:تقرير|report)[^؟?]*?(?:قسم|department)\s+([^؟?]+)/i);
+  const scope = {
+    ...(typed ? { reportType: typed, general: true } : {}),
+    ...(projectScope ? { projectQuery: cleanTextQuery(projectScope[1]), general: true } : {}),
+    ...(deptScope && !/(سيارات|عربيات)/.test(deptScope[1])
+      ? { departmentQuery: cleanTextQuery(deptScope[1]), general: true } : {}),
+  };
+  const scopedName = typed || projectScope || deptScope ? "" : nameQuery;
   const monthlyAsk = /(شهري|الشهر|شهر|monthly|month)/i.test(message);
   if (period && "ask" in period) {
     // Unparseable explicit range: clarify the period instead of guessing
     // a single day.
-    return { kind: "range", from: today, to: today, nameQuery, offset: 0, pdf, pronoun,
-      askPeriod: true, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report" };
+    return { kind: "range", from: today, to: today, nameQuery: scopedName, offset: 0, pdf, pronoun,
+      askPeriod: true, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report", ...scope };
   }
   if (period && period.kind === "range") {
-    return { kind: "range", from: period.from, to: period.to, nameQuery, offset: 0, pdf, pronoun,
-      general: !nameQuery && !pronoun, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report" };
+    return { kind: "range", from: period.from, to: period.to, nameQuery: scopedName, offset: 0, pdf, pronoun,
+      general: !scopedName && !pronoun, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report", ...scope };
   }
-  if (!nameQuery && !pronoun && !monthlyAsk && !period) return null;
+  if (!scopedName && !pronoun && !monthlyAsk && !period && !typed && !projectScope && !deptScope) return null;
   if (/(شهري|الشهر|شهر|monthly|month)/i.test(message)) {
     const monthHit = REPORT_MONTHS.find(([re]) => re.test(message));
     const numeric = message.match(/شهر\s*(\d{1,2})(?:\s*[/-]\s*(20\d{2}))?/)
@@ -1326,19 +1401,19 @@ function detectEmployeeReport(message: string, history: Array<{ role: string; te
     // «تقرير شهري» alone = current month, all employees, every day;
     // a named month («نوفمبر»/«شهر 11») = that month. «للموظف» with no
     // name asks whose report instead of guessing.
-    const askName = !nameQuery && !pronoun && /(للموظف|لموظف|للموظفة|لموظفة)(\s|$)/.test(message);
-    return { kind: "monthly", from, to, nameQuery, offset: 0, pdf, pronoun,
-      general: !nameQuery && !pronoun && !askName, askName,
+    const askName = !scopedName && !pronoun && /(للموظف|لموظف|للموظفة|لموظفة)(\s|$)/.test(message);
+    return { kind: "monthly", from, to, nameQuery: scopedName, offset: 0, pdf, pronoun,
+      general: !scopedName && !pronoun && !askName, askName, ...scope,
       titleAr: `تقرير شهري ${label[2]} ${year}`, titleEn: `Monthly report ${label[3]} ${year}` };
   }
   if (/(اسبوعي|أسبوعي|الأسبوع|الاسبوع|آخر اسبوع|اخر أسبوع|weekly|last week)/i.test(message)) {
-    return { kind: "weekly", from: iso(addDays(dateOf(today), -6)), to: today, nameQuery, offset: 0, pdf, pronoun,
-      titleAr: "تقرير أسبوعي", titleEn: "Weekly report" };
+    return { kind: "weekly", from: iso(addDays(dateOf(today), -6)), to: today, nameQuery: scopedName, offset: 0, pdf, pronoun,
+      titleAr: "تقرير أسبوعي", titleEn: "Weekly report", ...scope };
   }
   const day = (period && period.kind === "daily" ? period.from : null)
     ?? dates[0] ?? (/(امبارح|أمس|yesterday)/i.test(message) ? iso(addDays(dateOf(today), -1)) : today);
-  return { kind: "daily", from: day, to: day, nameQuery, offset: 0, pdf, pronoun,
-    general: !nameQuery && !pronoun, titleAr: "تقرير يومي", titleEn: "Daily report" };
+  return { kind: "daily", from: day, to: day, nameQuery: scopedName, offset: 0, pdf, pronoun,
+    general: !scopedName && !pronoun, titleAr: "تقرير يومي", titleEn: "Daily report", ...scope };
 }
 async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportRequest, locale: string, employeeId = "", history: Array<{ role: string; text: string }> = []) {
   const ar = locale === "ar";
@@ -1365,9 +1440,22 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
     // General report: every calendar day of the period for all employees.
     // The PDF is the matrix (one row per employee, one column per day);
     // the text lists every day of the month with its weekday.
+    const reportQuery: Record<string, string> = { type: request.reportType ?? "matrix",
+      from: request.from, to: request.to, size: "200", page: "1", locale };
+    if (request.departmentQuery) reportQuery.department = request.departmentQuery;
+    if (request.projectQuery) {
+      const projectsResult = await executeJson(execute,
+        { method: "GET", path: "projects", query: { all: "1" }, body: {}, summary: "" }).catch(() => null);
+      const projects = projectsResult?.ok ? rowsOf(projectsResult.data) : [];
+      const found = projects.find(row => normalizeArabicText(String(row.name ?? ""))
+          === normalizeArabicText(request.projectQuery ?? ""))
+        ?? projects.find(row => arabicTextMatches(row.name, request.projectQuery ?? ""));
+      if (!found) return ask(ar ? `ما لقيتش مشروع بالاسم ده: «${request.projectQuery}».`
+        : `No project named "${request.projectQuery}".`);
+      reportQuery.project = String(found.id);
+    }
     const result = await executeJson(execute, { method: "GET", path: "reports",
-      query: { type: "matrix", from: request.from, to: request.to, size: "200", page: "1", locale },
-      body: {}, summary: "" }).catch(() => null);
+      query: reportQuery, body: {}, summary: "" }).catch(() => null);
     if (!result?.ok || !result.data || typeof result.data !== "object") {
       return ask(ar ? "ما قدرتش أجيب التقرير دلوقتي، جرّب تاني."
         : "I could not fetch the report right now; please try again.");
@@ -1386,16 +1474,16 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
       ? `${title} — كل الموظفين (${employees}) — من ${request.from} إلى ${request.to}، ${spanDays} يوم:`
       : `${title} — all employees (${employees}) — from ${request.from} to ${request.to}, ${spanDays} days:`;
     return {
-      reply: (ar ? "جهزت الـPDF. دوس عرض عشان تراجعه وتحفظه أو تشاركه.\n"
-        : "The PDF is ready. Open it to preview, save, or share.\n")
+      reply: (request.pdf ? (ar ? "جهزت الـPDF. دوس عرض عشان تراجعه وتحفظه أو تشاركه.\n"
+        : "The PDF is ready. Open it to preview, save, or share.\n") : "")
         + `${header}\n${days.join("\n")}`,
       lastLabel: days[days.length - 1] ?? "",
       total: spanDays,
-      pdf: {
-        query: { type: "matrix", from: request.from, to: request.to, format: "pdf", locale } as Record<string, string>,
+      pdf: request.pdf ? {
+        query: { ...reportQuery, format: "pdf", size: "200" } as Record<string, string>,
         title: `${title} — ${ar ? "كل الموظفين" : "All employees"}`,
         file_name: `Beyond-Attendance-${request.from}-${request.to}.pdf`,
-      },
+      } : null,
       modelData: { report: request.kind, general: true, from: request.from, to: request.to,
         total_days: spanDays, employees, shown_count: days.length, has_more: false },
     };
@@ -1541,7 +1629,7 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
     lastLabel: batch[batch.length - 1] ?? "",
     total: lines.length,
     pdf: request.pdf ? {
-      query: { type: "employee", employee: String(employee.id), from: request.from, to: request.to, format: "pdf", locale },
+      query: { type: "employee", employee: String(employee.id), from: request.from, to: request.to, format: "pdf", size: "200", locale },
       title: `${title} — ${name}`,
       file_name: `Beyond-Attendance-${request.from}-${request.to}.pdf`,
     } : null,
@@ -2103,27 +2191,27 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
 const CATALOG_HEADER = `Existing operations only. R first to search/get real UUIDs; never invent IDs. R=GET paths, W=writes (admin confirms in app before execution).`;
 const CATALOG_SECTIONS: Record<string, { text: string }> = {
   employees: {
-    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready, change_required=must change password, allow_multiple_devices=sign in from more than one device allowed. The server filters every boolean deterministically over all employees; never answer a who-has-this-property question from a shown sample. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. Employee scope everywhere: role=employee and not deleted; admins/owner are separate and never inside employee counts or employee filters. Sensitive fields (national_id, residence, passport, bank_account, address_*, birth_date, salary amount) are stripped by the server from lists and from single records unless the admin explicitly asked for that field about that one employee: never claim such a field is empty because it is missing from a result. employees/{id} returns the employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login,change_required. hired_on/left_on are NOT on the employee record: get them from planning (employees list there). allow_multiple_devices is on employees list views; fetch employees(?view=devices) if missing. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
+    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready, change_required=must change password, allow_multiple_devices=sign in from more than one device allowed. The server filters every boolean deterministically over all employees; never answer a who-has-this-property question from a shown sample. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. Employee scope everywhere: role=employee and not deleted; admins/owner are separate and never inside employee counts or employee filters. Sensitive fields (national_id, residence, passport, bank_account, address_*, birth_date, salary amount) are stripped by the server from lists and from single records unless the admin explicitly asked for that field about that one employee: never claim such a field is empty because it is missing from a result. employees/{id} returns the employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login,change_required. hired_on/left_on are NOT on the employee record: get them from planning (employees list there). allow_multiple_devices is on the default employees list and employees/{id}; view=list/options/devices omit it. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
 W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};PATCH employees/{id} only changed fields from same list;DELETE employees/{id};POST employees/bulk{action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};PATCH employees/{id}/devices{allow};POST employees/{id}/revoke{};POST employees/{id}/unbind{}.`,
   },
   attendance: {
-    text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);events/{id};corrections(?all=1,page);leaves(?all=1);leaves/{id};leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,employee_type,region,in_project,out_project,active,auto_closed,corrected,outside,min_late,source,layout,signature,sort,order,columns,locale,page,size);saved-reports.
+    text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);events/{id} (full event, admin any employee);corrections(?all=1,page);corrections/{id} (full record);leaves(?all=1);leaves/{id} (full record + attachment name/type);leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,employee_type,region,in_project,out_project,active,auto_closed,corrected,outside,min_late,source,layout,signature,sort,order,columns,locale,page,size);saved-reports.
 W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. ANY report request (monthly/daily/weekly/range, employee or general) must issue a PDF for the stated period: use export_report_pdf with the same reports query (no format), in addition to the detailed text. If the period is not stated, ask for it or state the default period you used in the reply. Employee report for a named employee (monthly/daily/weekly/range) must list every day: use type=employee with employee=uuid,from,to — never type=monthly/weekly, which are grouped summaries only.`,
   },
   vehicles: {
-    text: `R vehicles(?state=all|ok|near|late|unknown,insurance=all|expired|near|valid,oil=all|unknown|late|near|ok,archived=active|archived|all,q,page);vehicles/people(?q) (active people only, max 50);vehicles/{id};vehicles/{id}/events(?page). Vehicle state values are ok|near|late|unknown; vehicle event status is open|done, kind is reading|oil|maintenance|fault|accident. Complaint status is review|resolved|rejected; leave/correction/adjustment status is review|approved|rejected.
+    text: `R vehicles(?state=all|ok|near|late|unknown,insurance=all|expired|near|valid,oil=all|unknown|late|near|ok,archived=active|archived|all,q,page);vehicles/people(?q) (active people only, max 50);vehicles/{id};vehicles/{id}/events(?page). Filter mapping: تأمين منتهي=insurance=expired, تأمين قارب=insurance=near, زيت متأخر=oil=late, زيت قارب=oil=near, مؤرشفة=archived=archived. The counts block in a vehicles reply is UNFILTERED by state; never use it as a filtered count. Vehicle state values are ok|near|late|unknown; vehicle event status is open|done, kind is reading|oil|maintenance|fault|accident. Complaint status is review|resolved|rejected; leave/correction/adjustment status is review|approved|rejected.
 W POST vehicles{make,model,plate,vin,insurer,insurance_end,oil_interval,oil_notice,insurance_notice,oil_km,km,assignee};POST vehicles/{id}/edit{make,model,plate,vin};POST vehicles/{id}/archive{archived};POST vehicles/{id}/delete{confirm_plate};POST vehicles/{id}/settings{insurer,insurance_end,oil_interval,oil_notice,insurance_notice};POST vehicles/{id}/assignment{assignee};POST vehicles/{id}/mileage{km,oil_km};POST vehicles/{id}/review{event,response};POST vehicles/{id}/events{id=uuid,kind=maintenance|fault|accident,description,category,other} (oil/reading events need files, unavailable via bot).`,
   },
   projects: {
-    text: `R dashboard(?view=overview);projects(?all=1);contracts(?q,profession,status=active|soon|expired|pending|missing,page). Project status = active boolean: تفعيل/نشط active=true, إيقاف/متوقف active=false, changed by PATCH projects/{id}{active}.
+    text: `R dashboard(?view=overview);projects(?all=1);projects/{id};contracts(?q,profession,status=active|soon|expired|pending|missing,page). Project status = active boolean: تفعيل/نشط active=true, إيقاف/متوقف active=false, changed by PATCH projects/{id}{active}.
 W POST projects,PATCH projects/{id}{name,code,region,address,description,latitude,longitude,radius,start_time,end_time,active};DELETE projects/{id}.`,
   },
   money: {
-    text: `R salaries(?all=1,employee);payroll(?starts,ends).
+    text: `R salaries(?all=1,employee,page) (period=payroll cycle start, period_end=cycle end; amount passes only on an explicit salary question);payroll(?starts,ends) (starts/ends must be the exact cycle from policy payroll_day; reply keys state/issues/blocked).
 W POST salaries{user_id,period=YYYY-MM|YYYY-MM-DD,amount="1234.50",note};POST payroll{starts,ends,action=review|close|reopen,reason}.`,
   },
   comms: {
-    text: `R me;me/devices;session/overview;app/version (force-update minimum builds and store links);notifications/audience;notifications/sent;notifications(?inbox=1);complaints(?all=1);complaints/{id}.
+    text: `R me;me/devices;session/overview;app/version (force-update minimum builds and store links);notifications/audience;notifications/sent;notifications(?inbox=1);complaints(?all=1,page);complaints/{id} (full record + attachment name/type).
 W PATCH preferences{locale=ar|en,theme=system|dark|light};PATCH notifications/read-all;PATCH notifications/{id}/read;DELETE notifications/{id};POST notifications/send{audience=all|selected,recipientIds?,title,body,imageUrl?};POST complaints{subject,message};POST complaints/{id}/review{resolve,response}.`,
   },
   policy: {
@@ -2282,7 +2370,7 @@ async function fetchComplaintsAnswer(
   locale: string,
 ): Promise<{ reply: string } | null> {
   if (!/(شكاو|شكوى|شكاوي|complaints?)/i.test(message)) return null;
-  if (/(قدم|اعمل|انشئ|أنشئ|سجل|submit|create|new complaint)/i.test(message)) return null;
+  if (/(قدم|اعمل|انشئ|أنشئ|سجل شكوى|submit|create|new complaint)/i.test(message)) return null;
   const ar = locale === "ar";
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; page <= 20; page++) {
@@ -2294,29 +2382,81 @@ async function fetchComplaintsAnswer(
     rows.push(...pageRows);
     if (pageRows.length < 80) break;
   }
-  if (!rows.length) {
-    return { reply: ar ? "مفيش شكاوي مسجلة في النظام." : "There are no complaints in the system." };
-  }
-  const open = rows.filter(row => String(row.status ?? "") === "review");
   const statusLabel = (row: Record<string, unknown>) => {
     const status = String(row.status ?? "");
     if (!ar) return status;
-    return status === "review" ? "قيد المراجعة" : status === "resolved" ? "تمت معالجتها" : status === "rejected" ? "مغلقة" : status;
+    return status === "review" ? "قيد المراجعة" : status === "resolved" ? "تمت معالجتها"
+      : status === "rejected" ? "مرفوضة" : status;
   };
+  // Status / period / person filters: «الشكاوي المفتوحة» / «شكاوي الشهر
+  // ده» / «شكاوي فلان» / «آخر شكوى» once all returned every complaint
+  // ever recorded under a total that did not match the question.
+  const negatedOpen = /(مش مفتوحة|غير المفتوحة|not open)/i.test(message);
+  const wantedStatus = negatedOpen ? ["resolved", "rejected"]
+    : /(مفتوحة|قيد المراجعة|لسه ما اتحلتش|open|in review)/i.test(message) ? ["review"]
+    : /(اتحلت|المحلولة|تمت معالجتها|resolved)/i.test(message) ? ["resolved"]
+    : /(المرفوضة|اترفضت|rejected)/i.test(message) ? ["rejected"] : null;
+  const period = /(الشهر|امبارح|أمس|الأسبوع|الاسبوع|يوم|month|week|yesterday)/i.test(message)
+    ? questionPeriod(message) : null;
+  let chosen = rows.filter(row => !wantedStatus || wantedStatus.includes(String(row.status ?? "")));
+  if (period) {
+    chosen = chosen.filter(row => {
+      const day = riyadhDateTime(String(row.created_at ?? ""))?.match(/(\d+)\/(\d+)\/(\d{4})/);
+      if (!day) return false;
+      const isoDay = `${day[3]}-${day[2].padStart(2, "0")}-${day[1].padStart(2, "0")}`;
+      return isoDay >= period.from && isoDay <= period.to;
+    });
+  }
+  const personMatch = message.match(/(?:شكاوي|شكاوى|شكوى)\s+(?:بتاعة\s+|بتاعت\s+|من\s+)?([^؟?]+)/i);
+  let personLabel = "";
+  if (personMatch) {
+    const query = cleanTextQuery(personMatch[1]
+      .replace(/(المفتوحة|المحلولة|المرفوضة|الشهر ده|الشهر اللي فات|النهارده|امبارح|كلها|كلهم)/gi, " "));
+    if (query && !QUESTION_SENTENCE_RE.test(query)
+        && !/^(النظام|الشركة|كل|آخر|اخر)$/.test(query)) {
+      const byPerson = chosen.filter(row => arabicTextMatches(row.name, query));
+      if (byPerson.length) { chosen = byPerson; personLabel = query; }
+    }
+  }
+  const latestOnly = /(آخر شكوى|اخر شكوى|أحدث شكوى|latest complaint)/i.test(message);
+  if (latestOnly && chosen.length) chosen = [chosen[0]];
+  if (!rows.length) {
+    return { reply: ar ? "مفيش شكاوي مسجلة في النظام." : "There are no complaints in the system." };
+  }
+  if (chosen.length === 1 && (latestOnly || /(تفاصيل|ايه هي|إيه هي|details)/i.test(message))) {
+    const row = chosen[0];
+    saveConversationState({ complaint: { id: String(row.id ?? ""), subject: String(row.subject ?? "") },
+      last_question: message });
+    const lines = [
+      ar ? `الشكوى: ${row.subject ?? ""}` : `Complaint: ${row.subject ?? ""}`,
+      row.name ? (ar ? `من: ${row.name}` : `From: ${row.name}`) : "",
+      ar ? `الحالة: ${statusLabel(row)}` : `Status: ${statusLabel(row)}`,
+      row.message ? (ar ? `النص: ${row.message}` : `Message: ${row.message}`) : "",
+      row.response ? (ar ? `الرد: ${row.response}` : `Response: ${row.response}`) : "",
+      row.created_at ? (ar ? `اتقدمت: ${riyadhDateTime(String(row.created_at)) ?? row.created_at}` : `Filed: ${riyadhDateTime(String(row.created_at)) ?? row.created_at}`) : "",
+    ].filter(Boolean);
+    return { reply: lines.join("\n") };
+  }
   const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
     && !/(مين|اذكر|قائمة|who|list)/i.test(message);
+  const filterLabel = wantedStatus
+    ? (negatedOpen ? (ar ? "غير المفتوحة" : "not open")
+      : wantedStatus[0] === "review" ? (ar ? "المفتوحة (قيد المراجعة)" : "open (in review)")
+      : wantedStatus[0] === "resolved" ? (ar ? "المحلولة" : "resolved") : (ar ? "المرفوضة" : "rejected"))
+    : "";
   const header = ar
-    ? `فيه ${rows.length} شكوى في النظام، منهم ${open.length} قيد المراجعة.`
-    : `There are ${rows.length} complaints, ${open.length} still in review.`;
-  if (countOnly) return { reply: header };
-  const listed = rows.map((row, index) => {
+    ? `الشكاوي${filterLabel ? " " + filterLabel : ""}${period ? " " + period.labelAr : ""}${personLabel ? ` بتاعة «${personLabel}»` : ""}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`
+    : `Complaints${filterLabel ? " " + filterLabel : ""}${period ? " " + period.labelEn : ""}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`;
+  if (countOnly || !chosen.length) return { reply: header };
+  const shown = chosen.slice(0, 100);
+  const listed = shown.map((row, index) => {
     const day = riyadhDateTime(String(row.created_at ?? ""))?.split(" · ")[0] ?? "";
     return `${index + 1}. ${row.subject ?? ""}${row.name ? ` — ${row.name}` : ""} (${statusLabel(row)}${day ? `، ${day}` : ""})`;
   }).join("\n");
-  return { reply: `${header}\n${listed}` };
+  const more = chosen.length > shown.length
+    ? (ar ? `\nودي أول ${shown.length} من أصل ${chosen.length}.` : `\nFirst ${shown.length} of ${chosen.length}.`) : "";
+  return { reply: `${header}\n${listed}${more}` };
 }
-
-
 
 // Project employees («اذكرلي اللي في مشروع الاصالة اليوم»), today's
 // attendance states («مين اتأخر/غائب/حاضر النهارده») and pending
@@ -2371,6 +2511,9 @@ async function fetchProjectEmployees(
   history: Array<{ role: string; text: string }>, locale: string,
 ): Promise<{ reply: string } | null> {
   if (/(تقرير|report)/i.test(message)) return null;
+  // «مين اتأخر في مشروع X» is an attendance-state question scoped to the
+  // project, not the whole project roster.
+  if (/(اتأخر|متأخر|غائب|غياب|حاضرين|انصرف بدري|ما بصمش|ما حضرش|خارج النطاق)/i.test(message)) return null;
   let text = message;
   // «مين هم» after a project count inherits that project.
   if (LIST_FOLLOWUP_RE.test(message.trim()) && !/(مشروع|project)/i.test(message)) {
@@ -2475,41 +2618,151 @@ async function fetchProjectEmployees(
       : `Employees in project "${project.name}" ${when}: ${names.length}${countOnly || !names.length ? "." : ":"}`);
   return { reply: namesReply(header, names, countOnly) };
 }
+// Question period shared by attendance/complaints/requests: today,
+// yesterday, a named weekday (most recent), an explicit date, this/last
+// month, last 7 days. A date the admin named must never silently become
+// today («مين اتأخر يوم الأحد؟» once answered today's late list).
+function questionPeriod(message: string): { from: string; to: string; labelAr: string; labelEn: string } {
+  const today = riyadhDay();
+  const text = normalizeDigits(message);
+  const dates = reportDatesIn(text);
+  if (dates.length >= 2) return { from: dates[0], to: dates[1], labelAr: `من ${dates[0]} إلى ${dates[1]}`, labelEn: `from ${dates[0]} to ${dates[1]}` };
+  if (dates.length === 1) return { from: dates[0], to: dates[0], labelAr: `يوم ${dates[0]}`, labelEn: `on ${dates[0]}` };
+  const monthHit = REPORT_MONTHS.find(([re]) => re.test(text));
+  const dayMonth = text.match(/(?:يوم\s*)?(\d{1,2})\s+(?:من\s+)?(يناير|فبراير|مارس|ابريل|أبريل|مايو|يونيو|يونية|يوليو|يولية|اغسطس|أغسطس|سبتمبر|اكتوبر|أكتوبر|نوفمبر|ديسمبر)(?:\s+(20\d{2}))?/);
+  if (dayMonth && monthHit) {
+    const year = dayMonth[3] ? Number(dayMonth[3]) : Number(today.slice(0, 4));
+    const day = validDay(year, monthHit[1], Number(dayMonth[1]));
+    if (day) return { from: day, to: day, labelAr: `يوم ${day}`, labelEn: `on ${day}` };
+  }
+  if (/(الشهر اللي فات|الشهر الماضي|last month)/i.test(text)) {
+    const first = today.slice(0, 7) + "-01";
+    const to = iso(addDays(dateOf(first), -1));
+    return { from: to.slice(0, 7) + "-01", to, labelAr: "الشهر اللي فات", labelEn: "last month" };
+  }
+  if (/(الشهر ده|الشهر الحالي|this month)/i.test(text) || (monthHit && /(شهر|الشهر)/.test(text))) {
+    const month = monthHit && !/(الشهر ده|الشهر الحالي)/.test(text) ? monthHit[1] : Number(today.slice(5, 7));
+    const year = Number(today.slice(0, 4));
+    const from = `${year}-${String(month).padStart(2, "0")}-01`;
+    const to = iso(addDays(dateOf(month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`), -1));
+    return { from, to, labelAr: `شهر ${REPORT_MONTHS[month - 1][2]}`, labelEn: REPORT_MONTHS[month - 1][3] };
+  }
+  if (/(الأسبوع اللي فات|الاسبوع اللي فات|الأسبوع الماضي|last week)/i.test(text)) {
+    const to = iso(addDays(dateOf(today), -1));
+    const from = iso(addDays(dateOf(to), -6));
+    return { from, to, labelAr: `الأسبوع اللي فات (من ${from} إلى ${to})`, labelEn: `last week (${from} to ${to})` };
+  }
+  const lastDays = text.match(/(?:آخر|اخر)\s*(\d{1,3})\s*(?:يوم|أيام|ايام)/);
+  if (lastDays) {
+    const n = Math.min(366, Math.max(1, Number(lastDays[1])));
+    const from = iso(addDays(dateOf(today), -(n - 1)));
+    return { from, to: today, labelAr: `آخر ${n} يوم (من ${from} إلى ${today})`, labelEn: `last ${n} days (${from} to ${today})` };
+  }
+  const weekdays: Array<[RegExp, number, string, string]> = [
+    [/(الأحد|الاحد|sunday)/i, 0, "الأحد", "Sunday"], [/(الاثنين|الإثنين|monday)/i, 1, "الاثنين", "Monday"],
+    [/(الثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"], [/(الأربعاء|الاربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"],
+    [/(الخميس|thursday)/i, 4, "الخميس", "Thursday"], [/(الجمعة|friday)/i, 5, "الجمعة", "Friday"],
+    [/(السبت|saturday)/i, 6, "السبت", "Saturday"],
+  ];
+  const weekday = weekdays.find(([re]) => re.test(text));
+  if (weekday && !/(كل|every)/i.test(text)) {
+    const dow = dateOf(today).getUTCDay();
+    let back = (dow - weekday[1] + 7) % 7;
+    if (back === 0 && !/(النهارده|النهاردة|اليوم|today)/i.test(text)) back = 7;
+    const day = iso(addDays(dateOf(today), -back));
+    return { from: day, to: day, labelAr: `يوم ${weekday[2]} ${day}`, labelEn: `${weekday[3]} ${day}` };
+  }
+  if (/(امبارح|أمس|yesterday)/i.test(text)) {
+    const day = iso(addDays(dateOf(today), -1));
+    return { from: day, to: day, labelAr: "امبارح", labelEn: "yesterday" };
+  }
+  return { from: today, to: today, labelAr: "النهارده", labelEn: "today" };
+}
 async function fetchAttendanceState(
   execute: BotExecute, message: string,
   history: Array<{ role: string; text: string }>, locale: string,
 ): Promise<{ reply: string } | null> {
-  if (/(تقرير|report|مشروع|project)/i.test(message)) return null;
+  if (/(تقرير|report)/i.test(message)) return null;
   let text = message;
   if (LIST_FOLLOWUP_RE.test(message.trim())) {
     const prior = [...history].reverse().find(item => item.role === "user"
-      && /(اتأخر|متأخر|غائب|غياب|حاضر|ما بصمش|لسه ما|إجازة|اجازة|عطلة)/i.test(item.text));
+      && /(اتأخر|متأخر|غائب|غياب|حاضر|ما بصمش|ما حضرش|لسه ما|إجازة|اجازة|عطلة|انصرف بدري|خارج النطاق)/i.test(item.text));
     if (!prior) return null;
     text = prior.text;
   }
-  const state = /(اتأخر|متأخر|تأخير|late)/i.test(text) ? "late"
+  // Negations first: «مين مش متأخر» / «مين ما حضرش» once returned the
+  // opposite list or fell through entirely.
+  const notLate = /(مش متأخر|غير المتأخرين|مش متاخر|not late)/i.test(text);
+  const notPresent = /(ما حضرش|محضرش|ما بصمش|مش حاضر|لم يحضر|not present|did ?n[o']t (come|check))/i.test(text);
+  const state = notLate ? "not_late"
+    : notPresent ? "waiting"
+    : /(انصرف بدري|انصرفوا بدري|مشي بدري|left early)/i.test(text) ? "early"
+    : /(لسه شغال|لسه ما انصرفش|ما انصرفش|حضور بدون انصراف|still working|no check.?out)/i.test(text) ? "incomplete"
+    : /(خارج النطاق|بره النطاق|برة النطاق|outside (the )?zone)/i.test(text) ? "outside"
+    : /(اتأخر|متأخر|تأخير|late)/i.test(text) ? "late"
     : /(غائب|غياب|absent)/i.test(text) ? "absent"
-    : /(ما بصمش|لسه ما|لم يسجل|not checked)/i.test(text) ? "waiting"
+    : /(لسه ما|لم يسجل|not checked)/i.test(text) ? "waiting"
     : /(في إجازة|في اجازة|إجازة النهارده|on leave)/i.test(text) ? "leave"
+    : /(عطلة|يوم إجازة|day off)/i.test(text) ? "off"
     : /(حاضر|حضروا|present)/i.test(text) ? "present" : null;
   if (!state) return null;
   if (!/(مين|اذكر|أسماء|اسماء|كام|كم|عدد|اللي|who|list|names|how many|count)/i.test(text)) return null;
   const ar = locale === "ar";
-  const yesterday = /(امبارح|أمس|yesterday)/i.test(text);
-  const day = yesterday ? iso(addDays(dateOf(riyadhDay()), -1)) : riyadhDay();
-  const names = await fetchReportNames(execute,
-    { type: "attendance", status: state, from: day, to: day, locale });
+  const period = questionPeriod(text);
+  // Optional project scope: «مين اتأخر في مشروع X».
+  const query: Record<string, string> = { type: "attendance", from: period.from, to: period.to, locale };
+  let projectLabel = "";
+  const projectMatch = text.match(/(?:مشروع|project)\s+([^؟?]+)/i);
+  if (projectMatch) {
+    const queryText = cleanTextQuery(projectMatch[1]
+      .replace(/(النهارده|النهاردة|اليوم|امبارح|أمس|today|yesterday|الأحد|الاحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة|السبت)/gi, " "));
+    if (queryText) {
+      const projectsResult = await executeJson(execute,
+        { method: "GET", path: "projects", query: { all: "1" }, body: {}, summary: "" }).catch(() => null);
+      const projects = projectsResult?.ok ? rowsOf(projectsResult.data) : [];
+      const found = projects.find(row => normalizeArabicText(String(row.name ?? "")) === normalizeArabicText(queryText))
+        ?? projects.find(row => arabicTextMatches(row.name, queryText));
+      if (found) { query.project = String(found.id); projectLabel = String(found.name ?? ""); }
+    }
+  }
+  // «اتأخر أكتر من ساعة / نص ساعة / 30 دقيقة» uses the report min_late.
+  const minLate = text.match(/(?:أكتر|اكتر|أكثر|اكثر|فوق|over|more than)\s*(?:من\s*)?(ساعة|نص ساعة|ربع ساعة|(\d{1,3})\s*(?:دقيقة|دقايق|دقائق|minutes?))/i);
+  if (state === "late" && minLate) {
+    query.min_late = String(minLate[2] ? Number(minLate[2])
+      : /نص/.test(minLate[1]) ? 30 : /ربع/.test(minLate[1]) ? 15 : 60);
+  }
+  let names: string[] | null;
+  if (state === "not_late") {
+    const present = await fetchReportNames(execute, { ...query, status: "present" });
+    const late = await fetchReportNames(execute, { ...query, status: "late" });
+    if (!present || !late) return null;
+    const lateSet = new Set(late.map(name => normalizeArabicText(name)));
+    names = present.filter(name => !lateSet.has(normalizeArabicText(name)));
+  } else {
+    names = await fetchReportNames(execute, { ...query, status: state });
+  }
   if (!names) return null;
+  // A range returns one row per day: a person counts once.
+  names = [...new Map(names.map(name => [normalizeArabicText(name), name])).values()]
+    .sort((x, y) => x.localeCompare(y, "ar"));
   const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
     && !/(مين|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
-  const labelAr: Record<string, string> = { late: "المتأخرين", absent: "الغائبين", waiting: "اللي لسه ما سجلوش حضور", leave: "اللي في إجازة", present: "الحاضرين" };
+  const labelAr: Record<string, string> = { late: "المتأخرين", absent: "الغائبين", waiting: "اللي لسه ما سجلوش حضور", leave: "اللي في إجازة", present: "الحاضرين", early: "اللي انصرفوا بدري", incomplete: "اللي حضروا ولسه ما انصرفوش", outside: "اللي بصموا خارج النطاق", off: "اللي في عطلة", not_late: "اللي حضروا ومش متأخرين" };
+  const labelEn: Record<string, string> = { late: "Late", absent: "Absent", waiting: "Not checked in yet", leave: "On leave", present: "Present", early: "Left early", incomplete: "Checked in, no check-out yet", outside: "Checked in outside the zone", off: "On a day off", not_late: "Present and not late" };
   saveConversationState({ group: { kind: "attendance_state", attendance_state: state,
-    label: labelAr[state], member_names: names, total: names.length, source_question: message },
+    label: labelAr[state], member_names: names, total: names.length, source_question: message,
+    day: period.from },
     last_question: message });
-  const when = yesterday ? (ar ? "امبارح" : "yesterday") : (ar ? "النهارده" : "today");
+  const scope = projectLabel ? (ar ? ` في مشروع «${projectLabel}»` : ` in project "${projectLabel}"`) : "";
+  const minNote = query.min_late ? (ar ? ` (تأخير ${query.min_late} دقيقة أو أكتر)` : ` (late by ${query.min_late}+ minutes)`) : "";
+  // Before shift end «absent» is not decided yet; say so instead of a
+  // confident zero that reads as «everybody came».
+  const absentNote = state === "absent" && period.to === riyadhDay() && !names.length
+    ? (ar ? " لسه بدري على حسم الغياب؛ اللي ما سجلش لحد دلوقتي يبان في «لسه ما سجلوش»." : " Absence is not final yet today; use \"not checked in yet\" for now.")
+    : "";
   const header = ar
-    ? `${labelAr[state]} ${when}: ${names.length}${countOnly || !names.length ? "." : ":"}`
-    : `${state} ${when}: ${names.length}${countOnly || !names.length ? "." : ":"}`;
+    ? `${labelAr[state]}${scope} ${period.labelAr}${minNote}: ${names.length}${countOnly || !names.length ? "." : ":"}${absentNote}`
+    : `${labelEn[state]}${scope} ${period.labelEn}${minNote}: ${names.length}${countOnly || !names.length ? "." : ":"}${absentNote}`;
   return { reply: namesReply(header, names, countOnly) };
 }
 
@@ -2521,10 +2774,10 @@ async function fetchAttendanceState(
 // deterministic path must never hijack a sentence it does not understand
 // (it once read «موعد حضورهم امتى» as a department name and scanned 86
 // records for it).
-type GroupAttribute = "shift" | "checkin" | "checkout" | "phone" | "nationality" | "department" | "job_title";
+type GroupAttribute = "shift" | "checkin" | "checkout" | "phone" | "nationality" | "department" | "job_title" | "email" | "employee_no" | "employee_type" | "active" | "contract_end" | "insurance_expiry" | "last_login" | "created_at" | "hired_on" | "left_on" | "late_today" | "net_today";
 function detectGroupAttribute(message: string): GroupAttribute | null {
   if (!GROUP_ATTRIBUTE_RE.test(message)
-    && !/(أرقام|ارقام|تليفونات|جوالات|جنسيات|أقسام|اقسام|مسميات|دوام|موعد حضور|phones?|nationalities|departments|job titles|shift)/i.test(message)) return null;
+    && !/(أرقام|ارقام|تليفونات|جوالات|جنسيات|أقسام|اقسام|مسميات|دوام|موعد حضور|ايميلات|إيميلات|أرقامهم الوظيفية|انواعهم|أنواعهم|حساباتهم مفعلة|عقودهم|تأمينهم|آخر دخول|اخر دخول|تاريخ تعيينهم|اتعينوا امتى|تأخيرهم|اتأخروا قد ايه|ساعاتهم|phones?|nationalities|departments|job titles|shift|emails)/i.test(message)) return null;
   // Actual attendance today («كل واحد منهم حضر امتى اليوم؟») is not the
   // scheduled shift («موعد حضورهم امتى»): past-tense verbs or an explicit
   // today/yesterday mean the recorded check-in/out time per member. This
@@ -2536,6 +2789,17 @@ function detectGroupAttribute(message: string): GroupAttribute | null {
   if (/(جنسياتهم|جنسيات|nationalities)/i.test(message)) return "nationality";
   if (/(أقسامهم|اقسامهم|أقسام|اقسام|departments)/i.test(message)) return "department";
   if (/(مسمياتهم|وظائفهم|مسميات|job titles)/i.test(message)) return "job_title";
+  if (/(ايميلاتهم|إيميلاتهم|ايميلات|إيميلات|emails)/i.test(message)) return "email";
+  if (/(أرقامهم الوظيفية|ارقامهم الوظيفية|الرقم الوظيفي بتاعهم|employee numbers)/i.test(message)) return "employee_no";
+  if (/(انواعهم|أنواعهم|نوعهم ايه|employee types)/i.test(message)) return "employee_type";
+  if (/(حساباتهم مفعلة|حساباتهم شغالة|نشطين ولا|active or not)/i.test(message)) return "active";
+  if (/(عقودهم بتخلص|عقودهم تنتهي|نهاية عقودهم|contract ends)/i.test(message)) return "contract_end";
+  if (/(تأمينهم بيخلص|تأمينهم ينتهي|انتهاء تأمينهم|insurance expir)/i.test(message)) return "insurance_expiry";
+  if (/(آخر دخول|اخر دخول|آخر مرة دخلوا|last login)/i.test(message)) return "last_login";
+  if (/(تاريخ تعيينهم|اتعينوا امتى|اتعينوا إمتى|hired when|hire dates)/i.test(message)) return "hired_on";
+  if (/(سابوا الشغل امتى|تاريخ تركهم|left when)/i.test(message)) return "left_on";
+  if (/(اتأخروا قد ايه|تأخيرهم قد ايه|مدة تأخيرهم|how late)/i.test(message)) return "late_today";
+  if (/(ساعاتهم النهارده|اشتغلوا قد ايه|صافي ساعاتهم|hours today)/i.test(message)) return "net_today";
   if (/(موعد|دوام|حضورهم|انصرافهم|بيحضروا|بييجوا|shift|when do they)/i.test(message)) return "shift";
   return null;
 }
@@ -2623,8 +2887,9 @@ async function resolveGroupMembers(execute: BotExecute, group: ConversationGroup
     return null;
   }
   if (group.kind === "attendance_state" && group.attendance_state) {
+    const groupDay = group.day ?? riyadhDay();
     const names = await fetchReportNames(execute,
-      { type: "attendance", status: group.attendance_state, from: riyadhDay(), to: riyadhDay(), locale }) ?? [];
+      { type: "attendance", status: group.attendance_state, from: groupDay, to: groupDay, locale }) ?? [];
     return { label: group.label, names, rows: rowsForNames(employeeRows, names, group.member_ids), project: null };
   }
   if (group.kind === "filter") {
@@ -2659,7 +2924,29 @@ async function fetchGroupFollowUp(
   // An explicit group in the same sentence («أرقام موظفي المكتب») wins;
   // otherwise the saved state, then history derivation.
   let group: ConversationGroupState | null = null;
-  const explicit = message.match(/(?:موظفين|موظفي|الموظفين)\s+(?:في\s+)?(?!قسم\s)([^؟?]+)/i)
+  // «أرقام موظفي قسم المشتريات» / «أرقام قسم المشتريات»: attribute first,
+  // department group — the old parse required موظفي NOT followed by قسم,
+  // so this fell to a names-only department list.
+  const explicitDept = message.match(/(?:موظفين|موظفي|الموظفين)?\s*(?:في\s+)?قسم\s+([^؟?]+)/i);
+  if (explicitDept && !/(سيارات|عربيات)/.test(explicitDept[1])) {
+    const query = cleanTextQuery(explicitDept[1].split(/(موعد|دوام|أرقام|ارقام|جنسيات|أقسام|اقسام|مسميات|ايميلات|امتى|إمتى)/)[0]);
+    if (query && !QUESTION_SENTENCE_RE.test(query)) {
+      group = { kind: "filter", label: `موظفي قسم «${query}»`, text_field: "department",
+        text_query: query, source_question: message };
+    }
+  }
+  if (!group) {
+    for (const rawToken of message.replace(/[؟?!.,،:؛"«»()]/g, " ").split(/\s+/).filter(Boolean)) {
+      const token = stripCliticPrefix(rawToken);
+      if (KNOWN_DEMONYMS.has(canonicalGroupKey("nationality", token))) {
+        group = { kind: "filter", label: `اللي جنسيتهم «${token}»`, text_field: "nationality",
+          text_query: token, source_question: message };
+        break;
+      }
+    }
+  }
+  const explicit = group ? null
+    : message.match(/(?:موظفين|موظفي|الموظفين)\s+(?:في\s+)?(?!قسم\s)([^؟?]+)/i)
     ?? message.match(/(?:مشروع|project)\s+([^؟?]+)/i);
   if (explicit && !GROUP_ATTRIBUTE_RE.test(message.replace(explicit[0], ""))) {
     const query = cleanTextQuery(explicit[1].split(/(موعد|دوام|أرقام|ارقام|جنسيات|أقسام|اقسام|مسميات|امتى|إمتى)/)[0]);
@@ -2787,56 +3074,522 @@ async function fetchGroupFollowUp(
       `${shift}:\n${names.map((name, i) => `${i + 1}. ${name}`).join("\n")}`);
     return { reply: `${header}\n${lines.join("\n")}` };
   }
+  // Hire/left dates live on planning, late/net today on the attendance
+  // report; every other attribute is a field on the employee row.
+  let extraByName: Map<string, unknown> | null = null;
+  if (attribute === "hired_on" || attribute === "left_on") {
+    const planning = await executeJson(execute,
+      { method: "GET", path: "planning", query: {}, body: {}, summary: "" }).catch(() => null);
+    const employees = planning?.ok && planning.data && typeof planning.data === "object"
+      ? (planning.data as Record<string, unknown>).employees : null;
+    if (Array.isArray(employees)) {
+      extraByName = new Map(employees.filter(row => row && typeof row === "object")
+        .map(row => [normalizeArabicText(String((row as Record<string, unknown>).name ?? "")),
+          (row as Record<string, unknown>)[attribute]]));
+    }
+  }
+  if (attribute === "late_today" || attribute === "net_today") {
+    extraByName = new Map();
+    for (let page = 1; page <= 20; page++) {
+      const result = await executeJson(execute,
+        { method: "GET", path: "reports",
+          query: { type: "attendance", from: riyadhDay(), to: riyadhDay(), locale, size: "200", page: String(page) },
+          body: {}, summary: "" }).catch(() => null);
+      if (!result?.ok || !result.data || typeof result.data !== "object") break;
+      const doc = result.data as Record<string, unknown>;
+      const keys = Array.isArray(doc.keys) ? doc.keys.map(String) : [];
+      const nameAt = keys.indexOf("name");
+      const valueAt = keys.indexOf(attribute === "late_today" ? "charged" : "net");
+      if (Array.isArray(doc.rows) && nameAt >= 0 && valueAt >= 0) {
+        for (const row of doc.rows as unknown[]) {
+          if (Array.isArray(row)) extraByName.set(normalizeArabicText(String(row[nameAt] ?? "")), row[valueAt]);
+        }
+      }
+      if (page * 200 >= Number(doc.total ?? 0)) break;
+    }
+  }
   const field = attribute === "phone" ? "phone" : attribute;
   const labelAr = attribute === "phone" ? "أرقام" : attribute === "nationality" ? "جنسيات"
-    : attribute === "department" ? "أقسام" : "مسميات";
+    : attribute === "department" ? "أقسام" : attribute === "email" ? "إيميلات"
+    : attribute === "employee_no" ? "الأرقام الوظيفية" : attribute === "employee_type" ? "أنواع"
+    : attribute === "active" ? "حالة حسابات" : attribute === "contract_end" ? "نهاية عقود"
+    : attribute === "insurance_expiry" ? "انتهاء تأمين" : attribute === "last_login" ? "آخر دخول"
+    : attribute === "hired_on" ? "تاريخ تعيين" : attribute === "left_on" ? "تاريخ ترك عمل"
+    : attribute === "late_today" ? "تأخير النهارده" : attribute === "net_today" ? "صافي ساعات النهارده"
+    : "مسميات";
   const byName = new Map(resolved.rows.map(row =>
     [normalizeArabicText(String(row.name ?? "")), row]));
   const lines = resolved.names.map((name, index) => {
-    const row = byName.get(normalizeArabicText(name.replace(/\s*\([^)]*\)\s*$/, "")));
-    const value = row?.[field];
-    return `${index + 1}. ${name} — ${value != null && String(value).trim() !== "" ? value : (ar ? "غير مسجل" : "not registered")}`;
+    const key = normalizeArabicText(name.replace(/\s*\([^)]*\)\s*$/, ""));
+    const row = byName.get(key);
+    const value = extraByName ? extraByName.get(key) : row?.[field];
+    const shown = value == null || String(value).trim() === "" ? (ar ? "غير مسجل" : "not registered")
+      : attribute === "active" ? (value ? (ar ? "مفعّل" : "active") : (ar ? "غير مفعّل" : "inactive"))
+      : attribute === "employee_type" ? (VALUE_LABELS[String(value)]?.[ar ? 0 : 1] ?? String(value))
+      : displayValue(value, locale, field);
+    return `${index + 1}. ${name} — ${shown}`;
   });
   return { reply: ar
     ? `${labelAr} ${resolved.label} (${resolved.names.length} موظف):\n${lines.join("\n")}`
     : `${attribute} of ${resolved.label} (${resolved.names.length} employees):\n${lines.join("\n")}` };
 }
 
-async function fetchPendingRequests(
+// Projects list/count/details deterministically: «كام مشروع متوقف» is a
+// subtraction the grounded check used to reject, and «مين مدير مشروع X»
+// returned the roster. Active=false is «متوقف» in this system.
+async function fetchProjectsAnswer(
   execute: BotExecute, message: string, locale: string,
 ): Promise<{ reply: string } | null> {
+  if (!/(مشروع|مشاريع|projects?)/i.test(message)) return null;
+  if (/(موظف|مين اللي|أسماء|اسماء|اتأخر|غائب|حاضر|تقرير|report)/i.test(message)) return null;
+  const detailAsk = /(مدير|موقع|عنوان|حالة|حالتها|حالتو|بيبدأ|يبدأ|دوام|مواعيد|نطاق|منطقة|وصف|details|manager|location|status|shift)/i.test(message);
+  const listAsk = /(كام|كم|عدد|اعرض|استعراض|اذكر|قائمة|ايه هي|إيه هي|ما هي|النشطة|المتوقفة|المنتهية|كل المشاريع|how many|list|active|inactive|stopped)/i.test(message);
+  if (!detailAsk && !listAsk) return null;
+  const ar = locale === "ar";
+  const result = await executeJson(execute,
+    { method: "GET", path: "projects", query: { all: "1" }, body: {}, summary: "" }).catch(() => null);
+  if (!result?.ok) return null;
+  const projects = rowsOf(result.data);
+  if (detailAsk) {
+    const match = message.match(/(?:مشروع|project)\s+([^؟?]+)/i);
+    const query = match ? cleanTextQuery(match[1]
+      .replace(/(مديره|مدير|موقعه|موقع|عنوانه|عنوان|حالته|حالتها|بيبدأ امتى|دوامه|مواعيده|نطاقه|منطقته|وصفه)/gi, " ")) : "";
+    const found = query
+      ? projects.find(row => normalizeArabicText(String(row.name ?? "")) === normalizeArabicText(query))
+        ?? projects.find(row => arabicTextMatches(row.name, query))
+      : (ctx()?.state?.project?.id
+          ? projects.find(row => String(row.id) === ctx()?.state?.project?.id) : undefined);
+    if (!found) return null;
+    saveConversationState({ project: { id: String(found.id ?? ""), name: String(found.name ?? ""),
+      start_time: found.start_time ? String(found.start_time) : undefined,
+      end_time: found.end_time ? String(found.end_time) : undefined }, last_question: message });
+    const lines: string[] = [ar ? `مشروع «${found.name}»` : `Project "${found.name}"`];
+    lines.push(ar ? `الحالة: ${found.active ? "نشط" : "متوقف"}` : `Status: ${found.active ? "active" : "stopped"}`);
+    if (found.region) lines.push(ar ? `المنطقة: ${found.region}` : `Region: ${found.region}`);
+    if (found.address) lines.push(ar ? `العنوان: ${found.address}` : `Address: ${found.address}`);
+    if (found.description) lines.push(ar ? `الوصف: ${found.description}` : `Description: ${found.description}`);
+    if (found.start_time) {
+      const start = wallClock12(String(found.start_time).slice(0, 5));
+      const end = found.end_time ? wallClock12(String(found.end_time).slice(0, 5)) : null;
+      lines.push(ar ? `الدوام: ${start}${end ? ` — ${end}` : ""}` : `Shift: ${start}${end ? ` — ${end}` : ""}`);
+    }
+    if (found.radius != null) lines.push(ar ? `نطاق الموقع: ${found.radius} متر` : `Geofence radius: ${found.radius} m`);
+    if (/(مدير|manager)/i.test(message) && !found.manager && !found.manager_name) {
+      lines.push(ar ? "مفيش مدير مسجل للمشروع ده في النظام." : "No manager is registered for this project in the system.");
+    }
+    return { reply: lines.join("\n") };
+  }
+  const inactiveOnly = /(متوقفة|متوقف|المنتهية|غير النشطة|inactive|stopped)/i.test(message);
+  const activeOnly = !inactiveOnly && /(النشطة|نشط|active)/i.test(message);
+  const chosen = projects.filter(row => inactiveOnly ? !row.active : activeOnly ? !!row.active : true);
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(اعرض|اذكر|قائمة|ايه|إيه|list|names)/i.test(message);
+  const label = inactiveOnly ? (ar ? "المشاريع المتوقفة" : "Stopped projects")
+    : activeOnly ? (ar ? "المشاريع النشطة" : "Active projects")
+    : (ar ? "المشاريع" : "Projects");
+  const header = ar
+    ? `${label}: ${chosen.length}${inactiveOnly || activeOnly ? ` من أصل ${projects.length}` : ""}${countOnly || !chosen.length ? "." : ":"}`
+    : `${label}: ${chosen.length}${inactiveOnly || activeOnly ? ` of ${projects.length}` : ""}${countOnly || !chosen.length ? "." : ":"}`;
+  if (countOnly || !chosen.length) return { reply: header };
+  const listed = chosen.map((row, index) =>
+    `${index + 1}. ${row.name}${row.region ? ` — ${row.region}` : ""} (${row.active ? (ar ? "نشط" : "active") : (ar ? "متوقف" : "stopped")})`).join("\n");
+  return { reply: `${header}\n${listed}` };
+}
+
+// Filtered vehicle lists deterministically (insurance/oil/assignment/
+// archive/state): these fell to the model, which read the unfiltered
+// counts block as the filter count and sampled 6 rows.
+async function fetchVehiclesAnswer(
+  execute: BotExecute, message: string,
+  history: Array<{ role: string; text: string }>, locale: string,
+): Promise<{ reply: string } | null> {
+  if (!/(سيارات|سيارة|عربيات|عربية|vehicles?|cars?)/i.test(message)) return null;
   if (/(تقرير|report)/i.test(message)) return null;
-  const kind = /(طلبات? (الإجازة|الاجازة|إجازة|اجازة)|leave requests?)/i.test(message) ? "leaves"
-    : /(طلبات? التصحيح|correction requests?)/i.test(message) ? "corrections" : null;
-  if (!kind) return null;
-  if (/(قدم|اعمل|انشئ|أنشئ|سجل|وافق|ارفض|approve|reject|create|submit)/i.test(message)) return null;
+  const insurance = /(تأمين.*(منتهي|انتهى|خلص)|expired insurance)/i.test(message) ? "expired"
+    : /(تأمين.*(قارب|هيخلص|هينتهي|قرب)|insurance.*near)/i.test(message) ? "near" : null;
+  const oil = /(زيت.*(متأخر|فات|عدى)|oil.*late)/i.test(message) ? "late"
+    : /(زيت.*(قارب|قرب|هيتغير)|oil.*near)/i.test(message) ? "near" : null;
+  const archived = /(المؤرشفة|مؤرشفة|archived)/i.test(message) ? "archived" : "active";
+  const unassigned = /(مش مسندة|غير مسندة|بدون مسند|ما معهاش حد|unassigned)/i.test(message);
+  const assigned = !unassigned && /(المسندة|مسندة لمين|مع مين كل|assigned)/i.test(message);
+  const state = /(في الصيانة|صيانة|maintenance)/i.test(message) && !/(بلاغات|بلاغ)/.test(message) ? "maintenance" : null;
+  const listAsk = /(كام|كم|عدد|اعرض|استعراض|اذكر|قائمة|ايه هي|إيه هي|كل السيارات|كل العربيات|مع مين|how many|list|all)/i.test(message);
+  if (!insurance && !oil && archived !== "archived" && !unassigned && !assigned && !state && !listAsk) return null;
+  const ar = locale === "ar";
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const query: Record<string, string> = { archived, page: String(page) };
+    if (insurance) query.insurance = insurance;
+    if (oil) query.oil = oil;
+    if (state) query.state = state;
+    const result = await executeJson(execute,
+      { method: "GET", path: "vehicles", query, body: {}, summary: "" }).catch(() => null);
+    if (!result?.ok) return null;
+    const pageRows = rowsOf(result.data);
+    rows.push(...pageRows);
+    if (pageRows.length < 30) break;
+  }
+  let chosen = rows;
+  if (unassigned) chosen = rows.filter(row => !row.assignee && !row.assignee_name);
+  if (assigned) chosen = rows.filter(row => row.assignee || row.assignee_name);
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(اعرض|اذكر|قائمة|مين|ايه|إيه|list|who)/i.test(message);
+  const label = insurance === "expired" ? (ar ? "السيارات اللي تأمينها منتهي" : "Vehicles with expired insurance")
+    : insurance === "near" ? (ar ? "السيارات اللي تأمينها قارب ينتهي" : "Vehicles with insurance ending soon")
+    : oil === "late" ? (ar ? "السيارات المتأخرة في تغيير الزيت" : "Vehicles overdue for an oil change")
+    : oil === "near" ? (ar ? "السيارات اللي تغيير زيتها قرب" : "Vehicles nearing an oil change")
+    : archived === "archived" ? (ar ? "السيارات المؤرشفة" : "Archived vehicles")
+    : unassigned ? (ar ? "السيارات غير المسندة" : "Unassigned vehicles")
+    : state ? (ar ? "السيارات في الصيانة" : "Vehicles in maintenance")
+    : (ar ? "السيارات" : "Vehicles");
+  const header = ar
+    ? `${label}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`
+    : `${label}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`;
+  if (countOnly || !chosen.length) return { reply: header };
+  const stateAr: Record<string, string> = { ok: "سليمة", near: "قاربت", late: "متأخرة", unknown: "غير معروف", maintenance: "صيانة" };
+  const listed = chosen.slice(0, 100).map((row, index) => {
+    const name = [row.make, row.model].filter(Boolean).join(" ") || String(row.plate ?? "");
+    const bits = [row.plate ? String(row.plate) : "",
+      row.assignee_name ? (ar ? `مع ${row.assignee_name}` : `with ${row.assignee_name}`) : (ar ? "غير مسندة" : "unassigned"),
+      row.insurance_end ? (ar ? `التأمين لحد ${String(row.insurance_end).slice(0, 10)}` : `insurance to ${String(row.insurance_end).slice(0, 10)}`) : "",
+      row.state ? (ar ? stateAr[String(row.state)] ?? String(row.state) : String(row.state)) : ""].filter(Boolean);
+    return `${index + 1}. ${name} — ${bits.join("، ")}`;
+  }).join("\n");
+  if (chosen.length === 1) {
+    saveConversationState({ vehicle: { id: String(chosen[0].id ?? ""),
+      label: [chosen[0].make, chosen[0].model].filter(Boolean).join(" "),
+      plate: chosen[0].plate ? String(chosen[0].plate) : undefined }, last_question: message });
+  }
+  return { reply: `${header}\n${listed}` };
+}
+
+// Salaries deterministically: amount was stripped from every list, so
+// totals/highest/history were impossible for the model. Period is the
+// payroll cycle start (period..period_end), named by its start month.
+async function fetchSalariesAnswer(
+  execute: BotExecute, message: string, locale: string,
+): Promise<{ reply: string } | null> {
+  if (!/(راتب|رواتب|مرتب|مرتبات|مسير|salary|salaries|payroll)/i.test(message)) return null;
+  if (/(تقرير|report)/i.test(message)) return null;
   const ar = locale === "ar";
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; page <= 20; page++) {
     const result = await executeJson(execute,
-      { method: "GET", path: kind, query: { all: "1", page: String(page) }, body: {}, summary: "" })
+      { method: "GET", path: "salaries", query: { all: "1", page: String(page) }, body: {}, summary: "" })
       .catch(() => null);
     if (!result?.ok) return null;
     const pageRows = rowsOf(result.data);
     rows.push(...pageRows);
     if (pageRows.length < 80) break;
   }
-  const pendingOnly = /(معلق|قيد المراجعة|pending|in review)/i.test(message);
-  const chosen = pendingOnly ? rows.filter(row => String(row.status ?? "") === "review") : rows;
+  if (!rows.length) return { reply: ar ? "مفيش سجلات رواتب مسجلة في النظام." : "No salary records in the system." };
+  const amountOf = (row: Record<string, unknown>) => Number(row.amount ?? 0) || 0;
+  const money = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const periods = [...new Set(rows.map(row => String(row.period ?? "").slice(0, 10)))].sort().reverse();
+  const monthHit = REPORT_MONTHS.find(([re]) => re.test(message));
+  const wantsLastMonth = /(الشهر اللي فات|الشهر الماضي|last month)/i.test(message);
+  let period = periods[0];
+  if (monthHit || wantsLastMonth) {
+    const today = riyadhDay();
+    let month = monthHit ? monthHit[1] : Number(today.slice(5, 7)) - 1;
+    let year = Number(today.slice(0, 4));
+    if (month === 0) { month = 12; year--; }
+    const key = `${year}-${String(month).padStart(2, "0")}`;
+    period = periods.find(item => item.startsWith(key)) ?? period;
+  }
+  const periodRows = rows.filter(row => String(row.period ?? "").slice(0, 10) === period);
+  const periodEnd = String(periodRows[0]?.period_end ?? "").slice(0, 10);
+  const periodLabel = ar ? `دورة ${period}${periodEnd ? ` إلى ${periodEnd}` : ""}` : `cycle ${period}${periodEnd ? ` to ${periodEnd}` : ""}`;
+  // One employee's salary / history.
+  const nameMatch = message.match(/(?:راتب|مرتب|salary of)\s+([^؟?]+)/i);
+  if (nameMatch && !/(إجمالي|اجمالي|كل|أعلى|اعلى|الشهر|total|highest)/i.test(message)) {
+    const query = cleanTextQuery(nameMatch[1]
+      .replace(/(الشهر ده|الشهر اللي فات|آخر|اخر|كام|قد ايه|قد إيه|ايه|إيه)/gi, " "));
+    if (query && !QUESTION_SENTENCE_RE.test(query)) {
+      const mine = rows.filter(row => arabicTextMatches(row.name, query));
+      if (mine.length) {
+        const people = [...new Set(mine.map(row => String(row.name ?? "")))];
+        if (people.length > 1) {
+          return { reply: ar
+            ? `في أكتر من موظف ينطبق عليهم «${query}»، قصدك أنهي؟\n${people.map((name, i) => `${i + 1}. ${name}`).join("\n")}`
+            : `More than one employee matches "${query}". Which one?\n${people.map((name, i) => `${i + 1}. ${name}`).join("\n")}` };
+        }
+        const historyAsk = /(آخر|اخر|تاريخ|شهور|history|last \d)/i.test(message);
+        const shown = historyAsk ? mine.slice(0, 12) : mine.slice(0, 1);
+        const lines = shown.map(row =>
+          `${String(row.period ?? "").slice(0, 10)}${row.period_end ? ` إلى ${String(row.period_end).slice(0, 10)}` : ""}: ${money(amountOf(row))} ${row.currency ?? ""}`.trim());
+        saveConversationState({ employee: { id: String(mine[0].user_id ?? ""), name: people[0],
+          source_question: message }, last_question: message });
+        return { reply: ar
+          ? `راتب ${people[0]}${historyAsk ? " (الأحدث الأول)" : ""}:\n${lines.join("\n")}`
+          : `Salary of ${people[0]}:\n${lines.join("\n")}` };
+      }
+      return { reply: ar
+        ? `ما لقيتش سجل راتب لموظف بالاسم ده: «${query}».`
+        : `No salary record for an employee named "${query}".` };
+    }
+  }
+  if (/(أعلى راتب|اعلى راتب|أكبر راتب|highest salary)/i.test(message)) {
+    const top = [...periodRows].sort((x, y) => amountOf(y) - amountOf(x))[0];
+    if (!top) return null;
+    return { reply: ar
+      ? `أعلى راتب في ${periodLabel}: ${top.name} — ${money(amountOf(top))} ${top.currency ?? ""}`.trim()
+      : `Highest salary in ${periodLabel}: ${top.name} — ${money(amountOf(top))} ${top.currency ?? ""}`.trim() };
+  }
+  if (/(لسه ما اتسجلش|ما اتسجلش راتبه|بدون راتب|من غير راتب|missing salar)/i.test(message)) {
+    const employees = await fetchAllEmployeeRows(execute);
+    const paid = new Set(periodRows.map(row => String(row.user_id ?? "")));
+    const missing = employees.filter(row => row.active && !paid.has(String(row.id ?? "")));
+    const names = missing.map(row => String(row.name ?? "")).filter(Boolean);
+    return { reply: namesReply(ar
+      ? `اللي لسه ما اتسجلش راتبهم في ${periodLabel}: ${names.length}${names.length ? ":" : "."}`
+      : `No salary recorded yet in ${periodLabel}: ${names.length}${names.length ? ":" : "."}`,
+      names, false) };
+  }
+  const total = periodRows.reduce((sum, row) => sum + amountOf(row), 0);
+  if (/(إجمالي|اجمالي|مجموع|total)/i.test(message)) {
+    return { reply: ar
+      ? `إجمالي رواتب ${periodLabel}: ${money(total)} (${periodRows.length} موظف، المتوسط ${money(periodRows.length ? total / periodRows.length : 0)}).`
+      : `Total salaries ${periodLabel}: ${money(total)} (${periodRows.length} employees, average ${money(periodRows.length ? total / periodRows.length : 0)}).` };
+  }
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(اعرض|اذكر|قائمة|مين|list|who)/i.test(message);
+  const header = ar
+    ? `رواتب ${periodLabel}: ${periodRows.length} موظف، الإجمالي ${money(total)}${countOnly || !periodRows.length ? "." : ":"}`
+    : `Salaries ${periodLabel}: ${periodRows.length} employees, total ${money(total)}${countOnly || !periodRows.length ? "." : ":"}`;
+  if (countOnly || !periodRows.length) return { reply: header };
+  const listed = [...periodRows].sort((x, y) => String(x.name ?? "").localeCompare(String(y.name ?? ""), "ar"))
+    .slice(0, 100).map((row, index) => `${index + 1}. ${row.name} — ${money(amountOf(row))} ${row.currency ?? ""}`.trim()).join("\n");
+  return { reply: `${header}\n${listed}` };
+}
+
+// Contracts by status, notifications sent, policy/leave rules, holidays
+// and saved reports: small domains the model sampled or refused.
+async function fetchSmallDomainsAnswer(
+  execute: BotExecute, message: string, locale: string,
+): Promise<{ reply: string } | null> {
+  const ar = locale === "ar";
+  if (/(عقود|عقد الموظفين|contracts)/i.test(message) && !/(مرجع العقد|رقم العقد)/.test(message)) {
+    const status = /(منتهية|انتهت|expired)/i.test(message) ? "expired"
+      : /(قاربت|هتنتهي|قربت|soon)/i.test(message) ? "soon"
+      : /(ناقصة|مفيش عقد|بدون عقد|missing)/i.test(message) ? "missing"
+      : /(لسه ما بدأتش|قادمة|pending)/i.test(message) ? "pending"
+      : /(السارية|النشطة|active)/i.test(message) ? "active" : null;
+    if (!status && !/(كام|كم|عدد|اعرض|قائمة|how many|list)/i.test(message)) return null;
+    const rows: Record<string, unknown>[] = [];
+    let counts: Record<string, unknown> = {};
+    for (let page = 1; page <= 20; page++) {
+      const query: Record<string, string> = { page: String(page) };
+      if (status) query.status = status;
+      const result = await executeJson(execute,
+        { method: "GET", path: "contracts", query, body: {}, summary: "" }).catch(() => null);
+      if (!result?.ok) return null;
+      const data = result.data as Record<string, unknown>;
+      if (data?.counts && typeof data.counts === "object") counts = data.counts as Record<string, unknown>;
+      const pageRows = rowsOf(result.data);
+      rows.push(...pageRows);
+      if (pageRows.length < 80) break;
+    }
+    const label = status === "expired" ? (ar ? "العقود المنتهية" : "Expired contracts")
+      : status === "soon" ? (ar ? "العقود اللي قاربت تنتهي" : "Contracts ending soon")
+      : status === "missing" ? (ar ? "اللي مفيش عقد مسجل ليهم" : "Employees with no contract recorded")
+      : status === "pending" ? (ar ? "العقود اللي لسه ما بدأتش" : "Contracts not started yet")
+      : status === "active" ? (ar ? "العقود السارية" : "Active contracts")
+      : (ar ? "العقود" : "Contracts");
+    const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+      && !/(اعرض|اذكر|قائمة|مين|list|who)/i.test(message);
+    const countsNote = !status && counts.active != null
+      ? (ar ? ` (سارية ${counts.active}، قاربت ${counts.soon ?? 0}، منتهية ${counts.expired ?? 0})`
+        : ` (active ${counts.active}, ending soon ${counts.soon ?? 0}, expired ${counts.expired ?? 0})`) : "";
+    const header = `${label}: ${rows.length}${countsNote}${countOnly || !rows.length ? "." : ":"}`;
+    if (countOnly || !rows.length) return { reply: header };
+    const listed = rows.slice(0, 100).map((row, index) =>
+      `${index + 1}. ${row.name}${row.contract_end ? ` — ${ar ? "ينتهي" : "ends"} ${String(row.contract_end).slice(0, 10)}${row.days_remaining != null ? ` (${row.days_remaining} ${ar ? "يوم" : "days"})` : ""}` : ""}`).join("\n");
+    return { reply: `${header}\n${listed}` };
+  }
+  if (/(إشعارات|اشعارات|notifications)/i.test(message)
+      && /(اتبعتت|المرسلة|sent|آخر|اخر|كام|كم|عدد|اعرض|قائمة)/i.test(message)) {
+    const rows: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const result = await executeJson(execute,
+        { method: "GET", path: "notifications/sent", query: { page: String(page) }, body: {}, summary: "" })
+        .catch(() => null);
+      if (!result?.ok) return null;
+      const pageRows = rowsOf(result.data);
+      rows.push(...pageRows);
+      if (pageRows.length < 80) break;
+    }
+    const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+      && !/(اعرض|اذكر|قائمة|آخر|اخر|list|latest)/i.test(message);
+    const header = ar ? `الإشعارات المرسلة: ${rows.length}${countOnly || !rows.length ? "." : ":"}`
+      : `Sent notifications: ${rows.length}${countOnly || !rows.length ? "." : ":"}`;
+    if (countOnly || !rows.length) return { reply: header };
+    const listed = rows.slice(0, 20).map((row, index) => {
+      const when = riyadhDateTime(String(row.created_at ?? "")) ?? "";
+      return `${index + 1}. ${row.title ?? ""}${when ? ` — ${when}` : ""}${row.recipient_count != null ? ` (${ar ? "وصلت" : "to"} ${row.recipient_count})` : ""}`;
+    }).join("\n");
+    return { reply: `${header}\n${listed}` };
+  }
+  if (/(إجازات رسمية|اجازات رسمية|العطلات|holidays)/i.test(message)) {
+    const result = await executeJson(execute,
+      { method: "GET", path: "planning", query: {}, body: {}, summary: "" }).catch(() => null);
+    if (!result?.ok || !result.data || typeof result.data !== "object") return null;
+    const holidays = (result.data as Record<string, unknown>).holidays;
+    if (!Array.isArray(holidays)) return null;
+    const upcoming = holidays.filter(row => row && typeof row === "object"
+      && String((row as Record<string, unknown>).ends ?? "") >= riyadhDay());
+    const chosen = /(الجاية|القادمة|upcoming)/i.test(message) ? upcoming : holidays;
+    if (!chosen.length) return { reply: ar ? "مفيش إجازات رسمية مسجلة." : "No holidays recorded." };
+    const listed = chosen.slice(0, 50).map((row: any, index: number) =>
+      `${index + 1}. ${row.title} — ${String(row.starts ?? "").slice(0, 10)}${row.ends && row.ends !== row.starts ? ` إلى ${String(row.ends).slice(0, 10)}` : ""}${row.project ? ` (${row.project})` : ""}`).join("\n");
+    return { reply: ar ? `الإجازات الرسمية المسجلة (${chosen.length}):\n${listed}`
+      : `Recorded holidays (${chosen.length}):\n${listed}` };
+  }
+  if (/(تقارير محفوظة|التقارير المحفوظة|saved reports)/i.test(message)) {
+    const result = await executeJson(execute,
+      { method: "GET", path: "saved-reports", query: {}, body: {}, summary: "" }).catch(() => null);
+    if (!result?.ok) return null;
+    const rows = rowsOf(result.data);
+    if (!rows.length) return { reply: ar ? "مفيش تقارير محفوظة." : "No saved reports." };
+    return { reply: (ar ? `التقارير المحفوظة (${rows.length}):\n` : `Saved reports (${rows.length}):\n`)
+      + rows.map((row, index) => `${index + 1}. ${row.name}`).join("\n") };
+  }
+  if (/(قواعد الإجازة|قواعد الاجازة|إجازة مرضية.*(إثبات|اثبات|مستند)|leave rules)/i.test(message)) {
+    const result = await executeJson(execute,
+      { method: "GET", path: "leave-rules", query: {}, body: {}, summary: "" }).catch(() => null);
+    if (!result?.ok || !result.data || typeof result.data !== "object") return null;
+    const rules = result.data as Record<string, unknown>;
+    return { reply: ar
+      ? `الإجازة العادية: ${rules.ordinary_enabled ? "مفعلة" : "غير مفعلة"}، الإجازة المرضية: ${rules.sick_enabled ? "مفعلة" : "غير مفعلة"}، إثبات المرضية: ${rules.sick_proof ? "مطلوب" : "غير مطلوب"}.`
+      : `Ordinary leave: ${rules.ordinary_enabled ? "enabled" : "disabled"}, sick leave: ${rules.sick_enabled ? "enabled" : "disabled"}, sick proof: ${rules.sick_proof ? "required" : "not required"}.` };
+  }
+  return null;
+}
+
+// One employee, one field («رقم فلان» / «ايميل فلان» / «تاريخ تعيين
+// فلان»): resolve the name over every employee, ask on ambiguity,
+// never guess between same-name people.
+async function fetchEmployeeField(
+  execute: BotExecute, message: string, locale: string,
+): Promise<{ reply: string } | null> {
+  if (/(سيارة|عربية|مشروع|قسم السيارات)/i.test(message)) return null;
+  const fields: Array<[RegExp, string, string, string]> = [
+    [/(رقم|تليفون|جوال|هاتف|phone)/i, "phone", "رقم", "Phone"],
+    [/(ايميل|إيميل|بريد|email)/i, "email", "بريد", "Email"],
+    [/(تاريخ تعيين|اتعين امتى|اتعين إمتى|hired)/i, "hired_on", "تاريخ تعيين", "Hire date"],
+    [/(تاريخ ميلاد|اتولد امتى|birth)/i, "birth_date", "تاريخ ميلاد", "Birth date"],
+    [/(الرقم الوظيفي|employee number)/i, "employee_no", "الرقم الوظيفي", "Employee number"],
+    [/(آخر دخول|اخر دخول|last login)/i, "last_login", "آخر دخول", "Last login"],
+    [/(نهاية عقد|عقده بيخلص|contract end)/i, "contract_end", "نهاية عقد", "Contract end"],
+    [/(انتهاء تأمين|تأمينه بيخلص|insurance expir)/i, "insurance_expiry", "انتهاء تأمين", "Insurance expiry"],
+  ];
+  const hit = fields.find(([re]) => re.test(message));
+  if (!hit) return null;
+  const rest = message
+    .replace(/(ايه|إيه|ما هو|كام|قد ايه|قد إيه|بتاع|بتاعة|للموظف|لموظف|الموظف|موظف)/gi, " ")
+    .replace(hit[0], " ");
+  const query = cleanTextQuery(rest);
+  if (!query || query.split(" ").length > 4 || QUESTION_SENTENCE_RE.test(query)) return null;
+  const rows = await fetchAllEmployeeRows(execute);
+  const matched = rows.filter(row => arabicTextMatches(row.name, query));
+  if (!matched.length) return null;
+  const ar = locale === "ar";
+  if (matched.length > 1) {
+    const listed = matched.slice(0, 10).map((row, index) =>
+      `${index + 1}. ${row.name}${row.department ? ` (${row.department})` : ""}`).join("\n");
+    return { reply: ar
+      ? `في أكتر من موظف ينطبق عليهم «${query}»، قصدك أنهي؟\n${listed}`
+      : `More than one employee matches "${query}". Which one?\n${listed}` };
+  }
+  const row = matched[0];
+  let value: unknown = row[hit[1]];
+  if (hit[1] === "hired_on") {
+    const planning = await executeJson(execute,
+      { method: "GET", path: "planning", query: {}, body: {}, summary: "" }).catch(() => null);
+    const employees = planning?.ok && planning.data && typeof planning.data === "object"
+      ? (planning.data as Record<string, unknown>).employees : null;
+    if (Array.isArray(employees)) {
+      const found = employees.find(item => item && typeof item === "object"
+        && String((item as Record<string, unknown>).id ?? "") === String(row.id ?? ""));
+      value = found ? (found as Record<string, unknown>).hired_on : null;
+    }
+  }
+  saveConversationState({ employee: { id: String(row.id ?? ""), name: String(row.name ?? ""),
+    source_question: message }, last_question: message });
+  const shown = value == null || String(value).trim() === ""
+    ? (ar ? "غير مسجل في النظام" : "not registered")
+    : displayValue(value, locale, hit[1]);
+  return { reply: ar ? `${hit[2]} ${row.name}: ${shown}` : `${hit[3]} of ${row.name}: ${shown}` };
+}
+
+async function fetchPendingRequests(
+  execute: BotExecute, message: string, locale: string,
+): Promise<{ reply: string } | null> {
+  if (/(تقرير|report)/i.test(message)) return null;
+  const leavesAsk = /(طلبات? (الإجازة|الاجازة|إجازة|اجازة|الإجازات|الاجازات)|مين طالب إجازة|مين طالب اجازة|leave requests?)/i.test(message);
+  const correctionsAsk = /(طلبات? التصحيح|correction requests?)/i.test(message);
+  const adjustmentsAsk = /(طلبات? (الخصم|الإضافي|الاضافي|الإنذار|الانذار)|الخصومات|الإنذارات|adjustments?|deductions?)/i.test(message);
+  const generalAsk = /(الطلبات المعلقة|طلبات معلقة|الطلبات اللي مستنية|pending requests?)/i.test(message);
+  if (!leavesAsk && !correctionsAsk && !adjustmentsAsk && !generalAsk) return null;
+  if (/(قدم|اعمل|انشئ|أنشئ|وافق|ارفض|approve|reject|create|submit)/i.test(message)) return null;
+  const ar = locale === "ar";
+  const kinds: Array<[string, string, string]> = generalAsk
+    ? [["leaves", "طلبات الإجازة", "Leave requests"], ["corrections", "طلبات التصحيح", "Correction requests"],
+       ["adjustments", "طلبات الخصم/الإضافي/الإنذار", "Adjustment requests"]]
+    : leavesAsk ? [["leaves", "طلبات الإجازة", "Leave requests"]]
+    : correctionsAsk ? [["corrections", "طلبات التصحيح", "Correction requests"]]
+    : [["adjustments", "طلبات الخصم/الإضافي/الإنذار", "Adjustment requests"]];
+  const wantedStatus = /(الموافق عليها|المقبولة|اتقبلت|approved)/i.test(message) ? "approved"
+    : /(المرفوضة|اترفضت|rejected)/i.test(message) ? "rejected"
+    : /(معلق|قيد المراجعة|مستنية|pending|in review)/i.test(message) || generalAsk ? "review" : null;
+  const period = /(الشهر|امبارح|أمس|الأسبوع|الاسبوع|month|week|yesterday)/i.test(message)
+    ? questionPeriod(message) : null;
   const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
     && !/(مين|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
-  const label = kind === "leaves" ? (ar ? "طلبات الإجازة" : "Leave requests") : (ar ? "طلبات التصحيح" : "Correction requests");
-  const header = ar
-    ? `${label}${pendingOnly ? " المعلقة" : ""}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`
-    : `${label}${pendingOnly ? " pending" : ""}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`;
-  if (countOnly || !chosen.length) return { reply: header };
-  const listed = chosen.map((row, index) => {
-    const day = String(row.start_day ?? row.work_day ?? "").slice(0, 10);
-    const status = String(row.status ?? "");
-    const statusAr = status === "review" ? "قيد المراجعة" : status === "approved" ? "مقبولة" : status === "rejected" ? "مرفوضة" : status;
-    return `${index + 1}. ${row.name ?? ""}${day ? ` — ${day}` : ""} (${ar ? statusAr : status})`;
-  }).join("\n");
-  return { reply: `${header}\n${listed}` };
+  const blocks: string[] = [];
+  for (const [kind, labelAr, labelEn] of kinds) {
+    const rows: Record<string, unknown>[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const query: Record<string, string> = { page: String(page) };
+      if (kind !== "adjustments") query.all = "1";
+      const result = await executeJson(execute,
+        { method: "GET", path: kind, query, body: {}, summary: "" }).catch(() => null);
+      if (!result?.ok) return null;
+      const pageRows = rowsOf(result.data);
+      rows.push(...pageRows);
+      if (pageRows.length < 80) break;
+    }
+    let chosen = rows.filter(row => !wantedStatus || String(row.status ?? "") === wantedStatus);
+    if (period) {
+      chosen = chosen.filter(row => {
+        const day = String(row.start_day ?? row.work_day ?? row.created_at ?? "").slice(0, 10);
+        return day >= period.from && day <= period.to;
+      });
+    }
+    const statusWord = wantedStatus === "review" ? (ar ? " المعلقة" : " pending")
+      : wantedStatus === "approved" ? (ar ? " المقبولة" : " approved")
+      : wantedStatus === "rejected" ? (ar ? " المرفوضة" : " rejected") : "";
+    const header = ar
+      ? `${labelAr}${statusWord}${period ? " " + period.labelAr : ""}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`
+      : `${labelEn}${statusWord}${period ? " " + period.labelEn : ""}: ${chosen.length}${countOnly || !chosen.length ? "." : ":"}`;
+    if (countOnly || !chosen.length) { blocks.push(header); continue; }
+    const shown = chosen.slice(0, 100);
+    const listed = shown.map((row, index) => {
+      const status = String(row.status ?? "");
+      const statusAr = status === "review" ? "قيد المراجعة" : status === "approved" ? "مقبولة"
+        : status === "rejected" ? "مرفوضة" : status;
+      const detail = kind === "leaves"
+        ? `${row.kind === "sick" ? (ar ? "مرضية" : "sick") : (ar ? "عادية" : "ordinary")} من ${String(row.start_day ?? "").slice(0, 10)} إلى ${String(row.end_day ?? "").slice(0, 10)}${row.reason ? ` — ${row.reason}` : ""}`
+        : kind === "corrections"
+          ? `${ar ? "يوم" : "day"} ${String(row.work_day ?? "").slice(0, 10)}${row.reason ? ` — ${row.reason}` : ""}`
+          : `${VALUE_LABELS[String(row.kind ?? "")]?.[ar ? 0 : 1] ?? row.kind ?? ""}${row.amount != null ? ` ${row.amount}` : ""}${row.reason ? ` — ${row.reason}` : ""}`;
+      return `${index + 1}. ${row.name ?? ""} — ${detail} (${ar ? statusAr : status})`;
+    }).join("\n");
+    const more = chosen.length > shown.length
+      ? (ar ? `\nودي أول ${shown.length} من أصل ${chosen.length}.` : `\nFirst ${shown.length} of ${chosen.length}.`) : "";
+    blocks.push(`${header}\n${listed}${more}`);
+  }
+  return { reply: blocks.join("\n") };
 }
 
 // «قولي جنسيات الموظفين وعدد كل جنسية» / «كام عدد كل جنسية؟» must
@@ -2928,6 +3681,30 @@ function rowsOf(data: unknown): Record<string, unknown>[] {
   return [];
 }
 
+// ONE deterministic router for chat, non-Live voice, Live tools and the
+// fallback: the chains used to be copy-pasted in five places and drifted
+// (the PDF-names chain lacked group counts/vehicles, Live lacked new
+// domains), so the same question answered differently by surface.
+async function deterministicAnswer(
+  db: any, execute: BotExecute, message: string,
+  history: Array<{ role: string; text: string }>, locale: string,
+): Promise<{ reply: string } | null> {
+  if (!deterministicAllowed(message)) return null;
+  return await fetchGroupFollowUp(execute, message, history, locale).catch(() => null)
+    ?? await fetchGroupCounts(db, message, locale).catch(() => null)
+    ?? await fetchAttendanceState(execute, message, history, locale).catch(() => null)
+    ?? await fetchProjectEmployees(execute, message, history, locale).catch(() => null)
+    ?? await fetchProjectsAnswer(execute, message, locale).catch(() => null)
+    ?? await fetchPendingRequests(execute, message, locale).catch(() => null)
+    ?? await fetchVehiclesAnswer(execute, message, history, locale).catch(() => null)
+    ?? await fetchVehicleFollowUp(execute, message, history, locale).catch(() => null)
+    ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
+    ?? await fetchSalariesAnswer(execute, message, locale).catch(() => null)
+    ?? await fetchSmallDomainsAnswer(execute, message, locale).catch(() => null)
+    ?? await fetchEmployeeField(execute, message, locale).catch(() => null)
+    ?? await fetchDeterministicListFilter(execute, message, history, locale).catch(() => null);
+}
+
 // Confirmation-card labels in the admin's language, never raw field keys,
 // and before/after values formatted for a human: yes/no, known enum words,
 // 12-hour Riyadh times, readable dates, lists joined, objects spelled out
@@ -2999,6 +3776,17 @@ const VALUE_LABELS: Record<string, [string, string]> = {
   review: ["مراجعة", "Review"], close: ["إغلاق", "Close"], reopen: ["إعادة فتح", "Reopen"],
   male: ["ذكر", "Male"], female: ["أنثى", "Female"], ar: ["العربية", "Arabic"], en: ["الإنجليزية", "English"],
   light: ["فاتح", "Light"], dark: ["ليلي", "Dark"],
+  present: ["حاضر", "Present"], absent: ["غائب", "Absent"], late: ["متأخر", "Late"],
+  off: ["عطلة", "Day off"], scheduled: ["لسه ما سجلش", "Not checked in yet"],
+  waiting: ["لسه ما سجلش", "Not checked in yet"], incomplete: ["حضور بدون انصراف", "No check-out"],
+  open: ["مفتوحة", "Open"], resolved: ["محلولة", "Resolved"], rejected: ["مرفوضة", "Rejected"],
+  approved: ["مقبولة", "Approved"], pending: ["معلقة", "Pending"], done: ["منتهية", "Done"],
+  ok: ["سليمة", "OK"], near: ["قاربت", "Due soon"], unknown: ["غير معروف", "Unknown"],
+  early: ["انصرف بدري", "Left early"], missing: ["انصراف مفقود", "Missing check-out"],
+  outside: ["خارج النطاق", "Outside zone"], auto_closed: ["أُغلق تلقائياً", "Auto-closed"],
+  corrected: ["مصحح", "Corrected"], online: ["مباشر", "Online"], offline: ["دون اتصال", "Offline"],
+  auto: ["تلقائي", "Automatic"], annual: ["سنوية", "Annual"], sick: ["مرضية", "Sick"],
+  unpaid: ["بدون راتب", "Unpaid"], emergency: ["طارئة", "Emergency"],
 };
 
 function fieldLabel(key: string, locale: string): string {
@@ -3027,7 +3815,7 @@ function displayValue(value: unknown, locale = "ar", key = ""): string {
   const text = String(value);
   if (/^[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}$/.test(text)) return ar ? "عنصر محدد من النظام" : "Selected system record";
   const enumLabel = VALUE_LABELS[text];
-  if (enumLabel && ["employee_type", "role", "audience", "action", "kind", "gender", "locale", "theme"].includes(key)) {
+  if (enumLabel && ["employee_type", "role", "audience", "action", "kind", "gender", "locale", "theme", "status", "state", "type", "category", "leave_type", "source", "insurance_state", "oil_state"].includes(key)) {
     return ar ? enumLabel[0] : enumLabel[1];
   }
   const dateOnly = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -3474,6 +4262,16 @@ const COUNT_TOKEN_MEANINGS: Record<string, string> = {
   oil_near_vehicles: "vehicles nearing an oil change (not archived)",
   insurance_expired_vehicles: "vehicles with expired insurance (not archived)",
   open_vehicle_reports: "open maintenance/fault/accident vehicle reports",
+  inactive_projects: "stopped projects (active=false, not deleted)",
+  unassigned_vehicles: "vehicles not assigned to anyone (not archived)",
+  insurance_near_vehicles: "vehicles whose insurance ends within their notice window (not archived)",
+  total_complaints: "all complaints ever recorded",
+  complaints_in_review: "complaints still in review (open)",
+  complaints_resolved: "resolved complaints",
+  complaints_rejected: "rejected complaints",
+  pending_leave_requests: "leave requests awaiting review",
+  pending_correction_requests: "correction requests awaiting review",
+  pending_adjustments: "deduction/overtime/warning adjustments awaiting review",
 };
 async function coreCounts(db: any): Promise<Record<string, number> | null> {
   try {
@@ -3525,6 +4323,23 @@ async function coreCounts(db: any): Promise<Record<string, number> | null> {
         if (Number.isFinite(value)) out[key] = value;
       }
     } catch { /* vehicle tokens resolve to unavailable */ }
+    try {
+      const extra = await one(db, `SELECT
+        (SELECT count(*)::int FROM projects WHERE deleted_at IS NULL AND NOT active) AS inactive_projects,
+        (SELECT count(*)::int FROM vehicles WHERE archived_at IS NULL AND assignee IS NULL) AS unassigned_vehicles,
+        (SELECT count(*)::int FROM vehicles WHERE archived_at IS NULL AND insurance_end >= $1::date AND insurance_end <= $1::date + insurance_notice) AS insurance_near_vehicles,
+        (SELECT count(*)::int FROM complaints) AS total_complaints,
+        (SELECT count(*)::int FROM complaints WHERE status='review') AS complaints_in_review,
+        (SELECT count(*)::int FROM complaints WHERE status='resolved') AS complaints_resolved,
+        (SELECT count(*)::int FROM complaints WHERE status='rejected') AS complaints_rejected,
+        (SELECT count(*)::int FROM leave_requests WHERE status='review') AS pending_leave_requests,
+        (SELECT count(*)::int FROM corrections WHERE status='review') AS pending_correction_requests,
+        (SELECT count(*)::int FROM adjustments WHERE status='review' AND NOT superseded) AS pending_adjustments`, [riyadhDay()]);
+      if (extra) for (const key of Object.keys(COUNT_TOKEN_MEANINGS)) {
+        const value = Number(extra[key]);
+        if (Number.isFinite(value)) out[key] = value;
+      }
+    } catch { /* extra tokens resolve to unavailable */ }
     return out;
   } catch { return null; }
 }
@@ -3565,6 +4380,32 @@ function grounded(reply: string, evidence: unknown, userMessage: string): boolea
     if (value === 0) allowed.add("12");
   }
   for (const length of arrayLengths(evidence)) allowed.add(String(length));
+  // Bounded derived arithmetic from evidence numbers is grounded:
+  // sums/differences («كام مشروع متوقف» = total − active), percentages
+  // (attendance rate), averages and day counts between evidence dates
+  // used to be rejected even when computed correctly, ending in a raw
+  // fallback summary.
+  const evidenceNumbers = [...new Set([...numbersIn(evidenceText), ...numbersIn(userMessage)]
+    .map(Number).filter(value => Number.isFinite(value) && Math.abs(value) < 1e9))].slice(0, 120);
+  const addDerived = (value: number) => {
+    if (!Number.isFinite(value)) return;
+    allowed.add(String(Math.round(value)));
+    allowed.add(String(Math.round(value * 10) / 10));
+    allowed.add(String(Math.round(value * 100) / 100));
+  };
+  for (const a of evidenceNumbers) {
+    for (const b of evidenceNumbers) {
+      addDerived(a + b); addDerived(a - b);
+      if (b !== 0) { addDerived(a / b * 100); addDerived((a + b) / 2); }
+    }
+  }
+  const evidenceDates = [...new Set((evidenceText + " " + userMessage + " " + riyadhDay())
+    .match(/20\d{2}-\d{2}-\d{2}/g) ?? [])].slice(0, 40);
+  for (const a of evidenceDates) {
+    for (const b of evidenceDates) {
+      addDerived(Math.abs((Date.parse(a) - Date.parse(b)) / 86_400_000));
+    }
+  }
   const longDigitRuns = normalizeDigits(evidenceText + " " + userMessage).match(/\d{7,}/g) ?? [];
   const numbersOk = numbersIn(reply).every(number =>
     allowed.has(number)
@@ -4398,15 +5239,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
     if (input.tool_name === "list_company_names") {
       const question = String((input.tool_args as any)?.question ?? "").slice(0, 500);
       const db = await store();
-      const answer = !deterministicAllowed(question) ? null
-        : await fetchGroupFollowUp(execute, question, [], locale).catch(() => null)
-          ?? await fetchGroupCounts(db, question, locale).catch(() => null)
-        ?? await fetchProjectEmployees(execute, question, [], locale).catch(() => null)
-        ?? await fetchAttendanceState(execute, question, [], locale).catch(() => null)
-        ?? await fetchPendingRequests(execute, question, locale).catch(() => null)
-        ?? await fetchVehicleFollowUp(execute, question, [], locale).catch(() => null)
-        ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null)
-        ?? await fetchDeterministicListFilter(execute, question, [], locale).catch(() => null);
+      const answer = await deterministicAnswer(db, execute, question, [], locale);
       return { tool_result: answer ? { reply: answer.reply } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "company_operation") {
@@ -4430,15 +5263,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
         return { tool_result: { ok: false, error: { code: "read_only" }, error_code: "read_only", guidance: "company_operation is GET only in voice. Use propose_operation for any change; the user confirms on screen." }, confirmation: null, audio: null, transcript: null };
       }
       const db = await store();
-      const deterministic = question && deterministicAllowed(question)
-        ? await fetchGroupFollowUp(execute, question, [], locale).catch(() => null)
-          ?? await fetchGroupCounts(db, question, locale).catch(() => null)
-          ?? await fetchProjectEmployees(execute, question, [], locale).catch(() => null)
-          ?? await fetchAttendanceState(execute, question, [], locale).catch(() => null)
-          ?? await fetchPendingRequests(execute, question, locale).catch(() => null)
-          ?? await fetchVehicleFollowUp(execute, question, [], locale).catch(() => null)
-          ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null)
-          ?? await fetchDeterministicListFilter(execute, question, [], locale).catch(() => null)
+      const deterministic = question
+        ? await deterministicAnswer(db, execute, question, [], locale)
         : null;
       if (deterministic) {
         return { tool_result: { ok: true, reply: deterministic.reply, guidance: "Speak this reply exactly and completely." }, confirmation: null, audio: null, transcript: null };
@@ -4700,15 +5526,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
   // Named-employee reports are answered deterministically day by day,
   // with no Gemini round at all; voice requests take the same path in
   // the tool loop below once the transcript is known.
-  const vehicleFollowUp = !input.audio && deterministicAllowed(message)
-    ? await fetchGroupFollowUp(execute, message, historyItems, locale).catch(() => null)
-      ?? await fetchGroupCounts(db, message, locale).catch(() => null)
-      ?? await fetchProjectEmployees(execute, message, historyItems, locale).catch(() => null)
-      ?? await fetchAttendanceState(execute, message, historyItems, locale).catch(() => null)
-      ?? await fetchPendingRequests(execute, message, locale).catch(() => null)
-      ?? await fetchVehicleFollowUp(execute, message, historyItems, locale).catch(() => null)
-      ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
-      ?? await fetchDeterministicListFilter(execute, message, historyItems, locale).catch(() => null)
+  const vehicleFollowUp = !input.audio
+    ? await deterministicAnswer(db, execute, message, historyItems, locale)
     : null;
   if (vehicleFollowUp) {
     const evidence = [{ source: "deterministic", day: riyadhDay() }];
@@ -4758,6 +5577,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       : { role: "user", parts: [{ text: input.quote ? `[${locale === "ar" ? "رداً على" : "Replying to"}: "${input.quote}"]\n${message}` : message }] },
   ];
   const readResults: Array<{ op: Operation; data: unknown }> = [];
+  let forcedFetch = false;
+  const companyQuestion = /(موظف|حضور|انصراف|تأخير|غياب|مشروع|مشاريع|سيار|عربي|شكاو|طلبات|إجازة|اجازة|راتب|رواتب|عقد|عقود|قسم|أقسام|جنسية|جنسيات|مسمى|مسميات|إشعار|اشعار|تقرير|مسير|تأمين|زيت|employee|attendance|project|vehicle|complaint|request|leave|salary|contract|department|nationality|report|payroll)/i;
   let fullListReply: string | null = null;
   let fullListLastLabel = "";
   let fullListPdf: { query: Record<string, string>; title: string; file_name: string } | null = null;
@@ -4770,7 +5591,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
   const catalogText = () => catalogFor();
 
   geminiKeys();
-  for (let round = 0; round < 3 && !final && deadline - Date.now() > 3_000; round++) {
+  for (let round = 0; round < 4 && !final && deadline - Date.now() > 3_000; round++) {
     timing.rounds = round + 1;
     const geminiStartedAt = Date.now();
     let result: GeminiResult;
@@ -4823,14 +5644,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
           evidence: [{ source: "reports", kind: spokenReport?.kind, from: spokenReport?.from, to: spokenReport?.to, total: spokenReportResult.total }] };
         calls.length = 0;
       }
-      const spokenFollowUp = final ? null : await fetchGroupFollowUp(execute, transcript, historyItems, locale).catch(() => null)
-        ?? await fetchGroupCounts(db, transcript, locale).catch(() => null)
-        ?? await fetchProjectEmployees(execute, transcript, historyItems, locale).catch(() => null)
-        ?? await fetchAttendanceState(execute, transcript, historyItems, locale).catch(() => null)
-        ?? await fetchPendingRequests(execute, transcript, locale).catch(() => null)
-        ?? await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null)
-        ?? await fetchComplaintsAnswer(execute, transcript, locale).catch(() => null)
-        ?? await fetchDeterministicListFilter(execute, transcript, historyItems, locale).catch(() => null);
+      const spokenFollowUp = final ? null
+        : await deterministicAnswer(db, execute, transcript, historyItems, locale);
       if (spokenFollowUp) {
         final = { reply: spokenFollowUp.reply, confirmation: null, pdf: null,
           evidence: [{ source: "deterministic", day: riyadhDay() }] };
@@ -4843,13 +5658,29 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
 
     for (const call of calls.slice(0, 4)) {
       const args = (call.args ?? {}) as Record<string, unknown>;
-      if (call.name === "refuse_out_of_scope") {
+      if (call.name === "refuse_out_of_scope" && !forcedFetch && !readResults.length
+          && companyQuestion.test(message) && round < 3) {
+        // A legitimate company question must be fetched, not refused /
+        // greeted / clarified away with no data read.
+        forcedFetch = true;
+        responses.push({ functionResponse: { name: call.name, response: { ok: false,
+          guidance: "This is a company-data question. Fetch it now with company_operation using the catalog (or a count token), then finish_answer from the result. Do not refuse, greet, or ask for clarification instead of fetching." } } });
+        continue;
+      } else if (call.name === "refuse_out_of_scope") {
         final = {
           reply: locale === "ar"
             ? "أنا بيوند بوت، أقدر أساعدك في بيانات الشركة ونظام الحضور بس. تحب تعرف مين اتأخر النهارده؟"
             : "I am Beyond Bot. I can only help with company data and this attendance system. Would you like today's late employees?",
           confirmation: null, pdf: null,
         };
+      } else if (call.name === "company_help" && !forcedFetch && !readResults.length
+          && companyQuestion.test(message) && round < 3) {
+        // A legitimate company question must be fetched, not refused /
+        // greeted / clarified away with no data read.
+        forcedFetch = true;
+        responses.push({ functionResponse: { name: call.name, response: { ok: false,
+          guidance: "This is a company-data question. Fetch it now with company_operation using the catalog (or a count token), then finish_answer from the result. Do not refuse, greet, or ask for clarification instead of fetching." } } });
+        continue;
       } else if (call.name === "company_help") {
         final = {
           reply: locale === "ar"
@@ -4857,6 +5688,14 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
             : "Hello, I am Beyond Bot. I can review attendance, reports, employees, projects, vehicles and requests, and execute existing system operations after your confirmation.",
           confirmation: null, pdf: null,
         };
+      } else if (call.name === "ask_clarification" && !forcedFetch && !readResults.length
+          && companyQuestion.test(message) && round < 3) {
+        // A legitimate company question must be fetched, not refused /
+        // greeted / clarified away with no data read.
+        forcedFetch = true;
+        responses.push({ functionResponse: { name: call.name, response: { ok: false,
+          guidance: "This is a company-data question. Fetch it now with company_operation using the catalog (or a count token), then finish_answer from the result. Do not refuse, greet, or ask for clarification instead of fetching." } } });
+        continue;
       } else if (call.name === "ask_clarification") {
         final = {
           reply: humanizeReply(String(args.question ?? "").slice(0, 600), locale),
@@ -4866,12 +5705,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       } else if (call.name === "export_report_pdf" && !/(تقرير|report|pdf)/i.test(message)) {
         // Names asked in text are answered in text, complete; a PDF is
         // only for an explicit report request, never a substitute.
-        const deterministic = await fetchGroupFollowUp(execute, message, historyItems, locale).catch(() => null)
-          ?? await fetchProjectEmployees(execute, message, historyItems, locale).catch(() => null)
-          ?? await fetchAttendanceState(execute, message, historyItems, locale).catch(() => null)
-          ?? await fetchPendingRequests(execute, message, locale).catch(() => null)
-          ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
-          ?? await fetchDeterministicListFilter(execute, message, historyItems, locale).catch(() => null);
+        const deterministic = await deterministicAnswer(db, execute, message, historyItems, locale);
         final = { reply: deterministic?.reply ?? await groupFollowUpReply(execute, message, historyItems, locale)
           ?? (readResults.length ? summarizeResults(readResults, locale)
           : (locale === "ar" ? "قولّي عاوز أسماء مين بالضبط وأذكرهم لك كلهم هنا." : "Tell me exactly whose names you want and I will list them all here.")),
@@ -4902,6 +5736,15 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
           pdf: { query, title: String(args.summary ?? "Beyond Attendance").slice(0, 160), file_name: `Beyond-Attendance-${riyadhDay()}.pdf` },
         };
         }
+      } else if (call.name === "finish_answer" && !forcedFetch && !readResults.length
+          && !fullListReply && companyQuestion.test(message)
+          && !/\{[a-z_]+\}/.test(String(args.reply ?? ""))
+          && !detectEmployeeReport(message, historyItems)
+          && !detectListFilter(message, historyItems) && round < 3) {
+        forcedFetch = true;
+        responses.push({ functionResponse: { name: call.name, response: { ok: false,
+          guidance: "No company data was fetched yet. Call company_operation with a catalog GET path now, then finish_answer from its result. Never answer company facts from memory." } } });
+        continue;
       } else if (call.name === "finish_answer") {
         const pendingReport = deterministicAllowed(message) ? detectEmployeeReport(message, historyItems) : null;
         if (pendingReport && !fullListReply) {

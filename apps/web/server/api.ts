@@ -157,7 +157,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if((section==="leaves" || section==="complaints") && id && get && (!action || action==="file")){
     if(section==="leaves"&&!action)admin(a);
     const table=section==="leaves"?"leave_requests":"complaints";
-    const file=await one(db,`SELECT attachment_name,attachment_type,attachment_data FROM ${table} WHERE id=$1 AND (user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
+    const fields=section==="leaves"
+      ? "l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.status,l.response,l.created_at,l.reviewed_at"
+      : "l.id,l.user_id,u.name,l.subject,l.message,l.status,l.response,l.created_at,l.reviewed_at";
+    const file=await one(db,`SELECT ${fields},l.attachment_name,l.attachment_type,l.attachment_data FROM ${table} l JOIN users u ON u.id=l.user_id WHERE l.id=$1 AND (l.user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
     requireThat(file,404,"not_found");
     if(!file.attachment_data && !action)return ok(file);
     if(action)return serveAttachment(file.attachment_data,file.attachment_type,file.attachment_name,req);
@@ -235,6 +238,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(get && !id) {
       const all=isAdmin(a) && url.searchParams.get("all")==="1";
       return ok(await projects(db,all));
+    }
+    if(get && id){
+      const project=await one(db,"SELECT * FROM projects WHERE id=$1 AND deleted_at IS NULL AND (active OR $2)",[idCheck(id),isAdmin(a)]);
+      requireThat(project,404,"not_found");return ok(project);
     }
     if(id && del){admin(a);const removed=await one(db,"UPDATE projects SET deleted_at=now(),active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",[idCheck(id)]);requireThat(removed,404,"not_found");await audit(db,a.id,"project_deleted",id);return ok();}
     if((post&&!id)||(patch&&id)) return ok(await saveProject(db,a,body,id?idCheck(id):undefined));
@@ -318,7 +325,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       const file=await one(db,"SELECT contract_file_name file_name,contract_file_type file_type,contract_file_data file_data FROM users WHERE id=$1 AND deleted_at IS NULL",[id]);
       requireThat(file?.file_data,404,"not_found");return ok(file);
     }
-    if(id && !action && get){const u=await one(db,"SELECT "+employeeFields+" FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
+    if(id && !action && get){const u=await one(db,"SELECT "+employeeFields+",allow_multiple_devices FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
     if(action==="devices" && get)return ok(await devices(db,a,idCheck(id)));
     if(["revoke","unbind"].includes(action) && post) {
       await protectTarget(db,a,idCheck(id));
@@ -346,7 +353,9 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok(await history(db,a,url));
   }
   if(section==="events" && id && !action && get) {
-    const event=await one(db,"SELECT status,reason FROM events WHERE id=$1 AND user_id=$2",[idCheck(id),a.id]);
+    const event=await one(db,`SELECT e.id,e.user_id,u.name,e.kind,e.status,e.reason,e.client_at,e.received_at,e.offline,e.accuracy,p.name project,e.distance,e.review_note
+      FROM events e JOIN users u ON u.id=e.user_id LEFT JOIN projects p ON p.id=e.project_id
+      WHERE e.id=$1 AND (e.user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
     requireThat(event,404,"not_found");return ok(event);
   }
   if(route==="events" && get) {
@@ -366,6 +375,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const all=isAdmin(a)&&url.searchParams.get("all")==="1";
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.work_day::text,c.requested_in,c.requested_out,c.reason,c.status,c.response FROM corrections c
       JOIN users u ON u.id=c.user_id ${all?"":"WHERE u.id=$1"} ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
+  }
+  if(section==="corrections" && id && !action && get){
+    const row=await one(db,`SELECT c.id,c.user_id,u.name,c.work_day::text,c.requested_in,c.requested_out,c.reason,c.status,c.response,c.created_at
+      FROM corrections c JOIN users u ON u.id=c.user_id WHERE c.id=$1 AND (c.user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
+    requireThat(row,404,"not_found");return ok(row);
   }
   if(section==="corrections" && action==="review" && post){
     const r=review.parse(body);
