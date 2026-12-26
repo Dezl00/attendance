@@ -166,26 +166,34 @@ function geminiKey(): string {
   return key as string;
 }
 
-const DEFAULT_MODEL = "gemini-2.5-flash";
-const FALLBACK_MODEL = "gemini-2.5-flash-lite";
+// Google closed the 2.5 family to new users (live 404 on 2026-12-26:
+// "use models/gemini-3.5-flash-lite"). The fallback is the other stable
+// Flash-Lite on Google's current models page, gemini-3.1-flash-lite.
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+const FALLBACK_MODEL = "gemini-3.1-flash-lite";
+const DEFAULT_TTS_MODEL = "gemini-3.8-flash-lite-tts";
+const FALLBACK_TTS_MODEL = "gemini-3.8-flash-tts";
 const CALL_TIMEOUT_MS = 18_000;
 const REQUEST_BUDGET_MS = 42_000;
 
-// Thinking budgets differ per model family: gemini-2.5-flash accepts 0
-// (thinking off), gemini-2.5-flash-lite requires at least 512, and
-// gemini-2.5-pro at least 128. Sending 0 to the fallback model is rejected
-// with HTTP 400, so normalize per model instead of trusting the payload.
+// Gemini 3 models do not take the 2.5-style thinkingBudget the payloads
+// carry, so strip thinkingConfig for them (and any unknown family) instead
+// of risking a rejected request. Only an env-overridden 2.5 model keeps a
+// normalized budget: flash accepts 0, flash-lite needs at least 512, pro 128.
 function payloadForModel(model: string, payload: unknown): unknown {
   if (!payload || typeof payload !== "object") return payload;
   const body = payload as Record<string, any>;
   const config = body.generationConfig;
   if (!config?.thinkingConfig) return payload;
   const budget = Number(config.thinkingConfig.thinkingBudget ?? 0);
-  let normalized: number | null = budget;
-  if (model.includes("flash-lite")) normalized = Math.max(512, budget);
-  else if (model.includes("pro")) normalized = Math.max(128, budget);
-  else if (!model.includes("flash")) normalized = null;
-  if (normalized === budget) return payload;
+  let normalized: number | null = null;
+  if (model.startsWith("gemini-2.5")) {
+    normalized = budget;
+    if (model.includes("flash-lite")) normalized = Math.max(512, budget);
+    else if (model.includes("pro")) normalized = Math.max(128, budget);
+    else if (!model.includes("flash")) normalized = null;
+  }
+  if (normalized === budget && normalized != null) return payload;
   const generationConfig = { ...config };
   if (normalized == null) delete generationConfig.thinkingConfig;
   else generationConfig.thinkingConfig = { ...config.thinkingConfig, thinkingBudget: normalized };
@@ -289,7 +297,7 @@ async function speak(text: string, locale: string, deadline = Date.now() + 20_00
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
     },
   };
-  for (const model of [process.env.GEMINI_TTS_MODEL?.trim() || "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]) {
+  for (const model of [...new Set([process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL, FALLBACK_TTS_MODEL])]) {
     try {
       if (deadline - Date.now() < 3_000) break;
       const data = await gemini(model, payload, Math.min(12_000, deadline - Date.now()));
