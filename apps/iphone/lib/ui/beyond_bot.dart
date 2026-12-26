@@ -175,6 +175,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   static final Map<String, List<_BotMessage>> _cachedMessages = {};
   static final Map<String, bool> _cachedHasMore = {};
   static final Map<String, int> _cachedTotal = {};
+  // History list cache: reopening the sheet shows rows instantly from
+  // here and refreshes in the background instead of reloading (and
+  // showing a loader) every single time.
+  static List<Map<String, dynamic>>? _cachedHistoryRows;
+  static int _cachedHistoryTotal = 0;
+  static bool _cachedHistoryHasMore = false;
   Timer? _revealTimer;
   int _revealingIndex = -1;
 
@@ -583,13 +589,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   // Fixed slot reserved from the first frame, so the welcome never
   // jumps when the bar data arrives. Reference: 11px label + 6 gap +
-  // 48 bar = 65, plus 16 section gap handled by the column.
+  // 56 bar = 73, plus 16 section gap handled by the column.
   Widget _lastConversationSlot() {
     if (_messages.isNotEmpty || _conversationId != null) {
       return const SizedBox.shrink();
     }
     return SizedBox(
-        height: 65, child: _showLastBar ? _lastConversationBar() : null);
+        height: 73, child: _showLastBar ? _lastConversationBar() : null);
   }
 
   Widget _lastConversationBar() {
@@ -606,7 +612,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       ),
       const SizedBox(height: 6),
       SizedBox(
-        height: 48,
+        height: 56,
         child: Material(
           color: dark
               ? const Color(0x14ffffff)
@@ -2051,8 +2057,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     ];
     return Semantics(
       label: _s('جاري تحميل الرسائل', 'Loading messages'),
-      child: _SkeletonPulse(
-        builder: (alpha) => ListView(
+      child: _SkeletonShimmer(
+        builder: (t) => ListView(
           physics: const NeverScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
           children: [
@@ -2072,7 +2078,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                             : (dark
                                 ? scheme.surfaceContainerHighest
                                 : const Color(0xfff1f5f9)))
-                        .withValues(alpha: mine ? alpha + 0.10 : alpha + 0.35),
+                        .withValues(alpha: mine ? 0.16 : 0.55),
                     borderRadius: mine
                         ? const BorderRadiusDirectional.only(
                             topStart: Radius.circular(6),
@@ -2091,14 +2097,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                           widthFactor: line == lines - 1 && lines > 1
                               ? 0.55
                               : 1,
-                          child: Container(
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: (mine ? Colors.white : _refMuted)
-                                  .withValues(alpha: alpha),
-                              borderRadius: BorderRadius.circular(5),
-                            ),
-                          ),
+                          child: _shimmerBlock(context, t,
+                              height: 10, radius: 5),
                         ),
                       ],
                     ],
@@ -2151,6 +2151,40 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
   }
 
+  // Soft gray shimmer skeleton for the history list, same language as
+  // the reports skeleton (1800ms sweep, light gradient).
+  Widget _historySkeleton() {
+    return Semantics(
+      label: _s('جاري تحميل السجل', 'Loading history'),
+      child: _SkeletonShimmer(
+        builder: (t) => ListView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          children: [
+            for (var i = 0; i < 6; i++)
+              Container(
+                constraints: const BoxConstraints(minHeight: 66),
+                padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 14, 10),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _shimmerBlock(context, t,
+                          height: 12, width: 150 - (i % 3) * 28, radius: 6),
+                      const SizedBox(height: 8),
+                      _shimmerBlock(context, t,
+                          height: 10, width: 210 - (i % 2) * 45, radius: 5),
+                      const SizedBox(height: 8),
+                      _shimmerBlock(context, t,
+                          height: 9, width: 64, radius: 5),
+                    ]),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _openHistory() async {
     final scheme = Theme.of(context).colorScheme;
     await showModalBottomSheet<void>(
@@ -2160,10 +2194,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       builder: (sheetContext) {
         final searchController = TextEditingController();
         Timer? debounce;
-        var rows = <Map<String, dynamic>>[];
-        var total = 0;
-        var hasMore = false;
-        var loading = true;
+        var rows = _cachedHistoryRows ?? <Map<String, dynamic>>[];
+        var total = _cachedHistoryTotal;
+        var hasMore = _cachedHistoryHasMore;
+        var loading = _cachedHistoryRows == null;
         var loadingMore = false;
         var failed = false;
         var query = '';
@@ -2171,8 +2205,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         return StatefulBuilder(builder: (context, setSheetState) {
           Future<void> load({bool reset = true}) async {
             if (reset) {
+              // Cached rows stay on screen; refresh runs behind them.
               setSheetState(() {
-                loading = true;
+                loading = rows.isEmpty;
                 failed = false;
               });
             } else {
@@ -2200,6 +2235,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 loading = false;
                 loadingMore = false;
               });
+              if (query.isEmpty) {
+                _cachedHistoryRows = rows;
+                _cachedHistoryTotal = total;
+                _cachedHistoryHasMore = hasMore;
+              }
             } catch (_) {
               if (!sheetContext.mounted) return;
               setSheetState(() {
@@ -2325,34 +2365,92 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           }
           if (hasMore) entries.add('__more__');
 
+          Future<void> rowMenu(Map<String, dynamic> row) async {
+            final pinned = row['pinned'] == true;
+            final dark = Theme.of(context).brightness == Brightness.dark;
+            final choice = await showModalBottomSheet<String>(
+              context: sheetContext,
+              showDragHandle: true,
+              builder: (menuContext) => SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 2, 18, 18),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Material(
+                          color: dark
+                              ? const Color(0xff1c2029)
+                              : const Color(0xfff4f6fa),
+                          borderRadius: BorderRadius.circular(18),
+                          child: Column(children: [
+                            ListTile(
+                              minTileHeight: 56,
+                              leading: Icon(
+                                  pinned
+                                      ? Icons.push_pin_rounded
+                                      : Icons.push_pin_outlined,
+                                  color: _refBlue),
+                              title: Text(pinned
+                                  ? t(context, 'Unpin')
+                                  : t(context, 'Pin to top')),
+                              onTap: () =>
+                                  Navigator.pop(menuContext, 'pin'),
+                            ),
+                            Divider(
+                                height: 1,
+                                indent: 56,
+                                color: _refBorder(context)),
+                            ListTile(
+                              minTileHeight: 56,
+                              leading: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  color: Color(0xffa8322d)),
+                              title: Text(t(context, 'Delete conversation'),
+                                  style: const TextStyle(
+                                      color: Color(0xffa8322d))),
+                              onTap: () =>
+                                  Navigator.pop(menuContext, 'delete'),
+                            ),
+                          ]),
+                        ),
+                      ]),
+                ),
+              ),
+            );
+            if (choice == 'pin') await togglePin(row);
+            if (choice == 'delete') await deleteRow(row);
+          }
+
           Widget historyRow(Map<String, dynamic> row) {
             final id = row['id']?.toString() ?? '';
             final title = (row['title']?.toString() ?? '').trim();
             final last = (row['last_message']?.toString() ?? '').trim();
             final pinned = row['pinned'] == true;
             final dark = Theme.of(context).brightness == Brightness.dark;
-            return Container(
-              constraints: const BoxConstraints(minHeight: 66),
-              padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 0, 4),
-              decoration: BoxDecoration(
-                color: pinned
-                    ? (dark
-                        ? const Color(0x14ffffff)
-                        : const Color(0x0d4e586c))
-                    : Colors.transparent,
+            return Material(
+              color: pinned
+                  ? (dark
+                      ? const Color(0x14ffffff)
+                      : const Color(0x0d4e586c))
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(15),
+              child: InkWell(
                 borderRadius: BorderRadius.circular(15),
-              ),
-              child: Row(children: [
-                Expanded(
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.pop(sheetContext);
-                      _loadConversation(id);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _loadConversation(id);
+                },
+                onLongPress: () => rowMenu(row),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 66),
+                  padding:
+                      const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 8),
+                  child: Row(children: [
+                    Expanded(
                       child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(
                                 title.isEmpty
@@ -2382,31 +2480,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                         : const Color(0xff5b6477))),
                           ]),
                     ),
-                  ),
+                    if (pinned) ...[
+                      const SizedBox(width: 8),
+                      const Icon(Icons.push_pin_rounded,
+                          size: 16, color: _refBlue),
+                    ],
+                  ]),
                 ),
-                IconButton(
-                  tooltip: pinned
-                      ? t(context, 'Unpin')
-                      : t(context, 'Pin to top'),
-                  icon: Icon(
-                      pinned
-                          ? Icons.push_pin_rounded
-                          : Icons.push_pin_outlined,
-                      size: 18,
-                      color: pinned ? _refBlue : _refSub(context)),
-                  style: IconButton.styleFrom(
-                      minimumSize: const Size(44, 44)),
-                  onPressed: () => togglePin(row),
-                ),
-                IconButton(
-                  tooltip: t(context, 'Delete conversation'),
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      size: 18, color: Color(0xffa8322d)),
-                  style: IconButton.styleFrom(
-                      minimumSize: const Size(44, 44)),
-                  onPressed: () => deleteRow(row),
-                ),
-              ]),
+              ),
             );
           }
 
@@ -2510,6 +2591,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                           debounce =
                               Timer(const Duration(milliseconds: 350), () {
                             query = value.trim();
+                            if (query.isNotEmpty) {
+                              setSheetState(() {
+                                rows = [];
+                                loading = true;
+                              });
+                            } else if (_cachedHistoryRows != null) {
+                              setSheetState(() {
+                                rows = _cachedHistoryRows!;
+                                total = _cachedHistoryTotal;
+                                hasMore = _cachedHistoryHasMore;
+                                loading = false;
+                              });
+                            }
                             if (sheetContext.mounted) load();
                           });
                         },
@@ -2530,7 +2624,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     SizedBox(
                       height: MediaQuery.sizeOf(sheetContext).height * 0.55,
                       child: loading
-                          ? const Center(child: _TypingBubble())
+                          ? _historySkeleton()
                           : failed
                               ? Center(
                                   child: Text(
@@ -2718,15 +2812,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     color: _refBlue)),
             // No gap before the rows (Mohamed: remove it entirely).
             // Rows touch both screen edges: cancel the 18px page padding.
-            OverflowBox(
-              maxWidth: MediaQuery.sizeOf(context).width,
-              child: SizedBox(
-                width: MediaQuery.sizeOf(context).width,
-                child: Column(children: [
-                  _MarqueeRow(chips: rowA, seconds: 24),
-                  const SizedBox(height: 8),
-                  _MarqueeRow(chips: rowB, seconds: 28, reverse: true),
-                ]),
+            SizedBox(
+              height: 88,
+              child: OverflowBox(
+                maxWidth: MediaQuery.sizeOf(context).width,
+                maxHeight: 88,
+                child: SizedBox(
+                  width: MediaQuery.sizeOf(context).width,
+                  height: 88,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    _MarqueeRow(chips: rowA, seconds: 24),
+                    const SizedBox(height: 8),
+                    _MarqueeRow(chips: rowB, seconds: 28, reverse: true),
+                  ]),
+                ),
               ),
             ),
           ]),
@@ -3474,20 +3573,21 @@ class _MicPainter extends CustomPainter {
   bool shouldRepaint(_MicPainter old) => old.color != color;
 }
 
-/// Light opacity pulse for the skeleton bubbles; static when the
-/// system asks for reduced motion.
-class _SkeletonPulse extends StatefulWidget {
-  const _SkeletonPulse({required this.builder});
-  final Widget Function(double alpha) builder;
+/// Soft gray shimmer for skeleton cards, same language as the reports
+/// skeleton: 1800ms sweep with a light gradient, static under reduced
+/// motion. The builder receives the sweep position 0..1.
+class _SkeletonShimmer extends StatefulWidget {
+  const _SkeletonShimmer({required this.builder});
+  final Widget Function(double t) builder;
   @override
-  State<_SkeletonPulse> createState() => _SkeletonPulseState();
+  State<_SkeletonShimmer> createState() => _SkeletonShimmerState();
 }
 
-class _SkeletonPulseState extends State<_SkeletonPulse>
+class _SkeletonShimmerState extends State<_SkeletonShimmer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1100))
-    ..repeat(reverse: true);
+      vsync: this, duration: const Duration(milliseconds: 1800))
+    ..repeat();
 
   @override
   void dispose() {
@@ -3498,14 +3598,50 @@ class _SkeletonPulseState extends State<_SkeletonPulse>
   @override
   Widget build(BuildContext context) {
     if (MediaQuery.disableAnimationsOf(context)) {
-      return widget.builder(0.28);
+      return widget.builder(0.5);
     }
     return AnimatedBuilder(
       animation: _controller,
-      builder: (context, _) =>
-          widget.builder(0.18 + 0.20 * _controller.value),
+      builder: (context, _) => widget.builder(_controller.value),
     );
   }
+}
+
+/// One shimmering gray block (reports skeleton palette): a soft base
+/// with a lighter band sweeping across, light gradient, no hard pulse.
+Widget _shimmerBlock(BuildContext context, double t,
+    {required double height, double? width, double radius = 6}) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  final base = dark ? const Color(0xff20242e) : const Color(0xffe9edf3);
+  final highlight = dark ? const Color(0xff2b303c) : const Color(0xfff7f9fc);
+  return SizedBox(
+    width: width,
+    height: height,
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final w = constraints.maxWidth.isFinite ? constraints.maxWidth : 200.0;
+        return Stack(fit: StackFit.expand, children: [
+          ColoredBox(color: base),
+          Positioned(
+            left: (w + 90) * t - 90,
+            top: 0,
+            bottom: 0,
+            width: 90,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [base, highlight, base],
+                ),
+              ),
+            ),
+          ),
+        ]);
+      }),
+    ),
+  );
 }
 
 /// Reference suggestion marquee: chips slide continuously (24s / 28s
@@ -3566,41 +3702,39 @@ class _MarqueeRowState extends State<_MarqueeRow>
             ],
           ],
         );
-    // Deterministic full-bleed marquee: a clipped stack with the doubled
-    // row positioned explicitly. The previous nested OverflowBoxes in an
-    // RTL tree could slide both rows completely off screen, leaving the
-    // welcome blank under the title. Layout is forced LTR (chip text
-    // still renders Arabic correctly) so the offset math is physical:
-    // dx stays within [-halfWidth, 0] and the second copy always covers
-    // the viewport, so a row can never disappear.
+    // Simple guaranteed mechanism (build 66 rows never appeared): the
+    // doubled row is laid out at its true intrinsic width inside an
+    // OverflowBox with infinite max width, then shifted with a plain
+    // Transform and clipped to the row. The previous Stack/Positioned
+    // version constrained the row to (viewport - dx), so it was
+    // measured squeezed and slid out of the clip area, leaving the
+    // welcome blank under the title. Here dx stays within
+    // [-halfWidth, 0], the second copy always covers the viewport,
+    // and before the first measure dx is 0 so chips show immediately.
     return SizedBox(
       height: 40,
-      width: MediaQuery.sizeOf(context).width,
       child: ClipRect(
         child: AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
-            final viewport = MediaQuery.sizeOf(context).width;
             final t = reduced ? 0.0 : _controller.value;
-            final dx = (_halfWidth <= viewport)
+            final dx = _halfWidth <= 0
                 ? 0.0
                 : (widget.reverse ? -(1 - t) : -t) * _halfWidth;
-            return Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned(
-                  left: dx,
-                  top: 0,
-                  height: 40,
-                  child: Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      copy(key: _rowKey),
-                      copy(),
-                    ]),
-                  ),
+            return Transform.translate(
+              offset: Offset(dx, 0),
+              child: OverflowBox(
+                alignment: Alignment.centerLeft,
+                maxWidth: double.infinity,
+                maxHeight: 40,
+                child: Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    copy(key: _rowKey),
+                    copy(),
+                  ]),
                 ),
-              ],
+              ),
             );
           },
         ),
