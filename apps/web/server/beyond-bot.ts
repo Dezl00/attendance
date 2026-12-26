@@ -2674,17 +2674,23 @@ function liveSetup(locale: string, settings: BotSettings) {
         summary: { type: "STRING", description: "Short Arabic summary shown on the confirmation card" },
       }, required: ["method", "path", "summary"] } },
     ] }],
-    realtimeInputConfig: { automaticActivityDetection: {
-      // 600ms cut him off mid-sentence (any natural pause ended the
-      // turn, then his continuation interrupted the reply). He asked:
-      // listen, reply 1s after he stops, never cut him. LOW end
-      // sensitivity + 1000ms silence; LOW start sensitivity so the
-      // speaker's own echo does not barge in on the reply.
-      startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
-      endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
-      silenceDurationMs: 1000,
-      prefixPaddingMs: 300,
-    } },
+    realtimeInputConfig: {
+      // NO_INTERRUPTION (documented ActivityHandling enum): the reply
+      // is never cut by detected activity, so even faint speaker echo
+      // or room noise cannot silence it mid-answer. He asked: listen,
+      // reply 1s after he stops, and finish without stopping.
+      activityHandling: "NO_INTERRUPTION",
+      automaticActivityDetection: {
+        // 600ms cut him off mid-sentence (any natural pause ended the
+        // turn, then his continuation interrupted the reply). LOW end
+        // sensitivity + 1000ms silence; LOW start sensitivity so faint
+        // sounds do not register as speech easily.
+        startOfSpeechSensitivity: "START_SENSITIVITY_LOW",
+        endOfSpeechSensitivity: "END_SENSITIVITY_LOW",
+        silenceDurationMs: 1000,
+        prefixPaddingMs: 300,
+      },
+    },
     inputAudioTranscription: {},
     outputAudioTranscription: {},
     sessionResumption: {},
