@@ -622,7 +622,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
 type EmployeeReportRequest = {
   kind: "monthly" | "daily" | "weekly" | "range";
   from: string; to: string; nameQuery: string; offset: number;
-  titleAr: string; titleEn: string;
+  titleAr: string; titleEn: string; pdf?: boolean; pronoun?: boolean;
 };
 const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
   [/يناير|january/i, 1, "يناير", "January"], [/فبراير|february/i, 2, "فبراير", "February"],
@@ -633,7 +633,7 @@ const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
   [/نوفمبر|november/i, 11, "نوفمبر", "November"], [/ديسمبر|december/i, 12, "ديسمبر", "December"],
 ];
 const REPORT_STOPWORDS = new Set(("عاوز عايز اريد أريد هات جيب اعرض أعرض وريني وريّني تقرير تقارير حضور انصراف شهري الشهري شهر الشهر يومي اليومي اسبوعي الأسبوعي الاسبوعي موظف الموظف لموظف للموظف عن في بتاع آخر اخر كامل كله كل الايام الأيام ايام أيام تفاصيل مفصل لو سمحت يا بوت بيوند النهارده النهاردة اليوم امبارح أمس الماضي اللي فات الحالي ده هذا من الى إلى لحد حتى مشروع المشروع كام عدد " +
-  "report reports monthly daily weekly employee attendance for of the last this month today yesterday full details show give me please").split(/\s+/));
+  "report reports monthly daily weekly employee attendance for of the last this month today yesterday full details show give me please ليه له لها ليها ليهم pdf بي دي اف ملف").split(/\s+/));
 function normalizeName(text: string): string {
   return normalizeArabicText(text);
 }
@@ -680,10 +680,14 @@ function detectEmployeeReport(message: string, history: Array<{ role: string; te
   if (!/(تقرير|report)/i.test(message)) return null;
   const dates = reportDatesIn(message);
   const nameQuery = reportNameQuery(message);
-  if (!nameQuery) return null;
+  // «عاوز تقرير شهري ليه PDF»: ليه is a pronoun for the last employee
+  // mentioned, never a name; it once resolved to a nonexistent employee.
+  const pronoun = /(^|\s)(ليه|له|لها|ليها|ليهم)(\s|$)|\bfor (him|her)\b/i.test(message);
+  const pdf = true; // «اما اقول تقرير علطول يصدر Pdf مع المدة اللي هقولهاله»
+  if (!nameQuery && !pronoun) return null;
   if (dates.length >= 2 || /(من|from).+(إلى|الى|لحد|حتى|to)/i.test(message) && dates.length === 2) {
     const [from, to] = dates[0] <= dates[1] ? [dates[0], dates[1]] : [dates[1], dates[0]];
-    return { kind: "range", from, to, nameQuery, offset: 0, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report" };
+    return { kind: "range", from, to, nameQuery, offset: 0, pdf, pronoun, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report" };
   }
   if (/(شهري|الشهر|شهر|monthly|month)/i.test(message)) {
     const monthHit = REPORT_MONTHS.find(([re]) => re.test(message));
@@ -701,19 +705,19 @@ function detectEmployeeReport(message: string, history: Array<{ role: string; te
     const from = `${year}-${String(month).padStart(2, "0")}-01`;
     const to = iso(addDays(dateOf(month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`), -1));
     const label = REPORT_MONTHS[month - 1];
-    return { kind: "monthly", from, to, nameQuery, offset: 0,
+    return { kind: "monthly", from, to, nameQuery, offset: 0, pdf, pronoun,
       titleAr: `تقرير شهري ${label[2]} ${year}`, titleEn: `Monthly report ${label[3]} ${year}` };
   }
   if (/(اسبوعي|أسبوعي|الأسبوع|الاسبوع|آخر اسبوع|اخر أسبوع|weekly|last week)/i.test(message)) {
-    return { kind: "weekly", from: iso(addDays(dateOf(today), -6)), to: today, nameQuery, offset: 0,
+    return { kind: "weekly", from: iso(addDays(dateOf(today), -6)), to: today, nameQuery, offset: 0, pdf, pronoun,
       titleAr: "تقرير أسبوعي", titleEn: "Weekly report" };
   }
   const day = dates[0] ?? (/(امبارح|أمس|yesterday)/i.test(message) ? iso(addDays(dateOf(today), -1)) : today);
-  return { kind: "daily", from: day, to: day, nameQuery, offset: 0, titleAr: "تقرير يومي", titleEn: "Daily report" };
+  return { kind: "daily", from: day, to: day, nameQuery, offset: 0, pdf, pronoun, titleAr: "تقرير يومي", titleEn: "Daily report" };
 }
-async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportRequest, locale: string, employeeId = "") {
+async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportRequest, locale: string, employeeId = "", history: Array<{ role: string; text: string }> = []) {
   const ar = locale === "ar";
-  const ask = (reply: string) => ({ reply, lastLabel: "", total: 0,
+  const ask = (reply: string) => ({ reply, lastLabel: "", total: 0, pdf: null as null | { query: Record<string, string>; title: string; file_name: string },
     modelData: { report: request.kind, from: request.from, to: request.to, needs_clarification: true, shown_count: 0 } });
   const spanDays = Math.round((+dateOf(request.to) - +dateOf(request.from)) / 86400000) + 1;
   if (spanDays > 366) {
@@ -740,27 +744,41 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
       rows = [...rows, ...pageRows];
       if (pageRows.length < 80) break;
     }
+    if (request.pronoun && !request.nameQuery) {
+      // Resolve ليه/له/لها to the last employee named in the conversation:
+      // the employee whose full normalized name occurs latest in history.
+      const historyText = history.map(item => normalizeName(item.text)).join(" \n ");
+      const mentioned = rows.map(row => {
+        const name = normalizeName(String(row.name ?? ""));
+        return { row, at: name ? historyText.lastIndexOf(name) : -1 };
+      }).filter(item => item.at >= 0).sort((x, y) => y.at - x.at);
+      if (!mentioned.length) {
+        return ask(ar ? "قصدك تقرير مين؟ اكتبلي اسم الموظف."
+          : "Whose report do you mean? Please write the employee name.");
+      }
+      employee = mentioned[0].row;
+    }
     const query = normalizeName(request.nameQuery);
     const queryTokens = query.split(" ").filter(Boolean);
-    const scored = rows.map(row => {
+    const scored = employee ? [] : rows.map(row => {
       const name = normalizeName(String(row.name ?? ""));
       const nameTokens = name.split(" ").filter(Boolean);
       const exact = name === query;
       const allIn = queryTokens.length > 0 && queryTokens.every(token =>
-        nameTokens.some(nameToken => nameToken === token || nameToken.startsWith(token) || token.startsWith(nameToken)));
+        nameTokens.some(nameToken => nameToken === token || nameToken.startsWith(token) || token.startsWith(nameToken) || nameToken.includes(token) || token.includes(nameToken)));
       return { row, score: exact ? 3 : allIn ? 2 : name.includes(query) && query.length > 2 ? 1 : 0 };
     }).filter(item => item.score > 0).sort((x, y) => y.score - x.score);
     const best = scored.filter(item => item.score === scored[0]?.score);
-    if (!scored.length) {
+    if (!employee && !scored.length) {
       return ask(ar ? `ما لقيتش موظف بالاسم ده: «${request.nameQuery}». اكتبلي الاسم كامل زي ما هو في النظام.`
         : `I could not find an employee named "${request.nameQuery}". Please write the full name as registered.`);
     }
-    if (best.length > 1) {
+    if (!employee && best.length > 1) {
       const names = best.slice(0, 6).map((item, index) => `${index + 1}. ${String(item.row.name ?? "")}`).join("\n");
       return ask(ar ? `في أكتر من موظف ينطبق عليهم «${request.nameQuery}»، قصدك مين؟\n${names}`
         : `More than one employee matches "${request.nameQuery}". Which one?\n${names}`);
     }
-    employee = best[0].row;
+    if (!employee) employee = best[0].row;
   }
   const name = String(employee.name ?? request.nameQuery);
   // type=employee is the day-by-day detail; monthly/weekly types are
@@ -835,9 +853,15 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
     ? `\nالإجمالي: حاضر ${counts.present}، متأخر ${counts.late}، غائب ${counts.absent}، عطلة ${counts.off}، إجازة ${counts.leave}.`
     : `\nTotals: present ${counts.present}, late ${counts.late}, absent ${counts.absent}, days off ${counts.off}, leave ${counts.leave}.`;
   return {
-    reply: `${header}\n${batch.join("\n")}${totals}`,
+    reply: (request.pdf ? (ar ? "جهزت الـPDF. دوس عرض عشان تراجعه وتحفظه أو تشاركه.\n" : "The PDF is ready. Open it to preview, save, or share.\n") : "")
+      + `${header}\n${batch.join("\n")}${totals}`,
     lastLabel: batch[batch.length - 1] ?? "",
     total: lines.length,
+    pdf: request.pdf ? {
+      query: { type: "employee", employee: String(employee.id), from: request.from, to: request.to, format: "pdf", locale },
+      title: `${title} — ${name}`,
+      file_name: `Beyond-Attendance-${request.from}-${request.to}.pdf`,
+    } : null,
     modelData: { report: request.kind, employee: name, from: request.from, to: request.to,
       total_days: lines.length, shown_count: batch.length, batch_from: from, batch_to: to,
       has_more: hasMore, counts },
@@ -1224,7 +1248,7 @@ W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrat
   attendance: {
     keywords: /حضور|انصراف|تأخير|اتأخر|غياب|اجازة|إجازة|تصحيح|بصمة|تقرير|تقارير|دوام|attendance|late|absence|leave|correction|report|check.?in|check.?out|overtime|exception|adjustment|خصم|انذار|إنذار|إضافي/i,
     text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);corrections(?all=1,page);leaves(?all=1);leaves/{id};leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,page,size);saved-reports.
-W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. PDF of existing report: export_report_pdf with same reports query (no format). Employee report for a named employee (monthly/daily/weekly/range) must list every day: use type=employee with employee=uuid,from,to — never type=monthly/weekly, which are grouped summaries only.`,
+W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. ANY report request (monthly/daily/weekly/range, employee or general) must issue a PDF for the stated period: use export_report_pdf with the same reports query (no format), in addition to the detailed text. If the period is not stated, ask for it or state the default period you used in the reply. Employee report for a named employee (monthly/daily/weekly/range) must list every day: use type=employee with employee=uuid,from,to — never type=monthly/weekly, which are grouped summaries only.`,
   },
   vehicles: {
     keywords: /عربية|سيارة|سيارات|زيت|صيانة|عطل|حادث|لوحة|تامين|تأمين|vehicle|car|oil|maintenance|plate|insurance|mileage|عداد/i,
@@ -2097,7 +2121,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         [conversationId, a.id, label.slice(0, 80)]);
     }
     const userMessageId = await saveBotMessage(db, conversationId, "user", { text: label });
-    const final = { reply, confirmation: null, pdf: null };
+    const final = { reply, confirmation: null, pdf: fullListPdf };
     const replyMessageId = await saveBotMessage(db, conversationId, "model", final);
     console.info(`[beyond-bot] timing kind=quick_count total_ms=${Date.now() - startedAt} gemini_ms=0 rounds=0`);
     return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: null, voice_error: null, spoken_truncated: false, model_fallback: false, transcript: null, usage: await usageToday(db, a) };
@@ -2269,9 +2293,9 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const textReport = !input.audio ? detectEmployeeReport(message, historyItems) : null;
   if (textReport) {
     const toolStartedAt = Date.now();
-    const report = await fetchEmployeeReport(execute, textReport, locale);
+    const report = await fetchEmployeeReport(execute, textReport, locale, "", historyItems);
     timing.toolsMs = Date.now() - toolStartedAt;
-    const final = { reply: report.reply, confirmation: null, pdf: null };
+    const final = { reply: report.reply, confirmation: null, pdf: report.pdf };
     const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
     const speakStartedAt = Date.now();
     const spoken = input.speak
@@ -2299,6 +2323,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const readResults: Array<{ op: Operation; data: unknown }> = [];
   let fullListReply: string | null = null;
   let fullListLastLabel = "";
+  let fullListPdf: { query: Record<string, string>; title: string; file_name: string } | null = null;
   let final: any = null;
   let usedFallback = false;
   // Catalog narrowing uses the request plus recent history; a voice first
@@ -2380,6 +2405,13 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           options: Array.isArray(args.options) ? args.options.slice(0, 6).map(String) : [],
         };
       } else if (call.name === "export_report_pdf") {
+        const reportRequest = detectEmployeeReport(message, historyItems);
+        const report = reportRequest
+          ? await fetchEmployeeReport(execute, reportRequest, locale, "", historyItems).catch(() => null)
+          : null;
+        if (report?.pdf) {
+          final = { reply: report.reply, confirmation: null, pdf: report.pdf };
+        } else {
         const queryRaw = parseJsonObject(args.query_json);
         const query: Record<string, string> = {};
         for (const [key, value] of Object.entries(queryRaw).slice(0, 30)) {
@@ -2393,11 +2425,12 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           confirmation: null,
           pdf: { query, title: String(args.summary ?? "Beyond Attendance").slice(0, 160), file_name: `Beyond-Attendance-${riyadhDay()}.pdf` },
         };
+        }
       } else if (call.name === "finish_answer") {
         const pendingReport = detectEmployeeReport(message, historyItems);
         if (pendingReport && !fullListReply) {
-          const report = await fetchEmployeeReport(execute, pendingReport, locale).catch(() => null);
-          if (report) { fullListReply = report.reply; fullListLastLabel = report.lastLabel; }
+          const report = await fetchEmployeeReport(execute, pendingReport, locale, "", historyItems).catch(() => null);
+          if (report) { fullListReply = report.reply; fullListLastLabel = report.lastLabel; fullListPdf = report.pdf; }
         }
         const pendingFilter = detectListFilter(message, historyItems);
         if ((pendingFilter?.field || pendingFilter?.textField || pendingFilter?.unknown) && !fullListReply) {
@@ -2426,11 +2459,12 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         if (reportRequest) {
           const toolStartedAt = Date.now();
           const report = await fetchEmployeeReport(execute, reportRequest, locale,
-            String(op.query.employee ?? "")).catch(() => null);
+            String(op.query.employee ?? ""), historyItems).catch(() => null);
           timing.toolsMs += Date.now() - toolStartedAt;
           if (report) {
             fullListReply = report.reply;
             fullListLastLabel = report.lastLabel;
+            fullListPdf = report.pdf;
             readResults.push({ op, data: report.modelData });
             responses.push({ functionResponse: { name: call.name, response: { ok: true, status: 200, data: report.modelData, total_count: report.total, shown_count: report.modelData.shown_count ?? report.total } } });
           } else {
@@ -2438,8 +2472,30 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           }
         } else if (op.method === "GET") {
           const toolStartedAt = Date.now();
-          const result = await executeJson(execute, op);
+          // Name search is partial and word-order free: a raw q search
+          // once missed an employee typed partially in a different order.
+          // Scan every employee and match normalized name tokens instead.
+          let result = await executeJson(execute, op);
+          const nameSearch = op.path === "employees" && /[\u0600-\u06FFa-zA-Z]/.test(String(op.query.q ?? ""))
+            ? String(op.query.q) : "";
+          if (nameSearch) {
+            let allRows: Record<string, unknown>[] = [];
+            for (let page = 1; page <= 20; page++) {
+              const pageResult = await executeJson(execute,
+                { method: "GET", path: "employees", query: { view: "list", page: String(page) }, body: {}, summary: "" }).catch(() => null);
+              const pageRows = pageResult?.ok ? rowsOf(pageResult.data) : [];
+              allRows = [...allRows, ...pageRows];
+              if (pageRows.length < 80) break;
+            }
+            const matched = allRows.filter(row => arabicTextMatches(row.name, nameSearch));
+            if (matched.length) result = { ok: true, status: 200, data: matched };
+          }
           const listFilter = detectListFilter(message, historyItems);
+          if (result.ok && op.path === "reports" && /(تقرير|report)/i.test(message) && !fullListPdf) {
+            fullListPdf = { query: { ...op.query, format: "pdf", locale },
+              title: op.summary || (locale === "ar" ? "تقرير الحضور" : "Attendance report"),
+              file_name: `Beyond-Attendance-${riyadhDay()}.pdf` };
+          }
           const full = !result.ok ? null
             : listFilter
               ? await fetchFilteredList(execute, op, result.data, listFilter, message, historyItems, locale)
