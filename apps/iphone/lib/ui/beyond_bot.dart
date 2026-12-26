@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
@@ -60,6 +61,9 @@ class _BotMessage {
   final String quote;
   bool handled = false;
   bool modelFallback = false;
+  // A text message whose send failed stays in the chat marked
+  // not-sent with a retry, instead of looking delivered.
+  bool sendFailed = false;
 }
 
 class BeyondBotPage extends StatefulWidget implements OwnPageHeader {
@@ -134,6 +138,36 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   bool _liveSetupDone = false;
   bool _liveStopping = false;
   Timer? _liveConnectTimer;
+  // Generation token per Live session / recording take (audit 3/14):
+  // every exit bumps the token, and every await re-checks it, so a
+  // start that finishes after close/interruption/logout can never
+  // leave a live microphone or socket behind. The same token is
+  // passed to native, which ignores stale start/stop calls, so a
+  // late stop can never kill a newer session either.
+  int _liveGen = 0;
+  int _recordGen = 0;
+  bool _liveOwned = false;
+  Future<void>? _liveStartFuture;
+  int _liveStartGen = 0;
+  Future<void>? _liveTeardownFuture;
+  int _liveTeardownGen = -1;
+  // Session-resumption handle from sessionResumptionUpdate (the
+  // server setup already enables sessionResumption): a dropped
+  // socket reconnects with it instead of starting the talk over.
+  String? _liveResumeHandle;
+  bool _liveUsedResumeHandle = false;
+  int _liveResumeAttempts = 0;
+  // Stop-speaking cancels the current model turn client-side: its
+  // remaining audio/transcription is dropped until turnComplete.
+  bool _liveTurnCancelled = false;
+  DateTime? _liveLastFrameAt;
+  Timer? _liveWatchdog;
+  // Mic PCM is aggregated (~80ms) before sending, instead of one
+  // WebSocket message per native tap buffer.
+  final BytesBuilder _livePcmBuffer = BytesBuilder();
+  Timer? _livePcmTimer;
+  bool _flushingPendingLive = false;
+  String? _ownerAtInit;
   final List<Map<String, String>> _liveTurns = [];
   String _livePendingUser = '';
   String _livePendingBot = '';
@@ -148,6 +182,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   String? _conversationId;
   // Cached across entries so the last-conversation bar is present in the
   // first frame instead of inserting later and pushing the welcome down.
+  // Conversation caches are bound to the signed-in user (audit 4):
+  // a different owner (logout / account switch) clears them all, and
+  // cache keys carry the owner, so one account can never see the
+  // previous account's conversations.
+  static String? _staticCacheOwner;
   static Map<String, dynamic>? _cachedLastConversation;
   Map<String, dynamic>? _lastConversation;
   bool _showScrollDown = false;
@@ -181,6 +220,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   static List<Map<String, dynamic>>? _cachedHistoryRows;
   static int _cachedHistoryTotal = 0;
   static bool _cachedHistoryHasMore = false;
+  static String? _cachedHistoryOwner;
   Timer? _revealTimer;
   int _revealingIndex = -1;
 
@@ -189,6 +229,90 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // placeholder support, so counts/times are composed here. Every static
   // Beyond Bot string lives in i18n.dart (phase 3 audit).
   String _s(String ar, String en) => _ar ? ar : en;
+
+  // Errors shown to the user are always localized (audit: no raw
+  // English exception text / codes in Arabic UI). Known Failure
+  // codes keep their translated message; anything else collapses
+  // to a plain localized unavailable/connection message.
+  String _botIssue(Object error) {
+    if (error is Failure && failures.containsKey(error.code)) {
+      return _botIssue(error);
+    }
+    if (error is TimeoutException) {
+      return _s('الاتصال أخد وقت أطول من اللازم، جرّب تاني',
+          'The connection timed out, try again');
+    }
+    return _s('غير متاح في الوقت الحالي، جرّب تاني',
+        'Unavailable right now, try again');
+  }
+
+  // Latin digits, m:ss with real minutes (never 0:75).
+  String _durationLabel(int totalSeconds) {
+    final safe = totalSeconds < 0 ? 0 : totalSeconds;
+    return '${safe ~/ 60}:${(safe % 60).toString().padLeft(2, '0')}';
+  }
+
+  String _cacheKey(String id) => '${widget.session.owner ?? ''}:$id';
+
+  static void _clearStaticCaches() {
+    _cachedLastConversation = null;
+    _cachedMessages.clear();
+    _cachedHasMore.clear();
+    _cachedTotal.clear();
+    _cachedHistoryRows = null;
+    _cachedHistoryTotal = 0;
+    _cachedHistoryHasMore = false;
+    _cachedHistoryOwner = null;
+  }
+
+  void _bindCacheOwner() {
+    final owner = widget.session.owner;
+    if (_staticCacheOwner != owner) {
+      _clearStaticCaches();
+      _staticCacheOwner = owner;
+    }
+  }
+
+  // Logout / account switch while this page exists: drop every
+  // cached conversation, stop mic + Live without saving under the
+  // new account, and clear the visible chat.
+  void _onSessionChanged() {
+    final owner = widget.session.owner;
+    if (owner == _ownerAtInit) return;
+    _ownerAtInit = owner;
+    _clearStaticCaches();
+    _staticCacheOwner = owner;
+    _silenceTimer?.cancel();
+    _dictationTimer?.cancel();
+    final recordStopGen = ++_recordGen;
+    unawaited(_channel
+        .invokeMethod('cancelRecording', {'generation': recordStopGen})
+        .catchError((_) => null));
+    unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
+    unawaited(_teardownLive(save: false));
+    _clearVoiceCache();
+    if (mounted) {
+      setState(() {
+        _messages.clear();
+        _conversationId = null;
+        _lastConversation = null;
+        _quote = null;
+        _input.clear();
+        _voiceMode = false;
+        _recording = false;
+        _dictating = false;
+        _dictationBusy = false;
+        _speaking = false;
+        _loading = false;
+        _liveConfirmation = null;
+      });
+    }
+  }
+
+  String _settingsKey(String name) {
+    final owner = widget.session.owner;
+    return owner == null ? name : '${name}_$owner';
+  }
 
   // Native microphone failures arrive as PlatformException, never as
   // Failure, so they must be mapped here or the raw exception text would
@@ -202,12 +326,15 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ? t(context, 'Allow microphone access to dictate')
           : t(context, 'Allow microphone access to talk to Beyond Bot');
     }
-    return issue(context, error);
+    return _botIssue(error);
   }
 
   @override
   void initState() {
     super.initState();
+    _bindCacheOwner();
+    _ownerAtInit = widget.session.owner;
+    widget.session.addListener(_onSessionChanged);
     _lastConversation = _cachedLastConversation;
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
@@ -218,6 +345,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     });
     unawaited(_loadLocalSettings());
     unawaited(_loadLastConversation());
+    // Retry any Live transcript whose save failed earlier (audit 15).
+    unawaited(_flushPendingLiveSaves());
     _subscribeEvents();
   }
 
@@ -235,12 +364,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         return;
       }
       if (event['live_pcm'] is String) {
-        if (_voiceMode && _liveSetupDone && !_muted) {
-          _liveWs?.add(jsonEncode({
-            'realtimeInput': {
-              'audio': {'data': event['live_pcm'], 'mimeType': 'audio/pcm;rate=16000'}
-            }
-          }));
+        if (_voiceMode && _liveOwned && _liveSetupDone && !_muted) {
+          _queueLivePcm(event['live_pcm'] as String);
         }
         // The same event carries the mic level: falling through (instead
         // of returning) is what makes the circles pulse with his voice,
@@ -337,6 +462,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _onAudioInterrupted({bool notifyUser = true}) {
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
+    // Invalidate any in-flight mic start, then stop the native mic:
+    // an interruption (call/Siri/background) must never leave a
+    // live microphone behind (audit 3/14).
+    final recordStopGen = ++_recordGen;
+    unawaited(_channel
+        .invokeMethod('cancelRecording', {'generation': recordStopGen})
+        .catchError((_) => null));
+    unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
     unawaited(_teardownLive(save: true));
     if (!mounted) return;
     final wasActive = _recording || _dictating || _voiceMode || _speaking;
@@ -356,10 +489,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.session.removeListener(_onSessionChanged);
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
     _revealTimer?.cancel();
     _settingsRetry?.cancel();
+    _liveWatchdog?.cancel();
+    _livePcmTimer?.cancel();
     unawaited(_teardownLive(save: true));
     _eventSub?.cancel();
     _voiceCache.clear();
@@ -372,7 +508,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _inputFocus.dispose();
     _input.dispose();
     _scroll.dispose();
-    unawaited(_channel.invokeMethod('cancelRecording').catchError((_) => null));
+    final recordStopGen = ++_recordGen;
+    unawaited(_channel
+        .invokeMethod('cancelRecording', {'generation': recordStopGen})
+        .catchError((_) => null));
     unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
     super.dispose();
   }
@@ -395,8 +534,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     });
   }
 
-  List<Json> _history() => _messages
-      .where((message) => message.text.trim().isNotEmpty)
+  List<Json> _history({List<_BotMessage>? source, _BotMessage? exclude}) =>
+      (source ?? _messages)
+          .where((message) =>
+              message.text.trim().isNotEmpty &&
+              !message.sendFailed &&
+              message != exclude)
       .toList()
       .reversed
       .take(12)
@@ -479,11 +622,38 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Future<void> _loadLocalSettings() async {
+    final owner = widget.session.owner;
     try {
-      final dialect = await _settingsStore.read(key: 'bot_dialect');
-      final voice = await _settingsStore.read(key: 'bot_voice');
+      var dialect = await _settingsStore.read(key: _settingsKey('bot_dialect'));
+      var voice = await _settingsStore.read(key: _settingsKey('bot_voice'));
       _settingsPending =
-          await _settingsStore.read(key: 'bot_settings_pending') == '1';
+          await _settingsStore.read(key: _settingsKey('bot_settings_pending')) == '1';
+      if (dialect == null && voice == null && owner != null) {
+        // One-time migration of the pre-owner-scoped keys, then the
+        // legacy copies are deleted so a later account switch can
+        // never inherit them.
+        dialect = await _settingsStore.read(key: 'bot_dialect');
+        voice = await _settingsStore.read(key: 'bot_voice');
+        if (dialect != null || voice != null) {
+          _settingsPending =
+              await _settingsStore.read(key: 'bot_settings_pending') == '1';
+          if (dialect != null) {
+            await _settingsStore.write(
+                key: _settingsKey('bot_dialect'), value: dialect);
+          }
+          if (voice != null) {
+            await _settingsStore.write(
+                key: _settingsKey('bot_voice'), value: voice);
+          }
+          await _settingsStore.write(
+              key: _settingsKey('bot_settings_pending'),
+              value: _settingsPending ? '1' : '0');
+          await _settingsStore.delete(key: 'bot_dialect');
+          await _settingsStore.delete(key: 'bot_voice');
+          await _settingsStore.delete(key: 'bot_settings_pending');
+        }
+      }
+      if (widget.session.owner != owner) return;
       if (mounted &&
           (dialect == 'egyptian' || dialect == 'saudi' || dialect == 'fusha')) {
         setState(() => _dialect = dialect!);
@@ -514,9 +684,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _settingsPending = true;
     unawaited(() async {
       try {
-        await _settingsStore.write(key: 'bot_dialect', value: dialect);
-        await _settingsStore.write(key: 'bot_voice', value: voice);
-        await _settingsStore.write(key: 'bot_settings_pending', value: '1');
+        await _settingsStore.write(key: _settingsKey('bot_dialect'), value: dialect);
+        await _settingsStore.write(key: _settingsKey('bot_voice'), value: voice);
+        await _settingsStore.write(key: _settingsKey('bot_settings_pending'), value: '1');
       } catch (_) {}
     }());
     unawaited(_syncSettings());
@@ -527,13 +697,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _settingsSyncing = true;
     final dialect = _dialect;
     final voice = _voice;
+    final owner = widget.session.owner;
     try {
       await _call(
           {'kind': 'save_settings', 'dialect': dialect, 'voice': voice});
-      if (_dialect == dialect && _voice == voice) {
+      if (widget.session.owner == owner &&
+          _dialect == dialect &&
+          _voice == voice) {
         _settingsPending = false;
         try {
-          await _settingsStore.write(key: 'bot_settings_pending', value: '0');
+          await _settingsStore.write(key: _settingsKey('bot_settings_pending'), value: '0');
         } catch (_) {}
       }
     } catch (_) {
@@ -555,15 +728,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       unawaited(_syncSettings());
       return;
     }
+    final owner = widget.session.owner;
     try {
       final data = await _call({'kind': 'settings'});
+      if (widget.session.owner != owner) return;
       final settings = data['settings'];
       if (settings is Map && !_settingsPending) {
         _dialect = settings['dialect']?.toString() ?? _dialect;
         _voice = settings['voice']?.toString() ?? _voice;
         try {
-          await _settingsStore.write(key: 'bot_dialect', value: _dialect);
-          await _settingsStore.write(key: 'bot_voice', value: _voice);
+          await _settingsStore.write(key: _settingsKey('bot_dialect'), value: _dialect);
+          await _settingsStore.write(key: _settingsKey('bot_voice'), value: _voice);
         } catch (_) {}
       }
       _applyUsage(data['usage']);
@@ -574,10 +749,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // Every entry opens a fresh chat; the last-conversation bar is only
   // an offer to resume, loaded in the background so entry never waits.
   Future<void> _loadLastConversation() async {
+    final owner = widget.session.owner;
     try {
       final data = await _call({'kind': 'last_conversation'});
       final last = data['last_conversation'];
-      if (!mounted) return;
+      if (!mounted || widget.session.owner != owner) return;
+      _bindCacheOwner();
       _cachedLastConversation =
           last is Map ? Map<String, dynamic>.from(last) : null;
       setState(() => _lastConversation = _cachedLastConversation);
@@ -594,8 +771,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     if (_messages.isNotEmpty || _conversationId != null) {
       return const SizedBox.shrink();
     }
-    return SizedBox(
-        height: 73, child: _showLastBar ? _lastConversationBar() : null);
+    return ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 73),
+        child: _showLastBar ? _lastConversationBar() : null);
   }
 
   Widget _lastConversationBar() {
@@ -611,8 +789,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             style: TextStyle(fontSize: 11, color: _refSub(context))),
       ),
       const SizedBox(height: 6),
-      SizedBox(
-        height: 56,
+      ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 56),
         child: Material(
           color: dark
               ? const Color(0x14ffffff)
@@ -676,34 +854,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     ]);
   }
 
-  // Quick counts are answered by the server from SQL with no Gemini
-  // call; the reply still lands in a saved conversation like any chat.
-  Future<void> _quickCount(String quick, String label) async {
-    if (_loading) return;
-    final mine = _BotMessage(mine: true, text: label);
-    setState(() {
-      _messages.add(mine);
-      _loading = true;
-    });
-    _toBottom();
-    try {
-      final data = await _call({
-        'kind': 'quick_count',
-        'quick': quick,
-        if (_conversationId != null) 'conversation_id': _conversationId,
-      });
-      if (!mounted) return;
-      mine.id = data['user_message_id']?.toString();
-      _markSuccess();
-      _addReply(_fromResponse(data));
-    } catch (error) {
-      if (mounted) notify(context, issue(context, error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
-      _toBottom();
-    }
-  }
-
   String _voiceKey(String text) => '$_dialect/$_voice/$text';
 
   int _wordCount(String text) => text.trim().isEmpty ? 0 : text.trim().split(RegExp(r'\s+')).length;
@@ -752,27 +902,34 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     });
   }
 
-  Future<void> _sendText(String raw) async {
+  Future<void> _sendText(String raw, {_BotMessage? existing}) async {
     final text = raw.trim();
     if (text.isEmpty || _loading || _openingConversation) return;
-    _input.clear();
-    final history = _history();
-    final quote = _quote;
-    final mine = _BotMessage(mine: true, text: text, quote: quote?.text ?? '');
+    final quote = existing == null ? _quote : null;
+    final mine = existing ??
+        _BotMessage(mine: true, text: text, quote: quote?.text ?? '');
+    final history = _history(exclude: mine);
+    if (existing == null) _input.clear();
     setState(() {
-      _messages.add(mine);
+      if (existing == null) _messages.add(mine);
+      mine.sendFailed = false;
       _quote = null;
       _loading = true;
     });
     _toBottom();
     try {
-      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, 'dialect': _dialect, 'voice': _voice, if (_conversationId != null) 'conversation_id': _conversationId, if (quote != null) 'quote': quote.text});
+      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, 'dialect': _dialect, 'voice': _voice, if (_conversationId != null) 'conversation_id': _conversationId, if (mine.quote.isNotEmpty) 'quote': mine.quote});
       if (!mounted) return;
       mine.id = data['user_message_id']?.toString();
       _markSuccess();
       _addReply(_fromResponse(data));
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      // Keep the message visible as not-sent with a retry (audit 15),
+      // instead of leaving it looking delivered.
+      if (mounted) {
+        setState(() => mine.sendFailed = true);
+        notify(context, _botIssue(error));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
       _toBottom();
@@ -794,7 +951,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _markSuccess();
       _addReply(_fromResponse(data));
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      if (mounted) notify(context, _botIssue(error));
     } finally {
       if (mounted) setState(() => _loading = false);
       _toBottom();
@@ -985,7 +1142,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _notifyVoiceError(data['voice_error']);
       }
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      if (mounted) notify(context, _botIssue(error));
     } finally {
       if (mounted) setState(() => _listenLoadingIndex = null);
     }
@@ -1005,44 +1162,80 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         ),
       ));
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      if (mounted) notify(context, _botIssue(error));
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
   Future<void> _startVoice() async {
-    if (_voiceMode || _recording || _dictating) return;
+    if (_voiceMode || _recording || _dictating || _liveOwned) return;
     _subscribeEvents();
+    _liveResumeHandle = null;
+    _liveResumeAttempts = 0;
     setState(() {
       _voiceMode = true;
       _voiceState = 'connecting';
       _muted = false;
       _voiceReplyText = '';
     });
-    await _startLive();
+    await _startLive(manual: true);
   }
 
   int? _liveKeyIndex;
   int _liveAttempt = 0;
 
-  Future<void> _startLive({bool retry = false, bool manual = false}) async {
+  bool _liveCurrent(int gen) => gen == _liveGen && _liveOwned && _voiceMode;
+
+  // One generation owns the Live session (audit 14): a second start
+  // while one is connecting/connected returns the in-flight future
+  // instead of opening a second socket or restarting the mic, and a
+  // retry is single-flight through _retryOrFailLive/_onLiveDropped.
+  Future<void> _startLive(
+      {bool retry = false,
+      bool manual = false,
+      bool resume = false,
+      bool preserveTurns = false}) {
+    if (_liveOwned) return _liveStartFuture ?? Future<void>.value();
+    final gen = ++_liveGen;
+    _liveOwned = true;
+    _liveStartGen = gen;
+    final future = _startLiveInner(gen,
+        retry: retry,
+        manual: manual,
+        resume: resume,
+        preserveTurns: preserveTurns);
+    _liveStartFuture = future;
+    return future.whenComplete(() {
+      if (_liveStartGen == gen) _liveStartFuture = null;
+    });
+  }
+
+  Future<void> _startLiveInner(int gen,
+      {required bool retry,
+      required bool manual,
+      required bool resume,
+      required bool preserveTurns}) async {
     if (!retry || manual) _liveAttempt = 0;
     _liveStopping = false;
     _liveSetupDone = false;
-    _liveTurns.clear();
-    _livePendingUser = '';
-    _livePendingBot = '';
-    _liveConfirmation = null;
+    _liveTurnCancelled = false;
+    _liveUsedResumeHandle = resume && _liveResumeHandle != null;
+    if (!preserveTurns) {
+      _liveTurns.clear();
+      _livePendingUser = '';
+      _livePendingBot = '';
+      _liveConfirmation = null;
+    }
     _liveFirstAudioMs = null;
     _liveAwaitingFirstAudio = false;
     if (mounted) {
       setState(() {
         _voiceState = 'connecting';
-        _voiceReplyText = '';
+        if (!preserveTurns) _voiceReplyText = '';
       });
     }
-    _heardNotifier.value = '';
+    if (!preserveTurns) _heardNotifier.value = '';
     _liveConnectTimer?.cancel();
     // The setup timer starts only after the setup frame is sent (see
     // below): mic + token + socket are sequential stages and a single
@@ -1050,11 +1243,24 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     // setupComplete had a chance to arrive.
     try {
       // Mic first: circles pulse with his voice even while connecting.
+      // The generation token lets native refuse this start if a
+      // close/interruption already superseded it (audit 3).
       final micOk = await _channel
-          .invokeMethod<bool>('liveStart')
+          .invokeMethod<bool>('liveStart', {'generation': gen})
           .timeout(const Duration(seconds: 5));
+      if (!_liveCurrent(gen)) {
+        // Stale start: native ignores this stop if a newer session
+        // owns the mic, and stops it if nobody does.
+        unawaited(_channel
+            .invokeMethod('liveStop', {'generation': gen})
+            .catchError((_) => null));
+        return;
+      }
       if (micOk != true) throw const Failure('beyond_bot_microphone');
-      await _channel.invokeMethod('setMuted', {'muted': false}).catchError((_) => null);
+      await _channel
+          .invokeMethod('setMuted', {'muted': false})
+          .catchError((_) => null);
+      if (!_liveCurrent(gen)) return;
       final minted = await _call({
         'kind': 'live_token',
         'dialect': _dialect,
@@ -1063,73 +1269,150 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         if (retry && _liveKeyIndex != null) 'skip_key_index': _liveKeyIndex,
         if (_conversationId != null) 'conversation_id': _conversationId,
       }).timeout(const Duration(seconds: 12));
+      if (!_liveCurrent(gen)) return;
       _liveKeyIndex = (minted['key_index'] as num?)?.toInt();
       final token = minted['token']?.toString() ?? '';
       final url = minted['ws_url']?.toString() ?? '';
-      if (token.isEmpty || url.isEmpty) throw const Failure('beyond_bot_unavailable');
+      if (token.isEmpty || url.isEmpty) {
+        throw const Failure('beyond_bot_unavailable');
+      }
       final ws = await WebSocket.connect(
-              '$url?access_token=${Uri.encodeQueryComponent(token)}')
+              '$url?access_token=${Uri.encodeComponent(token)}')
           .timeout(const Duration(seconds: 8));
-      if (!_voiceMode || _liveStopping) {
-        await ws.close();
+      if (!_liveCurrent(gen)) {
+        await ws.close().catchError((_) => null);
         return;
       }
       _liveWs = ws;
+      // Dead-connection detection: dart:io ping/pong; a socket that
+      // stops answering is closed by the runtime and lands in
+      // onDone, which reconnects/resumes instead of hanging.
+      ws.pingInterval = const Duration(seconds: 15);
+      _liveLastFrameAt = DateTime.now();
+      _startLiveWatchdog(gen);
       final setup = minted['setup'];
-      ws.add(jsonEncode({
-        'setup': setup is Map
-            ? Map<String, dynamic>.from(setup)
-            : {'model': 'models/${minted['model']}'}
-      }));
+      final setupMap = setup is Map
+          ? Map<String, dynamic>.from(setup)
+          : <String, dynamic>{'model': 'models/${minted['model']}'};
+      // Resume the dropped session when the protocol gave us a
+      // handle (server setup enables sessionResumption). If the
+      // locked setup rejects the handle, the error path below
+      // clears it and retries once fresh, preserving the turns.
+      if (_liveUsedResumeHandle) {
+        setupMap['sessionResumption'] = {'handle': _liveResumeHandle};
+      }
+      ws.add(jsonEncode({'setup': setupMap}));
       _liveConnectTimer = Timer(const Duration(seconds: 20), () {
-        if (!_liveSetupDone && _voiceMode && _voiceState == 'connecting') {
+        if (_liveCurrent(gen) &&
+            !_liveSetupDone &&
+            _voiceState == 'connecting') {
           _retryOrFailLive(
-              _s('الاتصال أخد وقت أطول من اللازم', 'Connection timed out'));
+              gen, _s('الاتصال أخد وقت أطول من اللازم', 'Connection timed out'));
         }
       });
-      _liveWsSub = ws.listen(_onLiveFrame,
-          onError: (_) => _retryOrFailLive(
-              _s('الاتصال اتقطع', 'Connection dropped')),
+      _liveWsSub = ws.listen((raw) => _onLiveFrame(gen, raw),
+          onError: (_) => _onLiveDropped(
+              gen, _s('الاتصال اتقطع', 'Connection dropped')),
           onDone: () {
-            if (!_liveStopping && _voiceMode && _voiceState != 'error') {
+            if (_liveCurrent(gen) &&
+                !_liveStopping &&
+                _voiceState != 'error') {
               final code = ws.closeCode;
-              final reason = ws.closeReason ?? '';
-              _retryOrFailLive(_s(
-                  'الجلسة اتقفلت${code != null ? ' ($code)' : ''}${reason.isNotEmpty ? ': $reason' : ''}',
-                  'Session closed${code != null ? ' ($code)' : ''}${reason.isNotEmpty ? ': $reason' : ''}'));
+              // No raw server close-reason text in the UI.
+              _onLiveDropped(
+                  gen,
+                  _s('الجلسة اتقفلت${code != null ? ' ($code)' : ''}',
+                      'Session closed${code != null ? ' ($code)' : ''}'));
             }
           });
     } catch (error) {
+      if (!_liveCurrent(gen)) return;
       if (error is Failure && error.code == 'beyond_bot_microphone') {
-        _failLive(_micError(error, dictation: false));
+        _failLive(gen, _micError(error, dictation: false));
       } else {
         _retryOrFailLive(
-            _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+            gen, _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
       }
     }
+  }
+
+  // While the model should be answering, a long frame silence means
+  // a dead session even if TCP has not noticed yet. Idle listening
+  // is exempt: the user may simply be silent.
+  void _startLiveWatchdog(int gen) {
+    _liveWatchdog?.cancel();
+    _liveWatchdog = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (!_liveCurrent(gen) || !_liveSetupDone) return;
+      if (_voiceState != 'thinking' && _voiceState != 'speaking') return;
+      final last = _liveLastFrameAt;
+      if (last != null &&
+          DateTime.now().difference(last) > const Duration(seconds: 45)) {
+        _onLiveDropped(gen, _s('الاتصال اتقطع', 'Connection dropped'));
+      }
+    });
+  }
+
+  // Socket dropped (or goAway / watchdog): reconnect and resume the
+  // same session with its handle, preserving turns, at most twice
+  // without a completed turn in between. A drop before setup ever
+  // completed goes through the one-retry-with-next-key path.
+  void _onLiveDropped(int gen, String reason) {
+    if (!_liveCurrent(gen) || _liveStopping || _voiceState == 'error') {
+      return;
+    }
+    if (!_liveSetupDone) {
+      _retryOrFailLive(gen, reason);
+      return;
+    }
+    if (_liveResumeAttempts >= 2) {
+      _failLive(gen, reason);
+      return;
+    }
+    _liveResumeAttempts++;
+    unawaited(() async {
+      await _teardownLive(
+          save: false, generation: gen, preserveHandle: true, preserveTurns: true);
+      if (_voiceMode && !_liveStopping && !_liveOwned) {
+        await _startLive(retry: true, resume: true, preserveTurns: true);
+      }
+    }());
   }
 
   // One automatic retry with the next key before showing the error;
   // the manual retry button also skips the last key used.
-  void _retryOrFailLive(String reason) {
-    if (!_voiceMode || _liveStopping || _voiceState == 'error') return;
-    if (!_liveSetupDone && _liveAttempt < 1) {
+  void _retryOrFailLive(int gen, String reason) {
+    if (!_liveCurrent(gen) || _liveStopping || _voiceState == 'error') {
+      return;
+    }
+    if (_liveAttempt < 1) {
       _liveAttempt++;
+      // A resume handle that never reached setupComplete is dead:
+      // drop it so the retry starts fresh instead of looping on it.
+      final resume = _liveResumeHandle != null && !_liveUsedResumeHandle;
+      if (_liveUsedResumeHandle && !_liveSetupDone) {
+        _liveResumeHandle = null;
+      }
       unawaited(() async {
-        await _teardownLive(save: false);
-        if (_voiceMode && !_liveStopping) {
-          await _startLive(retry: true);
+        await _teardownLive(
+            save: false,
+            generation: gen,
+            preserveHandle: resume,
+            preserveTurns: true);
+        if (_voiceMode && !_liveStopping && !_liveOwned) {
+          await _startLive(retry: true, resume: resume, preserveTurns: true);
         }
       }());
       return;
     }
-    _failLive(reason);
+    _failLive(gen, reason);
   }
 
-  void _failLive(String reason) {
-    if (!mounted || !_voiceMode || _voiceState == 'error') return;
+  void _failLive(int gen, String reason) {
+    if (!mounted || gen != _liveGen || !_voiceMode || _voiceState == 'error') {
+      return;
+    }
     _liveConnectTimer?.cancel();
-    unawaited(_teardownLive(save: true));
+    unawaited(_teardownLive(save: true, generation: gen));
     setState(() {
       _voiceState = 'error';
       _voiceReplyText = reason;
@@ -1138,49 +1421,261 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _levelNotifier.value = 0;
   }
 
-  Future<void> _teardownLive({required bool save}) async {
-    _liveConnectTimer?.cancel();
+  // Tears down exactly the session [generation] (default: current).
+  // A stale duplicate teardown for a superseded session touches
+  // nothing, so it can never kill the newer session's mic/socket.
+  // Turns are captured synchronously, shown in chat immediately, and
+  // a failed transcript save is queued persistently for retry
+  // instead of being lost (audit 15).
+  Future<void> _teardownLive(
+      {required bool save,
+      int? generation,
+      bool preserveHandle = false,
+      bool preserveTurns = false}) {
+    final gen = generation ?? _liveGen;
+    if (_liveTeardownFuture != null && _liveTeardownGen == gen) {
+      return _liveTeardownFuture!;
+    }
+    if (generation != null && gen != _liveGen) {
+      return Future<void>.value();
+    }
+    final stopGen = ++_liveGen;
+    _liveOwned = false;
     _liveSetupDone = false;
+    _liveConnectTimer?.cancel();
+    _liveWatchdog?.cancel();
+    _livePcmTimer?.cancel();
+    _livePcmTimer = null;
+    _livePcmBuffer.clear();
+    if (!preserveHandle) {
+      _liveResumeHandle = null;
+      _liveResumeAttempts = 0;
+    }
     final sub = _liveWsSub;
     _liveWsSub = null;
-    await sub?.cancel();
     final ws = _liveWs;
     _liveWs = null;
-    await ws?.close().catchError((_) => null);
-    await _channel.invokeMethod('liveStop').catchError((_) => null);
-    if (_livePendingUser.trim().isNotEmpty) {
-      _liveTurns.add({'role': 'user', 'text': _livePendingUser.trim()});
+    final turns = <Map<String, String>>[];
+    if (!preserveTurns) {
+      turns.addAll(_liveTurns);
+      _liveTurns.clear();
+      if (_livePendingUser.trim().isNotEmpty) {
+        turns.add({'role': 'user', 'text': _livePendingUser.trim()});
+      }
+      if (_livePendingBot.trim().isNotEmpty) {
+        turns.add({'role': 'model', 'text': _livePendingBot.trim()});
+      }
       _livePendingUser = '';
-    }
-    if (_livePendingBot.trim().isNotEmpty) {
-      _liveTurns.add({'role': 'model', 'text': _livePendingBot.trim()});
       _livePendingBot = '';
     }
-    if (save && _liveTurns.isNotEmpty) {
-      final turns = List<Map<String, String>>.of(_liveTurns);
-      _liveTurns.clear();
-      try {
-        final data = await _call({
-          'kind': 'live_transcript',
-          'turns': turns,
-          if (_conversationId != null) 'conversation_id': _conversationId,
-          if (_liveFirstAudioMs != null) 'first_audio_ms': _liveFirstAudioMs,
-        });
-        final cid = data['conversation_id']?.toString();
-        if (cid != null && cid.isNotEmpty) _conversationId = cid;
-        if (mounted) {
-          setState(() {
-            for (final turn in turns) {
-              _messages.add(_BotMessage(mine: turn['role'] == 'user', text: turn['text'] ?? ''));
-            }
-          });
-          _toBottom();
+    final conversationId = _conversationId;
+    final owner = widget.session.owner;
+    final firstAudioMs = _liveFirstAudioMs;
+    if (save && turns.isNotEmpty && mounted) {
+      setState(() {
+        for (final turn in turns) {
+          _messages.add(
+              _BotMessage(mine: turn['role'] == 'user', text: turn['text'] ?? ''));
         }
-      } catch (_) {}
+      });
+      _toBottom();
+    }
+    final future = () async {
+      await sub?.cancel();
+      await ws?.close().catchError((_) => null);
+      await _channel
+          .invokeMethod('liveStop', {'generation': stopGen})
+          .catchError((_) => null);
+      if (save && turns.isNotEmpty) {
+        try {
+          final data = await _call({
+            'kind': 'live_transcript',
+            'turns': turns,
+            if (conversationId != null) 'conversation_id': conversationId,
+            if (firstAudioMs != null) 'first_audio_ms': firstAudioMs,
+          });
+          final cid = data['conversation_id']?.toString();
+          if (cid != null &&
+              cid.isNotEmpty &&
+              widget.session.owner == owner &&
+              (_conversationId == null || _conversationId == conversationId)) {
+            _conversationId = cid;
+          }
+          unawaited(_flushPendingLiveSaves());
+        } catch (_) {
+          await _enqueuePendingLiveSave(
+              owner: owner,
+              conversationId: conversationId,
+              turns: turns,
+              firstAudioMs: firstAudioMs);
+        }
+      }
+    }();
+    _liveTeardownFuture = future;
+    _liveTeardownGen = gen;
+    return future.whenComplete(() {
+      if (_liveTeardownGen == gen) _liveTeardownFuture = null;
+    });
+  }
+
+  String _pendingLiveKey(String owner) => 'bot_pending_live_$owner';
+
+  Future<void> _enqueuePendingLiveSave(
+      {required String? owner,
+      required String? conversationId,
+      required List<Map<String, String>> turns,
+      required int? firstAudioMs}) async {
+    if (owner == null || turns.isEmpty) return;
+    try {
+      final raw = await _settingsStore.read(key: _pendingLiveKey(owner));
+      final queue = <dynamic>[];
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) queue.addAll(decoded);
+      }
+      queue.add({
+        'conversation_id': conversationId,
+        'turns': turns,
+        'first_audio_ms': firstAudioMs,
+      });
+      // Bounded: keep the newest 5 unsaved transcripts.
+      final bounded =
+          queue.length > 5 ? queue.sublist(queue.length - 5) : queue;
+      await _settingsStore.write(
+          key: _pendingLiveKey(owner), value: jsonEncode(bounded));
+    } catch (_) {}
+  }
+
+  // Retries queued Live transcript saves for the CURRENT user only;
+  // another account's queue is never sent under this login.
+  Future<void> _flushPendingLiveSaves() async {
+    final owner = widget.session.owner;
+    if (owner == null || _flushingPendingLive) return;
+    _flushingPendingLive = true;
+    try {
+      final raw = await _settingsStore.read(key: _pendingLiveKey(owner));
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List || decoded.isEmpty) return;
+      final remaining = <dynamic>[];
+      for (final item in decoded) {
+        if (widget.session.owner != owner) {
+          remaining.add(item);
+          continue;
+        }
+        if (item is! Map) continue;
+        try {
+          final turns = (item['turns'] as List? ?? const [])
+              .whereType<Map>()
+              .map((turn) => {
+                    'role': turn['role']?.toString() ?? 'user',
+                    'text': turn['text']?.toString() ?? '',
+                  })
+              .where((turn) => turn['text']!.trim().isNotEmpty)
+              .toList();
+          if (turns.isEmpty) continue;
+          final data = await _call({
+            'kind': 'live_transcript',
+            'turns': turns,
+            if (item['conversation_id'] != null)
+              'conversation_id': item['conversation_id'],
+            if (item['first_audio_ms'] != null)
+              'first_audio_ms': item['first_audio_ms'],
+          });
+          final cid = data['conversation_id']?.toString();
+          if (cid != null &&
+              cid.isNotEmpty &&
+              _conversationId == null &&
+              widget.session.owner == owner) {
+            _conversationId = cid;
+          }
+        } catch (_) {
+          remaining.add(item);
+        }
+      }
+      if (remaining.isEmpty) {
+        await _settingsStore.delete(key: _pendingLiveKey(owner));
+      } else {
+        await _settingsStore.write(
+            key: _pendingLiveKey(owner), value: jsonEncode(remaining));
+      }
+    } catch (_) {
+    } finally {
+      _flushingPendingLive = false;
     }
   }
 
-  void _onLiveFrame(dynamic raw) {
+  void _queueLivePcm(String encoded) {
+    try {
+      _livePcmBuffer.add(base64Decode(encoded));
+    } catch (_) {
+      return;
+    }
+    if (_livePcmBuffer.length >= 6400) {
+      _flushLivePcm();
+      return;
+    }
+    _livePcmTimer ??= Timer(const Duration(milliseconds: 80), _flushLivePcm);
+  }
+
+  void _flushLivePcm() {
+    _livePcmTimer?.cancel();
+    _livePcmTimer = null;
+    if (_livePcmBuffer.isEmpty) return;
+    final bytes = _livePcmBuffer.takeBytes();
+    if (!_liveOwned || !_liveSetupDone || _muted) return;
+    _liveWs?.add(jsonEncode({
+      'realtimeInput': {
+        'audio': {'data': base64Encode(bytes), 'mimeType': 'audio/pcm;rate=16000'}
+      }
+    }));
+  }
+
+  // Mute applies locally first (no double-tap race), flushes the
+  // aggregated tail, then tells the server the audio stream ended
+  // so a half-spoken sentence finalizes instead of hanging the
+  // turn waiting for silence that will never be sent.
+  Future<void> _toggleMute() async {
+    final next = !_muted;
+    if (mounted) setState(() => _muted = next);
+    if (next) {
+      _flushLivePcmBeforeMute();
+      if (_liveOwned && _liveSetupDone) {
+        _liveWs?.add(jsonEncode({
+          'realtimeInput': {'audioStreamEnd': true}
+        }));
+      }
+    }
+    await _channel
+        .invokeMethod('setMuted', {'muted': next})
+        .catchError((_) => null);
+  }
+
+  void _flushLivePcmBeforeMute() {
+    // _flushLivePcm drops audio while muted, so flush first with
+    // the flag temporarily restored, then re-apply mute.
+    final wasMuted = _muted;
+    _muted = false;
+    _flushLivePcm();
+    _muted = wasMuted;
+  }
+
+  // Stop-speaking: flush queued playback AND cancel the rest of
+  // the model turn, so it does not resume a moment later.
+  void _stopLiveSpeaking() {
+    _liveTurnCancelled = true;
+    unawaited(_channel.invokeMethod('liveFlush').catchError((_) => null));
+    if (mounted) {
+      setState(() {
+        _voiceState = 'listening';
+        _speaking = false;
+      });
+    }
+  }
+
+  void _onLiveFrame(int gen, dynamic raw) {
+    if (!_liveCurrent(gen)) return;
+    _liveLastFrameAt = DateTime.now();
     Map<String, dynamic> frame;
     try {
       // Gemini Live sends JSON as BINARY WebSocket frames: dart:io
@@ -1197,6 +1692,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     } catch (_) {
       return;
     }
+    final resumption = frame['sessionResumptionUpdate'];
+    if (resumption is Map) {
+      final handle = resumption['newHandle']?.toString();
+      if (handle != null && handle.isNotEmpty && resumption['resumable'] != false) {
+        _liveResumeHandle = handle;
+      }
+      return;
+    }
+    if (frame['goAway'] != null) {
+      // Server is about to close: resume on a fresh socket now
+      // instead of waiting for the drop.
+      _onLiveDropped(gen, _s('الاتصال اتقطع', 'Connection dropped'));
+      return;
+    }
     if (frame['setupComplete'] != null) {
       _liveSetupDone = true;
       _liveConnectTimer?.cancel();
@@ -1204,14 +1713,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       return;
     }
     if (frame['error'] != null) {
-      final err = frame['error'];
-      final message = err is Map ? err['message']?.toString() ?? '' : '';
-      _failLive(message.isNotEmpty ? message : _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+      // Never show the raw (English) server error text.
+      if (!_liveSetupDone) {
+        _retryOrFailLive(
+            gen, _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+      } else {
+        _failLive(gen, _s('غير متاح في الوقت الحالي', 'Unavailable right now'));
+      }
       return;
     }
     final toolCall = frame['toolCall'];
     if (toolCall is Map) {
-      unawaited(_handleLiveToolCall(Map<String, dynamic>.from(toolCall)));
+      unawaited(_handleLiveToolCall(gen, Map<String, dynamic>.from(toolCall)));
       return;
     }
     final content = frame['serverContent'];
@@ -1219,6 +1732,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final c = Map<String, dynamic>.from(content);
     if (c['interrupted'] == true) {
       // Barge-in: speaking over the model drops queued playback at once.
+      _liveTurnCancelled = false;
       unawaited(_channel.invokeMethod('liveFlush').catchError((_) => null));
       if (mounted) {
         setState(() {
@@ -1233,12 +1747,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _heardNotifier.value = _livePendingUser;
     }
     final output = c['outputTranscription'];
-    if (output is Map && output['text'] is String) {
+    if (output is Map && output['text'] is String && !_liveTurnCancelled) {
       _livePendingBot += output['text'] as String;
       if (mounted) setState(() => _voiceReplyText = _livePendingBot);
     }
     final turn = c['modelTurn'];
-    if (turn is Map) {
+    if (turn is Map && !_liveTurnCancelled) {
       final parts = turn['parts'];
       if (parts is List) {
         for (final part in parts) {
@@ -1265,6 +1779,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     if (c['turnComplete'] == true) {
       // Release any jitter-buffered tail so the reply ends complete.
       unawaited(_channel.invokeMethod('liveTurnEnd').catchError((_) => null));
+      _liveTurnCancelled = false;
+      // A completed turn proves the session healthy: future drops
+      // get a fresh resume budget.
+      _liveResumeAttempts = 0;
       if (_livePendingUser.trim().isNotEmpty) {
         _liveTurns.add({'role': 'user', 'text': _livePendingUser.trim()});
         _liveSpeechEndedAt = DateTime.now();
@@ -1285,10 +1803,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
   }
 
-  Future<void> _handleLiveToolCall(Map<String, dynamic> toolCall) async {
+  Future<void> _handleLiveToolCall(
+      int gen, Map<String, dynamic> toolCall) async {
     final calls = toolCall['functionCalls'];
     if (calls is! List) return;
-    if (mounted) setState(() => _voiceState = 'thinking');
+    if (mounted && _liveCurrent(gen)) {
+      setState(() => _voiceState = 'thinking');
+    }
     final responses = <Map<String, dynamic>>[];
     for (final call in calls) {
       if (call is! Map) continue;
@@ -1307,7 +1828,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         result = data['tool_result'] is Map
             ? Map<String, dynamic>.from(data['tool_result'] as Map)
             : {'unavailable': true};
-        if (data['confirmation'] is Map && mounted) {
+        // A confirmation from a superseded session must not appear
+        // on the new session's screen.
+        if (data['confirmation'] is Map && mounted && _liveCurrent(gen)) {
           setState(() =>
               _liveConfirmation = Map<String, dynamic>.from(data['confirmation'] as Map));
         }
@@ -1316,6 +1839,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       }
       responses.add({'id': call['id'], 'name': name, 'response': result});
     }
+    if (!_liveCurrent(gen)) return;
     _liveWs?.add(jsonEncode({
       'toolResponse': {'functionResponses': responses}
     }));
@@ -1334,31 +1858,33 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'confirmation_id': confirmation['id'],
         if (_conversationId != null) 'conversation_id': _conversationId,
       });
-      if (mounted) setState(() => _liveConfirmation = null);
+      if (mounted && identical(_liveConfirmation, confirmation)) {
+        setState(() => _liveConfirmation = null);
+      }
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      // Card stays up on failure so he can retry the same decision.
+      if (mounted) notify(context, _botIssue(error));
     } finally {
       if (mounted) setState(() => _liveConfirming = false);
     }
   }
 
   Future<void> _startRecording() async {
-    if (_recording) return;
+    if (_recording || _dictating) return;
+    final gen = ++_recordGen;
     try {
-      final ok = await _channel.invokeMethod<bool>('startRecording');
-      if (!mounted) {
-        // Page left while the permission prompt was up: do not leave the
-        // microphone running with nobody owning it.
-        await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+      final ok = await _channel
+          .invokeMethod<bool>('startRecording', {'generation': gen});
+      if (gen != _recordGen || !mounted || !_voiceMode) {
+        // Back/interruption while the microphone was starting: the
+        // native token makes this stop safe even if a newer take
+        // already owns the mic (audit 3).
+        unawaited(_channel
+            .invokeMethod('cancelRecording', {'generation': gen})
+            .catchError((_) => null));
         return;
       }
       if (ok != true) throw const Failure('beyond_bot_microphone');
-      if (!_voiceMode) {
-        // Back was pressed while the microphone was starting: stay in
-        // the chat and do not leave a recording running behind it.
-        await _channel.invokeMethod('cancelRecording').catchError((_) => null);
-        return;
-      }
       _levelNotifier.value = 0;
       _heardNotifier.value = '';
       setState(() {
@@ -1376,7 +1902,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       });
       _silenceTimer?.cancel();
       _silenceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
-        if (!mounted || !_voiceMode || !_recording || _loading || _muted) return;
+        if (!mounted ||
+            gen != _recordGen ||
+            !_voiceMode ||
+            !_recording ||
+            _loading ||
+            _muted) {
+          return;
+        }
         final now = DateTime.now();
         final started = _recordStartedAt;
         if (started == null) return;
@@ -1400,10 +1933,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         }
         if (elapsed >= const Duration(seconds: 45) && _heardSpeech) {
           _stopAndSendVoice();
+          return;
+        }
+        // Hard cap: a take with no detected speech must not hold
+        // the microphone open forever.
+        if (elapsed >= const Duration(seconds: 60)) {
+          unawaited(_closeVoice(keyboard: false));
+          if (mounted) {
+            notify(context,
+                t(context, 'I did not hear clear speech, try again'));
+          }
         }
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || gen != _recordGen) return;
       setState(() {
         _voiceMode = false;
         _recording = false;
@@ -1418,15 +1961,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       return;
     }
     if (!_recording || _loading) return;
+    final gen = _recordGen;
+    _recordGen++;
     _silenceTimer?.cancel();
     setState(() {
       _recording = false;
       _voiceState = 'thinking';
       _loading = true;
     });
+    String? path;
     try {
-      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>('stopRecording');
-      final path = result?['path']?.toString();
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+          'stopRecording', {'generation': gen});
+      path = result?['path']?.toString();
       final seconds = (result?['duration'] as num?)?.round() ?? 0;
       if (path == null) throw const Failure('beyond_bot_no_speech');
       final rawBytes = await File(path).readAsBytes();
@@ -1456,11 +2003,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _markSuccess();
       _addReply(reply);
       _toBottom();
-      if (_voiceMode) {
-        final short = reply.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-        setState(() => _voiceReplyText =
-            short.length > 240 ? '${short.substring(0, 240)}…' : short);
-      }
+      if (!_voiceMode) return;
+      final short = reply.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      setState(() => _voiceReplyText =
+          short.length > 240 ? '${short.substring(0, 240)}…' : short);
       if (_lastReplyAudio != null && _voiceMode) {
         _quotaNotified = false;
         if (data['spoken_truncated'] == true && mounted) {
@@ -1476,35 +2022,47 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       }
       if (mounted && _voiceMode) {
         await _startRecording();
-        if (_muted) {
+        if (_muted && _voiceMode) {
           await _channel.invokeMethod('setMuted', {'muted': true}).catchError((_) => null);
         }
       }
     } catch (error) {
       if (mounted) {
-        notify(context, issue(context, error));
+        notify(context, _botIssue(error));
         if (_voiceMode) {
           await _startRecording();
-          if (_muted) {
+          if (_muted && _voiceMode) {
             await _channel.invokeMethod('setMuted', {'muted': true}).catchError((_) => null);
           }
         }
       }
     } finally {
+      // The take file never outlives its send attempt.
+      if (path != null) {
+        unawaited(File(path).delete().catchError((_) => File(path!)));
+      }
       if (mounted) setState(() => _loading = false);
     }
   }
 
+  // Dictation hard cap (audit 15): two minutes, then it converts
+  // what was said instead of recording without bound.
+  static const _dictationMaxSeconds = 120;
 
   Future<void> _startDictation() async {
-    if (_loading || _dictating || _recording) return;
+    if (_loading || _dictating || _recording || _liveOwned) return;
+    final gen = ++_recordGen;
+    _subscribeEvents();
     _dictationSecondsNotifier.value = 0;
     _levelHistoryNotifier.value = List<double>.filled(24, 0);
     setState(() => _dictating = true);
     try {
-      final ok = await _channel.invokeMethod<bool>('startRecording');
-      if (!mounted) {
-        await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+      final ok = await _channel
+          .invokeMethod<bool>('startRecording', {'generation': gen});
+      if (gen != _recordGen || !mounted || !_dictating) {
+        unawaited(_channel
+            .invokeMethod('cancelRecording', {'generation': gen})
+            .catchError((_) => null));
         return;
       }
       if (ok != true) throw const Failure('beyond_bot_microphone');
@@ -1523,13 +2081,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _dictationTimer?.cancel();
       _dictationTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
         final started = _recordStartedAt;
-        if (!mounted || !_dictating || started == null) return;
-        _dictationSecondsNotifier.value =
-            DateTime.now().difference(started).inSeconds;
+        if (!mounted || gen != _recordGen || !_dictating || started == null) {
+          return;
+        }
+        final elapsed = DateTime.now().difference(started);
+        _dictationSecondsNotifier.value = elapsed.inSeconds;
+        if (elapsed.inSeconds >= _dictationMaxSeconds && !_dictationBusy) {
+          unawaited(_finishDictation());
+        }
       });
     } catch (error) {
       _dictationTimer?.cancel();
-      if (!mounted) return;
+      if (!mounted || gen != _recordGen) return;
       setState(() {
         _dictating = false;
         _recording = false;
@@ -1541,7 +2104,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Future<void> _cancelDictation() async {
     _dictationTimer?.cancel();
     _silenceTimer?.cancel();
-    await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+    final stopGen = ++_recordGen;
     _levelNotifier.value = 0;
     if (mounted) {
       setState(() {
@@ -1549,15 +2112,23 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _recording = false;
       });
     }
+    await _channel
+        .invokeMethod('cancelRecording', {'generation': stopGen})
+        .catchError((_) => null);
   }
 
   Future<void> _finishDictation() async {
     if (!_dictating || _dictationBusy) return;
+    final gen = _recordGen;
+    _recordGen++;
+    final owner = widget.session.owner;
     _dictationTimer?.cancel();
     setState(() => _dictationBusy = true);
+    String? path;
     try {
-      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>('stopRecording');
-      final path = result?['path']?.toString();
+      final result = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+          'stopRecording', {'generation': gen});
+      path = result?['path']?.toString();
       if (path == null) throw const Failure('beyond_bot_no_speech');
       final rawBytes = await File(path).readAsBytes();
       if (_audioTooShort(rawBytes, result?['duration'] as num?)) {
@@ -1570,7 +2141,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'voice': _voice,
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
       });
-      if (!mounted) return;
+      if (!mounted || widget.session.owner != owner) return;
       _applyUsage(data['usage']);
       final transcript = data['transcript']?.toString().trim() ?? '';
       _levelNotifier.value = 0;
@@ -1594,9 +2165,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           _dictating = false;
           _recording = false;
         });
-        notify(context, issue(context, error));
+        notify(context, _botIssue(error));
       }
     } finally {
+      // Delete the dictation file after the send attempt, success
+      // or failure: voice takes do not linger on disk (audit 15).
+      if (path != null) {
+        unawaited(File(path).delete().catchError((_) => File(path!)));
+      }
       if (mounted) setState(() => _dictationBusy = false);
     }
   }
@@ -1637,8 +2213,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         ),
         ValueListenableBuilder<int>(
           valueListenable: _dictationSecondsNotifier,
-          builder: (context, total, _) => Text(
-              '${total ~/ 60}:${(total % 60).toString().padLeft(2, '0')}',
+          builder: (context, total, _) => Text(_durationLabel(total),
               style:
                   const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
         ),
@@ -1646,7 +2221,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         Expanded(
           child: ValueListenableBuilder<List<double>>(
             valueListenable: _levelHistoryNotifier,
-            builder: (context, history, _) => Row(
+            builder: (context, history, _) => FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   for (var i = 0; i < history.length; i++) ...[
@@ -1662,6 +2239,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     ),
                   ],
                 ]),
+              ),
           ),
         ),
         IconButton(
@@ -1677,15 +2255,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Future<void> _closeVoice({required bool keyboard}) async {
+    final gen = _liveGen;
     _liveStopping = true;
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
-    await _teardownLive(save: true);
-    if (_recording) {
-      await _channel.invokeMethod('cancelRecording').catchError((_) => null);
-    }
+    final recordStopGen = ++_recordGen;
+    await _teardownLive(save: true, generation: gen);
+    await _channel
+        .invokeMethod('cancelRecording', {'generation': recordStopGen})
+        .catchError((_) => null);
     await _channel.invokeMethod('stopAudio').catchError((_) => null);
     if (!mounted) return;
+    // A new voice session may have started while teardown saved:
+    // never close it from this stale continuation.
+    if (_liveOwned) return;
     setState(() {
       _voiceMode = false;
       _recording = false;
@@ -1694,6 +2277,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     });
     _levelNotifier.value = 0;
     _heardNotifier.value = '';
+    if (keyboard) {
+      // The keyboard button must actually open the keyboard.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_voiceMode) _inputFocus.requestFocus();
+      });
+    }
   }
 
   Widget _logo(double size) {
@@ -1738,6 +2327,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(t(context, 'Beyond Bot'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
                 fontSize: 17,
                 height: 1.3,
@@ -1953,6 +2544,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     );
     controller.dispose();
     if (edited == null || edited.isEmpty || edited == message.text || !mounted) return;
+    // Snapshot for rollback: if the server rejects/fails the edit,
+    // the original message and everything after it come back exactly
+    // as they were (audit 15), instead of staying deleted locally.
+    final previousMessages = List<_BotMessage>.of(_messages);
+    final previousConversationId = _conversationId;
     final replacement = _BotMessage(mine: true, text: edited, id: message.id, quote: message.quote);
     setState(() {
       _messages.removeRange(index, _messages.length);
@@ -1964,7 +2560,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final data = await _call({
         'kind': 'chat',
         'message': edited,
-        'history': _history(),
+        'history': _history(source: previousMessages.sublist(0, index)),
         'speak': false,
         'dialect': _dialect,
         'voice': _voice,
@@ -1976,7 +2572,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       replacement.id = data['user_message_id']?.toString() ?? replacement.id;
       _addReply(_fromResponse(data));
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      if (mounted) {
+        setState(() {
+          _messages
+            ..clear()
+            ..addAll(previousMessages);
+          _conversationId = previousConversationId;
+        });
+        _stashCurrentConversation();
+        notify(context, _botIssue(error));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
       _toBottom();
@@ -1986,10 +2591,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _stashCurrentConversation() {
     final id = _conversationId;
     if (id == null || _messages.isEmpty) return;
-    _cachedMessages.remove(id);
-    _cachedMessages[id] = List.of(_messages);
-    _cachedHasMore[id] = _hasMoreOlder;
-    _cachedTotal[id] = _totalMessages;
+    _bindCacheOwner();
+    final key = _cacheKey(id);
+    _cachedMessages.remove(key);
+    _cachedMessages[key] = List.of(_messages);
+    _cachedHasMore[key] = _hasMoreOlder;
+    _cachedTotal[key] = _totalMessages;
     while (_cachedMessages.length > 6) {
       final oldest = _cachedMessages.keys.first;
       _cachedMessages.remove(oldest);
@@ -2035,15 +2642,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final previousMessages = List.of(_messages);
     final previousHasMore = _hasMoreOlder;
     final previousTotal = _totalMessages;
-    final cached = _cachedMessages[id];
+    _bindCacheOwner();
+    final cached = _cachedMessages[_cacheKey(id)];
     _clearVoiceCache();
     setState(() {
       _conversationId = id;
       _openingConversation = cached == null;
       _bubbleMenuIndex = null;
       _quote = null;
-      _hasMoreOlder = _cachedHasMore[id] ?? false;
-      _totalMessages = _cachedTotal[id] ?? 0;
+      _hasMoreOlder = _cachedHasMore[_cacheKey(id)] ?? false;
+      _totalMessages = _cachedTotal[_cacheKey(id)] ?? 0;
       _messages
         ..clear()
         ..addAll(cached ?? const []);
@@ -2081,7 +2689,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       } else {
         setState(() => _openingConversation = false);
       }
-      notify(context, issue(context, error));
+      notify(context, _botIssue(error));
     }
   }
 
@@ -2171,7 +2779,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'limit': 50,
         'before_message_id': firstId,
       });
-      if (!mounted) return;
+      if (!mounted || _conversationId != id) return;
       final rows = data['messages'] is List ? data['messages'] as List : const [];
       setState(() {
         _hasMoreOlder = data['has_more_older'] == true;
@@ -2190,7 +2798,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         }
       });
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
+      if (mounted) notify(context, _botIssue(error));
     } finally {
       if (mounted) setState(() => _loadingOlder = false);
     }
@@ -2239,16 +2847,27 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       builder: (sheetContext) {
         final searchController = TextEditingController();
         Timer? debounce;
-        var rows = _cachedHistoryRows ?? <Map<String, dynamic>>[];
-        var total = _cachedHistoryTotal;
-        var hasMore = _cachedHistoryHasMore;
-        var loading = _cachedHistoryRows == null;
+        _bindCacheOwner();
+        final historyCacheValid =
+            _cachedHistoryOwner == widget.session.owner;
+        var rows = historyCacheValid
+            ? (_cachedHistoryRows ?? <Map<String, dynamic>>[])
+            : <Map<String, dynamic>>[];
+        var total = historyCacheValid ? _cachedHistoryTotal : 0;
+        var hasMore = historyCacheValid && _cachedHistoryHasMore;
+        var loading = !historyCacheValid || _cachedHistoryRows == null;
         var loadingMore = false;
         var failed = false;
         var query = '';
         var started = false;
+        // Stale-response guard (audit): only the newest load may
+        // write rows; a slow earlier search never overwrites it.
+        var loadGeneration = 0;
         return StatefulBuilder(builder: (context, setSheetState) {
           Future<void> load({bool reset = true}) async {
+            final generation = ++loadGeneration;
+            final querySnapshot = query;
+            final ownerSnapshot = widget.session.owner;
             if (reset) {
               // Cached rows stay on screen; refresh runs behind them.
               setSheetState(() {
@@ -2265,7 +2884,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 'offset': reset ? 0 : rows.length,
                 if (query.isNotEmpty) 'search': query,
               });
-              if (!sheetContext.mounted) return;
+              if (!sheetContext.mounted ||
+                  generation != loadGeneration ||
+                  querySnapshot != query ||
+                  widget.session.owner != ownerSnapshot) {
+                return;
+              }
               final page = data['conversations'] is List
                   ? (data['conversations'] as List)
                       .whereType<Map>()
@@ -2284,9 +2908,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 _cachedHistoryRows = rows;
                 _cachedHistoryTotal = total;
                 _cachedHistoryHasMore = hasMore;
+                _cachedHistoryOwner = ownerSnapshot;
               }
             } catch (_) {
-              if (!sheetContext.mounted) return;
+              if (!sheetContext.mounted ||
+                  generation != loadGeneration ||
+                  querySnapshot != query) {
+                return;
+              }
               setSheetState(() {
                 loading = false;
                 loadingMore = false;
@@ -2313,7 +2942,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               });
               await load();
             } catch (error) {
-              if (mounted) notify(this.context, issue(this.context, error));
+              if (mounted) notify(this.context, _botIssue(error));
             }
           }
 
@@ -2373,7 +3002,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               if (_conversationId == id) _newConversation();
               await load();
             } catch (error) {
-              if (mounted) notify(this.context, issue(this.context, error));
+              if (mounted) notify(this.context, _botIssue(error));
             }
           }
 
@@ -2473,7 +3102,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             final last = (row['last_message']?.toString() ?? '').trim();
             final pinned = row['pinned'] == true;
             final dark = Theme.of(context).brightness == Brightness.dark;
-            return Material(
+            return MergeSemantics(
+              child: Semantics(
+                customSemanticsActions: {
+                  CustomSemanticsAction(
+                          label: _s('خيارات المحادثة', 'Conversation options')):
+                      () => rowMenu(row),
+                },
+                child: Material(
               color: pinned
                   ? (dark
                       ? const Color(0x14ffffff)
@@ -2533,6 +3169,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   ]),
                 ),
               ),
+                ),
+              ),
             );
           }
 
@@ -2546,6 +3184,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     Row(children: [
                       Expanded(
                           child: Text(t(context, 'Conversation history'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                   fontSize: 22,
                                   fontWeight: FontWeight.w700,
@@ -2575,8 +3215,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       ),
                     ]),
                     const SizedBox(height: 8),
-                    SizedBox(
-                      height: 46,
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 46),
                       child: TextField(
                         controller: searchController,
                         textInputAction: TextInputAction.search,
@@ -2595,6 +3235,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                   tooltip: t(context, 'Clear search'),
                                   icon: const Icon(Icons.close_rounded),
                                   onPressed: () {
+                                    debounce?.cancel();
                                     searchController.clear();
                                     query = '';
                                     load();
@@ -2641,7 +3282,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                 rows = [];
                                 loading = true;
                               });
-                            } else if (_cachedHistoryRows != null) {
+                            } else if (_cachedHistoryRows != null &&
+                                _cachedHistoryOwner ==
+                                    widget.session.owner) {
                               setSheetState(() {
                                 rows = _cachedHistoryRows!;
                                 total = _cachedHistoryTotal;
@@ -2796,24 +3439,35 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final (bg, fg, border) = chipStyle(i);
       // Opaque gesture area taller than the visual chip: every tab
       // responds, including near its edges while the row moves.
-      return GestureDetector(
-        behavior: HitTestBehavior.opaque,
+      return Semantics(
+        button: true,
+        label: label,
         onTap: _loading ? null : onTap,
-        child: SizedBox(
-          height: 44,
-          child: Center(
-            child: Container(
-              height: 40,
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: bg,
-                border: Border.all(color: border),
-                borderRadius: BorderRadius.circular(22),
+        child: ExcludeSemantics(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _loading ? null : onTap,
+            child: SizedBox(
+              height: 44,
+              child: Center(
+                child: Container(
+                  constraints: const BoxConstraints(
+                      minHeight: 40, maxWidth: 280),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: bg,
+                    border: Border.all(color: border),
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: fg)),
+                ),
               ),
-              child: Text(label,
-                  maxLines: 1,
-                  style: TextStyle(fontSize: 12, color: fg)),
             ),
           ),
         ),
@@ -2852,20 +3506,26 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         child: Align(
           alignment: const Alignment(0, -0.55),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(_s('أهلاً بيك،', 'Welcome,'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(_s('أهلاً بيك،', 'Welcome,'),
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 30,
                     height: 1.4,
                     fontWeight: FontWeight.w700,
                     color: _refText(context))),
-            Text(t(context, 'How can I help?'),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(t(context, 'How can I help?'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                     fontSize: 30,
                     height: 1.4,
                     fontWeight: FontWeight.w700,
                     color: _refBlue)),
+            ),
             // Balanced gap under the title (Mohamed: rows were stuck
             // to the title). Rows still touch both screen edges.
             const SizedBox(height: 18),
@@ -2891,12 +3551,99 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     ]);
   }
 
+  // Shared confirmation details (audit 6): the voice card shows
+  // exactly the chat card's server data — title, danger, and every
+  // before/after row — never just a title.
+  Widget _confirmationDetails(Json confirmation) {
+    final scheme = Theme.of(context).colorScheme;
+    final danger = confirmation['danger'] == true;
+    final details =
+        confirmation['details'] is List ? confirmation['details'] as List : const [];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        if (danger) ...[
+          Icon(Icons.warning_amber_rounded, size: 18, color: scheme.error),
+          const SizedBox(width: 6),
+        ],
+        Expanded(
+          child: Text(t(context, 'Review before executing'),
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: danger ? scheme.error : null)),
+        ),
+      ]),
+      const SizedBox(height: 6),
+      Text(confirmation['title']?.toString() ?? '',
+          style: const TextStyle(fontSize: 14, height: 1.55)),
+      if (danger) ...[
+        const SizedBox(height: 6),
+        Text(
+            _s('عملية حساسة — راجع قبل التأكيد',
+                'Sensitive operation — review before confirming'),
+            style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.error)),
+      ],
+      if (details.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        Row(children: [
+          const Expanded(flex: 2, child: SizedBox.shrink()),
+          Expanded(
+              flex: 3,
+              child: Text(t(context, 'Before'),
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _mutedFor(context)))),
+          const SizedBox(width: 28),
+          Expanded(
+              flex: 3,
+              child: Text(t(context, 'After'),
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: _mutedFor(context)))),
+        ]),
+        const SizedBox(height: 8),
+      ],
+      for (final raw in details)
+        if (raw is Map)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(
+                  flex: 2,
+                  child: Text(raw['label']?.toString() ?? '',
+                      style:
+                          TextStyle(fontSize: 12, color: _mutedFor(context)))),
+              Expanded(
+                  flex: 3,
+                  child: Text(raw['before']?.toString() ?? '—',
+                      style: const TextStyle(fontSize: 13))),
+              Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(
+                      _ar
+                          ? Icons.arrow_back_rounded
+                          : Icons.arrow_forward_rounded,
+                      size: 16)),
+              Expanded(
+                  flex: 3,
+                  child: Text(raw['after']?.toString() ?? '—',
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600))),
+            ]),
+          ),
+    ]);
+  }
+
   Widget _confirmationCard(_BotMessage message) {
     final confirmation = message.confirmation;
     if (confirmation == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final danger = confirmation['danger'] == true;
-    final details = confirmation['details'] is List ? confirmation['details'] as List : const [];
     return Container(
       margin: const EdgeInsets.only(top: 10),
       padding: const EdgeInsets.all(16),
@@ -2905,42 +3652,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(t(context, 'Review before executing'),
-            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        Text(confirmation['title']?.toString() ?? '', style: const TextStyle(fontSize: 14, height: 1.55)),
-        if (details.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Row(children: [
-            const SizedBox(width: 104),
-            Expanded(child: Text(t(context, 'Before'),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _mutedFor(context)))),
-            const SizedBox(width: 28),
-            Expanded(child: Text(t(context, 'After'),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _mutedFor(context)))),
-          ]),
-          const SizedBox(height: 8),
-        ],
-        for (final raw in details)
-          if (raw is Map)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(width: 104, child: Text(raw['label']?.toString() ?? '',
-                    style: TextStyle(fontSize: 12, color: _mutedFor(context)))),
-                Expanded(child: Text(raw['before']?.toString() ?? '—',
-                    style: const TextStyle(fontSize: 13))),
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(_ar ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded, size: 16)),
-                Expanded(child: Text(raw['after']?.toString() ?? '—',
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-              ]),
-            ),
+        _confirmationDetails(confirmation),
         const SizedBox(height: 8),
         if (message.handled)
           Text(t(context, 'This operation was handled'),
               style: TextStyle(color: _mutedFor(context), fontSize: 13))
         else
-          Row(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Expanded(child: FilledButton(
               onPressed: _loading ? null : () => _confirm(message, true),
               style: FilledButton.styleFrom(
@@ -2950,7 +3668,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 minimumSize: const Size(0, 50),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
-              child: Text(t(context, 'Confirm execution')),
+              child: Text(t(context, 'Confirm execution'),
+                  textAlign: TextAlign.center),
             )),
             const SizedBox(width: 10),
             Expanded(child: OutlinedButton(
@@ -2959,7 +3678,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 minimumSize: const Size(0, 50),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
-              child: Text(t(context, 'Cancel')),
+              child: Text(t(context, 'Cancel'), textAlign: TextAlign.center),
             )),
           ]),
       ]),
@@ -2972,6 +3691,23 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     if (message.mine) {
       return Semantics(
         hint: t(context, 'Long press for copy and edit'),
+        // VoiceOver alternatives to swipe-to-reply and long-press.
+        customSemanticsActions: {
+          CustomSemanticsAction(label: _s('رد', 'Reply')): () =>
+              setState(() => _quote = message),
+          CustomSemanticsAction(label: t(context, 'Copy')): () async {
+            await Clipboard.setData(ClipboardData(text: message.text));
+            if (mounted) {
+              notify(context, t(context, 'Message copied'), error: false);
+            }
+          },
+          CustomSemanticsAction(label: t(context, 'Edit')): () =>
+              _editMessage(message, index),
+          if (message.sendFailed)
+            CustomSemanticsAction(
+                    label: _s('إعادة إرسال', 'Retry sending')): () =>
+                _sendText(message.text, existing: message),
+        },
         child: GestureDetector(
         onLongPress: () => setState(() => _bubbleMenuIndex = _bubbleMenuIndex == index ? null : index),
         child: Column(
@@ -2993,7 +3729,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               Row(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.mic_rounded, color: Colors.white, size: 18),
                 const SizedBox(width: 6),
-                Text('0:${message.voiceSeconds!.toString().padLeft(2, '0')}',
+                Text(_durationLabel(message.voiceSeconds!),
                     style: const TextStyle(color: Colors.white, fontSize: 13)),
               ]),
             if (message.quote.isNotEmpty) ...[
@@ -3011,6 +3747,26 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             Text(message.text, style: const TextStyle(color: Colors.white, fontSize: 15, height: 1.55)),
           ]),
         ),
+        if (message.sendFailed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.error_outline_rounded,
+                  size: 16, color: scheme.error),
+              const SizedBox(width: 4),
+              Text(_s('لم تُرسل', 'Not sent'),
+                  style: TextStyle(fontSize: 12.5, color: scheme.error)),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 44)),
+                onPressed: _loading
+                    ? null
+                    : () => _sendText(message.text, existing: message),
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(_s('إعادة المحاولة', 'Retry')),
+              ),
+            ]),
+          ),
         if (_bubbleMenuIndex == index)
           Container(
             margin: const EdgeInsets.only(bottom: 14),
@@ -3045,7 +3801,23 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         ),
       );
     }
-    return GestureDetector(
+    return Semantics(
+      // VoiceOver alternatives to swipe-to-reply.
+      customSemanticsActions: {
+        CustomSemanticsAction(label: _s('رد', 'Reply')): () =>
+            setState(() => _quote = message),
+        CustomSemanticsAction(label: t(context, 'Copy')): () async {
+          await Clipboard.setData(ClipboardData(text: message.text));
+          if (mounted) {
+            notify(context, t(context, 'Reply copied'), error: false);
+          }
+        },
+        CustomSemanticsAction(
+                label: t(context,
+                    'Listen in the current voice and dialect')): () =>
+            _listen(message, index),
+      },
+      child: GestureDetector(
       onTap: _isRevealing(index) ? _finishReveal : null,
       child: Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -3128,6 +3900,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ),
         ]),
       ]),
+      ),
       ),
     );
   }
@@ -3320,7 +4093,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _voiceScreen() {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
     final status = _voiceState == 'connecting'
         ? _s('بيتصل...', 'Connecting...')
         : _voiceState == 'error'
@@ -3332,6 +4105,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     : _muted
                         ? t(context, 'Microphone muted')
                         : t(context, 'Listening...');
+    final confirmation = _liveConfirmation;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
@@ -3343,87 +4117,137 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               icon: const Icon(Icons.close_rounded),
               style: IconButton.styleFrom(
                 minimumSize: const Size(44, 44),
-                side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+                side: BorderSide(color: scheme.outlineVariant),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
             ),
             Expanded(child: Text(t(context, 'Voice conversation'),
                 textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
             const SizedBox(width: 44),
           ]),
-          const Spacer(),
-          ValueListenableBuilder<double>(
-            valueListenable: _levelNotifier,
-            builder: (context, level, _) => _VoiceCircles(
-              state: _muted ? 'muted' : _voiceState,
-              level: level,
-            ),
-          ),
-          const SizedBox(height: 36),
-          Text(status, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 76,
-            child: ValueListenableBuilder<String>(
-              valueListenable: _heardNotifier,
-              builder: (context, heard, _) => Text(
-                _voiceReplyText.isNotEmpty &&
-                        (_voiceState == 'speaking' || _voiceState == 'listening' || _voiceState == 'error')
-                    ? _voiceReplyText
-                    : _voiceState == 'listening' && !_muted
-                        ? (heard.isNotEmpty
-                            ? heard
-                            : t(context, 'Speak, and I will start as soon as you pause'))
-                        : '',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    fontSize: 17,
-                    height: 1.7,
-                    color: _mutedFor(context)),
-              ),
-            ),
-          ),
-          if (_voiceState == 'error') ...[
-            FilledButton.icon(
-              onPressed: () => unawaited(_startLive(retry: true, manual: true)),
-              style: FilledButton.styleFrom(
-                  backgroundColor: _blue, foregroundColor: Colors.white,
-                  elevation: 0, minimumSize: const Size(0, 50),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))),
-              icon: const Icon(Icons.refresh_rounded),
-              label: Text(_s('إعادة المحاولة', 'Retry')),
-            ),
-            const SizedBox(height: 16),
-          ],
-          const Spacer(),
-          if (_liveConfirmation != null) ...[
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(_liveConfirmation!['title']?.toString() ?? '',
-                    style: const TextStyle(fontSize: 14, height: 1.55)),
-                const SizedBox(height: 10),
-                Row(children: [
-                  Expanded(child: FilledButton(
-                    onPressed: _liveConfirming ? null : () => _confirmLive(true),
-                    style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
-                    child: Text(_s('تأكيد التنفيذ', 'Confirm')),
-                  )),
-                  const SizedBox(width: 10),
-                  Expanded(child: OutlinedButton(
-                    onPressed: _liveConfirming ? null : () => _confirmLive(false),
-                    child: Text(_s('إلغاء', 'Cancel')),
-                  )),
-                ]),
+          // Scrollable middle: large text / a long confirmation card
+          // can never overflow the screen or push the controls off.
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(children: [
+                const SizedBox(height: 24),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _levelNotifier,
+                    builder: (context, level, _) => _VoiceCircles(
+                      state: _muted ? 'muted' : _voiceState,
+                      level: level,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 36),
+                Text(status,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        fontSize: 22, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 14),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 76),
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: _heardNotifier,
+                    builder: (context, heard, _) => Text(
+                      _voiceReplyText.isNotEmpty &&
+                              (_voiceState == 'speaking' ||
+                                  _voiceState == 'listening' ||
+                                  _voiceState == 'error')
+                          ? _voiceReplyText
+                          : _voiceState == 'listening' && !_muted
+                              ? (heard.isNotEmpty
+                                  ? heard
+                                  : t(context,
+                                      'Speak, and I will start as soon as you pause'))
+                              : '',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: 17,
+                          height: 1.7,
+                          color: _mutedFor(context)),
+                    ),
+                  ),
+                ),
+                if (_voiceState == 'error') ...[
+                  const SizedBox(height: 8),
+                  FilledButton.icon(
+                    onPressed: () =>
+                        unawaited(_startLive(retry: true, manual: true)),
+                    style: FilledButton.styleFrom(
+                        backgroundColor: _blue,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(0, 50),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16))),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: Text(_s('إعادة المحاولة', 'Retry')),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                if (confirmation != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                          color: confirmation['danger'] == true
+                              ? scheme.error
+                              : scheme.outlineVariant),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Same server details as the chat card:
+                          // title, danger, before/after (audit 6).
+                          _confirmationDetails(confirmation),
+                          const SizedBox(height: 12),
+                          Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                    child: FilledButton(
+                                  onPressed: _liveConfirming
+                                      ? null
+                                      : () => _confirmLive(true),
+                                  style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          confirmation['danger'] == true
+                                              ? scheme.error
+                                              : _blue,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      minimumSize: const Size(0, 50)),
+                                  child: Text(
+                                      _s('تأكيد التنفيذ', 'Confirm'),
+                                      textAlign: TextAlign.center),
+                                )),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                    child: OutlinedButton(
+                                  onPressed: _liveConfirming
+                                      ? null
+                                      : () => _confirmLive(false),
+                                  style: OutlinedButton.styleFrom(
+                                      minimumSize: const Size(0, 50)),
+                                  child: Text(_s('إلغاء', 'Cancel'),
+                                      textAlign: TextAlign.center),
+                                )),
+                              ]),
+                        ]),
+                  ),
+                  const SizedBox(height: 20),
+                ],
               ]),
             ),
-            const SizedBox(height: 20),
-          ],
+          ),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Tooltip(
               message: t(context, 'Type instead of voice'),
@@ -3441,19 +4265,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               onPressed: _voiceState == 'error'
                   ? () => unawaited(_startLive(retry: true, manual: true))
                   : _voiceState == 'speaking'
-                      ? () {
-                          unawaited(_channel.invokeMethod('liveFlush').catchError((_) => null));
-                          setState(() {
-                            _voiceState = 'listening';
-                            _speaking = false;
-                          });
-                        }
+                      ? _stopLiveSpeaking
                       : () => _closeVoice(keyboard: false),
               style: FilledButton.styleFrom(
                 backgroundColor: _blue, foregroundColor: Colors.white,
                 padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0,
               ),
-              child: Icon(_speaking ? Icons.stop_rounded : Icons.stop_rounded, size: 30),
+              child: const Icon(Icons.stop_rounded, size: 30),
             ))),
             const SizedBox(width: 28),
             Tooltip(
@@ -3461,11 +4279,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   ? t(context, 'Unmute microphone')
                   : t(context, 'Mute microphone'),
               child: SizedBox(width: 58, height: 58, child: FilledButton.tonal(
-              onPressed: () async {
-                final next = !_muted;
-                await _channel.invokeMethod('setMuted', {'muted': next}).catchError((_) => null);
-                if (mounted) setState(() => _muted = next);
-              },
+              onPressed: _toggleMute,
               style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
               child: Icon(_muted ? Icons.mic_off_outlined : Icons.mic_none_rounded),
             ))),
@@ -3798,7 +4612,8 @@ class _MarqueeRowState extends State<_MarqueeRow>
                   textDirection: TextDirection.ltr,
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     copy(key: _rowKey),
-                    copy(),
+                    // The loop duplicate is visual only for VoiceOver.
+                    ExcludeSemantics(child: copy()),
                   ]),
                 ),
               ),

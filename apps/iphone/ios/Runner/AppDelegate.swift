@@ -8,6 +8,15 @@ import UIKit
   private var audioEngine: AVAudioEngine?
   private var startingRecording = false
   private var recordingGeneration = 0
+  // Dart generation tokens (audit 3): a start whose token was
+  // superseded by a stop/close while the permission prompt was up
+  // must not start the mic, and a stale stop must not kill a newer
+  // take/session.
+  private var recordOwnerGeneration = 0
+  private var recordWanted = false
+  private var liveOwnerGeneration = 0
+  private var liveWanted = false
+  private var liveTurnStarted = false
   private var audioFile: AVAudioFile?
   private var recordingURL: URL?
   private var recordingStartedAt: Date?
@@ -70,12 +79,23 @@ import UIKit
     botChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(nil); return }
       let args = call.arguments as? [String: Any] ?? [:]
+      let generation = (args["generation"] as? NSNumber)?.intValue
       switch call.method {
       case "startRecording":
-        self.startRecording(result: result)
+        self.startRecording(generation: generation, result: result)
       case "stopRecording":
-        result(self.stopRecording())
+        if let generation, generation < self.recordOwnerGeneration {
+          result(nil)
+        } else {
+          result(self.stopRecording())
+        }
       case "cancelRecording":
+        if let generation, generation < self.recordOwnerGeneration {
+          result(nil)
+          return
+        }
+        if let generation { self.recordOwnerGeneration = generation }
+        self.recordWanted = false
         let url = self.recordingURL
         _ = self.stopRecording()
         if let url { try? FileManager.default.removeItem(at: url) }
@@ -89,8 +109,14 @@ import UIKit
         self.finishPlayback(completed: false)
         result(nil)
       case "liveStart":
-        self.liveStart(result: result)
+        self.liveStart(generation: generation, result: result)
       case "liveStop":
+        if let generation, generation < self.liveOwnerGeneration {
+          result(nil)
+          return
+        }
+        if let generation { self.liveOwnerGeneration = generation }
+        self.liveWanted = false
         self.liveStop()
         result(nil)
       case "livePlay":
@@ -101,6 +127,7 @@ import UIKit
         result(nil)
       case "liveTurnEnd":
         self.liveFlushPending()
+        self.liveTurnStarted = false
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -141,6 +168,7 @@ import UIKit
             AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
       // Headphones unplugged: stop playback instead of blasting the speaker.
       self.finishPlayback(completed: false)
+      self.liveFlush()
     }
     center.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
@@ -150,19 +178,34 @@ import UIKit
   }
 
   private func handleAudioInterruption() {
+    // Call / Siri / background (audit 14): the Live engine holds the
+    // microphone too, so it stops here as well — a dead Live engine
+    // must never keep the mic or be reused afterwards.
     let wasRecording = audioEngine != nil
+    let wasLive = liveEngine != nil || liveWanted
+    recordWanted = false
+    liveWanted = false
     if wasRecording {
       let url = recordingURL
       _ = stopRecording()
       if let url { try? FileManager.default.removeItem(at: url) }
     }
+    if liveEngine != nil { liveStop() }
     finishPlayback(completed: false)
-    if wasRecording {
+    if wasRecording || wasLive {
       eventSink?(["interrupted": true])
     }
   }
 
-  private func startRecording(result: @escaping FlutterResult) {
+  private func startRecording(generation: Int?, result: @escaping FlutterResult) {
+    if let generation {
+      if generation < recordOwnerGeneration {
+        result(false)
+        return
+      }
+      recordOwnerGeneration = generation
+    }
+    recordWanted = true
     AVAudioSession.sharedInstance().requestRecordPermission { [weak self] micGranted in
       guard let self else { return }
       guard micGranted else {
@@ -170,6 +213,12 @@ import UIKit
         return
       }
       DispatchQueue.main.async {
+        // Closed/cancelled while the permission prompt was up.
+        if let generation,
+           generation != self.recordOwnerGeneration || !self.recordWanted {
+          result(false)
+          return
+        }
         // Raw microphone capture only: all understanding and voice output
         // happen on the server with Gemini.
         do {
@@ -188,7 +237,12 @@ import UIKit
     // exception that Swift cannot catch and crashes the app.
     // Already recording (double tap / restart race): keep the live take
     // instead of tearing it down and starting over.
-    if audioEngine != nil { return }
+    if let existing = audioEngine {
+      if existing.isRunning { return }
+      // Dead engine (interruption/route change): tear it down and
+      // start fresh instead of reusing it.
+      _ = stopRecording()
+    }
     guard !startingRecording else {
       throw NSError(domain: "BeyondBot", code: 5, userInfo: [NSLocalizedDescriptionKey: "Recording is already starting"])
     }
@@ -370,7 +424,7 @@ import UIKit
   private func playAudio(base64: String, result: @escaping FlutterResult) {
     // Never switch the session to playback under a live recording: that
     // starves the input node and can kill the take.
-    guard audioEngine == nil, !startingRecording else {
+    guard audioEngine == nil, liveEngine == nil, !startingRecording else {
       result(false)
       return
     }
@@ -405,7 +459,7 @@ import UIKit
     player = nil
     let result = playResult
     playResult = nil
-    if audioEngine == nil {
+    if audioEngine == nil && liveEngine == nil {
       try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
     result?(completed)
@@ -422,20 +476,45 @@ import UIKit
     finishPlayback(completed: false)
   }
 
-  private func liveStart(result: @escaping FlutterResult) {
+  private func liveStart(generation: Int?, result: @escaping FlutterResult) {
+    if let generation {
+      if generation < liveOwnerGeneration {
+        result(false)
+        return
+      }
+      liveOwnerGeneration = generation
+    }
+    liveWanted = true
     AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
       guard let self else { return }
       DispatchQueue.main.async {
         guard granted else { result(false); return }
+        // Closed/interrupted while the permission prompt was up:
+        // the mic must not start after the user already left.
+        if let generation,
+           generation != self.liveOwnerGeneration || !self.liveWanted {
+          result(false)
+          return
+        }
         do { try self.beginLive(); result(true) }
-        catch { result(FlutterError(code: "beyond_bot_microphone", message: error.localizedDescription, details: nil)) }
+        catch {
+          self.liveStop()
+          if self.audioEngine == nil {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+          }
+          result(FlutterError(code: "beyond_bot_microphone", message: error.localizedDescription, details: nil))
+        }
       }
     }
   }
 
   private func beginLive() throws {
     muted = false
-    if liveEngine != nil { return }
+    if let existing = liveEngine {
+      if existing.isRunning { return }
+      // Dead engine is never reused (audit 14).
+      liveStop()
+    }
     finishPlayback(completed: false)
     let session = AVAudioSession.sharedInstance()
     try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
@@ -455,7 +534,9 @@ import UIKit
     engine.connect(player, to: engine.mainMixerNode, format: playFormat)
     liveGeneration += 1
     let generation = liveGeneration
-    input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+    // 4096-frame tap (~85ms at 48kHz) aggregates mic frames before
+    // they cross the channel; Dart aggregates further for the socket.
+    input.installTap(onBus: 0, bufferSize: 4096, format: nil) { [weak self] buffer, _ in
       guard let self, self.liveGeneration == generation, buffer.frameLength > 0 else { return }
       if converter == nil || converter!.inputFormat.sampleRate != buffer.format.sampleRate
           || converter!.inputFormat.channelCount != buffer.format.channelCount {
@@ -511,7 +592,9 @@ import UIKit
       DispatchQueue.main.async {
         guard let self else { return }
         self.liveQueuedFrames = max(0, self.liveQueuedFrames - Int(frames))
-        // Queue drained: next chunk re-buffers instead of stuttering.
+        // Queue drained mid-turn: keep liveTurnStarted so the next
+        // chunk plays at once; re-buffering here chopped every
+        // reply at each network hiccup.
         if self.liveQueuedFrames == 0 { self.livePlaying = false }
       }
     }
@@ -524,12 +607,13 @@ import UIKit
     let data = livePending
     livePending = Data()
     livePlaying = true
+    liveTurnStarted = true
     liveSchedule(data)
   }
 
   private func livePlay(base64: String) {
     guard livePlayer != nil, let data = Data(base64Encoded: base64), data.count >= 2 else { return }
-    if livePlaying {
+    if livePlaying || liveTurnStarted {
       liveSchedule(data)
       return
     }
@@ -551,6 +635,7 @@ import UIKit
     liveBufferTimer = nil
     livePending = Data()
     livePlaying = false
+    liveTurnStarted = false
     liveQueuedFrames = 0
     livePlayer?.stop()
     livePlayer?.play()
@@ -562,6 +647,7 @@ import UIKit
     liveBufferTimer = nil
     livePending = Data()
     livePlaying = false
+    liveTurnStarted = false
     liveQueuedFrames = 0
     livePlayer?.stop()
     if let engine = liveEngine {
@@ -570,5 +656,8 @@ import UIKit
     }
     livePlayer = nil
     liveEngine = nil
+    if audioEngine == nil && player == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
   }
 }
