@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS beyond_bot_global_settings (
 INSERT INTO beyond_bot_global_settings(id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
 -- Separate bot permission. No row = current behaviour (any admin/owner),
--- so existing admins keep working; a row can narrow or revoke access.
+-- so existing admins keep working. a row can narrow or revoke access.
 CREATE TABLE IF NOT EXISTS beyond_bot_permissions (
   actor uuid PRIMARY KEY REFERENCES users(id),
   can_use boolean NOT NULL DEFAULT true,
