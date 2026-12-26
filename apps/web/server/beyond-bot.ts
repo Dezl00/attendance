@@ -435,6 +435,73 @@ function arabicTextMatches(value: unknown, query: string): boolean {
   return needle.split(" ").every(token =>
     hayTokens.some(hayToken => hayToken === token || hayToken.startsWith(token) || token.startsWith(hayToken)));
 }
+
+// Nationality/department/job-title are free text, so the same value is
+// stored in several spellings («سعودي»/«سعودية»/«السعودية», «مصر»/«مصري»,
+// «مهندس»/«مهندسين»). Grouping by the raw text split one nationality
+// into several, and partial matching mixed different ones. Values are
+// therefore canonicalized before grouping or filtering: country names
+// map to their demonym, plural/feminine suffixes fold to the singular,
+// and a single-value question matches the canonical value exactly.
+const COUNTRY_TO_DEMONYM: Record<string, string> = {
+  "مصر": "مصري", "جمهوريه مصر العربيه": "مصري", "egypt": "مصري", "egyptian": "مصري",
+  "سعوديه": "سعودي", "مملكه عربيه سعوديه": "سعودي", "saudi arabia": "سعودي", "saudi": "سعودي",
+  "يمن": "يمني", "yemen": "يمني", "yemeni": "يمني",
+  "سودان": "سوداني", "sudan": "سوداني", "sudanese": "سوداني",
+  "سوريا": "سوري", "syria": "سوري", "syrian": "سوري",
+  "اردن": "اردني", "jordan": "اردني", "jordanian": "اردني",
+  "فلسطين": "فلسطيني", "palestine": "فلسطيني", "palestinian": "فلسطيني",
+  "لبنان": "لبناني", "lebanon": "لبناني", "lebanese": "لبناني",
+  "عراق": "عراقي", "iraq": "عراقي", "iraqi": "عراقي",
+  "كويت": "كويتي", "kuwait": "كويتي", "kuwaiti": "كويتي",
+  "قطر": "قطري", "qatar": "قطري", "qatari": "قطري",
+  "بحرين": "بحريني", "bahrain": "بحريني", "bahraini": "بحريني",
+  "عمان": "عماني", "oman": "عماني", "omani": "عماني",
+  "امارات": "اماراتي", "uae": "اماراتي", "emirates": "اماراتي", "emirati": "اماراتي",
+  "مغرب": "مغربي", "morocco": "مغربي", "moroccan": "مغربي",
+  "جزائر": "جزائري", "algeria": "جزائري", "algerian": "جزائري",
+  "تونس": "تونسي", "tunisia": "تونسي", "tunisian": "تونسي",
+  "ليبيا": "ليبي", "libya": "ليبي", "libyan": "ليبي",
+  "موريتانيا": "موريتاني", "mauritania": "موريتاني",
+  "باكستان": "باكستاني", "pakistan": "باكستاني", "pakistani": "باكستاني",
+  "هند": "هندي", "india": "هندي", "indian": "هندي",
+  "بنغلاديش": "بنغلاديشي", "bangladesh": "بنغلاديشي", "bangladeshi": "بنغلاديشي",
+  "فلبين": "فلبيني", "philippines": "فلبيني", "filipino": "فلبيني",
+  "اندونيسيا": "اندونيسي", "indonesia": "اندونيسي", "indonesian": "اندونيسي",
+  "نيبال": "نيبالي", "nepal": "نيبالي", "nepali": "نيبالي",
+  "سريلانكا": "سريلانكي", "sri lanka": "سريلانكي",
+  "اثيوبيا": "اثيوبي", "ethiopia": "اثيوبي", "ethiopian": "اثيوبي",
+  "افغانستان": "افغاني", "afghanistan": "افغاني", "afghan": "افغاني",
+  "تركيا": "تركي", "turkey": "تركي", "turkish": "تركي",
+  "صين": "صيني", "china": "صيني", "chinese": "صيني",
+  "نيجيريا": "نيجيري", "nigeria": "نيجيري", "nigerian": "نيجيري",
+  "كينيا": "كيني", "kenya": "كيني", "kenyan": "كيني",
+  "اوغندا": "اوغندي", "uganda": "اوغندي",
+  "غانا": "غاني", "ghana": "غاني",
+  "صومال": "صومالي", "somalia": "صومالي", "somali": "صومالي",
+  "اريتريا": "اريتري", "eritrea": "اريتري",
+  "تشاد": "تشادي", "chad": "تشادي",
+  "مالي": "مالي", "mali": "مالي",
+  "سنغال": "سنغالي", "senegal": "سنغالي",
+};
+function canonicalGroupKey(field: string, value: unknown): string {
+  let norm = normalizeArabicText(String(value ?? ""));
+  if (!norm) return "";
+  if (field === "nationality" && COUNTRY_TO_DEMONYM[norm]) return COUNTRY_TO_DEMONYM[norm];
+  const folded = norm.split(" ").map(token => {
+    let t = token;
+    if (t.length > 4 && t.endsWith("يين")) t = t.slice(0, -2);
+    else if (t.length > 4 && t.endsWith("ين")) t = t.slice(0, -2);
+    else if (t.length > 4 && t.endsWith("ون")) t = t.slice(0, -2);
+    else if (t.length > 4 && t.endsWith("يات")) t = t.slice(0, -2);
+    else if (field === "job_title" && t.length > 4 && t.endsWith("ات")) t = t.slice(0, -2);
+    if (t.length > 3 && t.endsWith("يه")) t = t.slice(0, -1);
+    return t;
+  }).join(" ");
+  if (field === "nationality" && COUNTRY_TO_DEMONYM[folded]) return COUNTRY_TO_DEMONYM[folded];
+  return folded;
+}
+const KNOWN_DEMONYMS = new Set(Object.values(COUNTRY_TO_DEMONYM));
 const TEXT_FILTER_STOP = new Set(("كام كم عدد مين من اللي فيهم موجود موجودين موظف موظفين الموظفين الذين عنده عندهم ليهم فيه فيها ده دي هذا هذه لو سمحت يا بوت بيوند " +
   "how many count who list employees in the of department job title").split(/\s+/));
 function cleanTextQuery(raw: string): string {
@@ -457,6 +524,15 @@ function detectTextFilter(message: string): ListFilter | null {
     if (query) return { textField: "department", textQuery: query,
       labelAr: `اللي في قسم «${query}»`, labelEn: `Those in department "${query}"` };
   }
+  if (/(جنسيات|nationalities)/i.test(message)) return null;
+  if (/(كام|كم|عدد|مين|how many|who)/i.test(message)) {
+    for (const token of message.replace(/[؟?!.,،:؛"«»()]/g, " ").split(/\s+/).filter(Boolean)) {
+      if (KNOWN_DEMONYMS.has(canonicalGroupKey("nationality", token))) {
+        return { textField: "nationality", textQuery: token,
+          labelAr: `اللي جنسيتهم «${token}»`, labelEn: `Those with nationality "${token}"` };
+      }
+    }
+  }
   const nationality = message.match(/(?:جنسية|جنسيه|nationality)\s+([^؟?]+)/i)
     ?? message.match(/(?:من|مين|كام|كم|عدد)[^؟?]*?(?:جنسية|جنسيه)\s+([^؟?]+)/i);
   if (nationality) {
@@ -478,10 +554,26 @@ function detectListFilter(message: string, history: Array<{ role: string; text: 
   // A bare department name («السعودة») right after department talk is a
   // department question, not a name search.
   const bare = /(الشركة|عندنا|كلهم|الكل|السيارات|العربيات|vehicles|cars|company|in total|overall)/i.test(message) ? "" : cleanTextQuery(message);
-  if (bare && bare.split(" ").length <= 3
-    && history.slice(-4).some(item => /(قسم|أقسام|department)/i.test(item.text))) {
-    return { textField: "department", textQuery: bare,
-      labelAr: `اللي في قسم «${bare}»`, labelEn: `Those in department "${bare}"` };
+  if (bare && bare.split(" ").length <= 3) {
+    const recent = history.slice(-4);
+    // «السعوديين» right after nationality talk is a nationality count,
+    // never a name list; same pattern for departments and job titles.
+    if (KNOWN_DEMONYMS.has(canonicalGroupKey("nationality", bare))) {
+      return { textField: "nationality", textQuery: bare,
+        labelAr: `اللي جنسيتهم «${bare}»`, labelEn: `Those with nationality "${bare}"` };
+    }
+    if (recent.some(item => /(قسم|أقسام|اقسام|department)/i.test(item.text))) {
+      return { textField: "department", textQuery: bare,
+        labelAr: `اللي في قسم «${bare}»`, labelEn: `Those in department "${bare}"` };
+    }
+    if (recent.some(item => /(جنسيات|جنسية|جنسيه|nationalit)/i.test(item.text))) {
+      return { textField: "nationality", textQuery: bare,
+        labelAr: `اللي جنسيتهم «${bare}»`, labelEn: `Those with nationality "${bare}"` };
+    }
+    if (recent.some(item => /(مسميات|مسمى|وظائف|وظيفة|job title)/i.test(item.text))) {
+      return { textField: "job_title", textQuery: bare,
+        labelAr: `اللي وظيفتهم «${bare}»`, labelEn: `Those with job title "${bare}"` };
+    }
   }
   // Count phrasings count too: «كام واحد ليه صلاحية الحضور من اي مكان»
   // slipped past a gate that only knew «مين/اللي ليهم», so no filter ran
@@ -568,24 +660,34 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
       if (page >= 20) complete = false;
     }
   }
-  const matched = rows.filter(row => filter.textField
-    ? arabicTextMatches(row[filter.textField], filter.textQuery ?? "")
+  let matched = rows.filter(row => filter.textField
+    ? canonicalGroupKey(filter.textField, row[filter.textField])
+        === canonicalGroupKey(filter.textField, filter.textQuery ?? "")
     : filter.field
       ? row[filter.field] === filter.desired
       : ["status", "state", "kind", "type"].some(key =>
           typeof row[key] === "string" && filter.values!.includes(String(row[key]).toLowerCase())));
+  // Department/job-title partial matches («مهندس» inside «مهندس مدني»)
+  // only when no exact canonical value exists, so an exact department
+  // is never mixed with a longer similarly-named one. Nationality is
+  // exact-canonical only: partial matching mixed different nationalities.
+  if (filter.textField && filter.textField !== "nationality" && !matched.length) {
+    matched = rows.filter(row => arabicTextMatches(
+      canonicalGroupKey(filter.textField!, row[filter.textField!]),
+      canonicalGroupKey(filter.textField!, filter.textQuery ?? "")));
+  }
   const labels = matched.map(row => rowLabel(op, row, !!filter.textField)).filter(Boolean);
   // No match at all: offer the closest stored values instead of a bare
   // «none», so a spelling variant is one tap away from the right answer.
   let suggestions: string[] = [];
   if (filter.textField && !matched.length) {
-    const needle = normalizeArabicText(filter.textQuery ?? "");
+    const needle = canonicalGroupKey(filter.textField, filter.textQuery ?? "");
     const seen = new Set<string>();
     for (const row of rows) {
       const value = String(row[filter.textField] ?? "").trim();
       if (!value || seen.has(value)) continue;
       seen.add(value);
-      const norm = normalizeArabicText(value);
+      const norm = canonicalGroupKey(filter.textField, value);
       const close = norm.split(" ").some(token => needle.split(" ").some(part =>
         token.startsWith(part.slice(0, 3)) || part.startsWith(token.slice(0, 3))));
       if (close) suggestions.push(value);
@@ -607,8 +709,10 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   const hasMore = to < labels.length;
   // Count questions («كام/كم/عدد») get the number only, never a name
   // list; names come only when asked («مين/اذكرهم/قائمة»).
-  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
-    && !/(مين|من اللي|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
+  const wantsNames = /(مين|من اللي|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
+  const countOnly = filter.textField
+    ? !wantsNames
+    : /(كام|كم|عدد|how many|count)/i.test(message) && !wantsNames;
   const label = locale === "ar" ? filter.labelAr : filter.labelEn;
   const header = !labels.length
     ? (locale === "ar" ? `فحصت كل السجلات (${scanned})، ولا يوجد ${label}.` : `I checked all ${scanned} records; none match: ${label}.`)
@@ -1603,6 +1707,77 @@ async function fetchComplaintsAnswer(
   return { reply: `${header}${rows.length > 10 ? (ar ? `\nأحدث 10:` : `\nLatest 10:`) : ""}\n${listed}` };
 }
 
+
+// «قولي جنسيات الموظفين وعدد كل جنسية» / «كام عدد كل جنسية؟» must
+// return every value with its count, computed by SQL GROUP BY over the
+// real employee field and merged by canonical key so spelling variants
+// of one nationality/department/job title are one group, never split
+// and never mixed with a different one. Same for departments and job
+// titles. The model once answered only the distinct count, then
+// refused and asked for one nationality, then listed names.
+type GroupField = "nationality" | "department" | "job_title";
+function detectGroupCounts(message: string): GroupField | null {
+  if (/(جنسيات|nationalities)/i.test(message)
+    || /(كل|each|every)\s+(جنسية|جنسيه|nationality)/i.test(message)) return "nationality";
+  if (/(مسميات|المسميات|وظائف|job titles)/i.test(message)
+    || /(كل|each|every)\s+(مسمى|مسمي|وظيفة|وظيفه|job title)/i.test(message)) return "job_title";
+  if ((/(أقسام|اقسام|departments)/i.test(message)
+    || /(كل|each|every)\s+(قسم|department)/i.test(message))
+    && !/(قسم السيارات|قسم العربيات|vehicles|cars)/i.test(message)) return "department";
+  return null;
+}
+async function groupBreakdown(db: any, field: GroupField) {
+  const rows = (await db.query(
+    `SELECT btrim(${field}) AS value, count(*)::int AS n FROM users
+     WHERE deleted_at IS NULL AND role='employee'
+       AND btrim(coalesce(${field},'')) <> ''
+     GROUP BY 1`, [])).rows as Array<{ value: string; n: number }>;
+  const totals = await one(db,
+    `SELECT count(*)::int AS total,
+       count(*) FILTER (WHERE btrim(coalesce(${field},'')) = '')::int AS missing
+     FROM users WHERE deleted_at IS NULL AND role='employee'`, []);
+  const groups = new Map<string, { label: string; labelCount: number; count: number }>();
+  for (const row of rows) {
+    const key = canonicalGroupKey(field, row.value);
+    if (!key) continue;
+    const group = groups.get(key) ?? { label: String(row.value).trim(), labelCount: 0, count: 0 };
+    group.count += Number(row.n);
+    if (Number(row.n) > group.labelCount) {
+      group.label = String(row.value).trim();
+      group.labelCount = Number(row.n);
+    }
+    groups.set(key, group);
+  }
+  return {
+    groups: [...groups.values()].sort((x, y) => y.count - x.count || x.label.localeCompare(y.label)),
+    total: Number(totals?.total ?? 0),
+    missing: Number(totals?.missing ?? 0),
+  };
+}
+async function fetchGroupCounts(db: any, message: string, locale: string): Promise<{ reply: string } | null> {
+  const field = detectGroupCounts(message);
+  if (!field) return null;
+  const ar = locale === "ar";
+  const { groups, total, missing } = await groupBreakdown(db, field);
+  const names: Record<GroupField, [string, string, string]> = {
+    nationality: ["جنسيات الموظفين", "جنسية", "من غير جنسية مسجلة"],
+    department: ["أقسام الموظفين", "قسم", "من غير قسم مسجل"],
+    job_title: ["المسميات الوظيفية للموظفين", "مسمى", "من غير مسمى مسجل"],
+  };
+  if (!groups.length) {
+    return { reply: ar
+      ? `مفيش ${names[field][0]} مسجلة على الموظفين دلوقتي.`
+      : `No ${field.replace("_", " ")} values are recorded on employees right now.` };
+  }
+  const listed = groups.map((group, index) => `${index + 1}. ${group.label}: ${group.count}`).join("\n");
+  const missingLine = missing > 0
+    ? (ar ? `\n${names[field][2]}: ${missing}` : `\nWithout a recorded value: ${missing}`)
+    : "";
+  return { reply: ar
+    ? `${names[field][0]} ${groups.length} ${names[field][1]} من أصل ${total} موظف، وعدد كل ${names[field][1]}:\n${listed}${missingLine}`
+    : `${groups.length} distinct ${field.replace("_", " ")} values across ${total} employees:\n${listed}${missingLine}` };
+}
+
 function rowsOf(data: unknown): Record<string, unknown>[] {
   if (Array.isArray(data)) return data.filter(item => item && typeof item === "object") as Record<string, unknown>[];
   if (data && typeof data === "object") {
@@ -2270,6 +2445,7 @@ function liveSetup(locale: string, settings: BotSettings) {
       "You are Beyond Bot, the voice assistant inside the Beyond Attendance company system. Speak " + (locale === "ar" ? dialect + " Arabic" : "English") + ", short and natural.",
       "Company topics only: employees, attendance, projects, vehicles, requests, complaints, salaries. Refuse anything else briefly.",
       "For complaints questions call get_company_stats and use its complaints fields (total_complaints, complaints_in_review); never guess whether complaints exist.",
+      "For nationalities/departments/job titles and the count of each, call get_company_stats and read nationality_breakdown/department_breakdown/job_title_breakdown exactly as returned; never merge, split, or rename a group, and never answer only the distinct count when each count was asked.",
       "NEVER state a company number from memory or guess it. For any count call get_company_stats first and say only the number it returns. If it returns unavailable, say so.",
       "You cannot change anything yourself. To change data call propose_operation; the user confirms with an on-screen button before anything executes. Tell the user to review and tap confirm.",
       "Never invent employees, projects, or features that do not exist in the system.",
@@ -2562,7 +2738,15 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           FROM complaints`, []);
         if (row) { complaints = {}; for (const k of Object.keys(row)) complaints[k] = Number(row[k]); }
       } catch { complaints = null; }
-      return { tool_result: counts ? { ...counts, vehicles, complaints } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
+      let breakdowns: Record<string, Array<{ label: string; count: number }>> | null = null;
+      try {
+        breakdowns = {
+          nationality_breakdown: (await groupBreakdown(db, "nationality")).groups.map(g => ({ label: g.label, count: g.count })),
+          department_breakdown: (await groupBreakdown(db, "department")).groups.map(g => ({ label: g.label, count: g.count })),
+          job_title_breakdown: (await groupBreakdown(db, "job_title")).groups.map(g => ({ label: g.label, count: g.count })),
+        };
+      } catch { breakdowns = null; }
+      return { tool_result: counts ? { ...counts, vehicles, complaints, ...breakdowns } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "propose_operation") {
       const args: any = input.tool_args ?? {};
@@ -2758,7 +2942,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   // with no Gemini round at all; voice requests take the same path in
   // the tool loop below once the transcript is known.
   const vehicleFollowUp = !input.audio
-    ? await fetchVehicleFollowUp(execute, message, historyItems, locale).catch(() => null)
+    ? await fetchGroupCounts(db, message, locale).catch(() => null)
+      ?? await fetchVehicleFollowUp(execute, message, historyItems, locale).catch(() => null)
       ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
     : null;
   if (vehicleFollowUp) {
@@ -2863,7 +3048,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       }
     }
     if (input.audio && round === 0 && transcript) {
-      const spokenFollowUp = await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null)
+      const spokenFollowUp = await fetchGroupCounts(db, transcript, locale).catch(() => null)
+        ?? await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null)
         ?? await fetchComplaintsAnswer(execute, transcript, locale).catch(() => null);
       if (spokenFollowUp) {
         final = { reply: spokenFollowUp.reply, confirmation: null, pdf: null };
