@@ -14,10 +14,23 @@ import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
-import 'beyond_bot_live.dart';
 import 'common.dart';
 
 const _blue = Color(0xff0759ea);
+// Reference design (Mohamed's HTML, 2026-12-26): exact palette.
+const _refBlue = Color(0xff2457de);
+const _refInk = Color(0xff171a22);
+const _refMuted = Color(0xff4e586c);
+Color _refBorder(BuildContext c) =>
+    Theme.of(c).brightness == Brightness.dark
+        ? const Color(0xff2c313d)
+        : const Color(0xffe3e7f0);
+Color _refText(BuildContext c) =>
+    Theme.of(c).brightness == Brightness.dark ? Colors.white : _refInk;
+Color _refSub(BuildContext c) =>
+    Theme.of(c).brightness == Brightness.dark
+        ? const Color(0xffa7b0c2)
+        : _refMuted;
 
 // Stronger muted text than the default variant: small gray labels (times,
 // hints, before/after) stay readable in daylight and dark mode alike.
@@ -165,6 +178,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _scroll.addListener(_onScroll);
     unawaited(_loadLocalSettings());
     unawaited(_loadLastConversation());
+    _subscribeEvents();
+  }
+
+  // The Live page shared this EventChannel; its dispose cancelled the
+  // native sink, so the normal voice screen stopped receiving levels
+  // (no pulses, no silence detection, no reply). Live is removed, and
+  // re-subscribing on every voice/dictation entry makes the level
+  // stream self-healing regardless of who touched the channel.
+  void _subscribeEvents() {
+    _eventSub?.cancel();
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
       if (event['interrupted'] == true) {
@@ -509,66 +532,93 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   bool get _showLastBar =>
       _messages.isEmpty && _conversationId == null && _lastConversation != null;
 
-  // Fixed 88px slot (16 top + 72 bar) reserved from the first frame, so
-  // the welcome never jumps when the bar data arrives.
+  // Fixed slot reserved from the first frame, so the welcome never
+  // jumps when the bar data arrives. Reference: 11px label + 6 gap +
+  // 48 bar = 65, plus 16 section gap handled by the column.
   Widget _lastConversationSlot() {
     if (_messages.isNotEmpty || _conversationId != null) {
       return const SizedBox.shrink();
     }
     return SizedBox(
-        height: 88, child: _showLastBar ? _lastConversationBar() : null);
+        height: 65, child: _showLastBar ? _lastConversationBar() : null);
   }
 
   Widget _lastConversationBar() {
     final last = _lastConversation!;
     final title = last['title']?.toString() ?? '';
-    final when = _historyTime(last['updated_at']?.toString() ?? '');
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-      child: OutlinedButton(
-        onPressed: _loading
-            ? null
-            : () {
-                final id = last['id']?.toString();
-                if (id != null) _loadConversation(id);
-              },
-        style: OutlinedButton.styleFrom(
-          alignment: AlignmentDirectional.centerStart,
-          minimumSize: const Size(0, 72),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        ),
-        child: Row(children: [
-          const Icon(Icons.history_rounded, color: _blue, size: 22),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(t(context, 'Last conversation'),
-                      style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: _mutedFor(context))),
-                  Text(title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Theme.of(context).colorScheme.onSurface)),
-                  if (when.isNotEmpty)
-                    Text(when,
-                        style: TextStyle(
-                            fontSize: 12, color: _mutedFor(context))),
-                ]),
-          ),
-          Icon(_ar ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
-              color: _mutedFor(context)),
-        ]),
+    final when = _historyTime(last['updated_at']?.toString() ?? '',
+        timeOnly: true);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Text(t(context, 'Last conversation'),
+            style: TextStyle(fontSize: 11, color: _refSub(context))),
       ),
-    );
+      const SizedBox(height: 6),
+      SizedBox(
+        height: 48,
+        child: Material(
+          color: dark
+              ? const Color(0x14ffffff)
+              : const Color(0x0d4e586c),
+          borderRadius: BorderRadius.circular(15),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(15),
+            onTap: _loading
+                ? null
+                : () {
+                    final id = last['id']?.toString();
+                    if (id != null) _loadConversation(id);
+                  },
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 6, 8, 6),
+              child: Row(children: [
+                Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                        color: _refBlue, shape: BoxShape.circle)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 13,
+                                height: 1.4,
+                                fontWeight: FontWeight.w600,
+                                color: _refText(context))),
+                        if (when.isNotEmpty)
+                          Text(when,
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  height: 1.4,
+                                  color: _refSub(context))),
+                      ]),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                  decoration: BoxDecoration(
+                      color: _refBlue,
+                      borderRadius: BorderRadius.circular(14)),
+                  child: Text(_s('عرض', 'View'),
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white)),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    ]);
   }
 
   // Quick counts are answered by the server from SQL with no Gemini
@@ -908,6 +958,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Future<void> _startVoice() async {
     if (_voiceMode || _recording || _dictating) return;
+    _subscribeEvents();
     setState(() {
       _voiceMode = true;
       _voiceState = 'listening';
@@ -1285,69 +1336,88 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _header({required bool chat}) {
-    final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      decoration: chat
-          ? BoxDecoration(border: Border(bottom: BorderSide(color: scheme.outlineVariant)))
-          : null,
-      child: Row(children: [
-        IconButton(
-          tooltip: t(context, 'Back'),
-          onPressed: () => Navigator.pop(context),
-          icon: Icon(_ar ? Icons.chevron_right : Icons.chevron_left),
-          style: IconButton.styleFrom(
-            minimumSize: const Size(44, 44),
-            side: BorderSide(color: scheme.outlineVariant),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    Widget roundBtn(IconData icon, String tip, VoidCallback? onTap) =>
+        SizedBox(
+          width: 44,
+          height: 44,
+          child: IconButton(
+            tooltip: tip,
+            onPressed: onTap,
+            icon: Icon(icon, size: 20, color: _refText(context)),
+            style: IconButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              padding: EdgeInsets.zero,
+              side: BorderSide(color: _refBorder(context)),
+              shape: const CircleBorder(),
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        if (chat) ...[_logo(40), const SizedBox(width: 10)],
-        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t(context, 'Beyond Bot'),
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-          if (chat)
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                _loading
+        );
+    return Row(children: [
+      roundBtn(_ar ? Icons.chevron_right : Icons.chevron_left,
+          t(context, 'Back'), () => Navigator.pop(context)),
+      const SizedBox(width: 10),
+      Image.asset('assets/brand/mark.png',
+          width: 34, height: 40, fit: BoxFit.contain),
+      const SizedBox(width: 10),
+      Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(t(context, 'Beyond Bot'),
+            style: TextStyle(
+                fontSize: 17,
+                height: 1.3,
+                fontWeight: FontWeight.w700,
+                color: _refText(context))),
+        Semantics(
+          liveRegion: true,
+          child: Text(
+            chat
+                ? (_loading
                     ? t(context, 'Thinking...')
                     : _quotaBlocked
                         ? t(context, 'Unavailable right now')
-                        : t(context, 'Ready'),
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _quotaBlocked && !_loading
-                        ? Theme.of(context).colorScheme.error
-                        : _blue),
-              ),
-            ),
-        ])),
-        IconButton(
-            tooltip: t(context, 'Assistant settings'),
-            onPressed: _loading ? null : _openBotSettings,
-            icon: const Icon(Icons.tune_rounded),
-            style: IconButton.styleFrom(
-              minimumSize: const Size(44, 44),
-              side: BorderSide(color: scheme.outlineVariant),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        : t(context, 'Ready'))
+                : _s('مساعد شركتك', 'Your company assistant'),
+            style: TextStyle(
+                fontSize: 12,
+                color: chat && _quotaBlocked && !_loading
+                    ? Theme.of(context).colorScheme.error
+                    : _refSub(context)),
+          ),
+        ),
+      ])),
+      Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: _refBorder(context)),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: IconButton(
+              tooltip: t(context, 'Assistant settings'),
+              onPressed: _loading ? null : _openBotSettings,
+              icon: Icon(Icons.tune_rounded,
+                  size: 20, color: _refSub(context)),
+              style: IconButton.styleFrom(
+                  minimumSize: const Size(44, 44), padding: EdgeInsets.zero),
             ),
           ),
-        const SizedBox(width: 8),
-        IconButton(
-            tooltip: t(context, 'Conversation history'),
-            onPressed: _loading ? null : _openHistory,
-            icon: const Icon(Icons.history_rounded),
-            style: IconButton.styleFrom(
-              minimumSize: const Size(44, 44),
-              side: BorderSide(color: scheme.outlineVariant),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          SizedBox(
+            width: 44,
+            height: 44,
+            child: IconButton(
+              tooltip: t(context, 'Conversation history'),
+              onPressed: _loading ? null : _openHistory,
+              icon: Icon(Icons.history_rounded,
+                  size: 20, color: _refSub(context)),
+              style: IconButton.styleFrom(
+                  minimumSize: const Size(44, 44), padding: EdgeInsets.zero),
             ),
           ),
-      ]),
-    );
+        ]),
+      ),
+    ]);
   }
 
 
@@ -1404,446 +1474,239 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ]);
           }
 
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-              child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(t(context, 'Assistant settings'),
-                        style: const TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 16),
-                    Text(t(context, 'Assistant dialect'),
-                        style: const TextStyle(fontSize: 14)),
-                    const SizedBox(height: 8),
-                    choices(
-                      [
-                        ('egyptian', t(context, 'Egyptian')),
-                        ('saudi', t(context, 'Saudi')),
-                        ('fusha', t(context, 'Fusha')),
-                      ],
-                      dialect,
-                      (value) => dialect = value,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(t(context, 'Assistant voice'),
-                        style: const TextStyle(fontSize: 14)),
-                    const SizedBox(height: 8),
-                    choices(
-                      [
-                        ('male', t(context, 'Male voice')),
-                        ('female', t(context, 'Female voice')),
-                      ],
-                      voice,
-                      (value) => voice = value,
-                    ),
-                    const SizedBox(height: 14),
-                    Text(
-                      t(context, 'These settings apply to new replies and to listening to any older reply in the current voice.'),
-                      style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.5,
-                          color: _mutedFor(context)),
-                    ),
-                  ]),
-            ),
-          );
-        },
-      ),
-    );
-    sheetOpen = false;
-  }
-
-  Future<void> _editMessage(_BotMessage message, int index) async {
-    if (!message.mine || _loading) return;
-    final afterCount = _messages.length - index - 1;
-    final controller = TextEditingController(text: message.text);
-    final edited = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) => Padding(
-        padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(sheetContext).bottom + 20),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(t(context, 'Edit message'),
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 14),
-          TextField(
-            controller: controller,
-            autofocus: true,
-            minLines: 1,
-            maxLines: 5,
-            decoration: InputDecoration(
-              filled: false,
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
-            ),
-          ),
-          if (afterCount > 0) ...[
-            const SizedBox(height: 12),
-            Text(
-              _s('تنبيه: التعديل هيمسح $afterCount رسالة بعد الرسالة دي من المحادثة، ومفيش تراجع.',
-                  'Note: editing deletes $afterCount message(s) after this one, with no undo.'),
-              style: TextStyle(
-                  fontSize: 13,
-                  height: 1.5,
-                  color: Theme.of(sheetContext).colorScheme.error),
-            ),
-          ],
-          const SizedBox(height: 14),
-          SizedBox(
-            height: 52,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(sheetContext, controller.text.trim()),
-              style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
-              child: Text(afterCount > 0
-                  ? t(context, 'Save and delete what follows')
-                  : t(context, 'Save and send')),
-            ),
-          ),
-        ]),
-      ),
-    );
-    controller.dispose();
-    if (edited == null || edited.isEmpty || edited == message.text || !mounted) return;
-    final replacement = _BotMessage(mine: true, text: edited, id: message.id, quote: message.quote);
-    setState(() {
-      _messages.removeRange(index, _messages.length);
-      _messages.add(replacement);
-      _loading = true;
-    });
-    _toBottom();
-    try {
-      final data = await _call({
-        'kind': 'chat',
-        'message': edited,
-        'history': _history(),
-        'speak': false,
-        'dialect': _dialect,
-        'voice': _voice,
-        if (_conversationId != null) 'conversation_id': _conversationId,
-        if (message.id != null && _conversationId != null) 'edit_message_id': message.id,
-        if (message.quote.isNotEmpty) 'quote': message.quote,
-      });
-      if (!mounted) return;
-      replacement.id = data['user_message_id']?.toString() ?? replacement.id;
-      _addReply(_fromResponse(data));
-    } catch (error) {
-      if (mounted) notify(context, issue(context, error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
-      _toBottom();
-    }
-  }
-
-  void _newConversation() {
-    _clearVoiceCache();
-    setState(() {
-      _messages.clear();
-      _hasMoreOlder = false;
-      _totalMessages = 0;
-      _conversationId = null;
-      _quote = null;
-      _input.clear();
-    });
-  }
-
-  String _historyTime(String raw) {
-    final parsed = DateTime.tryParse(raw)?.toLocal();
-    if (parsed == null) return '';
-    final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
-    final minute = parsed.minute.toString().padLeft(2, '0');
-    final period = _ar
-        ? (parsed.hour < 12 ? 'صباحاً' : 'مساءً')
-        : (parsed.hour < 12 ? 'AM' : 'PM');
-    return '${parsed.day}/${parsed.month}/${parsed.year} · $hour12:$minute $period';
-  }
-
-  Future<void> _loadConversation(String id) async {
-    setState(() => _loading = true);
-    try {
-      final data = await _call(
-          {'kind': 'conversation', 'conversation_id': id, 'limit': 50});
-      if (!mounted) return;
-      final rows = data['messages'] is List ? data['messages'] as List : const [];
-      _clearVoiceCache();
-      setState(() {
-        _conversationId = id;
-        _hasMoreOlder = data['has_more_older'] == true;
-        _totalMessages = (data['total_messages'] as num?)?.round() ?? rows.length;
-        _messages
-          ..clear()
-          ..addAll(rows.whereType<Map>().map(
-              (row) => _fromStored(Map<String, dynamic>.from(row))));
-      });
-      _toBottom();
-    } catch (error) {
-      if (mounted) notify(context, issue(context, error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _loadOlderMessages() async {
-    final id = _conversationId;
-    final firstId = _messages.isEmpty ? null : _messages.first.id;
-    if (id == null || firstId == null || _loadingOlder || !_hasMoreOlder) return;
-    setState(() => _loadingOlder = true);
-    final beforeExtent =
-        _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
-    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
-    try {
-      final data = await _call({
-        'kind': 'conversation',
-        'conversation_id': id,
-        'limit': 50,
-        'before_message_id': firstId,
-      });
-      if (!mounted) return;
-      final rows = data['messages'] is List ? data['messages'] as List : const [];
-      setState(() {
-        _hasMoreOlder = data['has_more_older'] == true;
-        _totalMessages =
-            (data['total_messages'] as num?)?.round() ?? _totalMessages;
-        _messages.insertAll(
-            0,
-            rows.whereType<Map>().map(
-                (row) => _fromStored(Map<String, dynamic>.from(row))));
-      });
-      // Keep the reader where they were: shift by the added height.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          final delta = _scroll.position.maxScrollExtent - beforeExtent;
-          _scroll.jumpTo(beforePixels + delta);
-        }
-      });
-    } catch (error) {
-      if (mounted) notify(context, issue(context, error));
-    } finally {
-      if (mounted) setState(() => _loadingOlder = false);
-    }
-  }
-
-  Future<void> _openHistory() async {
-    final scheme = Theme.of(context).colorScheme;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (sheetContext) {
-        final searchController = TextEditingController();
-        Timer? debounce;
-        var rows = <Map<String, dynamic>>[];
-        var total = 0;
-        var hasMore = false;
-        var loading = true;
-        var loadingMore = false;
-        var failed = false;
-        var query = '';
-        var started = false;
-        return StatefulBuilder(builder: (context, setSheetState) {
-          Future<void> load({bool reset = true}) async {
-            if (reset) {
-              setSheetState(() {
-                loading = true;
-                failed = false;
-              });
-            } else {
-              setSheetState(() => loadingMore = true);
+          // Reference history sheet: grouped pinned / today / yesterday
+          // / earlier, 66px rows, 15 radius, pinned tinted.
+          final now = DateTime.now();
+          bool sameDay(DateTime a, DateTime b) =>
+              a.year == b.year && a.month == b.month && a.day == b.day;
+          String groupOf(Map<String, dynamic> row) {
+            if (row['pinned'] == true) return 'pinned';
+            final at =
+                DateTime.tryParse(row['updated_at']?.toString() ?? '')
+                    ?.toLocal();
+            if (at == null) return 'earlier';
+            if (sameDay(at, now)) return 'today';
+            if (sameDay(at, now.subtract(const Duration(days: 1)))) {
+              return 'yesterday';
             }
-            try {
-              final data = await _call({
-                'kind': 'conversations',
-                'limit': 30,
-                'offset': reset ? 0 : rows.length,
-                if (query.isNotEmpty) 'search': query,
-              });
-              if (!sheetContext.mounted) return;
-              final page = data['conversations'] is List
-                  ? (data['conversations'] as List)
-                      .whereType<Map>()
-                      .map((row) => Map<String, dynamic>.from(row))
-                      .toList()
-                  : <Map<String, dynamic>>[];
-              _applyUsage(data['usage']);
-              setSheetState(() {
-                rows = reset ? page : [...rows, ...page];
-                total = (data['total'] as num?)?.round() ?? rows.length;
-                hasMore = data['has_more'] == true;
-                loading = false;
-                loadingMore = false;
-              });
-            } catch (_) {
-              if (!sheetContext.mounted) return;
-              setSheetState(() {
-                loading = false;
-                loadingMore = false;
-                failed = reset;
-              });
-            }
+            return 'earlier';
           }
 
-          if (!started) {
-            started = true;
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (sheetContext.mounted) load();
-            });
+          final groups = <(String, String)>[
+            ('pinned', _s('المثبتة', 'Pinned')),
+            ('today', _s('النهارده', 'Today')),
+            ('yesterday', _s('أمس', 'Yesterday')),
+            ('earlier', _s('قبل كده', 'Earlier')),
+          ];
+          final entries = <Object>[];
+          for (final (key, label) in groups) {
+            final inGroup = rows.where((r) => groupOf(r) == key).toList();
+            if (inGroup.isEmpty) continue;
+            entries.add(label);
+            entries.addAll(inGroup);
           }
+          if (hasMore) entries.add('__more__');
 
-          Future<void> togglePin(Map<String, dynamic> row) async {
+          Widget historyRow(Map<String, dynamic> row) {
             final id = row['id']?.toString() ?? '';
-            final pinned = row['pinned'] != true;
-            try {
-              await _call({
-                'kind': 'pin_conversation',
-                'conversation_id': id,
-                'pinned': pinned,
-              });
-              await load();
-            } catch (error) {
-              if (mounted) notify(this.context, issue(this.context, error));
-            }
-          }
-
-          Future<void> deleteRow(Map<String, dynamic> row) async {
-            final id = row['id']?.toString() ?? '';
-            final count = (row['message_count'] as num?)?.round() ?? 0;
-            final confirmed = await showModalBottomSheet<bool>(
-              context: sheetContext,
-              showDragHandle: true,
-              builder: (confirmContext) => SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                  child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(t(context, 'Delete conversation?'),
-                            style: const TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
-                        Text(
-                          _s('هيتمسح $count رسالة نهائياً ومفيش تراجع.',
-                              '$count message(s) will be deleted permanently, with no undo.'),
-                          style: const TextStyle(fontSize: 14, height: 1.55),
-                        ),
-                        const SizedBox(height: 16),
-                        SizedBox(
-                          height: 52,
-                          child: FilledButton(
-                            onPressed: () =>
-                                Navigator.pop(confirmContext, true),
-                            style: FilledButton.styleFrom(
-                                backgroundColor: scheme.error,
-                                foregroundColor: Colors.white,
-                                elevation: 0),
-                            child:
-                                Text(t(context, 'Delete permanently')),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        SizedBox(
-                          height: 52,
-                          child: OutlinedButton(
-                            onPressed: () =>
-                                Navigator.pop(confirmContext, false),
-                            child: Text(t(context, 'Cancel')),
-                          ),
-                        ),
-                      ]),
-                ),
+            final title = (row['title']?.toString() ?? '').trim();
+            final last = (row['last_message']?.toString() ?? '').trim();
+            final pinned = row['pinned'] == true;
+            final dark = Theme.of(context).brightness == Brightness.dark;
+            return Container(
+              constraints: const BoxConstraints(minHeight: 66),
+              padding: const EdgeInsetsDirectional.fromSTEB(14, 4, 0, 4),
+              decoration: BoxDecoration(
+                color: pinned
+                    ? (dark
+                        ? const Color(0x14ffffff)
+                        : const Color(0x0d4e586c))
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(15),
               ),
+              child: Row(children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      _loadConversation(id);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                                title.isEmpty
+                                    ? t(context, 'Conversation')
+                                    : title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: _refText(context))),
+                            if (last.isNotEmpty)
+                              Text(last,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      color: _refSub(context))),
+                            Text(
+                                _historyTime(
+                                    row['updated_at']?.toString() ?? '',
+                                    timeOnly: true),
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    color: dark
+                                        ? const Color(0xff8e97ab)
+                                        : const Color(0xff5b6477))),
+                          ]),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: pinned
+                      ? t(context, 'Unpin')
+                      : t(context, 'Pin to top'),
+                  icon: Icon(
+                      pinned
+                          ? Icons.push_pin_rounded
+                          : Icons.push_pin_outlined,
+                      size: 18,
+                      color: pinned ? _refBlue : _refSub(context)),
+                  style: IconButton.styleFrom(
+                      minimumSize: const Size(44, 44)),
+                  onPressed: () => togglePin(row),
+                ),
+                IconButton(
+                  tooltip: t(context, 'Delete conversation'),
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      size: 18, color: Color(0xffa8322d)),
+                  style: IconButton.styleFrom(
+                      minimumSize: const Size(44, 44)),
+                  onPressed: () => deleteRow(row),
+                ),
+              ]),
             );
-            if (confirmed != true) return;
-            try {
-              await _call(
-                  {'kind': 'delete_conversation', 'conversation_id': id});
-              if (_conversationId == id) _newConversation();
-              await load();
-            } catch (error) {
-              if (mounted) notify(this.context, issue(this.context, error));
-            }
           }
 
           return SafeArea(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 22),
               child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(children: [
                       Expanded(
+                          child: Text(t(context, 'Conversation history'),
+                              style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w700,
+                                  color: _refText(context)))),
+                      SizedBox(
+                        height: 44,
+                        child: FilledButton(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            _newConversation();
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _refBlue,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 16),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(22)),
+                          ),
                           child: Text(
-                              t(context, 'Conversation history'),
+                              '+ ${t(context, 'New conversation')}',
                               style: const TextStyle(
-                                  fontSize: 18, fontWeight: FontWeight.w700))),
-                      FilledButton.icon(
-                        onPressed: () {
-                          Navigator.pop(sheetContext);
-                          _newConversation();
-                        },
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: Text(t(context, 'New conversation')),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _blue,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          minimumSize: const Size(0, 44),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14)),
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600)),
                         ),
                       ),
                     ]),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: searchController,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        hintText: t(context, 'Search by title or message text...'),
-                        prefixIcon: const Icon(Icons.search_rounded),
-                        suffixIcon: query.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: t(context, 'Clear search'),
-                                icon: const Icon(Icons.close_rounded),
-                                onPressed: () {
-                                  searchController.clear();
-                                  query = '';
-                                  load();
-                                },
-                              ),
-                        filled: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide(color: scheme.outlineVariant),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide(color: scheme.outlineVariant),
-                        ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
-                      ),
-                      onChanged: (value) {
-                        debounce?.cancel();
-                        debounce =
-                            Timer(const Duration(milliseconds: 350), () {
-                          query = value.trim();
-                          if (sheetContext.mounted) load();
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 10),
-                    if (!loading && !failed)
-                      Text(
-                        _s('عرض ${rows.length} من $total محادثة',
-                            'Showing ${rows.length} of $total conversations'),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 46,
+                      child: TextField(
+                        controller: searchController,
+                        textInputAction: TextInputAction.search,
                         style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: _mutedFor(context)),
+                            fontSize: 13, color: _refText(context)),
+                        decoration: InputDecoration(
+                          hintText:
+                              t(context, 'Search by title or message text...'),
+                          hintStyle: TextStyle(
+                              fontSize: 13, color: _refSub(context)),
+                          prefixIcon: Icon(Icons.search_rounded,
+                              size: 18, color: _refSub(context)),
+                          suffixIcon: query.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: t(context, 'Clear search'),
+                                  icon: const Icon(Icons.close_rounded),
+                                  onPressed: () {
+                                    searchController.clear();
+                                    query = '';
+                                    load();
+                                  },
+                                ),
+                          filled: false,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(23),
+                            borderSide: BorderSide(
+                                color:
+                                    Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xff2c313d)
+                                        : const Color(0xffd5d9e2)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(23),
+                            borderSide: BorderSide(
+                                color:
+                                    Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xff2c313d)
+                                        : const Color(0xffd5d9e2)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(23),
+                            borderSide: BorderSide(
+                                color:
+                                    Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const Color(0xff2c313d)
+                                        : const Color(0xffd5d9e2)),
+                          ),
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 16),
+                        ),
+                        onChanged: (value) {
+                          debounce?.cancel();
+                          debounce =
+                              Timer(const Duration(milliseconds: 350), () {
+                            query = value.trim();
+                            if (sheetContext.mounted) load();
+                          });
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    if (!loading && !failed)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          _s('عرض ${rows.length} من $total محادثة',
+                              'Showing ${rows.length} of $total conversations'),
+                          style: TextStyle(
+                              fontSize: 11, color: _refSub(context)),
+                        ),
                       ),
                     const SizedBox(height: 6),
                     SizedBox(
@@ -1853,27 +1716,40 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                           : failed
                               ? Center(
                                   child: Text(
-                                      t(context, 'Could not load history, try again'),
+                                      t(context,
+                                          'Could not load history, try again'),
                                       textAlign: TextAlign.center,
                                       style: TextStyle(
-                                          color: _mutedFor(context))))
+                                          color: _refSub(context))))
                               : rows.isEmpty
                                   ? Center(
                                       child: Text(
                                           query.isEmpty
-                                              ? t(context, 'No previous conversations yet')
-                                              : t(context, 'No results for your search'),
+                                              ? t(context,
+                                                  'No previous conversations yet')
+                                              : t(context,
+                                                  'No results for your search'),
                                           textAlign: TextAlign.center,
                                           style: TextStyle(
-                                              color: _mutedFor(context))))
-                                  : ListView.separated(
-                                      itemCount:
-                                          rows.length + (hasMore ? 1 : 0),
-                                      separatorBuilder: (_, __) => Divider(
-                                          height: 1,
-                                          color: scheme.outlineVariant),
+                                              color: _refSub(context))))
+                                  : ListView.builder(
+                                      itemCount: entries.length,
                                       itemBuilder: (context, index) {
-                                        if (index == rows.length) {
+                                        final entry = entries[index];
+                                        if (entry is String &&
+                                            entry != '__more__') {
+                                          return Padding(
+                                            padding:
+                                                const EdgeInsets.fromLTRB(
+                                                    4, 6, 4, 2),
+                                            child: Text(entry,
+                                                style: TextStyle(
+                                                    fontSize: 11,
+                                                    color:
+                                                        _refSub(context))),
+                                          );
+                                        }
+                                        if (entry == '__more__') {
                                           return Padding(
                                             padding: const EdgeInsets.symmetric(
                                                 vertical: 10),
@@ -1887,7 +1763,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                                 shape: RoundedRectangleBorder(
                                                     borderRadius:
                                                         BorderRadius.circular(
-                                                            14)),
+                                                            22)),
                                               ),
                                               child: loadingMore
                                                   ? const SizedBox(
@@ -1902,105 +1778,27 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                             ),
                                           );
                                         }
-                                        final row = rows[index];
-                                        final id = row['id']?.toString() ?? '';
-                                        final title =
-                                            (row['title']?.toString() ?? '')
-                                                .trim();
-                                        final last =
-                                            (row['last_message']?.toString() ??
-                                                    '')
-                                                .trim();
-                                        final pinned = row['pinned'] == true;
-                                        return ListTile(
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                                  horizontal: 4, vertical: 6),
-                                          title: Row(children: [
-                                            if (pinned) ...[
-                                              const Icon(
-                                                  Icons.push_pin_rounded,
-                                                  size: 16,
-                                                  color: _blue),
-                                              const SizedBox(width: 6),
-                                            ],
-                                            Expanded(
-                                              child: Text(
-                                                  title.isEmpty
-                                                      ? t(context, 'Conversation')
-                                                      : title,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                      fontSize: 15,
-                                                      fontWeight:
-                                                          FontWeight.w600)),
+                                        final row =
+                                            entry as Map<String, dynamic>;
+                                        final next = index + 1 < entries.length
+                                            ? entries[index + 1]
+                                            : null;
+                                        return Column(children: [
+                                          historyRow(row),
+                                          if (next is Map &&
+                                              row['pinned'] != true)
+                                            Container(
+                                              height: 1,
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 14),
+                                              color: Theme.of(context)
+                                                          .brightness ==
+                                                      Brightness.dark
+                                                  ? const Color(0xff232833)
+                                                  : const Color(0xffe3e5ea),
                                             ),
-                                          ]),
-                                          subtitle: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                if (last.isNotEmpty)
-                                                  Text(last,
-                                                      maxLines: 1,
-                                                      overflow: TextOverflow
-                                                          .ellipsis,
-                                                      style: TextStyle(
-                                                          fontSize: 13,
-                                                          color: _mutedFor(
-                                                              context))),
-                                                Text(
-                                                    _historyTime(row[
-                                                                'updated_at']
-                                                            ?.toString() ??
-                                                        ''),
-                                                    style: TextStyle(
-                                                        fontSize: 12,
-                                                        color: _mutedFor(
-                                                            context))),
-                                              ]),
-                                          trailing: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                IconButton(
-                                                  tooltip: pinned
-                                                      ? t(context, 'Unpin')
-                                                      : t(context, 'Pin to top'),
-                                                  icon: Icon(
-                                                      pinned
-                                                          ? Icons
-                                                              .push_pin_rounded
-                                                          : Icons
-                                                              .push_pin_outlined,
-                                                      color: pinned
-                                                          ? _blue
-                                                          : _mutedFor(context)),
-                                                  style: IconButton.styleFrom(
-                                                      minimumSize:
-                                                          const Size(44, 44)),
-                                                  onPressed: () =>
-                                                      togglePin(row),
-                                                ),
-                                                IconButton(
-                                                  tooltip: t(context, 'Delete conversation'),
-                                                  icon: Icon(
-                                                      Icons
-                                                          .delete_outline_rounded,
-                                                      color: scheme.error),
-                                                  style: IconButton.styleFrom(
-                                                      minimumSize:
-                                                          const Size(44, 44)),
-                                                  onPressed: () =>
-                                                      deleteRow(row),
-                                                ),
-                                              ]),
-                                          onTap: () {
-                                            Navigator.pop(sheetContext);
-                                            _loadConversation(id);
-                                          },
-                                        );
+                                        ]);
                                       },
                                     ),
                     ),
@@ -2013,92 +1811,92 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _welcome() {
-    final muted = _mutedFor(context);
-    final hour = DateTime.now().hour;
-    final greeting = hour < 12
-        ? t(context, 'Good morning, I am Beyond Bot')
-        : hour < 18
-            ? t(context, 'Hello, I am Beyond Bot')
-            : t(context, 'Good evening, I am Beyond Bot');
     final suggestions = _frozenSuggestions ?? _localSuggestions();
-    const icons = [Icons.schedule_rounded, Icons.bar_chart_rounded, Icons.water_drop_outlined, Icons.directions_car_outlined];
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-      children: [
-        Align(alignment: AlignmentDirectional.centerStart, child: _logo(60)),
-        const SizedBox(height: 18),
-        Text(greeting,
-            style: const TextStyle(fontSize: 28, height: 1.4, fontWeight: FontWeight.w700)),
-        Text(t(context, 'How can I help?'),
-            style: const TextStyle(fontSize: 28, height: 1.4, fontWeight: FontWeight.w700, color: _blue)),
-        const SizedBox(height: 10),
-        Text(t(context, 'Ask about attendance, projects, or company vehicles, by text or voice.'),
-            style: TextStyle(fontSize: 15, height: 1.7, color: muted)),
-        const SizedBox(height: 20),
-        Row(children: [
-          for (var i = 0; i < 3; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton(
-                onPressed: _loading
-                    ? null
-                    : () => _quickCount(
-                        const ['employees', 'active', 'projects'][i],
-                        [
-                          t(context, 'Employee count'),
-                          t(context, 'Active employees'),
-                          t(context, 'Project count'),
-                        ][i]),
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 40),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999)),
-                ),
-                child: Text(
-                    [
-                      t(context, 'Employee count'),
-                      t(context, 'Active employees'),
-                      t(context, 'Project count'),
-                    ][i],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14)),
-              ),
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Reference chip cycle: blue filled, gray filled, outline.
+    (Color, Color, Color) chipStyle(int i) => switch (i % 3) {
+          0 => (_refBlue, Colors.white, _refBlue),
+          1 => (
+              dark ? const Color(0xff232833) : const Color(0xffeff0f2),
+              dark ? Colors.white : const Color(0xff3f4757),
+              dark ? const Color(0xff232833) : const Color(0xffeff0f2)
             ),
-          ],
-        ]),
-        const SizedBox(height: 20),
-        Text(t(context, 'Quick suggestions'),
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: muted)),
-        const SizedBox(height: 10),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          // Fixed shorter cards: 92px instead of ~116px at ratio 1.45.
-          mainAxisExtent: 92,
-          children: [
-            for (var i = 0; i < suggestions.length && i < 4; i++)
-              OutlinedButton(
-                onPressed: _loading ? null : () => _sendText(suggestions[i]),
-                style: OutlinedButton.styleFrom(
-                  alignment: AlignmentDirectional.centerStart,
-                  padding: const EdgeInsets.all(12),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                ),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-                  Icon(icons[i], color: _blue, size: 20),
-                  const SizedBox(height: 6),
-                  Text(suggestions[i], style: TextStyle(fontSize: 14, height: 1.45, color: Theme.of(context).colorScheme.onSurface)),
-                ]),
-              ),
-          ],
+          _ => (
+              Colors.transparent,
+              dark ? Colors.white : const Color(0xff3f4757),
+              dark ? const Color(0xff3a4152) : const Color(0xffc9d0dd)
+            ),
+        };
+    Widget chip(String label, int i, VoidCallback onTap) {
+      final (bg, fg, border) = chipStyle(i);
+      return SizedBox(
+        height: 40,
+        child: OutlinedButton(
+          onPressed: _loading ? null : onTap,
+          style: OutlinedButton.styleFrom(
+            backgroundColor: bg,
+            foregroundColor: fg,
+            side: BorderSide(color: border),
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(22)),
+          ),
+          child: Text(label,
+              maxLines: 1, style: const TextStyle(fontSize: 12)),
         ),
-      ],
-    );
+      );
+    }
+
+    final rowA = <Widget>[
+      for (var i = 0; i < suggestions.length; i++)
+        chip(suggestions[i], i, () => _sendText(suggestions[i])),
+      chip(t(context, "Today's attendance summary"), 4,
+          () => _sendText(t(context, "Today's attendance summary"))),
+      chip(_s('سيارات الشركة', 'Company vehicles'), 5,
+          () => _sendText(_s('كم عدد السيارات؟', 'How many vehicles?'))),
+    ];
+    // Quick counts stay in one row (row B), answered from SQL directly.
+    final quick = <(String, String)>[
+      ('employees', t(context, 'Employee count')),
+      ('active', t(context, 'Active employees')),
+      ('projects', t(context, 'Project count')),
+    ];
+    final rowB = <Widget>[
+      for (var i = 0; i < quick.length; i++)
+        chip(quick[i].$2, i + 2, () => _quickCount(quick[i].$1, quick[i].$2)),
+      chip(_s('حضور المشاريع', 'Project attendance'), 5,
+          () => _sendText(_s('حضور المشاريع النهارده', 'Project attendance today'))),
+      chip(_s('غياب النهارده', "Today's absence"), 3,
+          () => _sendText(_s('مين غائب النهارده؟', 'Who is absent today?'))),
+      chip(t(context, 'Pending correction requests'), 4,
+          () => _sendText(t(context, 'Pending correction requests'))),
+    ];
+    return Column(children: [
+      Expanded(
+        child: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(_s('أهلاً بيك،', 'Welcome,'),
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 30,
+                    height: 1.4,
+                    fontWeight: FontWeight.w700,
+                    color: _refText(context))),
+            Text(t(context, 'How can I help?'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    fontSize: 30,
+                    height: 1.4,
+                    fontWeight: FontWeight.w700,
+                    color: _refBlue)),
+            const SizedBox(height: 22),
+            _MarqueeRow(chips: rowA, seconds: 24),
+            const SizedBox(height: 8),
+            _MarqueeRow(chips: rowB, seconds: 28, reverse: true),
+          ]),
+        ),
+      ),
+    ]);
   }
 
   Widget _confirmationCard(_BotMessage message) {
@@ -2370,7 +2168,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 22),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (_quote != null && !_dictating)
             Container(
@@ -2393,84 +2191,85 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 ),
               ]),
             ),
-          if (_dictating) _dictationBar(dark) else Row(children: [
-            Expanded(child: TextField(
-              controller: _input,
-              minLines: 1,
-              maxLines: 1,
-              textInputAction: TextInputAction.send,
-              onSubmitted: _sendText,
-              decoration: InputDecoration(
-                hintText: _messages.isEmpty ? t(context, 'Type your question...') : t(context, 'Type your message...'),
-                filled: false,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(27),
-                  borderSide: BorderSide(
-                    color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
-                    width: 1.2,
-                  ),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(27),
-                  borderSide: BorderSide(
-                    color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
-                    width: 1.2,
-                  ),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(27),
-                  borderSide: BorderSide(
-                    color: dark ? const Color(0xff48484a) : const Color(0xffc7c7cc),
-                    width: 1.2,
-                  ),
-                ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-                suffixIcon: IconButton(
-                  style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
-                  tooltip: t(context, 'Dictate'),
-                  onPressed: _loading ? null : _startDictation,
-                  icon: const Icon(Icons.mic_none_rounded),
-                ),
+          if (_dictating)
+            _dictationBar(dark)
+          else
+            Container(
+              height: 62,
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                border: Border.all(color: _refBorder(context)),
+                borderRadius: BorderRadius.circular(34),
               ),
-            )),
-            const SizedBox(width: 10),
-            // Only this button rebuilds per keystroke, not the whole page.
-            ValueListenableBuilder<TextEditingValue>(
-              valueListenable: _input,
-              builder: (context, value, _) => Tooltip(
-                message: value.text.trim().isEmpty
-                    ? t(context, 'Voice conversation')
-                    : t(context, 'Send'),
-                child: Semantics(
-                  button: true,
-                  label: value.text.trim().isEmpty
-                      ? t(context, 'Start voice conversation')
-                      : t(context, 'Send message'),
-                  child: SizedBox(
-                width: 54,
-                height: 54,
-                child: FilledButton(
-                  onPressed: _loading
-                      ? null
-                      : () => value.text.trim().isEmpty
-                          ? _startVoice()
-                          : _sendText(value.text),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: _blue,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: EdgeInsets.zero,
-                    shape: const CircleBorder(),
+              child: Row(children: [
+                Expanded(
+                    child: TextField(
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 1,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: _sendText,
+                  style: TextStyle(fontSize: 15, color: _refText(context)),
+                  decoration: InputDecoration(
+                    hintText: _messages.isEmpty
+                        ? t(context, 'Type your question...')
+                        : t(context, 'Type your message...'),
+                    hintStyle:
+                        TextStyle(fontSize: 15, color: _refSub(context)),
+                    filled: false,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14),
+                    suffixIcon: IconButton(
+                      style: IconButton.styleFrom(
+                          minimumSize: const Size(44, 44)),
+                      tooltip: t(context, 'Dictate'),
+                      onPressed: _loading ? null : _startDictation,
+                      icon: Icon(Icons.mic_none_rounded,
+                          size: 21, color: _refSub(context)),
+                    ),
                   ),
-                  child: value.text.trim().isEmpty
-                      ? _waveBars(color: Colors.white)
-                      : const Icon(Icons.arrow_upward_rounded, size: 24),
-                ),
+                )),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _input,
+                  builder: (context, value, _) => Tooltip(
+                    message: value.text.trim().isEmpty
+                        ? t(context, 'Voice conversation')
+                        : t(context, 'Send'),
+                    child: Semantics(
+                      button: true,
+                      label: value.text.trim().isEmpty
+                          ? t(context, 'Start voice conversation')
+                          : t(context, 'Send message'),
+                      child: SizedBox(
+                        width: 52,
+                        height: 52,
+                        child: FilledButton(
+                          onPressed: _loading
+                              ? null
+                              : () => value.text.trim().isEmpty
+                                  ? _startVoice()
+                                  : _sendText(value.text),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _refBlue,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: EdgeInsets.zero,
+                            shape: const CircleBorder(),
+                          ),
+                          child: value.text.trim().isEmpty
+                              ? _waveBars(color: Colors.white)
+                              : const Icon(Icons.arrow_upward_rounded,
+                                  size: 24),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
+              ]),
             ),
-          ]),
         ]),
       ),
     );
@@ -2574,18 +2373,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               child: Icon(_muted ? Icons.mic_off_outlined : Icons.mic_none_rounded),
             ))),
           ]),
-          const SizedBox(height: 18),
-          // Experimental Gemini Live voice; current voice stays fallback.
-          OutlinedButton.icon(
-            onPressed: () async {
-              await _closeVoice(keyboard: false);
-              if (!mounted) return;
-              await Navigator.push(context, MaterialPageRoute(
-                builder: (_) => BeyondBotLivePage(session: widget.session)));
-            },
-            icon: const Icon(Icons.graphic_eq_rounded),
-            label: Text(_ar ? 'محادثة مباشرة (تجريبي)' : 'Live voice (experimental)'),
-          ),
         ]),
       ),
     );
@@ -2607,42 +2394,50 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           : Scaffold(
       body: SafeArea(
         bottom: false,
-        child: Column(children: [
-          _header(chat: _messages.isNotEmpty),
-          _lastConversationSlot(),
-          Expanded(
-            child: Stack(children: [
-              Positioned.fill(child: _messages.isEmpty ? _welcome() : _chat()),
-              if (_messages.isNotEmpty)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 12,
-                  child: Center(
-                    child: AnimatedScale(
-                      scale: _showScrollDown ? 1 : 0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOut,
-                      child: AnimatedOpacity(
-                        opacity: _showScrollDown ? 1 : 0,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+          child: Column(children: [
+            _header(chat: _messages.isNotEmpty),
+            const SizedBox(height: 16),
+            _lastConversationSlot(),
+            if (_messages.isEmpty) const SizedBox(height: 16),
+            Expanded(
+              child: Stack(children: [
+                Positioned.fill(
+                    child: _messages.isEmpty ? _welcome() : _chat()),
+                if (_messages.isNotEmpty)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 12,
+                    child: Center(
+                      child: AnimatedScale(
+                        scale: _showScrollDown ? 1 : 0,
                         duration: const Duration(milliseconds: 180),
-                        child: IgnorePointer(
-                          ignoring: !_showScrollDown,
-                          child: SizedBox(
-                            width: 44,
-                            height: 44,
-                            child: Tooltip(
-                              message: t(context, 'Scroll to latest'),
-                              child: FilledButton(
-                              onPressed: _toBottom,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: _blue,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                padding: EdgeInsets.zero,
-                                shape: const CircleBorder(),
-                              ),
-                              child: const Icon(Icons.arrow_downward_rounded, size: 22),
+                        curve: Curves.easeOut,
+                        child: AnimatedOpacity(
+                          opacity: _showScrollDown ? 1 : 0,
+                          duration: const Duration(milliseconds: 180),
+                          child: IgnorePointer(
+                            ignoring: !_showScrollDown,
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Tooltip(
+                                message: t(context, 'Scroll to latest'),
+                                child: FilledButton(
+                                  onPressed: _toBottom,
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: _refBlue,
+                                    foregroundColor: Colors.white,
+                                    elevation: 0,
+                                    padding: EdgeInsets.zero,
+                                    shape: const CircleBorder(),
+                                  ),
+                                  child: const Icon(
+                                      Icons.arrow_downward_rounded,
+                                      size: 22),
+                                ),
                               ),
                             ),
                           ),
@@ -2650,18 +2445,97 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       ),
                     ),
                   ),
-                ),
-            ]),
-          ),
-          _composer(),
-        ]),
+              ]),
+            ),
+          ]),
+        ),
       ),
+      bottomNavigationBar: _composer(),
           ),
     );
   }
 }
 
 
+
+/// Reference suggestion marquee: chips slide continuously (24s / 28s
+/// reverse), duplicated once for a seamless loop, frozen under
+/// reduced motion. Full-bleed: extends past the 18px page padding.
+class _MarqueeRow extends StatefulWidget {
+  const _MarqueeRow(
+      {required this.chips, required this.seconds, this.reverse = false});
+  final List<Widget> chips;
+  final int seconds;
+  final bool reverse;
+  @override
+  State<_MarqueeRow> createState() => _MarqueeRowState();
+}
+
+class _MarqueeRowState extends State<_MarqueeRow>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+      vsync: this, duration: Duration(seconds: widget.seconds))
+    ..repeat();
+  final _rowKey = GlobalKey();
+  double _halfWidth = 0;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    Widget row(List<Widget> chips, {Key? key}) => Row(
+          key: key,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final chip in chips) ...[chip, const SizedBox(width: 8)],
+          ],
+        );
+    return SizedBox(
+      height: 40,
+      child: OverflowBox(
+        maxWidth: double.infinity,
+        alignment: AlignmentDirectional.centerStart,
+        child: ClipRect(
+          child: SizedBox(
+            width: MediaQuery.sizeOf(context).width,
+            child: AnimatedBuilder(
+              animation: _controller,
+              builder: (context, child) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  final box = _rowKey.currentContext?.findRenderObject()
+                      as RenderBox?;
+                  if (box != null && box.size.width != _halfWidth && mounted) {
+                    setState(() => _halfWidth = box.size.width);
+                  }
+                });
+                final t = reduced ? 0.0 : _controller.value;
+                final dx = _halfWidth == 0
+                    ? 0.0
+                    : (widget.reverse ? -(1 - t) : -t) * _halfWidth;
+                return Transform.translate(
+                  offset: Offset(dx, 0),
+                  child: OverflowBox(
+                    maxWidth: double.infinity,
+                    alignment: Alignment.centerLeft,
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      row(widget.chips, key: _rowKey),
+                      row(widget.chips),
+                    ]),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// Short, smooth swipe-to-reply: the bubble follows the finger for at
 /// most 56px with resistance, springs back naturally, and quotes the
