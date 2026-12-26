@@ -3918,7 +3918,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
           if (pageRows.length < 80) break;
         }
         const matched = allRows.filter(row => arabicTextMatches(row.name, nameSearch));
-        if (matched.length) result = { ok: true, status: 200, data: matched };
+        if (matched.length) result = { ok: true, status: 200, data: matched, error: null };
       }
       const listFilter = question ? detectListFilter(question, []) : null;
       const full = !result.ok ? null
@@ -4409,7 +4409,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
               if (pageRows.length < 80) break;
             }
             const matched = allRows.filter(row => arabicTextMatches(row.name, nameSearch));
-            if (matched.length) result = { ok: true, status: 200, data: matched };
+            if (matched.length) result = { ok: true, status: 200, data: matched, error: null };
           }
           const listFilter = deterministicAllowed(message) ? detectListFilter(message, historyItems) : null;
           if (result.ok && op.path === "reports" && /(تقرير|report)/i.test(message) && !fullListPdf) {
