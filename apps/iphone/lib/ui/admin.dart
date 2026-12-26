@@ -2192,6 +2192,11 @@ class _BotSettingsCardState extends State<_BotSettingsCard> {
         _voice,
         (value) => _voice = value,
       ),
+      const SizedBox(height: 12),
+      Text(
+        t(c, 'Assistant settings apply to new replies and to listening to any older reply in the current voice.'),
+        style: TextStyle(fontSize: 12.5, height: 1.5, color: Theme.of(c).colorScheme.onSurfaceVariant),
+      ),
     ]);
   }
 }

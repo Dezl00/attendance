@@ -36,7 +36,6 @@ const inputSchema = z.object({
   confirmation_id: z.uuid().optional(),
   conversation_id: z.uuid().optional(),
   voice_seconds: z.number().int().min(0).max(3600).optional(),
-  live_transcript: z.string().trim().max(4000).optional(),
   text: z.string().trim().max(3000).optional(),
   dialect: z.enum(["egyptian", "saudi", "fusha"]).optional(),
   voice: z.enum(["male", "female"]).optional(),
@@ -98,19 +97,55 @@ function mask(value: unknown): string {
   return "••••" + text.slice(-4);
 }
 
-function sanitize(value: unknown, depth = 0): unknown {
+// Names, titles and addresses must reach the model whole, so the string
+// cap is generous for short identity fields and still bounded for long
+// free text (notes/reasons), which is cut at a word boundary with an
+// ellipsis instead of mid-word. Total tool-result size is bounded
+// separately by compactForModel, so a wider per-field cap cannot bloat
+// the prompt on its own.
+const IDENTITY_KEYS = new Set(["name", "title", "subject", "plate", "code", "department",
+  "job_title", "project", "region", "address", "address_street", "address_city",
+  "address_state", "address_country", "make", "model", "insurer", "assignee_name",
+  "nationality", "summary", "source"]);
+function cutText(text: string, cap: number): string {
+  if (text.length <= cap) return text;
+  const cut = text.slice(0, cap);
+  const boundary = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
+  return (boundary > cap * 0.6 ? cut.slice(0, boundary) : cut) + "…";
+}
+function sanitize(value: unknown, depth = 0, key = ""): unknown {
   if (depth > 5) return "[…]";
-  if (Array.isArray(value)) return value.slice(0, 15).map(item => sanitize(item, depth + 1));
+  if (Array.isArray(value)) return value.slice(0, 15).map(item => sanitize(item, depth + 1, key));
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
-      if (FORBIDDEN_KEYS.has(key) || key.endsWith("_data") && key !== "data") continue;
-      out[key] = SENSITIVE_KEYS.has(key) && item != null && item !== "" ? mask(item) : sanitize(item, depth + 1);
+    for (const [entryKey, item] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+      if (FORBIDDEN_KEYS.has(entryKey) || entryKey.endsWith("_data") && entryKey !== "data") continue;
+      if (item == null || item === "") continue;
+      out[entryKey] = SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey);
     }
     return out;
   }
-  if (typeof value === "string") return value.slice(0, 400);
+  if (typeof value === "string") return cutText(value, IDENTITY_KEYS.has(key) ? 1200 : 700);
   return value;
+}
+
+// Bound what one tool result may add to the prompt: drop empties (done in
+// sanitize), then if still large keep fewer rows and say so, instead of
+// the old 14k-char allowance repeated every round.
+function compactForModel(safe: unknown): unknown {
+  const json = JSON.stringify(safe);
+  if (json.length <= 8_000) return safe;
+  const rows = rowsOf(safe);
+  if (rows.length) {
+    for (const keep of [10, 6, 3]) {
+      const compact = { truncated: true, row_count: rows.length, rows: rows.slice(0, keep) };
+      if (JSON.stringify(compact).length <= 8_000) return compact;
+    }
+    return { truncated: true, row_count: rows.length, rows: rows.slice(0, 3).map(row =>
+      Object.fromEntries(Object.entries(row).slice(0, 14).map(([k, v]) =>
+        [k, typeof v === "string" ? cutText(v, 160) : v]))) };
+  }
+  return { truncated: true, preview: cutText(json, 6_000) };
 }
 
 function assertNoForbidden(value: unknown, depth = 0): void {
@@ -208,6 +243,7 @@ function payloadForModel(model: string, payload: unknown): unknown {
 }
 
 async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
+  const startedAt = Date.now();
   let response: Response;
   try {
     response = await fetch(
@@ -238,22 +274,37 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
     if (keyOrSetup) throw new Problem(503, "beyond_bot_setup");
     throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
   }
+  // Safe stage timing: model + duration only, never payload or company data.
+  console.info(`[beyond-bot] timing gemini model=${model} ms=${Date.now() - startedAt}`);
   return data;
 }
 
-async function geminiText(payload: unknown, deadline = Date.now() + REQUEST_BUDGET_MS): Promise<any> {
+type GeminiResult = { data: any; model: string; fallback: boolean };
+
+// A 503/429/404 on the primary model falls back to the other Flash-Lite,
+// but never silently: the fallback is logged and surfaced to the app
+// (model_fallback) so a weaker answer is never passed off as the primary
+// model's work.
+async function geminiTextMeta(payload: unknown, deadline = Date.now() + REQUEST_BUDGET_MS): Promise<GeminiResult> {
   const primary = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
   const fallback = primary === DEFAULT_MODEL ? FALLBACK_MODEL : DEFAULT_MODEL;
   try {
-    return await gemini(primary, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
+    const data = await gemini(primary, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
+    return { data, model: primary, fallback: false };
   } catch (error) {
     const retryable = error instanceof Problem && [404, 429, 503].includes(error.status)
       && error.code !== "beyond_bot_setup";
     if (retryable && primary !== fallback && deadline - Date.now() > 4_000) {
-      return gemini(fallback, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
+      console.error(`[beyond-bot] gemini fallback primary=${primary} fallback=${fallback} status=${error instanceof Problem ? error.status : 0}`);
+      const data = await gemini(fallback, payload, Math.min(CALL_TIMEOUT_MS, deadline - Date.now()));
+      return { data, model: fallback, fallback: true };
     }
     throw error;
   }
+}
+
+async function geminiText(payload: unknown, deadline = Date.now() + REQUEST_BUDGET_MS): Promise<any> {
+  return (await geminiTextMeta(payload, deadline)).data;
 }
 
 function partsOf(data: any): any[] {
@@ -325,12 +376,19 @@ function validateAudio(audio: { mime: string; data: string }): void {
   }
 }
 
-async function transcribeOnly(audio: { mime: string; data: string }, locale: string): Promise<string> {
+// Dictation follows the admin's saved dialect instead of always assuming
+// Egyptian: the transcript keeps the speaker's own dialect words.
+async function transcribeOnly(audio: { mime: string; data: string }, locale: string, dialect: BotSettings["dialect"] = "egyptian"): Promise<string> {
   validateAudio(audio);
+  const dialectHint = dialect === "saudi"
+    ? "اكتب نص الكلام بالحرف باللهجة السعودية لو المتكلم بيتكلم سعودي"
+    : dialect === "fusha"
+      ? "اكتب نص الكلام بالحرف بالفصحى لو المتكلم بيتكلم فصحى"
+      : "اكتب نص الكلام ده بالحرف باللهجة المصرية لو المتكلم بيتكلم مصري";
   const data = await geminiText({
     contents: [{ role: "user", parts: [
       { text: locale === "ar"
-        ? "اكتب نص الكلام ده بالحرف باللهجة المصرية لو المتكلم بيتكلم مصري. رجّع النص بس من غير شرح."
+        ? `${dialectHint}. رجّع النص بس من غير شرح.`
         : "Transcribe this speech exactly. Return only the transcript." },
       { inlineData: { mimeType: audio.mime, data: audio.data } },
     ] }],
@@ -352,7 +410,22 @@ function wavFromPcm(pcm: Buffer, sampleRate = 24000): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-type SpeakResult = { audio: { mime: string; data: string } | null; voice_error: "quota" | "unavailable" | null };
+type SpeakResult = { audio: { mime: string; data: string } | null; voice_error: "quota" | "unavailable" | null; spoken_truncated: boolean };
+
+// Long replies are spoken up to the last complete sentence inside the cap
+// instead of being cut mid-sentence, and the app is told (spoken_truncated)
+// so it can say the rest is written above.
+function spokenText(text: string, cap = 700): { text: string; truncated: boolean } {
+  const clean = text.replace(/[*_#>`]/g, "").trim();
+  if (clean.length <= cap) return { text: clean, truncated: false };
+  const head = clean.slice(0, cap);
+  const sentenceEnd = Math.max(
+    head.lastIndexOf("."), head.lastIndexOf("؟"), head.lastIndexOf("?"),
+    head.lastIndexOf("!"), head.lastIndexOf("\n"), head.lastIndexOf("…"));
+  if (sentenceEnd >= cap * 0.45) return { text: head.slice(0, sentenceEnd + 1), truncated: true };
+  const wordEnd = head.lastIndexOf(" ");
+  return { text: (wordEnd > cap * 0.6 ? head.slice(0, wordEnd) : head) + "…", truncated: true };
+}
 
 // TTS quota is exhausted in production (live 429 on both models), so a 429
 // or a setup error must fail fast with a clear reason instead of retrying
@@ -360,8 +433,8 @@ type SpeakResult = { audio: { mime: string; data: string } | null; voice_error: 
 // transient failure may fall back, inside a short total deadline: worst
 // case about 5s + 3.5s instead of the old 16s of silence.
 async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 9_000): Promise<SpeakResult> {
-  const clean = text.replace(/[*_#>`]/g, "").slice(0, 700);
-  if (!clean) return { audio: null, voice_error: null };
+  const { text: clean, truncated } = spokenText(text);
+  if (!clean) return { audio: null, voice_error: null, spoken_truncated: false };
   const payload = {
     contents: [{ role: "user", parts: [{ text: clean }] }],
     generationConfig: {
@@ -383,61 +456,75 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
       const bytes = Buffer.from(part.inlineData.data, "base64");
       if (bytes.length < 1_000) continue;
       if (mime.includes("wav") || mime.includes("mpeg") || mime.includes("mp4")) {
-        return { audio: { mime, data: part.inlineData.data }, voice_error: null };
+        return { audio: { mime, data: part.inlineData.data }, voice_error: null, spoken_truncated: truncated };
       }
       const rate = Number(mime.match(/rate=(\d+)/)?.[1] ?? 24000);
-      return { audio: { mime: "audio/wav", data: wavFromPcm(bytes, rate).toString("base64") }, voice_error: null };
+      return { audio: { mime: "audio/wav", data: wavFromPcm(bytes, rate).toString("base64") }, voice_error: null, spoken_truncated: truncated };
     } catch (error) {
       const code = error instanceof Problem ? error.code : "";
       // Quota and setup errors are definitive: the second model shares the
       // same quota/key, so retrying only adds silent waiting.
-      if (code === "beyond_bot_quota") return { audio: null, voice_error: "quota" };
-      if (code === "beyond_bot_setup") return { audio: null, voice_error: "unavailable" };
+      if (code === "beyond_bot_quota") return { audio: null, voice_error: "quota", spoken_truncated: truncated };
+      if (code === "beyond_bot_setup") return { audio: null, voice_error: "unavailable", spoken_truncated: truncated };
+      console.error(`[beyond-bot] tts fallback model=${model} code=${code || "transient"}`);
       /* 404/transient: fall through to the second model if time remains. */
     }
   }
-  return { audio: null, voice_error: "unavailable" };
+  return { audio: null, voice_error: "unavailable", spoken_truncated: truncated };
 }
 
-const CATALOG = `
-Allowed existing system operations only. Use GET to search first and obtain real UUIDs; never invent IDs.
-Reads: GET me; dashboard (?view=overview); contracts (?q,status=active|soon|expired|pending|missing,page);
-notifications/audience; notifications/sent; notifications (?inbox=1); leave-rules;
-leaves (?all=1), leaves/{id}; complaints (?all=1); salaries (?all=1,employee);
-projects (?all=1); employees (?q,type,active,role,without_login,tracked,page,view=list|options|devices);
-employees/{id}; employees/{id}/devices; attendance/week; attendance/today;
-attendance/history (?employee,from,to,page); events (?review=1,page);
-corrections (?all=1,page); planning (?view=filters) and planning;
-payroll (?starts,ends); saved-reports; policy; policy/history; exceptions;
-adjustments; audit (?employee,page); reports (query: type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves, from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,page,size);
-vehicles (?state,insurance,oil,archived,q,page); vehicles/people (?q); vehicles/{id}; vehicles/{id}/events (?page).
-Writes (server will ask the admin to confirm before executing):
-PATCH preferences {locale,theme}; PATCH notifications/read-all; PATCH notifications/{id}/read; DELETE notifications/{id};
-POST notifications/send {audience:"all"|"selected",recipientIds?,title,body,imageUrl?};
-POST projects / PATCH projects/{id} {name,code,region,address,description,latitude,longitude,radius,start_time,end_time,active}; DELETE projects/{id};
-POST employees {name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};
-PATCH employees/{id} with only changed fields from the same list; DELETE employees/{id};
-POST employees/bulk {action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};
-PATCH employees/{id}/devices {allow}; POST employees/{id}/revoke {}; POST employees/{id}/unbind {};
-POST corrections {user_id,work_day=YYYY-MM-DD,requested_in=ISO datetime with +03:00,requested_out,reason};
-POST corrections/{id}/review {approve,reason}; POST leaves/{id}/review {approve,response};
-POST complaints {subject,message}; POST complaints/{id}/review {resolve,response};
-POST salaries {user_id,period=YYYY-MM or YYYY-MM-DD,amount="1234.50",note};
-POST planning {action=employment,user_id,hired_on,left_on} or {action=holiday,title,starts,ends,project_id} or {action=remove_holiday,id} or {action=site,project_id,break_rules,days_off};
-POST payroll {starts,ends,action=review|close|reopen,reason};
-POST saved-reports {name,parameters:{...}} or {remove:uuid};
-PATCH policy: first GET policy, then send the full current policy fields changed as needed plus reason;
-POST exceptions {user_id,work_day,kind=friday_work|leave,reason};
-POST adjustments {record_id,kind=deduction|warning|overtime,amount,reason};
-POST adjustments/{id}/review {approve,reason};
-POST vehicles {make,model,plate,vin,insurer,insurance_end,oil_interval,oil_notice,insurance_notice,oil_km,km,assignee};
-POST vehicles/{id}/edit {make,model,plate,vin}; POST vehicles/{id}/archive {archived};
-POST vehicles/{id}/delete {confirm_plate}; POST vehicles/{id}/settings {insurer,insurance_end,oil_interval,oil_notice,insurance_notice};
-POST vehicles/{id}/assignment {assignee}; POST vehicles/{id}/mileage {km,oil_km};
-POST vehicles/{id}/review {event,response};
-POST vehicles/{id}/events {id=uuid,kind=maintenance|fault|accident,description,category,other} (file-based oil/reading events need attachments and are not available through the bot).
-For a PDF of an existing report use export_report_pdf with the same reports query (without format).
-`;
+// The catalog is resent every Gemini round, so it is split by domain and
+// only the sections matching the request (plus recent history) are sent.
+// Audio first rounds and requests matching no domain get the full catalog,
+// so no operation is ever unreachable; shorthand R=GET, W=write, and every
+// allowed path/query/body field is kept verbatim in its section.
+const CATALOG_HEADER = `Existing operations only. R first to search/get real UUIDs; never invent IDs. R=GET paths, W=writes (admin confirms in app before execution).`;
+const CATALOG_SECTIONS: Record<string, { keywords: RegExp; text: string }> = {
+  employees: {
+    keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|employee|worker|staff|engineer|supervisor|hire|disable|enable/i,
+    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices.
+W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};PATCH employees/{id} only changed fields from same list;DELETE employees/{id};POST employees/bulk{action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};PATCH employees/{id}/devices{allow};POST employees/{id}/revoke{};POST employees/{id}/unbind{}.`,
+  },
+  attendance: {
+    keywords: /حضور|انصراف|تأخير|اتأخر|غياب|اجازة|إجازة|تصحيح|بصمة|تقرير|تقارير|دوام|attendance|late|absence|leave|correction|report|check.?in|check.?out|overtime|exception|adjustment|خصم|انذار|إنذار|إضافي/i,
+    text: `R attendance/week;attendance/today;attendance/history(?employee,from,to,page);events(?review=1,page);corrections(?all=1,page);leaves(?all=1);leaves/{id};leave-rules;exceptions;adjustments;planning(?view=filters);planning;reports(?type=attendance|daily|weekly|monthly|employee|employee_type|project|region|missing_checkout|corrections|late_history|anomalies|hours|matrix|absence|late|early|overtime|leaves,from,to,month,employee=uuid,project=uuid,status,late_only,department,job_title,nationality,query,page,size);saved-reports.
+W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_out,reason};POST corrections/{id}/review{approve,reason};POST leaves/{id}/review{approve,response};POST exceptions{user_id,work_day,kind=friday_work|leave,reason};POST adjustments{record_id,kind=deduction|warning|overtime,amount,reason};POST adjustments/{id}/review{approve,reason};POST planning{action=employment,user_id,hired_on,left_on}|{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off};POST saved-reports{name,parameters:{...}}|{remove:uuid}. PDF of existing report: export_report_pdf with same reports query (no format).`,
+  },
+  vehicles: {
+    keywords: /عربية|سيارة|سيارات|زيت|صيانة|عطل|حادث|لوحة|تامين|تأمين|vehicle|car|oil|maintenance|plate|insurance|mileage|عداد/i,
+    text: `R vehicles(?state,insurance,oil,archived,q,page);vehicles/people(?q);vehicles/{id};vehicles/{id}/events(?page).
+W POST vehicles{make,model,plate,vin,insurer,insurance_end,oil_interval,oil_notice,insurance_notice,oil_km,km,assignee};POST vehicles/{id}/edit{make,model,plate,vin};POST vehicles/{id}/archive{archived};POST vehicles/{id}/delete{confirm_plate};POST vehicles/{id}/settings{insurer,insurance_end,oil_interval,oil_notice,insurance_notice};POST vehicles/{id}/assignment{assignee};POST vehicles/{id}/mileage{km,oil_km};POST vehicles/{id}/review{event,response};POST vehicles/{id}/events{id=uuid,kind=maintenance|fault|accident,description,category,other} (oil/reading events need files, unavailable via bot).`,
+  },
+  projects: {
+    keywords: /مشروع|مشاريع|موقع|عقد|عقود|project|site|contract|dashboard|لوحة|ملخص/i,
+    text: `R dashboard(?view=overview);projects(?all=1);contracts(?q,status=active|soon|expired|pending|missing,page).
+W POST projects,PATCH projects/{id}{name,code,region,address,description,latitude,longitude,radius,start_time,end_time,active};DELETE projects/{id}.`,
+  },
+  money: {
+    keywords: /راتب|رواتب|مرتب|مسير|payroll|salary|salaries|دفع|مبلغ/i,
+    text: `R salaries(?all=1,employee);payroll(?starts,ends).
+W POST salaries{user_id,period=YYYY-MM|YYYY-MM-DD,amount="1234.50",note};POST payroll{starts,ends,action=review|close|reopen,reason}.`,
+  },
+  comms: {
+    keywords: /اشعار|إشعار|شكوى|شكاوى|رسالة|ابعت|ارسل|أرسل|notification|complaint|send|message|حسابي|اعدادات|إعدادات|preferences|theme|اللغة|المظهر/i,
+    text: `R me;notifications/audience;notifications/sent;notifications(?inbox=1);complaints(?all=1).
+W PATCH preferences{locale,theme};PATCH notifications/read-all;PATCH notifications/{id}/read;DELETE notifications/{id};POST notifications/send{audience=all|selected,recipientIds?,title,body,imageUrl?};POST complaints{subject,message};POST complaints/{id}/review{resolve,response}.`,
+  },
+  policy: {
+    keywords: /سياسة|سياسات|قواعد|اجازة رسمية|عطلة|holiday|policy|audit|سجل التدقيق|تدقيق/i,
+    text: `R policy;policy/history;audit(?employee,page);planning(?view=filters);planning.
+W PATCH policy: R policy first, send full current fields changed + reason;POST planning{action=holiday,title,starts,ends,project_id}|{action=remove_holiday,id}|{action=site,project_id,break_rules,days_off}|{action=employment,user_id,hired_on,left_on}.`,
+  },
+};
+
+function catalogFor(requestText: string | null): string {
+  const sections = Object.values(CATALOG_SECTIONS);
+  if (!requestText) return [CATALOG_HEADER, ...sections.map(section => section.text)].join("\n");
+  const matched = sections.filter(section => section.keywords.test(requestText));
+  if (!matched.length) return [CATALOG_HEADER, ...sections.map(section => section.text)].join("\n");
+  return [CATALOG_HEADER, ...matched.map(section => section.text),
+    "Other company domains also exist; if the request clearly needs one not detailed above, ask_clarification instead of inventing fields."].join("\n");
+}
 
 const TOOLS = [{
   functionDeclarations: [
@@ -481,7 +568,7 @@ const TOOLS = [{
   ],
 }];
 
-function systemPrompt(locale: string, dialect: BotSettings["dialect"] = "egyptian"): string {
+function systemPrompt(locale: string, dialect: BotSettings["dialect"] = "egyptian", catalog: string = catalogFor(null), olderOmitted = false): string {
   return `You are Beyond Bot (بيوند بوت), a closed company-system assistant for an admin.
 Today in Riyadh is ${riyadhDay()}. Reply language: ${locale === "ar" ? `${dialectLabel(dialect)}, warm and concise` : "English, warm and concise"}.
 You must call exactly one provided function every turn. When the user sends audio, understand the spoken Arabic directly from the audio and put its exact transcript in heard_text of your first function call. You have no internet, no search, and no general knowledge role.
@@ -492,7 +579,7 @@ Search by name first when an employee/project/vehicle/request target is named. I
 For a write, propose the smallest complete operation. The server shows a confirmation card; do not claim it was executed.
 Never request or reveal passwords, tokens, API keys, bank/identity/passport numbers. Sensitive values returned to you are masked; keep them masked.
 Use Latin digits only. Times in replies use 12-hour format with صباحاً/مساءً in Arabic or AM/PM in English.
-${CATALOG}`;
+${catalog}${olderOmitted ? "\nOlder messages in this conversation were omitted for length; if the user refers to something not shown, ask them to restate it." : ""}`;
 }
 
 async function executeJson(execute: BotExecute, op: Operation): Promise<{ ok: boolean; status: number; data: unknown }> {
@@ -528,10 +615,111 @@ function buildCards(results: Array<{ op: Operation; data: unknown }>): unknown[]
   return cards;
 }
 
-function displayValue(value: unknown): string {
+// Confirmation-card labels in the admin's language, never raw field keys,
+// and before/after values formatted for a human: yes/no, known enum words,
+// 12-hour Riyadh times, readable dates, lists joined, objects spelled out
+// instead of truncated JSON, and bare UUIDs named as a chosen record.
+const FIELD_LABELS: Record<string, [string, string]> = {
+  name: ["الاسم", "Name"], phone: ["رقم الجوال", "Phone"], employee_type: ["نوع الموظف", "Employee type"],
+  role: ["الدور", "Role"], active: ["مفعّل", "Active"], attendance_enabled: ["الحضور مفعّل", "Attendance enabled"],
+  mobile_attendance: ["حضور من أي مكان", "Check in from anywhere"], email: ["البريد", "Email"],
+  personal_email: ["البريد الشخصي", "Personal email"], department: ["القسم", "Department"],
+  job_title: ["المسمى الوظيفي", "Job title"], bank_account: ["الحساب البنكي", "Bank account"],
+  nationality: ["الجنسية", "Nationality"], national_id: ["رقم الهوية", "National ID"],
+  residence_expiry: ["انتهاء الإقامة", "Residence expiry"], passport_number: ["رقم الجواز", "Passport number"],
+  passport_expiry: ["انتهاء الجواز", "Passport expiry"], gender: ["النوع", "Gender"],
+  birth_date: ["تاريخ الميلاد", "Birth date"], residency_status: ["حالة الإقامة", "Residency status"],
+  marital_status: ["الحالة الاجتماعية", "Marital status"], address_street: ["الشارع", "Street"],
+  address_country: ["الدولة", "Country"], address_city: ["المدينة", "City"], address_state: ["المنطقة", "State"],
+  address_postal_code: ["الرمز البريدي", "Postal code"], contract_reference: ["مرجع العقد", "Contract reference"],
+  contract_start: ["بداية العقد", "Contract start"], contract_end: ["نهاية العقد", "Contract end"],
+  contract_type: ["نوع العقد", "Contract type"], insurance_document_no: ["رقم وثيقة التأمين", "Insurance document"],
+  insurance_expiry: ["انتهاء التأمين", "Insurance expiry"], code: ["الكود", "Code"], region: ["المنطقة", "Region"],
+  address: ["العنوان", "Address"], description: ["الوصف", "Description"], latitude: ["خط العرض", "Latitude"],
+  longitude: ["خط الطول", "Longitude"], radius: ["نطاق الموقع (متر)", "Geofence radius (m)"],
+  start_time: ["وقت البداية", "Start time"], end_time: ["وقت النهاية", "End time"],
+  audience: ["المستلمون", "Audience"], recipientIds: ["الموظفون المختارون", "Selected employees"],
+  title: ["العنوان", "Title"], body: ["النص", "Body"], imageUrl: ["رابط الصورة", "Image URL"],
+  action: ["الإجراء", "Action"], ids: ["الموظفون المختارون", "Selected employees"], allow: ["السماح", "Allow"],
+  user_id: ["الموظف", "Employee"], work_day: ["يوم العمل", "Work day"],
+  requested_in: ["وقت الحضور المطلوب", "Requested check-in"], requested_out: ["وقت الانصراف المطلوب", "Requested check-out"],
+  reason: ["السبب", "Reason"], approve: ["الموافقة", "Approve"], response: ["الرد", "Response"],
+  subject: ["الموضوع", "Subject"], message: ["الرسالة", "Message"], resolve: ["الحل", "Resolve"],
+  period: ["الفترة", "Period"], amount: ["المبلغ", "Amount"], note: ["ملحوظة", "Note"],
+  hired_on: ["تاريخ التعيين", "Hired on"], left_on: ["تاريخ ترك العمل", "Left on"],
+  starts: ["البداية", "Starts"], ends: ["النهاية", "Ends"], project_id: ["المشروع", "Project"],
+  break_rules: ["قواعد الاستراحة", "Break rules"], days_off: ["أيام الإجازة الأسبوعية", "Days off"],
+  name_: ["الاسم", "Name"], parameters: ["إعدادات التقرير", "Report settings"], remove: ["حذف", "Remove"],
+  kind: ["النوع", "Kind"], record_id: ["سجل الحضور", "Attendance record"],
+  make: ["الماركة", "Make"], model: ["الموديل", "Model"], plate: ["اللوحة", "Plate"], vin: ["رقم الشاسيه", "VIN"],
+  insurer: ["شركة التأمين", "Insurer"], insurance_end: ["انتهاء التأمين", "Insurance end"],
+  oil_interval: ["فترة تغيير الزيت (كم)", "Oil interval (km)"], oil_notice: ["تنبيه الزيت قبل (كم)", "Oil notice (km)"],
+  insurance_notice: ["تنبيه التأمين قبل (يوم)", "Insurance notice (days)"], oil_km: ["عداد آخر تغيير زيت", "Last oil change km"],
+  km: ["العداد الحالي", "Current km"], assignee: ["المسؤول عنها", "Assignee"], archived: ["مؤرشفة", "Archived"],
+  confirm_plate: ["تأكيد اللوحة", "Confirm plate"], event: ["الحدث", "Event"], category: ["التصنيف", "Category"],
+  other: ["تفاصيل أخرى", "Other"], locale: ["اللغة", "Language"], theme: ["المظهر", "Theme"],
+  id: ["العنصر المختار", "Selected item"],
+};
+const VALUE_LABELS: Record<string, [string, string]> = {
+  worker: ["عامل", "Worker"], supervisor: ["مشرف", "Supervisor"], engineer: ["مهندس", "Engineer"],
+  administrative: ["إداري", "Administrative"], employee: ["موظف", "Employee"], admin: ["أدمن", "Admin"],
+  all: ["الكل", "Everyone"], selected: ["مختارون", "Selected"], disable: ["تعطيل", "Disable"],
+  enable: ["تفعيل", "Enable"], revoke: ["إلغاء الجلسات", "Revoke sessions"], delete: ["حذف", "Delete"],
+  alternate_device: ["جهاز بديل", "Alternate device"], deduction: ["خصم", "Deduction"],
+  warning: ["إنذار", "Warning"], overtime: ["عمل إضافي", "Overtime"], friday_work: ["عمل جمعة", "Friday work"],
+  leave: ["إجازة", "Leave"], maintenance: ["صيانة", "Maintenance"], fault: ["عطل", "Fault"],
+  accident: ["حادث", "Accident"], employment: ["تعيين/ترك عمل", "Employment"], holiday: ["إجازة رسمية", "Holiday"],
+  remove_holiday: ["حذف إجازة رسمية", "Remove holiday"], site: ["إعدادات موقع", "Site settings"],
+  review: ["مراجعة", "Review"], close: ["إغلاق", "Close"], reopen: ["إعادة فتح", "Reopen"],
+  male: ["ذكر", "Male"], female: ["أنثى", "Female"], ar: ["العربية", "Arabic"], en: ["الإنجليزية", "English"],
+  light: ["فاتح", "Light"], dark: ["ليلي", "Dark"],
+};
+
+function fieldLabel(key: string, locale: string): string {
+  const label = FIELD_LABELS[key];
+  if (label) return locale === "ar" ? label[0] : label[1];
+  return key.replace(/_/g, " ");
+}
+
+function displayValue(value: unknown, locale = "ar", key = ""): string {
   if (value == null || value === "") return "—";
-  if (typeof value === "object") return JSON.stringify(sanitize(value)).slice(0, 240);
-  return String(value).slice(0, 240);
+  const ar = locale === "ar";
+  if (typeof value === "boolean") return value ? (ar ? "نعم" : "Yes") : (ar ? "لا" : "No");
+  if (Array.isArray(value)) {
+    if (!value.length) return "—";
+    if (value.every(item => typeof item === "string" && /^[0-9a-fA-F-]{36}$/.test(item))) {
+      return ar ? `${value.length} عنصر محدد` : `${value.length} selected`;
+    }
+    return cutText(value.map(item => displayValue(item, locale, key)).join(ar ? "، " : ", "), 240);
+  }
+  if (typeof value === "object") {
+    const parts = Object.entries(value as Record<string, unknown>)
+      .filter(([entryKey]) => !FORBIDDEN_KEYS.has(entryKey))
+      .slice(0, 10)
+      .map(([entryKey, item]) => `${fieldLabel(entryKey, locale)}: ${SENSITIVE_KEYS.has(entryKey) ? mask(item) : displayValue(item, locale, entryKey)}`);
+    return cutText(parts.join(ar ? "؛ " : "; ") || "—", 300);
+  }
+  const text = String(value);
+  if (/^[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}$/.test(text)) return ar ? "عنصر محدد من النظام" : "Selected system record";
+  const enumLabel = VALUE_LABELS[text];
+  if (enumLabel && ["employee_type", "role", "audience", "action", "kind", "gender", "locale", "theme"].includes(key)) {
+    return ar ? enumLabel[0] : enumLabel[1];
+  }
+  const dateOnly = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) return `${Number(dateOnly[3])}/${Number(dateOnly[2])}/${dateOnly[1]}`;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) {
+    const parsed = new Date(text);
+    if (!Number.isNaN(parsed.getTime())) {
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Riyadh", day: "numeric", month: "numeric", year: "numeric",
+        hour: "numeric", minute: "2-digit", hour12: true,
+      }).formatToParts(parsed);
+      const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
+      const period = get("dayPeriod").toUpperCase() === "AM" ? (ar ? "صباحاً" : "AM") : (ar ? "مساءً" : "PM");
+      return `${get("day")}/${get("month")}/${get("year")} · ${get("hour")}:${get("minute")} ${period}`;
+    }
+  }
+  return cutText(text, 300);
 }
 
 async function currentFor(execute: BotExecute, op: Operation): Promise<Record<string, unknown> | null> {
@@ -559,20 +747,31 @@ async function currentFor(execute: BotExecute, op: Operation): Promise<Record<st
   return null;
 }
 
-async function proposalDetails(execute: BotExecute, ops: Operation[]): Promise<unknown[]> {
+async function proposalDetails(execute: BotExecute, ops: Operation[], locale = "ar"): Promise<unknown[]> {
   const details: unknown[] = [];
   for (const op of ops) {
     const current = await currentFor(execute, op);
     const entries = Object.entries(op.body);
     if (!entries.length) {
-      details.push({ label: op.summary, before: current ? displayValue(current.name ?? current.plate ?? current.id) : "—", after: op.method });
+      details.push({ label: op.summary, before: current ? displayValue(current.name ?? current.plate ?? current.id, locale) : "—", after: op.method === "DELETE" ? (locale === "ar" ? "حذف" : "Delete") : op.method });
       continue;
     }
     for (const [key, value] of entries.slice(0, 24)) {
+      // Resolve a bare employee/project UUID to its name when cheap, so
+      // the card reads "الموظف: أحمد" instead of an opaque id.
+      let after = SENSITIVE_KEYS.has(key) ? mask(value) : displayValue(value, locale, key);
+      if (typeof value === "string" && /^[0-9a-fA-F-]{36}$/.test(value)
+          && ["user_id", "assignee"].includes(key)) {
+        try {
+          const found = await executeJson(execute, { method: "GET", path: `employees/${value}`, query: {}, body: {}, summary: "", source: "" });
+          const name = (found.data as any)?.name;
+          if (found.ok && name) after = String(name);
+        } catch { /* keep the generic label */ }
+      }
       details.push({
-        label: key,
-        before: current && key in current ? (SENSITIVE_KEYS.has(key) ? mask(current[key]) : displayValue(current[key])) : "—",
-        after: SENSITIVE_KEYS.has(key) ? mask(value) : displayValue(value),
+        label: fieldLabel(key, locale),
+        before: current && key in current ? (SENSITIVE_KEYS.has(key) ? mask(current[key]) : displayValue(current[key], locale, key)) : "—",
+        after,
       });
     }
   }
@@ -594,7 +793,7 @@ function isDanger(ops: Operation[]): boolean {
 async function createProposal(a: Auth, execute: BotExecute, ops: Operation[], locale: string) {
   const id = randomUUID();
   const summary = ops.map(op => op.summary).join(locale === "ar" ? "، وبعدين " : ", then ");
-  const details = await proposalDetails(execute, ops);
+  const details = await proposalDetails(execute, ops, locale);
   const db = await store();
   await db.transaction(async tx => {
     await tx.query(
@@ -778,7 +977,12 @@ async function ownedConversation(db: any, a: Auth, id: string) {
 // live forever: anything untouched for 90 days is deleted opportunistically
 // on use (no new cron), together with its pending confirmations.
 const CONVERSATION_RETENTION_DAYS = 90;
+let lastPruneAt = 0;
 async function pruneOldConversations(db: any, a: Auth): Promise<void> {
+  // Opportunistic cleanup on use (no cron), throttled per instance so a
+  // chatty hour does not pay for it on every message.
+  if (Date.now() - lastPruneAt < 10 * 60_000) return;
+  lastPruneAt = Date.now();
   try {
     await db.transaction(async (tx: any) => {
       const stale = (await tx.query(
@@ -798,6 +1002,19 @@ async function pruneOldConversations(db: any, a: Auth): Promise<void> {
         [a.id, String(CONVERSATION_RETENTION_DAYS)]);
       await tx.query(
         "UPDATE beyond_bot_actions SET status='cancelled' WHERE actor=$1 AND status='pending' AND expires_at<now()",
+        [a.id]);
+      // Finished/expired confirmation actions are only needed while their
+      // card can still be reviewed: drop them after 30 days. A deleted
+      // action reads as handled in old conversations, never as pending.
+      await tx.query(
+        `DELETE FROM beyond_bot_actions WHERE actor=$1 AND status<>'pending'
+           AND created_at<now()-interval '30 days'`,
+        [a.id]);
+      // Bot/reset audit rows exist for rate limits and troubleshooting;
+      // the company's general audit trail is untouched. 180 days is ample.
+      await tx.query(
+        `DELETE FROM audit WHERE actor=$1 AND created_at<now()-interval '180 days'
+           AND action LIKE 'beyond_bot_%'`,
         [a.id]);
     });
   } catch (error) {
@@ -915,15 +1132,30 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   if (input.kind === "transcribe") {
     requireThat(input.audio, 422, "invalid_fields");
     geminiKey();
-    const transcript = await transcribeOnly(input.audio as { mime: string; data: string }, locale);
+    const db = await store();
+    // Dictation is a paid audio call like voice chat: its own hourly cap
+    // so repeated dictation cannot drain the shared quota unnoticed.
+    const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_transcribe' AND created_at>now()-interval '1 hour'", [a.id]);
+    requireThat(Number(recent?.n ?? 0) < 40, 429, "beyond_bot_quota");
+    await audit(db, a.id, "beyond_bot_transcribe", a.id, {});
+    const settings = await loadBotSettings(db, a);
+    const startedAt = Date.now();
+    const transcript = await transcribeOnly(input.audio as { mime: string; data: string }, locale, settings.dialect);
+    console.info(`[beyond-bot] timing kind=transcribe total_ms=${Date.now() - startedAt}`);
     return { reply: "", source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: null, transcript };
   }
   if (input.kind === "speak") {
     requireThat(input.text, 422, "invalid_fields");
     const db = await store();
+    // TTS is the scarcest quota: separate, tighter hourly cap than text.
+    const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_speak' AND created_at>now()-interval '1 hour'", [a.id]);
+    requireThat(Number(recent?.n ?? 0) < 30, 429, "beyond_bot_quota");
+    await audit(db, a.id, "beyond_bot_speak", a.id, {});
     const settings = await loadBotSettings(db, a);
+    const startedAt = Date.now();
     const spoken = await speak(input.text as string, locale, settings);
-    return { reply: input.text, source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, transcript: null };
+    console.info(`[beyond-bot] timing kind=speak total_ms=${Date.now() - startedAt} ok=${spoken.audio != null}`);
+    return { reply: input.text, source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, transcript: null };
   }
 
   geminiKey();
@@ -931,23 +1163,33 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const db = await store();
   await pruneOldConversations(db, a);
   const settings = await loadBotSettings(db, a);
-  const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_chat' AND created_at>now()-interval '1 hour'", [a.id]);
+  // 90 chats/hour overall stays (generous for one admin, bounds runaway
+  // loops), with a tighter 30/hour subset for voice chats, which cost an
+  // audio understanding call plus TTS on top of the text rounds.
+  const recent = await one(db,
+    `SELECT count(*)::int AS n,
+            count(*) FILTER (WHERE detail->>'voice'='true')::int AS voice_n
+     FROM audit WHERE actor=$1 AND action='beyond_bot_chat' AND created_at>now()-interval '1 hour'`, [a.id]);
   requireThat(Number(recent?.n ?? 0) < 90, 429, "beyond_bot_quota");
+  if (input.audio) requireThat(Number(recent?.voice_n ?? 0) < 30, 429, "beyond_bot_quota");
   await audit(db, a.id, "beyond_bot_chat", a.id, { voice: !!input.audio });
 
   const deadline = Date.now() + REQUEST_BUDGET_MS;
+  // Safe stage timing for the whole request (durations only, no content):
+  // prep (DB/settings/history), gemini rounds, tool execution, TTS.
+  const timing = { startedAt: Date.now(), prepMs: 0, geminiMs: 0, toolsMs: 0, speakMs: 0, rounds: 0 };
   // Voice is understood inside the chat call itself (one Gemini round trip
   // instead of transcribe -> chat -> speak), so the transcript arrives in
-  // heard_text of the first function call. The on-device live transcript is
-  // only a provisional title/fallback.
-  let transcript: string | null = input.audio ? (input.live_transcript?.trim() || null) : null;
-  let message = input.message ?? transcript ?? "";
+  // heard_text of the first function call. There is no on-device transcript.
+  let transcript: string | null = null;
+  let message = input.message ?? "";
   if (!input.audio) {
     requireThat(message.trim(), 422, "invalid_fields");
   }
 
   let conversationId = input.conversation_id;
   let storedHistory: Array<{ role: string; text: string }> = [];
+  let olderOmitted = false;
   let userMessageId: string;
   if (input.edit_message_id) {
     requireThat(conversationId && !input.audio, 422, "invalid_fields");
@@ -957,9 +1199,10 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       [input.edit_message_id, conversationId]);
     requireThat(target, 404, "not_found");
     const before = (await db.query(
-      "SELECT role,text FROM beyond_bot_messages WHERE conversation_id=$1 AND created_at<$2 ORDER BY created_at DESC LIMIT 6",
+      "SELECT role,text FROM beyond_bot_messages WHERE conversation_id=$1 AND created_at<$2 ORDER BY created_at DESC LIMIT 13",
       [conversationId, target.created_at])).rows;
-    storedHistory = before.reverse().map((row: any) => ({ role: String(row.role), text: String(row.text) }));
+    olderOmitted = before.length > 12;
+    storedHistory = before.slice(0, 12).reverse().map((row: any) => ({ role: String(row.role), text: String(row.text) }));
     await db.transaction(async tx => {
       // Pending confirmations attached to the messages being deleted must
       // die with them, or they stay executable with no card on screen.
@@ -984,9 +1227,10 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   } else if (conversationId) {
     await ownedConversation(db, a, conversationId);
     const rows = (await db.query(
-      "SELECT role,text FROM beyond_bot_messages WHERE conversation_id=$1 ORDER BY created_at DESC LIMIT 6",
+      "SELECT role,text FROM beyond_bot_messages WHERE conversation_id=$1 ORDER BY created_at DESC LIMIT 13",
       [conversationId])).rows;
-    storedHistory = rows.reverse().map((row: any) => ({ role: String(row.role), text: String(row.text) }));
+    olderOmitted = rows.length > 12;
+    storedHistory = rows.slice(0, 12).reverse().map((row: any) => ({ role: String(row.role), text: String(row.text) }));
     userMessageId = await saveBotMessage(db, conversationId, "user",
       { text: message || (locale === "ar" ? "رسالة صوتية" : "Voice message") },
       input.voice_seconds ?? null, input.quote ?? "");
@@ -1001,9 +1245,16 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       input.voice_seconds ?? null, input.quote ?? "");
   }
 
-  const historyItems = storedHistory.length ? storedHistory : input.history.slice(-6);
+  // Context: last 12 messages instead of 6, with the older half trimmed
+  // harder so total history stays bounded; the model is told when even
+  // older messages were omitted so it asks instead of guessing.
+  const historyItems = storedHistory.length ? storedHistory : input.history.slice(-12);
+  timing.prepMs = Date.now() - timing.startedAt;
   const contents: any[] = [
-    ...historyItems.map(item => ({ role: item.role, parts: [{ text: item.text.slice(0, 1000) }] })),
+    ...historyItems.map((item, index) => ({
+      role: item.role,
+      parts: [{ text: cutText(item.text, index < historyItems.length - 6 ? 320 : 1000) }],
+    })),
     input.audio
       ? { role: "user", parts: [
           { text: locale === "ar"
@@ -1015,15 +1266,30 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   ];
   const readResults: Array<{ op: Operation; data: unknown }> = [];
   let final: any = null;
+  let usedFallback = false;
+  // Catalog narrowing uses the request plus recent history; a voice first
+  // round has no transcript yet, so it gets the full catalog, and later
+  // rounds narrow by the heard text.
+  let heardReal = !input.audio;
+  const catalogText = () => {
+    if (!heardReal) return catalogFor(null);
+    const basis = [message, ...historyItems.slice(-4).map(item => item.text)].join("\n").trim();
+    return basis ? catalogFor(basis) : catalogFor(null);
+  };
 
   for (let round = 0; round < 3 && !final && deadline - Date.now() > 3_000; round++) {
-    const data = await geminiText({
-      systemInstruction: { parts: [{ text: systemPrompt(locale, settings.dialect) }] },
+    timing.rounds = round + 1;
+    const geminiStartedAt = Date.now();
+    const result = await geminiTextMeta({
+      systemInstruction: { parts: [{ text: systemPrompt(locale, settings.dialect, catalogText(), olderOmitted) }] },
       contents,
       tools: TOOLS,
       toolConfig: { functionCallingConfig: { mode: "ANY" } },
       generationConfig: { temperature: 0.1, maxOutputTokens: 900, thinkingConfig: { thinkingBudget: 0 } },
     }, deadline);
+    timing.geminiMs += Date.now() - geminiStartedAt;
+    if (result.fallback) usedFallback = true;
+    const data = result.data;
     const calls = partsOf(data).filter(part => part.functionCall).map(part => part.functionCall);
     if (!calls.length) {
       console.error(`[beyond-bot] gemini returned no function call finish=${String(data?.candidates?.[0]?.finishReason ?? "")} block=${String(data?.promptFeedback?.blockReason ?? "")}`);
@@ -1032,6 +1298,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     if (input.audio && round === 0) {
       const heard = calls.map(call => String((call.args ?? {}).heard_text ?? "").trim()).find(Boolean);
       if (heard) {
+        heardReal = true;
         transcript = heard.slice(0, 4000);
         message = transcript;
         await db.query("UPDATE beyond_bot_messages SET text=$2 WHERE id=$1", [userMessageId, transcript]);
@@ -1039,7 +1306,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           "UPDATE beyond_bot_conversations SET title=$2 WHERE id=$1 AND title IN ('محادثة صوتية','Voice conversation')",
           [conversationId, transcript.replace(/\s+/g, " ").slice(0, 80)],
         );
-      } else if (!transcript) {
+      } else {
         transcript = locale === "ar" ? "رسالة صوتية" : "Voice message";
         message = transcript;
       }
@@ -1094,11 +1361,12 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       } else if (call.name === "company_operation") {
         const op = validateOperation(args);
         if (op.method === "GET") {
+          const toolStartedAt = Date.now();
           const result = await executeJson(execute, op);
+          timing.toolsMs += Date.now() - toolStartedAt;
           const safe = sanitize(result.data);
           if (result.ok) readResults.push({ op, data: safe });
-          const compact = JSON.stringify(safe).length <= 14_000 ? safe
-            : { truncated: true, rows: rowsOf(safe).slice(0, 10) };
+          const compact = compactForModel(safe);
           responses.push({ functionResponse: { name: call.name, response: { ok: result.ok, status: result.status, data: compact, row_count: rowsOf(safe).length } } });
         } else {
           writes.push(op);
@@ -1132,9 +1400,22 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           source: "", cards: [], confirmation: null, pdf: null,
         };
   }
+  // A voice conversation whose transcript never arrived still gets a
+  // meaningful title from the first reply instead of staying generic.
+  if (input.audio && !heardReal) {
+    const fallbackTitle = String(final.reply ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
+      || `${locale === "ar" ? "محادثة صوتية" : "Voice conversation"} · ${riyadhDay()}`;
+    await db.query(
+      "UPDATE beyond_bot_conversations SET title=$2 WHERE id=$1 AND title IN ('محادثة صوتية','Voice conversation')",
+      [conversationId, fallbackTitle],
+    ).catch(() => undefined);
+  }
   const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
+  const speakStartedAt = Date.now();
   const spoken = input.speak
     ? await speak(final.reply, locale, settings, Date.now() + 6_000)
-    : { audio: null, voice_error: null };
-  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, transcript };
+    : { audio: null, voice_error: null, spoken_truncated: false };
+  timing.speakMs = Date.now() - speakStartedAt;
+  console.info(`[beyond-bot] timing kind=chat voice=${!!input.audio} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=${timing.geminiMs} tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=${timing.rounds} fallback=${usedFallback}`);
+  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: usedFallback, transcript };
 }

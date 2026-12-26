@@ -26,7 +26,6 @@ class _BotMessage {
     this.confirmation,
     this.pdf,
     this.options = const [],
-    this.audioData,
     this.voiceSeconds,
     this.id,
     this.quote = '',
@@ -38,11 +37,11 @@ class _BotMessage {
   Json? confirmation;
   final Json? pdf;
   final List<dynamic> options;
-  String? audioData;
   final int? voiceSeconds;
   String? id;
   final String quote;
   bool handled = false;
+  bool modelFallback = false;
 }
 
 class BeyondBotPage extends StatefulWidget implements OwnPageHeader {
@@ -68,16 +67,31 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   String _voiceState = 'listening';
   bool _dictating = false;
   bool _dictationBusy = false;
-  double _level = 0;
+  // High-frequency indicators live in notifiers so a level event (~47/s),
+  // a reveal tick, or a dictation second rebuilds only its own small
+  // widget, never the whole page with its message list.
+  final _levelNotifier = ValueNotifier<double>(0);
+  final _levelHistoryNotifier =
+      ValueNotifier<List<double>>(List<double>.filled(24, 0));
+  final _revealedNotifier = ValueNotifier<int>(0);
+  final _dictationSecondsNotifier = ValueNotifier<int>(0);
+  final _heardNotifier = ValueNotifier<String>('');
   Timer? _silenceTimer;
   DateTime? _recordStartedAt;
   DateTime? _lastLoudAt;
+  DateTime? _speechStartedAt;
   bool _heardSpeech = false;
+  // Adaptive silence threshold: ambient noise is sampled at the start of
+  // each take and the speech bar rises above it, instead of one fixed
+  // level that site noise crosses and quiet speech misses.
+  double _noiseFloor = 0.04;
+  double _speechThreshold = 0.12;
   int? _playingIndex;
   int? _listenLoadingIndex;
   Timer? _dictationTimer;
-  int _dictationSeconds = 0;
-  final List<double> _levelHistory = List.filled(24, 0);
+  String _dialect = 'egyptian';
+  String _voice = 'female';
+  String? _lastReplyAudio;
   List<String> _suggestions = const [];
   String? _conversationId;
   bool _showScrollDown = false;
@@ -88,7 +102,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   bool _quotaNotified = false;
   Timer? _revealTimer;
   int _revealingIndex = -1;
-  int _revealedWords = 0;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
   String _s(String ar, String en) => _ar ? ar : en;
@@ -113,23 +126,40 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
+    unawaited(_refreshSettings());
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
       if (event['interrupted'] == true) {
         _onAudioInterrupted();
         return;
       }
-      setState(() {
-        if (event['level'] != null) {
-          _level = (event['level'] as num).toDouble().clamp(0, 1);
-          _levelHistory.removeAt(0);
-          _levelHistory.add(_level);
-          if (_recording && !_muted && _level >= 0.12) {
+      if (event['level'] != null) {
+        final level = (event['level'] as num).toDouble().clamp(0, 1);
+        _levelNotifier.value = level;
+        final history = List<double>.of(_levelHistoryNotifier.value)
+          ..removeAt(0)
+          ..add(level);
+        _levelHistoryNotifier.value = history;
+        if (_recording && !_muted) {
+          final started = _recordStartedAt;
+          final calibrating = started != null &&
+              DateTime.now().difference(started) <
+                  const Duration(milliseconds: 700) &&
+              !_heardSpeech;
+          if (calibrating || level < _speechThreshold) {
+            // Track the ambient floor slowly; speech above the bar does
+            // not raise it, so a noisy site lifts the bar while a quiet
+            // room lowers it back toward the minimum.
+            _noiseFloor = _noiseFloor * 0.92 + level * 0.08;
+            _speechThreshold = (_noiseFloor * 2.4).clamp(0.08, 0.30);
+          }
+          if (level >= _speechThreshold) {
+            if (!_heardSpeech) _speechStartedAt = DateTime.now();
             _heardSpeech = true;
             _lastLoudAt = DateTime.now();
           }
         }
-      });
+      }
     }, onError: (_) {});
   }
 
@@ -154,8 +184,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _dictationBusy = false;
       _voiceMode = false;
       _speaking = false;
-      _level = 0;
     });
+    _levelNotifier.value = 0;
+    _heardNotifier.value = '';
     if (notifyUser && wasActive) {
       notify(context, _s('اتقطع التسجيل، جرّب تاني', 'Recording was interrupted, try again'));
     }
@@ -167,6 +198,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _dictationTimer?.cancel();
     _revealTimer?.cancel();
     _eventSub?.cancel();
+    _voiceCache.clear();
+    _lastReplyAudio = null;
+    _levelNotifier.dispose();
+    _levelHistoryNotifier.dispose();
+    _revealedNotifier.dispose();
+    _dictationSecondsNotifier.dispose();
+    _heardNotifier.dispose();
     _input.dispose();
     _scroll.dispose();
     unawaited(_channel.invokeMethod('cancelRecording').catchError((_) => null));
@@ -196,7 +234,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       .where((message) => message.text.trim().isNotEmpty)
       .toList()
       .reversed
-      .take(10)
+      .take(12)
       .toList()
       .reversed
       .map((message) => {'role': message.mine ? 'user' : 'model', 'text': message.text})
@@ -241,10 +279,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final replyText = data['reply']?.toString() ?? '';
     final replyAudio =
         data['audio'] is Map ? (data['audio'] as Map)['data']?.toString() : null;
+    // Spoken audio is kept only in the bounded cache (keyed by the current
+    // dialect/voice), never pinned to the message for the whole session.
+    _lastReplyAudio = replyAudio;
     if (replyAudio != null && replyText.isNotEmpty) {
       _cacheVoice(replyText, replyAudio);
     }
-    return _BotMessage(
+    final message = _BotMessage(
       mine: false,
       text: data['reply']?.toString() ?? '',
       source: data['source']?.toString() ?? '',
@@ -254,10 +295,24 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           : null,
       pdf: data['pdf'] is Map ? Map<String, dynamic>.from(data['pdf'] as Map) : null,
       options: data['options'] is List ? data['options'] as List : const [],
-      audioData: replyAudio,
       id: data['message_id']?.toString(),
     );
+    message.modelFallback = data['model_fallback'] == true;
+    return message;
   }
+
+  Future<void> _refreshSettings() async {
+    try {
+      final data = await _call({'kind': 'settings'});
+      final settings = data['settings'];
+      if (settings is Map) {
+        _dialect = settings['dialect']?.toString() ?? _dialect;
+        _voice = settings['voice']?.toString() ?? _voice;
+      }
+    } catch (_) {}
+  }
+
+  String _voiceKey(String text) => '$_dialect/$_voice/$text';
 
   int _wordCount(String text) => text.trim().isEmpty ? 0 : text.trim().split(RegExp(r'\s+')).length;
 
@@ -266,16 +321,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   String _visibleText(_BotMessage message, int index) {
     if (!_isRevealing(index)) return message.text;
     final words = message.text.trim().split(RegExp(r'\s+'));
-    return words.take(_revealedWords.clamp(0, words.length)).join(' ');
+    return words.take(_revealedNotifier.value.clamp(0, words.length)).join(' ');
   }
 
   void _finishReveal() {
     _revealTimer?.cancel();
     if (_revealingIndex >= 0 && mounted) {
-      setState(() {
-        _revealingIndex = -1;
-        _revealedWords = 0;
-      });
+      setState(() => _revealingIndex = -1);
+      _revealedNotifier.value = 0;
       _toBottom();
     }
   }
@@ -290,21 +343,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final total = _wordCount(reply.text);
     if (total <= 1) return;
     final stepMs = (2500 ~/ total).clamp(18, 45);
-    setState(() {
-      _revealingIndex = index;
-      _revealedWords = 1;
-    });
+    setState(() => _revealingIndex = index);
+    _revealedNotifier.value = 1;
     _revealTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) {
       if (!mounted) {
         timer.cancel();
         return;
       }
-      if (_revealedWords >= total) {
+      if (_revealedNotifier.value >= total) {
         _finishReveal();
         return;
       }
-      setState(() => _revealedWords++);
-      if (_revealedWords >= total) _finishReveal();
+      // Only the bubble text listens to this; the page does not rebuild.
+      _revealedNotifier.value++;
+      if (_revealedNotifier.value >= total) _finishReveal();
     });
   }
 
@@ -356,10 +408,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   void _cacheVoice(String text, String data) {
-    _voiceCache[text] = data;
-    while (_voiceCache.length > 20) {
-      _voiceCache.remove(_voiceCache.keys.first);
+    _voiceCache[_voiceKey(text)] = data;
+    // Bounded by count and by total base64 size (~9 MB of audio), oldest
+    // first; cleared entirely on conversation change and page close.
+    var total = _voiceCache.values.fold<int>(0, (sum, item) => sum + item.length);
+    while (_voiceCache.length > 8 || total > 12000000) {
+      final oldest = _voiceCache.keys.first;
+      total -= _voiceCache[oldest]!.length;
+      _voiceCache.remove(oldest);
     }
+  }
+
+  void _clearVoiceCache() {
+    _voiceCache.clear();
+    _lastReplyAudio = null;
   }
 
   void _notifyVoiceError(Object? voiceError) {
@@ -380,6 +442,97 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // sent to Gemini.
   bool _audioTooShort(List<int> bytes, num? durationSeconds) =>
       bytes.length < 12000 || (durationSeconds != null && durationSeconds < 0.35);
+
+  // The take is uncompressed WAV (32 KB/s) and always carries leading
+  // silence plus the auto-send silence tail. AAC encoding would need a
+  // new native encode step in the exact path that crashed twice, with no
+  // device to verify it, so instead the silence is trimmed here in pure
+  // Dart (150 ms kept at each end): short messages shrink by roughly a
+  // third to a half, and any parse surprise returns the original bytes.
+  List<int> _trimWavSilence(List<int> bytes) {
+    try {
+      if (bytes.length < 44) return bytes;
+      final data = ByteData.sublistView(Uint8List.fromList(bytes));
+      String tag(int offset) =>
+          String.fromCharCodes(bytes.sublist(offset, offset + 4));
+      if (tag(0) != 'RIFF' || tag(8) != 'WAVE') return bytes;
+      var offset = 12;
+      var sampleRate = 16000;
+      var channels = 1;
+      var bits = 16;
+      var dataStart = -1;
+      var dataLength = 0;
+      while (offset + 8 <= bytes.length) {
+        final size = data.getUint32(offset + 4, Endian.little);
+        if (tag(offset) == 'fmt ') {
+          channels = data.getUint16(offset + 10, Endian.little);
+          sampleRate = data.getUint32(offset + 12, Endian.little);
+          bits = data.getUint16(offset + 22, Endian.little);
+        } else if (tag(offset) == 'data') {
+          dataStart = offset + 8;
+          dataLength = math.min(size, bytes.length - dataStart);
+          break;
+        }
+        if (size > bytes.length) return bytes;
+        offset += 8 + size + (size % 2);
+      }
+      if (dataStart < 0 || bits != 16 || channels != 1 || sampleRate <= 0) {
+        return bytes;
+      }
+      final frames = dataLength ~/ 2;
+      if (frames < sampleRate ~/ 2) return bytes;
+      int sampleAt(int frame) =>
+          data.getInt16(dataStart + frame * 2, Endian.little).abs();
+      var peak = 0;
+      for (var frame = 0; frame < frames; frame += 16) {
+        final value = sampleAt(frame);
+        if (value > peak) peak = value;
+      }
+      if (peak < 200) return bytes;
+      final threshold = math.max(240, (peak * 0.04).round());
+      var first = 0;
+      while (first < frames && sampleAt(first) < threshold) {
+        first++;
+      }
+      var last = frames - 1;
+      while (last > first && sampleAt(last) < threshold) {
+        last--;
+      }
+      final pad = (sampleRate * 0.15).round();
+      first = math.max(0, first - pad);
+      last = math.min(frames - 1, last + pad);
+      final keptFrames = last - first + 1;
+      if (keptFrames >= frames - sampleRate ~/ 10) return bytes;
+      if (keptFrames < sampleRate * 0.35) return bytes;
+      final pcm = bytes.sublist(dataStart + first * 2, dataStart + (last + 1) * 2);
+      final out = BytesBuilder();
+      final header = ByteData(44);
+      void writeTag(int at, String value) {
+        for (var i = 0; i < 4; i++) {
+          header.setUint8(at + i, value.codeUnitAt(i));
+        }
+      }
+
+      writeTag(0, 'RIFF');
+      header.setUint32(4, 36 + pcm.length, Endian.little);
+      writeTag(8, 'WAVE');
+      writeTag(12, 'fmt ');
+      header.setUint32(16, 16, Endian.little);
+      header.setUint16(20, 1, Endian.little);
+      header.setUint16(22, 1, Endian.little);
+      header.setUint32(24, sampleRate, Endian.little);
+      header.setUint32(28, sampleRate * 2, Endian.little);
+      header.setUint16(32, 2, Endian.little);
+      header.setUint16(34, 16, Endian.little);
+      writeTag(36, 'data');
+      header.setUint32(40, pcm.length, Endian.little);
+      out.add(header.buffer.asUint8List());
+      out.add(pcm);
+      return out.toBytes();
+    } catch (_) {
+      return bytes;
+    }
+  }
 
   Future<void> _playData(String data, {int? index}) async {
     if (!mounted || data.isEmpty) return;
@@ -408,9 +561,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       return;
     }
     if (_listenLoadingIndex != null || _recording || _dictating) return;
-    final cached = message.audioData ?? _voiceCache[message.text];
+    // Listening always uses the current dialect/voice, even for old
+    // replies, so refresh settings before trusting the cache key.
+    await _refreshSettings();
+    if (!mounted) return;
+    final cached = _voiceCache[_voiceKey(message.text)];
     if (cached != null) {
-      message.audioData = cached;
       await _playData(cached, index: index);
       return;
     }
@@ -421,10 +577,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final data = await _call({'kind': 'speak', 'text': message.text});
       final audio = data['audio'];
       if (audio is Map && audio['data'] != null) {
-        message.audioData = audio['data'].toString();
-        _cacheVoice(message.text, message.audioData!);
+        final spoken = audio['data'].toString();
+        _cacheVoice(message.text, spoken);
         if (mounted) setState(() => _listenLoadingIndex = null);
-        await _playData(message.audioData!, index: index);
+        if (data['spoken_truncated'] == true && mounted) {
+          notify(context, _s('الرد طويل، نطقت أول جزء منه والباقي مكتوب قدامك',
+              'Long reply: I spoke the first part; the rest is written above'));
+        }
+        await _playData(spoken, index: index);
       } else if (mounted) {
         _notifyVoiceError(data['voice_error']);
       }
@@ -476,11 +636,15 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         return;
       }
       if (ok != true) throw const Failure('beyond_bot_microphone');
+      _levelNotifier.value = 0;
+      _heardNotifier.value = '';
       setState(() {
         _recording = true;
         _voiceState = 'listening';
-          _level = 0;
         _heardSpeech = false;
+        _speechStartedAt = null;
+        _noiseFloor = 0.04;
+        _speechThreshold = 0.12;
         _recordStartedAt = DateTime.now();
         _lastLoudAt = null;
       });
@@ -491,13 +655,30 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         final started = _recordStartedAt;
         if (started == null) return;
         final elapsed = now.difference(started);
-        // Auto-send: real speech heard, then about 1.2s of silence.
-        if (_heardSpeech &&
-            elapsed >= const Duration(milliseconds: 800) &&
-            _lastLoudAt != null &&
-            now.difference(_lastLoudAt!) >= const Duration(milliseconds: 1200)) {
-          _stopAndSendVoice();
-        } else if (elapsed >= const Duration(seconds: 60) && _heardSpeech) {
+        // Auto-send after real speech plus silence. A short utterance
+        // gets a longer thinking pause (2s) than a long one (1.4s), so
+        // pausing to think mid-sentence does not cut the take. There is
+        // no on-device transcript by design, so the indicator shows that
+        // speech was heard and for how long, not what was said.
+        if (_heardSpeech && _lastLoudAt != null) {
+          final speechFor = _lastLoudAt!.difference(_speechStartedAt ?? started);
+          final silenceNeeded = speechFor < const Duration(seconds: 2)
+              ? const Duration(milliseconds: 2000)
+              : const Duration(milliseconds: 1400);
+          final silentFor = now.difference(_lastLoudAt!);
+          final heardSeconds =
+              (speechFor.inMilliseconds / 1000).toStringAsFixed(1);
+          _heardNotifier.value = silentFor >= const Duration(milliseconds: 600)
+              ? _s('سمعتك ($heardSeconds ثانية)، هبعت كمان لحظة لو سكت… أو دوس إيقاف',
+                  'Heard you (${heardSeconds}s), sending in a moment if you pause… or tap stop')
+              : _s('سمعتك… كمّل', 'Heard you… keep going');
+          if (elapsed >= const Duration(milliseconds: 800) &&
+              silentFor >= silenceNeeded) {
+            _stopAndSendVoice();
+            return;
+          }
+        }
+        if (elapsed >= const Duration(seconds: 60) && _heardSpeech) {
           _stopAndSendVoice();
         }
       });
@@ -528,10 +709,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final path = result?['path']?.toString();
       final seconds = (result?['duration'] as num?)?.round() ?? 0;
       if (path == null) throw const Failure('beyond_bot_no_speech');
-      final bytes = await File(path).readAsBytes();
-      if (_audioTooShort(bytes, result?['duration'] as num?)) {
+      final rawBytes = await File(path).readAsBytes();
+      if (_audioTooShort(rawBytes, result?['duration'] as num?)) {
         throw const Failure('beyond_bot_no_speech');
       }
+      final bytes = _trimWavSilence(rawBytes);
       final data = await _call({
         'kind': 'chat',
         'history': _history(),
@@ -551,8 +733,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       });
       _addReply(reply);
       _toBottom();
-      if (reply.audioData != null && _voiceMode) {
-        await _playData(reply.audioData!);
+      if (_lastReplyAudio != null && _voiceMode) {
+        if (data['spoken_truncated'] == true && mounted) {
+          notify(context, _s('الرد طويل، نطقت أول جزء منه والباقي مكتوب قدامك',
+              'Long reply: I spoke the first part; the rest is written above'));
+        }
+        await _playData(_lastReplyAudio!);
+        _lastReplyAudio = null;
       } else if (_voiceMode && data['voice_error'] != null && !_quotaNotified) {
         // Say it once per session instead of silent text-only replies, but
         // do not nag on every turn while the quota is exhausted.
@@ -583,13 +770,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Future<void> _startDictation() async {
     if (_loading || _dictating || _recording) return;
-    setState(() {
-      _dictating = true;
-      _dictationSeconds = 0;
-      for (var i = 0; i < _levelHistory.length; i++) {
-        _levelHistory[i] = 0;
-      }
-    });
+    _dictationSecondsNotifier.value = 0;
+    _levelHistoryNotifier.value = List<double>.filled(24, 0);
+    setState(() => _dictating = true);
     try {
       final ok = await _channel.invokeMethod<bool>('startRecording');
       if (!mounted) {
@@ -597,20 +780,21 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         return;
       }
       if (ok != true) throw const Failure('beyond_bot_microphone');
+      _levelNotifier.value = 0;
       setState(() {
         _recording = true;
-        _level = 0;
         _heardSpeech = false;
+        _speechStartedAt = null;
+        _noiseFloor = 0.04;
+        _speechThreshold = 0.12;
         _recordStartedAt = DateTime.now();
       });
       _dictationTimer?.cancel();
       _dictationTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
         final started = _recordStartedAt;
         if (!mounted || !_dictating || started == null) return;
-        final seconds = DateTime.now().difference(started).inSeconds;
-        if (seconds != _dictationSeconds) {
-          setState(() => _dictationSeconds = seconds);
-        }
+        _dictationSecondsNotifier.value =
+            DateTime.now().difference(started).inSeconds;
       });
     } catch (error) {
       _dictationTimer?.cancel();
@@ -627,11 +811,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _dictationTimer?.cancel();
     _silenceTimer?.cancel();
     await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+    _levelNotifier.value = 0;
     if (mounted) {
       setState(() {
         _dictating = false;
         _recording = false;
-        _level = 0;
       });
     }
   }
@@ -644,20 +828,21 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final result = await _channel.invokeMethod<Map<dynamic, dynamic>>('stopRecording');
       final path = result?['path']?.toString();
       if (path == null) throw const Failure('beyond_bot_no_speech');
-      final bytes = await File(path).readAsBytes();
-      if (_audioTooShort(bytes, result?['duration'] as num?)) {
+      final rawBytes = await File(path).readAsBytes();
+      if (_audioTooShort(rawBytes, result?['duration'] as num?)) {
         throw const Failure('beyond_bot_no_speech');
       }
+      final bytes = _trimWavSilence(rawBytes);
       final data = await _call({
         'kind': 'transcribe',
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
       });
       if (!mounted) return;
       final transcript = data['transcript']?.toString().trim() ?? '';
+      _levelNotifier.value = 0;
       setState(() {
         _dictating = false;
         _recording = false;
-        _level = 0;
       });
       if (transcript.isEmpty) {
         notify(context, _s('ما سمعتش كلام واضح، جرّب تاني', 'I did not hear clear speech, try again'));
@@ -697,8 +882,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _dictationBar(bool dark) {
-    final minutes = _dictationSeconds ~/ 60;
-    final seconds = (_dictationSeconds % 60).toString().padLeft(2, '0');
     return Container(
       height: 54,
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -717,24 +900,34 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           onPressed: _dictationBusy ? null : _cancelDictation,
           icon: const Icon(Icons.close_rounded),
         ),
-        Text('$minutes:$seconds',
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        ValueListenableBuilder<int>(
+          valueListenable: _dictationSecondsNotifier,
+          builder: (context, total, _) => Text(
+              '${total ~/ 60}:${(total % 60).toString().padLeft(2, '0')}',
+              style:
+                  const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+        ),
         const SizedBox(width: 10),
         Expanded(
-          child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            for (var i = 0; i < _levelHistory.length; i++) ...[
-              if (i > 0) const SizedBox(width: 3),
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 120),
-                width: 3,
-                height: 4 + 26 * _levelHistory[i].clamp(0, 1),
-                decoration: BoxDecoration(
-                  color: dark ? Colors.white70 : _blue,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ],
-          ]),
+          child: ValueListenableBuilder<List<double>>(
+            valueListenable: _levelHistoryNotifier,
+            builder: (context, history, _) => Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < history.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 3),
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      width: 3,
+                      height: 4 + 26 * history[i].clamp(0, 1),
+                      decoration: BoxDecoration(
+                        color: dark ? Colors.white70 : _blue,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                ]),
+          ),
         ),
         IconButton(
           tooltip: _s('إيقاف وتحويل لنص', 'Stop and convert to text'),
@@ -760,8 +953,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _recording = false;
       _dictating = false;
       _speaking = false;
-      _level = 0;
     });
+    _levelNotifier.value = 0;
+    _heardNotifier.value = '';
   }
 
   Widget _logo(double size) {
@@ -822,6 +1016,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Future<void> _editMessage(_BotMessage message, int index) async {
     if (!message.mine || _loading) return;
+    final afterCount = _messages.length - index - 1;
     final controller = TextEditingController(text: message.text);
     final edited = await showModalBottomSheet<String>(
       context: context,
@@ -842,13 +1037,26 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
             ),
           ),
+          if (afterCount > 0) ...[
+            const SizedBox(height: 12),
+            Text(
+              _s('تنبيه: التعديل هيمسح $afterCount رسالة بعد الرسالة دي من المحادثة، ومفيش تراجع.',
+                  'Note: editing deletes $afterCount message(s) after this one, with no undo.'),
+              style: TextStyle(
+                  fontSize: 13,
+                  height: 1.5,
+                  color: Theme.of(sheetContext).colorScheme.error),
+            ),
+          ],
           const SizedBox(height: 14),
           SizedBox(
             height: 52,
             child: FilledButton(
               onPressed: () => Navigator.pop(sheetContext, controller.text.trim()),
               style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
-              child: Text(_s('حفظ وإرسال', 'Save and send')),
+              child: Text(afterCount > 0
+                  ? _s('حفظ ومسح اللي بعدها', 'Save and delete what follows')
+                  : _s('حفظ وإرسال', 'Save and send')),
             ),
           ),
         ]),
@@ -885,6 +1093,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   void _newConversation() {
+    _clearVoiceCache();
     setState(() {
       _messages.clear();
       _conversationId = null;
@@ -910,6 +1119,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final data = await _call({'kind': 'conversation', 'conversation_id': id});
       if (!mounted) return;
       final rows = data['messages'] is List ? data['messages'] as List : const [];
+      _clearVoiceCache();
       setState(() {
         _conversationId = id;
         _messages
@@ -1011,6 +1221,63 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                             tooltip: _s('حذف المحادثة', 'Delete conversation'),
                             icon: Icon(Icons.delete_outline_rounded, color: scheme.error),
                             onPressed: () async {
+                              final count =
+                                  (row['message_count'] as num?)?.round() ?? 0;
+                              final confirmed =
+                                  await showModalBottomSheet<bool>(
+                                context: sheetContext,
+                                showDragHandle: true,
+                                builder: (confirmContext) => SafeArea(
+                                  child: Padding(
+                                    padding:
+                                        const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                                    child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Text(
+                                              _s('حذف المحادثة؟',
+                                                  'Delete conversation?'),
+                                              style: const TextStyle(
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w700)),
+                                          const SizedBox(height: 10),
+                                          Text(
+                                            _s('هيتمسح $count رسالة نهائياً ومفيش تراجع.',
+                                                '$count message(s) will be deleted permanently, with no undo.'),
+                                            style: const TextStyle(
+                                                fontSize: 14, height: 1.55),
+                                          ),
+                                          const SizedBox(height: 16),
+                                          SizedBox(
+                                            height: 52,
+                                            child: FilledButton(
+                                              onPressed: () => Navigator.pop(
+                                                  confirmContext, true),
+                                              style: FilledButton.styleFrom(
+                                                  backgroundColor: scheme.error,
+                                                  foregroundColor: Colors.white,
+                                                  elevation: 0),
+                                              child: Text(_s('حذف نهائي',
+                                                  'Delete permanently')),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 10),
+                                          SizedBox(
+                                            height: 52,
+                                            child: OutlinedButton(
+                                              onPressed: () => Navigator.pop(
+                                                  confirmContext, false),
+                                              child:
+                                                  Text(_s('إلغاء', 'Cancel')),
+                                            ),
+                                          ),
+                                        ]),
+                                  ),
+                                ),
+                              );
+                              if (confirmed != true) return;
                               try {
                                 await _call({'kind': 'delete_conversation', 'conversation_id': id});
                                 if (_conversationId == id) _newConversation();
@@ -1113,7 +1380,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         Text(confirmation['title']?.toString() ?? '', style: const TextStyle(fontSize: 14, height: 1.55)),
-        if (details.isNotEmpty) const SizedBox(height: 12),
+        if (details.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Row(children: [
+            const SizedBox(width: 104),
+            Expanded(child: Text(_s('قبل', 'Before'),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant))),
+            const SizedBox(width: 28),
+            Expanded(child: Text(_s('بعد', 'After'),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant))),
+          ]),
+          const SizedBox(height: 8),
+        ],
         for (final raw in details)
           if (raw is Map)
             Padding(
@@ -1123,7 +1401,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))),
                 Expanded(child: Text(raw['before']?.toString() ?? '—',
                     style: const TextStyle(fontSize: 13))),
-                const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Icon(Icons.arrow_forward_rounded, size: 16)),
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(_ar ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded, size: 16)),
                 Expanded(child: Text(raw['after']?.toString() ?? '—',
                     style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
               ]),
@@ -1219,7 +1497,24 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               borderRadius: BorderRadius.circular(18),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_visibleText(message, index), style: const TextStyle(fontSize: 15, height: 1.65)),
+              if (_isRevealing(index))
+                ValueListenableBuilder<int>(
+                  valueListenable: _revealedNotifier,
+                  builder: (context, _, __) => Text(
+                      _visibleText(message, index),
+                      style: const TextStyle(fontSize: 15, height: 1.65)),
+                )
+              else
+                Text(message.text,
+                    style: const TextStyle(fontSize: 15, height: 1.65)),
+              if (message.modelFallback && !_isRevealing(index)) ...[
+                const SizedBox(height: 6),
+                Text(
+                    _s('الرد ده اتعمل بنموذج احتياطي لانشغال الأساسي',
+                        'Answered by a fallback model while the primary was busy'),
+                    style: TextStyle(
+                        fontSize: 11.5, color: scheme.onSurfaceVariant)),
+              ],
             ]),
           ),
         ),
@@ -1252,7 +1547,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           IconButton(
             tooltip: _playingIndex == index && _speaking
                 ? _s('إيقاف', 'Stop')
-                : _s('استمع للرد', 'Listen'),
+                : _s('استمع بالصوت واللهجة الحاليين', 'Listen in the current voice and dialect'),
             onPressed: _listenLoadingIndex == index ? null : () => _listen(message, index),
             icon: _listenLoadingIndex == index
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
@@ -1333,7 +1628,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               maxLines: 1,
               textInputAction: TextInputAction.send,
               onSubmitted: _sendText,
-              onChanged: (_) => setState(() {}),
               decoration: InputDecoration(
                 hintText: _messages.isEmpty ? _s('اكتب سؤالك هنا...', 'Type your question...') : _s('اكتب رسالتك...', 'Type your message...'),
                 filled: true,
@@ -1368,23 +1662,29 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               ),
             )),
             const SizedBox(width: 10),
-            SizedBox(
-              width: 54,
-              height: 54,
-              child: FilledButton(
-                onPressed: _loading
-                    ? null
-                    : () => _input.text.trim().isEmpty ? _startVoice() : _sendText(_input.text),
-                style: FilledButton.styleFrom(
-                  backgroundColor: _blue,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                  padding: EdgeInsets.zero,
-                  shape: const CircleBorder(),
+            // Only this button rebuilds per keystroke, not the whole page.
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _input,
+              builder: (context, value, _) => SizedBox(
+                width: 54,
+                height: 54,
+                child: FilledButton(
+                  onPressed: _loading
+                      ? null
+                      : () => value.text.trim().isEmpty
+                          ? _startVoice()
+                          : _sendText(value.text),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _blue,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: EdgeInsets.zero,
+                    shape: const CircleBorder(),
+                  ),
+                  child: value.text.trim().isEmpty
+                      ? _waveBars(color: Colors.white)
+                      : const Icon(Icons.arrow_upward_rounded, size: 24),
                 ),
-                child: _input.text.trim().isEmpty
-                    ? _waveBars(color: Colors.white)
-                    : const Icon(Icons.arrow_upward_rounded, size: 24),
               ),
             ),
           ]),
@@ -1423,19 +1723,33 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             const SizedBox(width: 44),
           ]),
           const Spacer(),
-          _VoiceFace(
-            state: _muted ? 'muted' : _voiceState,
-            level: _level,
+          ValueListenableBuilder<double>(
+            valueListenable: _levelNotifier,
+            builder: (context, level, _) => _VoiceFace(
+              state: _muted ? 'muted' : _voiceState,
+              level: level,
+            ),
           ),
           const SizedBox(height: 36),
           Text(status, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
           SizedBox(
             height: 76,
-            child: Text(
-              _voiceState == 'listening' && !_muted ? _s('اتكلم، وأول ما تسكت هبدأ على طول', 'Speak, and I will start as soon as you pause') : '',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 17, height: 1.7, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            child: ValueListenableBuilder<String>(
+              valueListenable: _heardNotifier,
+              builder: (context, heard, _) => Text(
+                _voiceState == 'listening' && !_muted
+                    ? (heard.isNotEmpty
+                        ? heard
+                        : _s('اتكلم، وأول ما تسكت هبدأ على طول',
+                            'Speak, and I will start as soon as you pause'))
+                    : '',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 17,
+                    height: 1.7,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
             ),
           ),
           const Spacer(),

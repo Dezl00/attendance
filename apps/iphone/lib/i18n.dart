@@ -281,6 +281,7 @@ const arabic = <String, String>{
   'Assistant voice': 'صوت المساعد',
   'Male voice': 'رجل',
   'Female voice': 'امرأة',
+  'Assistant settings apply to new replies and to listening to any older reply in the current voice.': 'الإعدادات دي بتتطبق على الردود الجديدة، وعلى سماع أي رد قديم بالصوت واللهجة الحاليين.',
   'Lateness policy': 'سياسة التأخر',
   'Enable lateness': 'تفعيل التأخر',
   'Enable grace period': 'تفعيل فترة السماح',
@@ -447,6 +448,14 @@ const failures = <String, List<String>>{
   'code_expired': [
     'The code expired. Request a new one.',
     'الكود انتهى. اطلب كود جديد.',
+  ],
+  'code_check_in_progress': [
+    'We are checking the code. Wait a few seconds and try again.',
+    'بنراجع الكود دلوقتي. استنى ثواني وجرّب تاني.',
+  ],
+  'password_already_changed': [
+    'The password was already changed. Sign in with the new password.',
+    'كلمة السر اتغيرت خلاص. سجّل دخول بكلمة السر الجديدة.',
   ],
   'too_many_attempts': [
     'Too many wrong attempts. Request a new code later.',
