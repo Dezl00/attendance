@@ -2533,6 +2533,13 @@ const FIELD_LABELS: Record<string, [string, string]> = {
   confirm_plate: ["تأكيد اللوحة", "Confirm plate"], event: ["الحدث", "Event"], category: ["التصنيف", "Category"],
   other: ["تفاصيل أخرى", "Other"], locale: ["اللغة", "Language"], theme: ["المظهر", "Theme"],
   id: ["العنصر المختار", "Selected item"],
+  range: ["الفترة", "Range"], generatedAt: ["وقت الإصدار", "Generated at"],
+  generated_at: ["وقت الإصدار", "Generated at"], total: ["الإجمالي", "Total"],
+  signature: ["التوقيع", "Signature"], status: ["الحالة", "Status"], state: ["الحالة", "State"],
+  type: ["النوع", "Type"], date: ["التاريخ", "Date"], day: ["اليوم", "Day"],
+  count: ["العدد", "Count"], from: ["من", "From"], to: ["إلى", "To"],
+  total_count: ["الإجمالي", "Total"], shown_count: ["المعروض", "Shown"],
+  rows: ["السجلات", "Rows"], columns: ["الأعمدة", "Columns"],
 };
 const VALUE_LABELS: Record<string, [string, string]> = {
   worker: ["عامل", "Worker"], supervisor: ["مشرف", "Supervisor"], engineer: ["مهندس", "Engineer"],
@@ -3159,10 +3166,19 @@ function humanizeReply(reply: string, locale: string): string {
     // Any snake_case field name the label map does not know yet must not
     // reach the admin raw either.
     out = out.replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, "البيان");
+    // camelCase field names («generatedAt») slipped past the snake_case
+    // guard and reached the admin raw in a fallback summary.
+    out = out.replace(/\b[a-z]+(?:[A-Z][a-z0-9]*)+\b/g, "البيان");
+    // A line that opens with a raw English key («- range: ...») is a
+    // dumped field, whatever the key is called.
+    out = out.replace(/^(-\s*)[A-Za-z][A-Za-z0-9_]*\s*:/gm, "$1البيان:");
     out = out.replace(/\(\s*True\s*\)/gi, "(مفعلة)").replace(/\(\s*False\s*\)/gi, "(غير مفعلة)");
     out = out.replace(/\bTrue\b/g, "مفعلة").replace(/\bFalse\b/g, "غير مفعلة")
       .replace(/\btrue\b/g, "مفعلة").replace(/\bfalse\b/g, "غير مفعلة");
   } else {
+    out = out.replace(/\b([a-z]+(?:_[a-z0-9]+)+)\b/g, (_m, key: string) => key.replace(/_/g, " "));
+    out = out.replace(/\b([a-z]+(?:[A-Z][a-z0-9]*)+)\b/g,
+      (_m, key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase());
     out = out.replace(/\(\s*True\s*\)/gi, "(enabled)").replace(/\(\s*False\s*\)/gi, "(disabled)");
     out = out.replace(/\bTrue\b/g, "enabled").replace(/\bFalse\b/g, "disabled");
   }
@@ -3190,7 +3206,11 @@ function summarizeResults(results: Array<{ op: Operation; data: unknown }>, loca
         const title = row.name ?? row.title ?? row.plate ?? row.subject ?? row.code ?? row.day ?? row.work_day ?? "";
         const parts = [title, row.project ?? row.assignee_name ?? row.department ?? row.job_title ?? row.make ?? row.kind ?? "",
           row.in_at ?? row.status ?? row.state ?? row.amount ?? row.km ?? row.start_day ?? row.period ?? ""]
-          .map(value => String(sanitize(value))).filter(value => value && value !== "—");
+          .map(value => {
+            const clean = String(sanitize(value));
+            const labelled = VALUE_LABELS[clean];
+            return labelled ? labelled[locale === "ar" ? 0 : 1] : clean;
+          }).filter(value => value && value !== "—");
         if (parts.length) block.push("- " + parts.join(" — "));
       }
       const meta = listMeta(data);
@@ -3202,20 +3222,28 @@ function summarizeResults(results: Array<{ op: Operation; data: unknown }>, loca
           : `- showing ${rows.length} of ${atLeast ? `at least ${total}` : total} in the system${meta.page_failed ? ` (page ${meta.page_failed} could not be fetched)` : ""}`);
       }
     } else if (data && typeof data === "object" && !Array.isArray(data)) {
-      const entries = Object.entries(data as Record<string, unknown>)
-        .filter(([key, value]) => !/(_id|^id)$/.test(key)
+      // Report metadata (title/locale/range/generatedAt/total/signature)
+      // is not an answer: an empty report once dumped exactly those raw
+      // fields to the admin instead of names. Only known, labelled
+      // record fields may be shown, and never report metadata.
+      const record = data as Record<string, unknown>;
+      const isReportMeta = op.path === "reports" || "generatedAt" in record || "signature" in record;
+      const entries = isReportMeta ? [] : Object.entries(record)
+        .filter(([key, value]) => FIELD_LABELS[key]
+          && !/(_id|^id)$/.test(key)
           && (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
           && String(value).length <= 80)
         .slice(0, 8);
       if (entries.length) {
         block.push(op.summary + ":");
         for (const [key, value] of entries) {
-        const label = FIELD_LABELS[key]?.[locale === "ar" ? 0 : 1] ?? key;
-        const shown = typeof value === "boolean"
-          ? (locale === "ar" ? (value ? "مفعلة" : "غير مفعلة") : (value ? "enabled" : "disabled"))
-          : String(sanitize(value));
-        block.push(`- ${label}: ${shown}`);
-      }
+          const label = FIELD_LABELS[key][locale === "ar" ? 0 : 1];
+          block.push(`- ${label}: ${displayValue(sanitize(value), locale, key)}`);
+        }
+      } else if (isReportMeta) {
+        block.push(locale === "ar"
+          ? "التقرير ده ما فيهوش سجلات للفترة دي."
+          : "That report has no records for this period.");
       }
     }
     const text = block.join("\n");
@@ -4181,6 +4209,16 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
   // older messages were omitted so it asks instead of guessing.
   if (ctx()) (ctx() as BotContext).conversationId = conversationId as string;
   const historyItems = storedHistory.length ? storedHistory : input.history.slice(-12);
+  // «؟» quoting an earlier request («استعراض أسماء موظفي المكتب») means
+  // "answer that": the deterministic paths only saw the bare «؟», so the
+  // model improvised a report and the fallback dumped its raw metadata.
+  // A punctuation-only or bare-nudge message with a quote re-asks the quote.
+  if (!input.audio && input.quote?.trim()
+      && /^[\s؟?!.,،:؛…]+$/.test(message)
+      || (!input.audio && input.quote?.trim()
+        && /^(ها|ايه|إيه|وبعدين|طيب وبعدين)[\s؟?!.,،]*$/i.test(message.trim()))) {
+    message = input.quote.trim();
+  }
   timing.prepMs = Date.now() - timing.startedAt;
   // Named-employee reports are answered deterministically day by day,
   // with no Gemini round at all; voice requests take the same path in
@@ -4352,7 +4390,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
         const deterministic = await fetchProjectEmployees(execute, message, historyItems, locale).catch(() => null)
           ?? await fetchAttendanceState(execute, message, historyItems, locale).catch(() => null)
           ?? await fetchPendingRequests(execute, message, locale).catch(() => null)
-          ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null);
+          ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
+          ?? await fetchDeterministicListFilter(execute, message, historyItems, locale).catch(() => null);
         final = { reply: deterministic?.reply ?? (readResults.length ? summarizeResults(readResults, locale)
           : (locale === "ar" ? "قولّي عاوز أسماء مين بالضبط وأذكرهم لك كلهم هنا." : "Tell me exactly whose names you want and I will list them all here.")),
           confirmation: null, pdf: null };
@@ -4529,6 +4568,9 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
         };
   }
   if (!final.evidence && ctx()?.evidence.length) final.evidence = ctx()?.evidence;
+  // Last guard for every reply path (model, deterministic, fallback
+  // summary): no raw English field name reaches the admin.
+  if (typeof final.reply === "string") final.reply = humanizeReply(final.reply, locale);
   // A voice conversation whose transcript never arrived still gets a
   // meaningful title from the first reply instead of staying generic.
   if (input.audio && !heardReal) {
