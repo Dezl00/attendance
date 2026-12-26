@@ -3061,57 +3061,66 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           if (_dictating)
             _dictationBar(dark)
           else
-            Container(
-              height: 62,
-              // 5 + 52 button + 5 = 62: the row is exactly button-height
-              // so the field centers on the same axis as the button.
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              // Grows upward only as lines are added (bottom edge and
+              // the mic/voice buttons stay fixed); 62 = 5 + 52 + 5.
+              constraints: const BoxConstraints(minHeight: 62),
               padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 border: Border.all(color: _refBorder(context)),
                 borderRadius: BorderRadius.circular(34),
               ),
               child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+                  // Buttons pinned to the bottom while the field grows up.
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                 Expanded(
-                    child: SizedBox(
-                  height: 52,
+                    child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 52),
                   child: TextField(
                   controller: _input,
                   focusNode: _inputFocus,
                   minLines: 1,
-                  maxLines: 1,
+                  maxLines: 6,
+                  keyboardType: TextInputType.multiline,
                   // Hint and typed text sit exactly on the composer's
                   // vertical center (Arabic leading pushed them up).
                   textAlignVertical: TextAlignVertical.center,
-                  textInputAction: TextInputAction.send,
-                  onSubmitted: _sendText,
+                  // Return writes a new line; it never sends.
+                  textInputAction: TextInputAction.newline,
                   style: TextStyle(
-                      fontSize: 15, height: 1, color: _refText(context)),
+                      fontSize: 15, height: 1.35, color: _refText(context)),
                   decoration: InputDecoration(
                     hintText: _messages.isEmpty
                         ? t(context, 'Type your question...')
                         : t(context, 'Type your message...'),
                     hintStyle: TextStyle(
-                        fontSize: 15, height: 1, color: _refSub(context)),
+                        fontSize: 15, height: 1.35, color: _refSub(context)),
                     isDense: true,
                     filled: false,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 0),
-                    suffixIcon: IconButton(
-                      style: IconButton.styleFrom(
-                          minimumSize: const Size(44, 44)),
-                      tooltip: t(context, 'Dictate'),
-                      onPressed: _loading ? null : _startDictation,
-                      icon: Icon(Icons.mic_none_rounded,
-                          size: 21, color: _refSub(context)),
-                    ),
+                        horizontal: 14, vertical: 14),
                   ),
                   ),
                 )),
+                SizedBox(
+                  width: 44,
+                  height: 52,
+                  child: IconButton(
+                    style: IconButton.styleFrom(
+                        minimumSize: const Size(44, 52),
+                        padding: EdgeInsets.zero),
+                    tooltip: t(context, 'Dictate'),
+                    onPressed: _loading ? null : _startDictation,
+                    icon: Icon(Icons.mic_rounded,
+                        size: 27, color: _refSub(context)),
+                  ),
+                ),
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _input,
                   builder: (context, value, _) => Tooltip(
