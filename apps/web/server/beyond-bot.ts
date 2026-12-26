@@ -622,7 +622,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
 type EmployeeReportRequest = {
   kind: "monthly" | "daily" | "weekly" | "range";
   from: string; to: string; nameQuery: string; offset: number;
-  titleAr: string; titleEn: string; pdf?: boolean; pronoun?: boolean;
+  titleAr: string; titleEn: string; pdf?: boolean; pronoun?: boolean; general?: boolean; askName?: boolean;
 };
 const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
   [/يناير|january/i, 1, "يناير", "January"], [/فبراير|february/i, 2, "فبراير", "February"],
@@ -632,7 +632,7 @@ const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
   [/سبتمبر|september/i, 9, "سبتمبر", "September"], [/اكتوبر|أكتوبر|october/i, 10, "أكتوبر", "October"],
   [/نوفمبر|november/i, 11, "نوفمبر", "November"], [/ديسمبر|december/i, 12, "ديسمبر", "December"],
 ];
-const REPORT_STOPWORDS = new Set(("عاوز عايز اريد أريد هات جيب اعرض أعرض وريني وريّني تقرير تقارير حضور انصراف شهري الشهري شهر الشهر يومي اليومي اسبوعي الأسبوعي الاسبوعي موظف الموظف لموظف للموظف عن في بتاع آخر اخر كامل كله كل الايام الأيام ايام أيام تفاصيل مفصل لو سمحت يا بوت بيوند النهارده النهاردة اليوم امبارح أمس الماضي اللي فات الحالي ده هذا من الى إلى لحد حتى مشروع المشروع كام عدد " +
+const REPORT_STOPWORDS = new Set(("عاوز عايز اريد أريد هات جيب اعرض أعرض وريني وريّني تقرير تقارير حضور انصراف شهري الشهري شهر الشهر يومي اليومي اسبوعي الأسبوعي الاسبوعي موظف الموظف لموظف للموظف الموظفين للموظفين لموظفين كلهم جميع الجميع عن في بتاع آخر اخر كامل كله كل الايام الأيام ايام أيام تفاصيل مفصل لو سمحت يا بوت بيوند النهارده النهاردة اليوم امبارح أمس الماضي اللي فات الحالي ده هذا من الى إلى لحد حتى مشروع المشروع كام عدد " +
   "report reports monthly daily weekly employee attendance for of the last this month today yesterday full details show give me please ليه له لها ليها ليهم pdf بي دي اف ملف").split(/\s+/));
 function normalizeName(text: string): string {
   return normalizeArabicText(text);
@@ -684,7 +684,8 @@ function detectEmployeeReport(message: string, history: Array<{ role: string; te
   // mentioned, never a name; it once resolved to a nonexistent employee.
   const pronoun = /(^|\s)(ليه|له|لها|ليها|ليهم)(\s|$)|\bfor (him|her)\b/i.test(message);
   const pdf = true; // «اما اقول تقرير علطول يصدر Pdf مع المدة اللي هقولهاله»
-  if (!nameQuery && !pronoun) return null;
+  const monthlyAsk = /(شهري|الشهر|شهر|monthly|month)/i.test(message);
+  if (!nameQuery && !pronoun && !monthlyAsk) return null;
   if (dates.length >= 2 || /(من|from).+(إلى|الى|لحد|حتى|to)/i.test(message) && dates.length === 2) {
     const [from, to] = dates[0] <= dates[1] ? [dates[0], dates[1]] : [dates[1], dates[0]];
     return { kind: "range", from, to, nameQuery, offset: 0, pdf, pronoun, titleAr: "تقرير من تاريخ لتاريخ", titleEn: "Date-range report" };
@@ -705,7 +706,12 @@ function detectEmployeeReport(message: string, history: Array<{ role: string; te
     const from = `${year}-${String(month).padStart(2, "0")}-01`;
     const to = iso(addDays(dateOf(month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, "0")}-01`), -1));
     const label = REPORT_MONTHS[month - 1];
+    // «تقرير شهري» alone = current month, all employees, every day;
+    // a named month («نوفمبر»/«شهر 11») = that month. «للموظف» with no
+    // name asks whose report instead of guessing.
+    const askName = !nameQuery && !pronoun && /(للموظف|لموظف|للموظفة|لموظفة)(\s|$)/.test(message);
     return { kind: "monthly", from, to, nameQuery, offset: 0, pdf, pronoun,
+      general: !nameQuery && !pronoun && !askName, askName,
       titleAr: `تقرير شهري ${label[2]} ${year}`, titleEn: `Monthly report ${label[3]} ${year}` };
   }
   if (/(اسبوعي|أسبوعي|الأسبوع|الاسبوع|آخر اسبوع|اخر أسبوع|weekly|last week)/i.test(message)) {
@@ -723,6 +729,49 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
   if (spanDays > 366) {
     return ask(ar ? "المدة دي أطول من سنة، حددلي مدة أقصر وأجيبهالك يوم بيوم."
       : "That range is longer than a year; please give me a shorter range.");
+  }
+  if (request.askName) {
+    return ask(ar ? "تقرير مين؟ اكتبلي اسم الموظف وأجيبهولك كل أيام الشهر مع PDF."
+      : "Whose report? Write the employee name and I will bring every day of the month with a PDF.");
+  }
+  if (request.general) {
+    // General monthly: every calendar day of the month for all employees.
+    // The PDF is the matrix (one row per employee, one column per day);
+    // the text lists every day of the month with its weekday.
+    const result = await executeJson(execute, { method: "GET", path: "reports",
+      query: { type: "matrix", from: request.from, to: request.to, size: "200", page: "1", locale },
+      body: {}, summary: "" }).catch(() => null);
+    if (!result?.ok || !result.data || typeof result.data !== "object") {
+      return ask(ar ? "ما قدرتش أجيب التقرير دلوقتي، جرّب تاني."
+        : "I could not fetch the report right now; please try again.");
+    }
+    const doc = result.data as Record<string, unknown>;
+    const employees = Number(doc.total ?? (Array.isArray(doc.rows) ? doc.rows.length : 0));
+    const weekday = new Intl.DateTimeFormat(ar ? "ar-EG-u-nu-latn" : "en-US",
+      { timeZone: "UTC", weekday: "long" });
+    const days: string[] = [];
+    for (let index = 0; index < spanDays; index++) {
+      const day = iso(addDays(dateOf(request.from), index));
+      days.push(`${index + 1}. ${weekday.format(dateOf(day))} ${day}`);
+    }
+    const title = ar ? request.titleAr : request.titleEn;
+    const header = ar
+      ? `${title} — كل الموظفين (${employees}) — من ${request.from} إلى ${request.to}، ${spanDays} يوم:`
+      : `${title} — all employees (${employees}) — from ${request.from} to ${request.to}, ${spanDays} days:`;
+    return {
+      reply: (ar ? "جهزت الـPDF. دوس عرض عشان تراجعه وتحفظه أو تشاركه.\n"
+        : "The PDF is ready. Open it to preview, save, or share.\n")
+        + `${header}\n${days.join("\n")}`,
+      lastLabel: days[days.length - 1] ?? "",
+      total: spanDays,
+      pdf: {
+        query: { type: "matrix", from: request.from, to: request.to, format: "pdf", locale },
+        title: `${title} — ${ar ? "كل الموظفين" : "All employees"}`,
+        file_name: `Beyond-Attendance-${request.from}-${request.to}.pdf`,
+      },
+      modelData: { report: request.kind, general: true, from: request.from, to: request.to,
+        total_days: spanDays, employees, shown_count: days.length, has_more: false },
+    };
   }
   // Resolve the employee by name across every page; never guess between
   // matches and never invent a person who is not in the system.
