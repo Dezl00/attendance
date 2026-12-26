@@ -358,6 +358,128 @@ async function fetchFullList(execute: BotExecute, op: Operation, firstData: unkn
     },
     reply: `${header}\n${numbered}`,
     lastLabel: batch[batch.length - 1] ?? "",
+    total,
+  };
+}
+
+
+// «مين اللي عنده خاصية كذا؟» must be answered by filtering every record
+// on the server, not by eyeballing the shown page: the bot once scanned
+// the visible sample, found nobody with mobile attendance, and asked for
+// specific names while it was enabled for at least 3 of 90 employees.
+const BOOLEAN_FILTERS: Array<{ field: string; re: RegExp; labelAr: string; labelEn: string }> = [
+  { field: "mobile_attendance", re: /(حضور من (اي|أي) مكان|صلاحية الحضور|mobile attendance|check.?in from anywhere)/i,
+    labelAr: "اللي ليهم صلاحية الحضور من أي مكان", labelEn: "Those allowed to check in from anywhere" },
+  { field: "attendance_enabled", re: /(تتبع الحضور|attendance tracking)/i,
+    labelAr: "اللي تتبع الحضور مفعّل ليهم", labelEn: "Those with attendance tracking enabled" },
+  { field: "account_ready", re: /(جاهز(ين)? للدخول|جاهز(ين)? لتسجيل|login ready|ready to log ?in)/i,
+    labelAr: "اللي حساباتهم جاهزة للدخول", labelEn: "Those whose accounts are ready to log in" },
+  { field: "active", re: /(حساب(هم|اتهم)? مفع|النشطين|نشطين|active (employees|accounts|users))/i,
+    labelAr: "اللي حساباتهم مفعلة", labelEn: "Those with enabled accounts" },
+];
+const STATUS_FILTERS: Array<{ re: RegExp; values: string[]; labelAr: string; labelEn: string }> = [
+  { re: /(معلق|قيد المراجعة|pending|in review)/i, values: ["pending", "review"], labelAr: "اللي حالتهم قيد المراجعة", labelEn: "Those pending review" },
+  { re: /(مقبول|موافق علي|approved|accepted)/i, values: ["approved", "accepted"], labelAr: "اللي حالتهم مقبولة", labelEn: "Those approved" },
+  { re: /(مرفوض|rejected)/i, values: ["rejected"], labelAr: "اللي حالتهم مرفوضة", labelEn: "Those rejected" },
+  { re: /(في الصيانة|صيانة|maintenance)/i, values: ["maintenance"], labelAr: "اللي في الصيانة", labelEn: "Those in maintenance" },
+  { re: /(متأخر|late)/i, values: ["late"], labelAr: "المتأخرين", labelEn: "Those late" },
+  { re: /(غائب|غياب|absent)/i, values: ["absent"], labelAr: "الغائبين", labelEn: "Those absent" },
+  { re: /(مفتوح|open)/i, values: ["open"], labelAr: "المفتوحين", labelEn: "Those open" },
+  { re: /(مغلق|مقفول|closed)/i, values: ["closed"], labelAr: "المغلقين", labelEn: "Those closed" },
+];
+type ListFilter = { field?: string; desired?: boolean; values?: string[]; labelAr: string; labelEn: string };
+function detectListFilter(message: string): ListFilter | null {
+  if (!/(مين|من اللي|من لديه|اللي ليهم|اللي عندهم|اللي عنده|who|which|list)/i.test(message)) return null;
+  const negated = /(مش مفع|غير مفع|ليس لديهم|مالهمش|ما ليهمش|not enabled|disabled)/i.test(message);
+  for (const filter of BOOLEAN_FILTERS) {
+    if (filter.re.test(message)) {
+      return { field: filter.field, desired: !negated,
+        labelAr: negated ? filter.labelAr.replace("ليهم", "مش مفعلة ليهم") : filter.labelAr,
+        labelEn: negated ? filter.labelEn + " (disabled)" : filter.labelEn };
+    }
+  }
+  for (const filter of STATUS_FILTERS) {
+    if (filter.re.test(message)) return { values: filter.values, labelAr: filter.labelAr, labelEn: filter.labelEn };
+  }
+  return null;
+}
+async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: unknown, filter: ListFilter, message: string, history: Array<{ role: string; text: string }>, locale: string) {
+  // Reuse the full-list walker by asking it for labels is not enough: the
+  // filter needs raw rows, so walk pages here the same bounded way.
+  const rowsOfData = (data: unknown): Record<string, unknown>[] | null => {
+    if (Array.isArray(data)) return data as Record<string, unknown>[];
+    if (data && typeof data === "object") {
+      const record = data as Record<string, unknown>;
+      if (Array.isArray(record.rows)) return record.rows as Record<string, unknown>[];
+      if (Array.isArray(record.list)) return record.list as Record<string, unknown>[];
+    }
+    return null;
+  };
+  let query = { ...op.query };
+  let rows = rowsOfData(firstData);
+  if (!rows) return null;
+  // view=options omits every boolean; refetch the list view so the field
+  // is actually present before judging anyone by it.
+  if (filter.field && op.path === "employees" && !rows.some(row => filter.field! in row)) {
+    query = { ...query, view: "list", page: "1" };
+    const refetched = await executeJson(execute, { ...op, query }).catch(() => null);
+    const refetchedRows = refetched?.ok ? rowsOfData(refetched.data) : null;
+    if (refetchedRows) rows = refetchedRows;
+  }
+  if (filter.field && !rows.some(row => filter.field! in row)) return null;
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications|events)$/.test(op.path)
+    || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
+  const size = pageSizeOf(op);
+  let complete = true;
+  if (paged) {
+    if (Number(query.page ?? 1) !== 1) {
+      const first = await executeJson(execute, { ...op, query: { ...query, page: "1" } }).catch(() => null);
+      const firstRows = first?.ok ? rowsOfData(first.data) : null;
+      if (firstRows) rows = firstRows;
+    }
+    let page = 1;
+    while (rows.length >= page * size && page < 20) {
+      page++;
+      const more = await executeJson(execute, { ...op, query: { ...query, page: String(page) } }).catch(() => null);
+      const moreRows = more?.ok ? rowsOfData(more.data) : null;
+      if (!moreRows) { complete = false; break; }
+      rows = [...rows, ...moreRows];
+      if (moreRows.length < size) break;
+      if (page >= 20) complete = false;
+    }
+  }
+  const matched = rows.filter(row => filter.field
+    ? row[filter.field] === filter.desired
+    : ["status", "state", "kind", "type"].some(key =>
+        typeof row[key] === "string" && filter.values!.includes(String(row[key]).toLowerCase())));
+  const labels = matched.map(row => rowLabel(op, row, false)).filter(Boolean);
+  const scanned = rows.length;
+  const offset = Math.min(listBatchOffset(message, history), labels.length);
+  const batch: string[] = [];
+  let chars = 0;
+  for (const label of labels.slice(offset)) {
+    if (batch.length >= LIST_BATCH_ITEMS || (batch.length && chars + label.length > LIST_BATCH_CHARS)) break;
+    batch.push(label);
+    chars += label.length + 8;
+  }
+  const from = offset + 1;
+  const to = offset + batch.length;
+  const hasMore = to < labels.length;
+  const label = locale === "ar" ? filter.labelAr : filter.labelEn;
+  const header = !labels.length
+    ? (locale === "ar" ? `فحصت كل السجلات (${scanned})، ولا يوجد ${label}.` : `I checked all ${scanned} records; none match: ${label}.`)
+    : offset === 0
+      ? (locale === "ar" ? `${label}: ${labels.length} من أصل ${scanned}${hasMore ? ` — دي أول ${to}، قول «كمل» وأكملك الباقي` : ""}:` : `${label}: ${labels.length} of ${scanned}${hasMore ? ` — first ${to}, say "continue" for the rest` : ""}:`)
+      : (locale === "ar" ? `من ${from} إلى ${to} من أصل ${labels.length}${hasMore ? " — قول «كمل» وأكملك الباقي" : ""}:` : `From ${from} to ${to} of ${labels.length}${hasMore ? ' — say "continue" for the rest' : ""}:`);
+  const numbered = batch.map((item, index) => `${offset + index + 1}. ${item}`).join("\n");
+  return {
+    modelData: {
+      total_scanned: scanned, total_count: labels.length, shown_count: batch.length,
+      batch_from: from, batch_to: to, has_more: hasMore, complete_scan: complete, items: batch,
+    },
+    reply: numbered ? `${header}\n${numbered}` : header,
+    lastLabel: batch[batch.length - 1] ?? "",
+    total: labels.length,
   };
 }
 
@@ -790,6 +912,7 @@ Search by name first when an employee/project/vehicle/request target is named. I
 A field missing from a tool result is UNKNOWN, never false, zero, or not allowed. Before answering about a missing field, fetch the record detail (for example employees/{id}); if it is still missing, say you could not verify it instead of guessing.
 Never contradict a fact you established from a tool result earlier in this conversation unless a newer explicit tool result in this turn proves otherwise. The user scolding, doubting, or repeating a question is not evidence: re-check with a tool before reversing any answer, and if the re-check confirms the earlier fact, keep it and say so calmly.
 List results carry total_count (the real total in the system), shown_count (rows you can see), has_more and next_page when more exist; total_at_least means the true total is that or higher. A count question is answered from total_count only, never from how many rows are shown. When shown_count is smaller than the total, say plainly how many you are showing out of how many (for example: المعروض 15 من أصل 110) and when the user wants the full list the server fetches every page itself and returns items with batch_from/batch_to: list EVERY item numbered continuing from batch_from, never summarize or truncate the batch, and if has_more end by telling the user to say «كمل» for the rest; never claim a shown page is the whole list, and never invent placeholder entries for records you cannot see.
+Filter results (total_scanned with items) come from scanning EVERY record on the server: they are complete, so never ask for specific names, never generalize from a shown sample, and if items is empty say plainly that none of the scanned records match.
 Boolean and permission fields (active, attendance_enabled, mobile_attendance, account_ready, allow, archived, approve, resolve) must be spoken in plain words: in Arabic say مفعلة/غير مفعلة or مسموح/غير مسموح in the chosen dialect, never raw True/False/true/false and never English field names like mobile_attendance or attendance_enabled in an Arabic reply.
 For a write, propose the smallest complete operation. The server shows a confirmation card; do not claim it was executed.
 Never request or reveal passwords, tokens, API keys, bank/identity/passport numbers. Sensitive values returned to you are masked; keep them masked.
@@ -1133,7 +1256,9 @@ function grounded(reply: string, evidence: unknown, userMessage: string): boolea
 // and English field names never reach an Arabic reply, and English replies
 // say enabled/disabled instead of True/False.
 function humanizeReply(reply: string, locale: string): string {
-  let out = reply;
+  let out = reply
+    .replace(/[^\n]*(نموذج احتياطي|النموذج الاحتياطي|fallback model)[^\n]*\n?/gi, "")
+    .trim();
   if (locale === "ar") {
     for (const key of Object.keys(FIELD_LABELS).sort((x, y) => y.length - x.length)) {
       out = out.replace(new RegExp(`\\b${key}\\b`, "g"), FIELD_LABELS[key][0]);
@@ -1633,7 +1758,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         contents,
         tools: TOOLS,
         toolConfig: { functionCallingConfig: { mode: "ANY" } },
-        generationConfig: { temperature: 0.1, maxOutputTokens: wantsFullList(message, historyItems) ? 4000 : 900, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { temperature: 0.1, maxOutputTokens: wantsFullList(message, historyItems) || detectListFilter(message) ? 4000 : 900, thinkingConfig: { thinkingBudget: 0 } },
       }, deadline);
     } catch (error) {
       if (error instanceof Problem && error.code === "beyond_bot_quota") {
@@ -1718,16 +1843,20 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         if (op.method === "GET") {
           const toolStartedAt = Date.now();
           const result = await executeJson(execute, op);
-          const full = result.ok && wantsFullList(message, historyItems)
-            ? await fetchFullList(execute, op, result.data, message, historyItems, locale)
-            : null;
+          const listFilter = detectListFilter(message);
+          const full = !result.ok ? null
+            : listFilter
+              ? await fetchFilteredList(execute, op, result.data, listFilter, message, historyItems, locale)
+              : wantsFullList(message, historyItems)
+                ? await fetchFullList(execute, op, result.data, message, historyItems, locale)
+                : null;
           const annotated = full ? null : result.ok ? await annotateList(execute, op, result.data) : result.data;
           timing.toolsMs += Date.now() - toolStartedAt;
           if (full) {
             fullListReply = full.reply;
             fullListLastLabel = full.lastLabel;
             readResults.push({ op, data: full.modelData });
-            responses.push({ functionResponse: { name: call.name, response: { ok: true, status: result.status, data: full.modelData, total_count: full.modelData.total_count ?? full.modelData.total_at_least, shown_count: full.modelData.shown_count } } });
+            responses.push({ functionResponse: { name: call.name, response: { ok: true, status: result.status, data: full.modelData, total_count: full.total, shown_count: full.modelData.shown_count } } });
           } else {
             const safe = sanitize(annotated);
             if (result.ok) readResults.push({ op, data: safe });
@@ -1784,5 +1913,5 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   timing.speakMs = Date.now() - speakStartedAt;
   if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, input.audio ? "voice" : "speaker");
   console.info(`[beyond-bot] timing kind=chat voice=${!!input.audio} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=${timing.geminiMs} tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=${timing.rounds} fallback=${usedFallback}`);
-  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: usedFallback, transcript, usage: await usageToday(db, a) };
+  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, // user asked never to see a fallback-model note transcript, usage: await usageToday(db, a) };
 }
