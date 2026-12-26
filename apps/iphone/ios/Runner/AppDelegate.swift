@@ -17,6 +17,13 @@ import UIKit
   private var playResult: FlutterResult?
   private var eventSink: FlutterEventSink?
   private var observersInstalled = false
+  // Gemini Live prototype: one engine captures 16kHz PCM for streaming
+  // and plays 24kHz PCM chunks as they arrive. .voiceChat mode gives
+  // system echo cancellation so the model does not hear itself; this is
+  // raw audio plumbing only, no device speech recognition or TTS.
+  private var liveEngine: AVAudioEngine?
+  private var livePlayer: AVAudioPlayerNode?
+  private var liveGeneration = 0
 
   override func application(
     _ application: UIApplication,
@@ -71,6 +78,17 @@ import UIKit
         self.playAudio(base64: args["data"] as? String ?? "", result: result)
       case "stopAudio":
         self.finishPlayback(completed: false)
+        result(nil)
+      case "liveStart":
+        self.liveStart(result: result)
+      case "liveStop":
+        self.liveStop()
+        result(nil)
+      case "livePlay":
+        self.livePlay(base64: args["data"] as? String ?? "")
+        result(nil)
+      case "liveFlush":
+        self.liveFlush()
         result(nil)
       default:
         result(FlutterMethodNotImplemented)
@@ -390,5 +408,97 @@ import UIKit
   func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
     guard player === self.player else { return }
     finishPlayback(completed: false)
+  }
+
+  private func liveStart(result: @escaping FlutterResult) {
+    AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+      guard let self else { return }
+      DispatchQueue.main.async {
+        guard granted else { result(false); return }
+        do { try self.beginLive(); result(true) }
+        catch { result(FlutterError(code: "beyond_bot_microphone", message: error.localizedDescription, details: nil)) }
+      }
+    }
+  }
+
+  private func beginLive() throws {
+    if liveEngine != nil { return }
+    finishPlayback(completed: false)
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth])
+    try session.setActive(true, options: .notifyOthersOnDeactivation)
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    input.removeTap(onBus: 0)
+    var inputFormat = input.outputFormat(forBus: 0)
+    if inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0 { inputFormat = input.inputFormat(forBus: 0) }
+    guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0,
+          let outFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true),
+          let playFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true)
+    else { throw NSError(domain: "BeyondBot", code: 2, userInfo: [NSLocalizedDescriptionKey: "No microphone input format"]) }
+    var converter = AVAudioConverter(from: inputFormat, to: outFormat)
+    let player = AVAudioPlayerNode()
+    engine.attach(player)
+    engine.connect(player, to: engine.mainMixerNode, format: playFormat)
+    liveGeneration += 1
+    let generation = liveGeneration
+    input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+      guard let self, self.liveGeneration == generation, buffer.frameLength > 0 else { return }
+      if converter == nil || converter!.inputFormat.sampleRate != buffer.format.sampleRate
+          || converter!.inputFormat.channelCount != buffer.format.channelCount {
+        converter = AVAudioConverter(from: buffer.format, to: outFormat)
+      }
+      guard let converter else { return }
+      let ratio = 16000 / buffer.format.sampleRate
+      let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+      guard let converted = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
+      var supplied = false
+      var error: NSError?
+      converter.convert(to: converted, error: &error) { _, status in
+        if supplied { status.pointee = .noDataNow; return nil }
+        supplied = true; status.pointee = .haveData; return buffer
+      }
+      guard error == nil, converted.frameLength > 0, let channel = converted.int16ChannelData?[0] else { return }
+      let data = Data(bytes: channel, count: Int(converted.frameLength) * 2)
+      let encoded = data.base64EncodedString()
+      DispatchQueue.main.async { self.eventSink?(["live_pcm": encoded]) }
+    }
+    engine.prepare()
+    try engine.start()
+    player.play()
+    liveEngine = engine
+    livePlayer = player
+  }
+
+  private func livePlay(base64: String) {
+    guard let player = livePlayer, let data = Data(base64Encoded: base64), data.count >= 2,
+          let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: true)
+    else { return }
+    let frames = AVAudioFrameCount(data.count / 2)
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+          let channel = buffer.int16ChannelData?[0] else { return }
+    buffer.frameLength = frames
+    data.withUnsafeBytes { raw in
+      if let base = raw.baseAddress { memcpy(channel, base, Int(frames) * 2) }
+    }
+    if !player.isPlaying { player.play() }
+    player.scheduleBuffer(buffer, completionHandler: nil)
+  }
+
+  private func liveFlush() {
+    // Barge-in: drop everything queued so the model stops mid-sentence.
+    livePlayer?.stop()
+    livePlayer?.play()
+  }
+
+  private func liveStop() {
+    liveGeneration += 1
+    livePlayer?.stop()
+    if let engine = liveEngine {
+      engine.inputNode.removeTap(onBus: 0)
+      engine.stop()
+    }
+    livePlayer = nil
+    liveEngine = nil
   }
 }

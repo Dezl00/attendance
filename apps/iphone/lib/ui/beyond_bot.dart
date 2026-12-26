@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
+import 'beyond_bot_live.dart';
 import 'common.dart';
 
 const _blue = Color(0xff0759ea);
@@ -2569,6 +2570,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               child: Icon(_muted ? Icons.mic_off_outlined : Icons.mic_none_rounded),
             ))),
           ]),
+          const SizedBox(height: 18),
+          // Experimental Gemini Live voice; current voice stays fallback.
+          OutlinedButton.icon(
+            onPressed: () async {
+              await _closeVoice(keyboard: false);
+              if (!mounted) return;
+              await Navigator.push(context, MaterialPageRoute(
+                builder: (_) => BeyondBotLivePage(session: widget.session)));
+            },
+            icon: const Icon(Icons.graphic_eq_rounded),
+            label: Text(_ar ? 'محادثة مباشرة (تجريبي)' : 'Live voice (experimental)'),
+          ),
         ]),
       ),
     );
