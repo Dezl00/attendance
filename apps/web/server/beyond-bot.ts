@@ -135,6 +135,39 @@ function cutText(text: string, cap: number): string {
   const boundary = Math.max(cut.lastIndexOf(" "), cut.lastIndexOf("\n"));
   return (boundary > cap * 0.6 ? cut.slice(0, boundary) : cut) + "…";
 }
+// Every timestamp that reaches the model is converted HERE, on the
+// server, to Riyadh wall time in 12-hour form. Raw ISO strings are UTC
+// (in_at 07:26Z = 10:26 Riyadh): handing them to the model made it read
+// the UTC hour once and convert it the next time, so the same check-in
+// was spoken as both 7:26 and 10:26. The model must only relay these.
+const WALL_CLOCK_KEYS = new Set(["start_time", "end_time", "shift_start", "shift_end",
+  "project_start", "project_end", "break_start", "break_end"]);
+function riyadhDateTime(text: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text)) return null;
+  const normalized = text.replace(" ", "T");
+  const parsed = new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(normalized) ? normalized : normalized + "Z");
+  if (Number.isNaN(parsed.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Riyadh", day: "numeric", month: "numeric", year: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+  }).formatToParts(parsed);
+  const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
+  const period = get("dayPeriod").toUpperCase() === "AM" ? "صباحاً" : "مساءً";
+  return `${get("day")}/${get("month")}/${get("year")} · ${get("hour")}:${get("minute")} ${period} بتوقيت الرياض`;
+}
+function wallClock12(text: string): string | null {
+  const match = text.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (!match) return null;
+  const hour24 = Number(match[1]);
+  if (hour24 > 23) return null;
+  const hour = hour24 % 12 === 0 ? 12 : hour24 % 12;
+  return `${hour}:${match[2]} ${hour24 < 12 ? "صباحاً" : "مساءً"} بتوقيت الرياض`;
+}
+function localizeTime(value: string, key: string): string {
+  return riyadhDateTime(value)
+    ?? (WALL_CLOCK_KEYS.has(key) ? wallClock12(value) : null)
+    ?? value;
+}
 function sanitize(value: unknown, depth = 0, key = ""): unknown {
   if (depth > 5) return "[…]";
   if (Array.isArray(value)) {
@@ -155,21 +188,34 @@ function sanitize(value: unknown, depth = 0, key = ""): unknown {
       const out: Record<string, unknown> = {};
       for (const [entryKey, item] of Object.entries(record).slice(0, 64)) {
         if (FORBIDDEN_KEYS.has(entryKey) || item == null || item === "") continue;
+        const docKeys = Array.isArray(record.keys) ? record.keys.map(String) : null;
         out[entryKey] = Array.isArray(item) && (entryKey === "rows" || entryKey === "list")
-          ? item.slice(0, 15).map(row => sanitize(row, depth + 1, entryKey))
+          ? item.slice(0, 15).map(row => Array.isArray(row) && docKeys
+            ? row.map((cell, index) => typeof cell === "string" ? localizeTime(cell, docKeys[index] ?? "") : cell)
+            : sanitize(row, depth + 1, entryKey))
           : SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey);
       }
       return out;
     }
+    // Report documents carry rows as bare arrays plus a keys array:
+    // localize each cell under its column key (shift_start/end are
+    // Riyadh wall times) instead of losing the key context.
+    const docKeys = Array.isArray(record.keys) ? record.keys.map(String) : null;
     const out: Record<string, unknown> = {};
     for (const [entryKey, item] of Object.entries(value as Record<string, unknown>).slice(0, 64)) {
+      if (entryKey === "rows" && docKeys && Array.isArray(item)) {
+        out[entryKey] = item.slice(0, 15).map(row => Array.isArray(row)
+          ? row.map((cell, index) => typeof cell === "string" ? localizeTime(cell, docKeys[index] ?? "") : cell)
+          : sanitize(row, depth + 1, entryKey));
+        continue;
+      }
       if (FORBIDDEN_KEYS.has(entryKey) || entryKey.endsWith("_data") && entryKey !== "data") continue;
       if (item == null || item === "") continue;
       out[entryKey] = SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey);
     }
     return out;
   }
-  if (typeof value === "string") return cutText(value, IDENTITY_KEYS.has(key) ? 1200 : 700);
+  if (typeof value === "string") return cutText(localizeTime(value, key), IDENTITY_KEYS.has(key) ? 1200 : 700);
   return value;
 }
 
@@ -1641,7 +1687,7 @@ Filter results (total_scanned with items) come from scanning EVERY record on the
 Boolean and permission fields (active, attendance_enabled, mobile_attendance, account_ready, change_required, allow_multiple_devices, allow, archived, approve, resolve) must be spoken in plain words: in Arabic say مفعلة/غير مفعلة or مسموح/غير مسموح in the chosen dialect, never raw True/False/true/false and never English field names like mobile_attendance or attendance_enabled in an Arabic reply.
 For a write, propose the smallest complete operation. The server shows a confirmation card; do not claim it was executed.
 Never request or reveal passwords, password hashes, session/quick-login tokens, or API keys. The admin may see all other employee data returned to you (phone, national ID/residence, passport, bank account, contract, insurance) and you may quote it back to him exactly; never invent or alter a digit.
-Use Latin digits only. Times in replies use 12-hour format with صباحاً/مساءً in Arabic or AM/PM in English.
+Use Latin digits only. Times in replies use 12-hour format with صباحاً/مساءً in Arabic or AM/PM in English. Every time in a tool result is ALREADY converted by the server to Riyadh time (بتوقيت الرياض): relay it exactly as returned, never add or subtract hours, never convert time zones yourself, and never state a check-in/check-out/shift time that did not come from a tool result in this turn.
 ${countTokenPrompt()}
 ${catalog}${olderOmitted ? "\nOlder messages in this conversation were omitted for length; if the user refers to something not shown, ask them to restate it." : ""}`;
 }
@@ -1747,7 +1793,7 @@ async function fetchComplaintsAnswer(
     : `There are ${rows.length} complaints, ${open.length} still in review.`;
   if (countOnly) return { reply: header };
   const listed = rows.map((row, index) => {
-    const day = String(row.created_at ?? "").slice(0, 10);
+    const day = riyadhDateTime(String(row.created_at ?? ""))?.split(" · ")[0] ?? "";
     return `${index + 1}. ${row.subject ?? ""}${row.name ? ` — ${row.name}` : ""} (${statusLabel(row)}${day ? `، ${day}` : ""})`;
   }).join("\n");
   return { reply: `${header}\n${listed}` };
@@ -2101,18 +2147,8 @@ function displayValue(value: unknown, locale = "ar", key = ""): string {
   }
   const dateOnly = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (dateOnly) return `${Number(dateOnly[3])}/${Number(dateOnly[2])}/${dateOnly[1]}`;
-  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(text)) {
-    const parsed = new Date(text);
-    if (!Number.isNaN(parsed.getTime())) {
-      const parts = new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Asia/Riyadh", day: "numeric", month: "numeric", year: "numeric",
-        hour: "numeric", minute: "2-digit", hour12: true,
-      }).formatToParts(parsed);
-      const get = (type: string) => parts.find(part => part.type === type)?.value ?? "";
-      const period = get("dayPeriod").toUpperCase() === "AM" ? (ar ? "صباحاً" : "AM") : (ar ? "مساءً" : "PM");
-      return `${get("day")}/${get("month")}/${get("year")} · ${get("hour")}:${get("minute")} ${period}`;
-    }
-  }
+  const localized = localizeTime(text, key);
+  if (localized !== text) return localized;
   return cutText(text, 300);
 }
 
@@ -2661,6 +2697,7 @@ function liveSetup(locale: string, settings: BotSettings) {
       "You CAN take any action the admin himself can take in this system, exactly like the text assistant: change a project status, edit employee data, approve/reject leave or correction requests, create correction requests, manage vehicles, salaries, notifications, policies — every W operation in the catalog below. For ANY requested change you MUST call propose_operation (search first with company_operation GET to get the real UUID); the server shows an on-screen confirmation button on this voice screen and nothing executes until he taps it. Never refuse an operation that exists in the catalog, never say you cannot change/edit/take action, and never refer him to settings, support, or doing it himself. Project status (حالة المشروع: تفعيل/إيقاف/نشط/متوقف) is PATCH projects/{id} with body_json {\"active\":true} or {\"active\":false}. After proposing, tell him to review and tap confirm on screen.",
       "Never invent employees, projects, or features that do not exist in the system.",
       "Speak the whole reply in one continuous flow; do not pause mid-answer or split it into pieces.",
+      "Every time returned by a tool is ALREADY Riyadh time (بتوقيت الرياض) in 12-hour form: speak it exactly as returned, never add or subtract hours, never convert time zones, and never state a check-in/check-out/shift time that no tool returned in this turn.",
       "When names are asked («اذكر/مين/مين هم/أسماء»), list EVERY matching name in the reply text with the count; never list a sample and never say the rest remain. A PDF is only an addition to an explicit report request («تقرير»), never a substitute for names in the text.",
       "«قسم السيارات» means the vehicles module of the system (vehicle count, status, maintenance, oil), NOT an employee department value. Employee departments are free text on the employee record and never include vehicles. For any vehicle number call get_company_stats and use its vehicles fields.",
       "You have the SAME data access as the text assistant, within the admin permissions: projects and contracts, every employee field (phone numbers, employee number, department, job title, nationality, national ID/residence, passport, bank account, contract, insurance, address, dates), vehicles, complaints, attendance and reports, leave/correction requests, salaries and payroll, notifications, policies and audit. For ANY company data question that is not a pure count and not covered by list_company_names, call company_operation GET with a catalog path below (search by name first to get real UUIDs; employees?q=<name> then employees/{id} for the full record including phone). Never say data is unavailable («لا يتوفر»/«غير متاح») for anything in the catalog: fetch it first. Only if the tool itself returns an error or an empty result may you say it was not found, and then say exactly what you searched.",
