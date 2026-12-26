@@ -971,12 +971,14 @@ function validateOperation(raw: Record<string, unknown>): Operation {
   };
 }
 
-// Key rotation: GEMINI_API_KEY stays first, then every key in the
-// comma-separated GEMINI_API_KEYS list, in order, deduplicated. Values are
-// read from the server environment only and never logged; logs carry the
-// key's position in the list (key=2/5), never the key itself.
+// Key rotation: both GEMINI_API_KEY and GEMINI_API_KEYS may hold a single
+// key or a comma-separated list; both are split, merged in order (singular
+// first), and deduplicated, so either format works. Values are read from
+// the server environment only and never logged; logs carry the key's
+// position in the list (key=2/5), never the key itself.
 function geminiKeys(): string[] {
-  const keys = [process.env.GEMINI_API_KEY ?? "", ...(process.env.GEMINI_API_KEYS ?? "").split(/[,\s]+/)]
+  const keys = [process.env.GEMINI_API_KEY ?? "", process.env.GEMINI_API_KEYS ?? ""]
+    .flatMap(value => value.split(/[,\s]+/))
     .map(key => key.trim())
     .filter(Boolean);
   const unique = [...new Set(keys)];
