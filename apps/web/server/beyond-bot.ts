@@ -92,12 +92,15 @@ const WRITE_PATHS: Array<[string, RegExp]> = [
 const FORBIDDEN_KEYS = new Set([
   "password", "old_password", "new_password", "token", "credential",
   "attachment_data", "file_data", "contract", "files", "quick_hash",
-  "password_hash", "api_key", "secret",
+  "password_hash", "api_key", "secret", "quick_password_version",
+  "token_hash", "session_token", "refresh_token", "access_token",
 ]);
-const SENSITIVE_KEYS = new Set([
-  "bank_account", "national_id", "passport_number", "insurance_document_no",
-  "vin", "ip", "amount",
-]);
+// The admin asked for full employee data (department, nationality, phone,
+// national ID/residence, passport, bank, contract, insurance): those reach
+// him unmasked. Only true secrets stay blocked above (passwords and their
+// hashes, session/quick-login tokens, API keys); ip stays masked as it is
+// not employee data. Values are never written to server logs.
+const SENSITIVE_KEYS = new Set(["ip"]);
 
 function mask(value: unknown): string {
   const text = value == null || value === "" ? "—" : String(value);
@@ -139,7 +142,7 @@ function sanitize(value: unknown, depth = 0, key = ""): unknown {
     if ((record.total_count != null || record.total_at_least != null || record.total != null)
       && (Array.isArray(record.rows) || Array.isArray(record.list))) {
       const out: Record<string, unknown> = {};
-      for (const [entryKey, item] of Object.entries(record).slice(0, 40)) {
+      for (const [entryKey, item] of Object.entries(record).slice(0, 64)) {
         if (FORBIDDEN_KEYS.has(entryKey) || item == null || item === "") continue;
         out[entryKey] = Array.isArray(item) && (entryKey === "rows" || entryKey === "list")
           ? item.slice(0, 15).map(row => sanitize(row, depth + 1, entryKey))
@@ -148,7 +151,7 @@ function sanitize(value: unknown, depth = 0, key = ""): unknown {
       return out;
     }
     const out: Record<string, unknown> = {};
-    for (const [entryKey, item] of Object.entries(value as Record<string, unknown>).slice(0, 40)) {
+    for (const [entryKey, item] of Object.entries(value as Record<string, unknown>).slice(0, 64)) {
       if (FORBIDDEN_KEYS.has(entryKey) || entryKey.endsWith("_data") && entryKey !== "data") continue;
       if (item == null || item === "") continue;
       out[entryKey] = SENSITIVE_KEYS.has(entryKey) ? mask(item) : sanitize(item, depth + 1, entryKey);
@@ -292,7 +295,7 @@ function rowLabel(op: Operation, row: Record<string, unknown>, wantsDetails: boo
       && (typeof value === "string" || typeof value === "number") && String(value).length <= 160);
     if (fallback) parts = [String(fallback[1])];
   }
-  if (wantsDetails) parts.push(...pick(["department", "job_title", "project", "status", "state", "kind"]));
+  if (wantsDetails) parts.push(...pick(["department", "job_title", "nationality", "employee_type", "project", "status", "state", "kind"]));
   return parts.join(" — ");
 }
 async function fetchFullList(execute: BotExecute, op: Operation, firstData: unknown, message: string, history: Array<{ role: string; text: string }>, locale: string) {
@@ -330,7 +333,7 @@ async function fetchFullList(execute: BotExecute, op: Operation, firstData: unkn
       if (page >= 20) complete = false;
     }
   }
-  const wantsDetails = /(قسم|وظيفة|مشروع|حالة|department|job|project|status)/i.test(message)
+  const wantsDetails = /(قسم|وظيفة|مشروع|حالة|جنسية|department|job|project|status|nationality)/i.test(message)
     && !/(أسماء|اسماء|names)/i.test(message);
   const labels = rows.map(row => rowLabel(op, row, wantsDetails)).filter(Boolean);
   const total = labels.length;
@@ -388,7 +391,7 @@ const STATUS_FILTERS: Array<{ re: RegExp; values: string[]; labelAr: string; lab
   { re: /(مفتوح|open)/i, values: ["open"], labelAr: "المفتوحين", labelEn: "Those open" },
   { re: /(مغلق|مقفول|closed)/i, values: ["closed"], labelAr: "المغلقين", labelEn: "Those closed" },
 ];
-type ListFilter = { field?: string; desired?: boolean; values?: string[]; textField?: "department" | "job_title"; textQuery?: string; labelAr: string; labelEn: string };
+type ListFilter = { field?: string; desired?: boolean; values?: string[]; textField?: "department" | "job_title" | "nationality" | "employee_type" | "gender" | "residency_status" | "marital_status" | "address_city" | "address_country"; textQuery?: string; labelAr: string; labelEn: string };
 // Department and job title are free text: «السعودة» must match a stored
 // «سعودة», and ة/ه, ى/ي, hamza and spacing variants must not hide people.
 // The model once searched the raw text, found nobody, and only found the
@@ -426,6 +429,13 @@ function detectTextFilter(message: string): ListFilter | null {
     const query = cleanTextQuery(dept[1]);
     if (query) return { textField: "department", textQuery: query,
       labelAr: `اللي في قسم «${query}»`, labelEn: `Those in department "${query}"` };
+  }
+  const nationality = message.match(/(?:جنسية|جنسيه|nationality)\s+([^؟?]+)/i)
+    ?? message.match(/(?:من|مين|كام|كم|عدد)[^؟?]*?(?:جنسية|جنسيه)\s+([^؟?]+)/i);
+  if (nationality) {
+    const query = cleanTextQuery(nationality[1]);
+    if (query) return { textField: "nationality", textQuery: query,
+      labelAr: `اللي جنسيتهم «${query}»`, labelEn: `Those with nationality "${query}"` };
   }
   const job = message.match(/(?:وظيفته|وظيفتها|وظيفتهم|وظيفة|وظيفه|مسمى|مسمي|شغلانة|job title|job)\s+([^؟?]+)/i);
   if (job) {
@@ -482,7 +492,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   // narrowed search), fetch the plain employees list view from page 1 so
   // the field is present and every employee is scanned, never a sample.
   if (filter.field || filter.textField) {
-    query = { view: "list", page: "1" };
+    query = { page: "1" };
     const listOp: Operation = { method: "GET", path: "employees", query, body: {}, summary: op.summary };
     const refetched = await executeJson(execute, listOp).catch(() => null);
     const refetchedRows = refetched?.ok ? rowsOfData(refetched.data) : null;
@@ -1184,8 +1194,8 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
 const CATALOG_HEADER = `Existing operations only. R first to search/get real UUIDs; never invent IDs. R=GET paths, W=writes (admin confirms in app before execution).`;
 const CATALOG_SECTIONS: Record<string, { keywords: RegExp; text: string }> = {
   employees: {
-    keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|مسموح|صلاحية|من أي مكان|قسم|وظيفة|مسمى|employee|worker|staff|engineer|supervisor|hire|disable|enable|mobile_attendance|anywhere|department|job/i,
-    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department and job_title are free text with spelling variants (ال التعريف، ة/ه): never claim nobody is in a department from a raw q search; the server filters them deterministically with Arabic normalization.
+    keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|مسموح|صلاحية|من أي مكان|قسم|أقسام|وظيفة|مسمى|جنسية|جنسيات|هوية|إقامة|اقامة|جواز|بنك|عقد|تأمين|هاتف|جوال|رقم|employee|worker|staff|engineer|supervisor|hire|disable|enable|mobile_attendance|anywhere|department|job|nationality|passport|bank|contract|insurance|phone/i,
+    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department, job_title and nationality are free text with spelling variants (ال التعريف، ة/ه): never claim nobody matches from a raw q search; the server filters department/job_title/nationality deterministically over every employee with Arabic normalization. employees with no view and employees/{id} return ALL employee fields: id,employee_no,name,phone,email,personal_email,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,allow_multiple_devices,department,job_title,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,bank_account,contract_reference,contract_start,contract_end,contract_type,contract_file_name,insurance_document_no,insurance_expiry,locale,theme,created_at,last_login. view=list is only a subset (id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title) and view=options only id,name,role: fetch the full record before answering about any other field. There is no project field on the employee record; project presence comes from attendance/reports (reports?project=uuid), never invent an employee project assignment.
 W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};PATCH employees/{id} only changed fields from same list;DELETE employees/{id};POST employees/bulk{action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};PATCH employees/{id}/devices{allow};POST employees/{id}/revoke{};POST employees/{id}/unbind{}.`,
   },
   attendance: {
@@ -1284,7 +1294,7 @@ List results carry total_count (the real total in the system), shown_count (rows
 Filter results (total_scanned with items) come from scanning EVERY record on the server: they are complete, so never ask for specific names, never generalize from a shown sample, and if items is empty say plainly that none of the scanned records match.
 Boolean and permission fields (active, attendance_enabled, mobile_attendance, account_ready, allow, archived, approve, resolve) must be spoken in plain words: in Arabic say مفعلة/غير مفعلة or مسموح/غير مسموح in the chosen dialect, never raw True/False/true/false and never English field names like mobile_attendance or attendance_enabled in an Arabic reply.
 For a write, propose the smallest complete operation. The server shows a confirmation card; do not claim it was executed.
-Never request or reveal passwords, tokens, API keys, bank/identity/passport numbers. Sensitive values returned to you are masked; keep them masked.
+Never request or reveal passwords, password hashes, session/quick-login tokens, or API keys. The admin may see all other employee data returned to you (phone, national ID/residence, passport, bank account, contract, insurance) and you may quote it back to him exactly; never invent or alter a digit.
 Use Latin digits only. Times in replies use 12-hour format with صباحاً/مساءً in Arabic or AM/PM in English.
 ${countTokenPrompt()}
 ${catalog}${olderOmitted ? "\nOlder messages in this conversation were omitted for length; if the user refers to something not shown, ask them to restate it." : ""}`;
@@ -1617,6 +1627,8 @@ const COUNT_TOKEN_MEANINGS: Record<string, string> = {
   total_projects: "projects (not deleted), active or not",
   active_projects: "active projects (active=true, not deleted)",
   departments_count: "distinct non-empty department text values on employees; there is no departments table, department is a free-text field on the employee",
+  nationalities_count: "distinct non-empty nationality text values on employees",
+  job_titles_count: "distinct non-empty job title text values on employees",
 };
 async function coreCounts(db: any): Promise<Record<string, number> | null> {
   try {
@@ -1630,7 +1642,9 @@ async function coreCounts(db: any): Promise<Record<string, number> | null> {
       count(*) FILTER (WHERE role='employee' AND mobile_attendance)::int AS mobile_attendance_count,
       (SELECT count(*)::int FROM projects WHERE deleted_at IS NULL) AS total_projects,
       (SELECT count(*)::int FROM projects WHERE deleted_at IS NULL AND active) AS active_projects,
-      count(DISTINCT NULLIF(btrim(department),'')) FILTER (WHERE role='employee')::int AS departments_count
+      count(DISTINCT NULLIF(btrim(department),'')) FILTER (WHERE role='employee')::int AS departments_count,
+      count(DISTINCT NULLIF(btrim(nationality),'')) FILTER (WHERE role='employee')::int AS nationalities_count,
+      count(DISTINCT NULLIF(btrim(job_title),'')) FILTER (WHERE role='employee')::int AS job_titles_count
       FROM users WHERE deleted_at IS NULL`, []);
     if (!row) return null;
     const out: Record<string, number> = {};
@@ -2358,7 +2372,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           // The model answered without fetching the list; run the
           // deterministic filter now instead of trusting its wording.
           const filtered = await fetchFilteredList(execute,
-            { method: "GET", path: "employees", query: { view: "list", page: "1" }, body: {}, summary: "" },
+            { method: "GET", path: "employees", query: { page: "1" }, body: {}, summary: "" },
             [], pendingFilter, message, historyItems, locale).catch(() => null);
           if (filtered) { fullListReply = filtered.reply; fullListLastLabel = filtered.lastLabel; }
         }
