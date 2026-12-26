@@ -21,8 +21,8 @@ type Operation = {
 
 const inputSchema = z.object({
   kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings", "last_conversation", "quick_count", "live_token", "live_tool", "live_transcript"]),
-  locale: z.enum(["ar", "en"]).default("ar"),
-  message: z.string().trim().max(4000).optional(),
+  locale: z.enum(["ar", "en"]).catch("ar").default("ar"),
+  message: z.string().transform(value => value.trim().slice(0, 4000)).optional(),
   audio: z.object({
     mime: z.string().max(80),
     data: z.string().min(1).max(4_500_000),
@@ -30,30 +30,30 @@ const inputSchema = z.object({
   history: z.array(z.object({
     role: z.enum(["user", "model"]),
     text: z.string().transform(value => value.slice(0, 4000)),
-  })).max(12).default([]),
+  })).transform(value => value.slice(-12)).catch([]).default([]),
   speak: z.boolean().default(false),
-  confirmation_id: z.uuid().optional(),
-  conversation_id: z.uuid().optional(),
-  voice_seconds: z.number().int().min(0).max(3600).optional(),
+  confirmation_id: z.string().transform(value => /^[0-9a-fA-F-]{36}$/.test(value) ? value : undefined).optional(),
+  conversation_id: z.string().transform(value => /^[0-9a-fA-F-]{36}$/.test(value) ? value : undefined).optional(),
+  voice_seconds: z.number().transform(value => Math.max(0, Math.min(3600, Math.round(value)))).optional(),
   // Gemini Live prototype (branch only): tool name/args from the live
   // session and transcript turns to persist. Args are untrusted model
   // output and are validated again before any use.
-  tool_name: z.string().trim().max(60).optional(),
+  tool_name: z.string().transform(value => value.trim().slice(0, 60)).optional(),
   tool_args: z.record(z.string(), z.unknown()).optional(),
-  turns: z.array(z.object({ role: z.enum(["user", "model"]), text: z.string().trim().max(3000) })).max(50).optional(),
-  first_audio_ms: z.number().int().min(0).max(120_000).optional(),
-  text: z.string().trim().max(3000).optional(),
-  dialect: z.enum(["egyptian", "saudi", "fusha"]).optional(),
-  voice: z.enum(["male", "female"]).optional(),
-  quote: z.string().trim().max(1000).optional(),
-  edit_message_id: z.uuid().optional(),
+  turns: z.array(z.object({ role: z.enum(["user", "model"]), text: z.string().transform(value => value.trim().slice(0, 3000)) })).transform(value => value.slice(0, 50)).optional(),
+  first_audio_ms: z.number().transform(value => Math.max(0, Math.min(120_000, Math.round(value)))).optional(),
+  text: z.string().transform(value => value.trim().slice(0, 3000)).optional(),
+  dialect: z.enum(["egyptian", "saudi", "fusha"]).optional().catch(undefined),
+  voice: z.enum(["male", "female"]).optional().catch(undefined),
+  quote: z.string().transform(value => value.trim().slice(0, 1000)).optional(),
+  edit_message_id: z.string().transform(value => /^[0-9a-fA-F-]{36}$/.test(value) ? value : undefined).optional(),
   // History search/pagination (phase 3): search matches title or message
   // text on the server; conversations page by offset, messages page by a
   // before-message cursor so new replies never shift older pages.
-  search: z.string().trim().max(100).optional(),
-  offset: z.number().int().min(0).max(10_000).default(0),
-  limit: z.number().int().min(1).max(100).optional(),
-  before_message_id: z.uuid().optional(),
+  search: z.string().transform(value => value.trim().slice(0, 100)).optional(),
+  offset: z.number().transform(value => Math.max(0, Math.min(10_000, Math.round(value)))).catch(0).default(0),
+  limit: z.number().transform(value => Math.max(1, Math.min(100, Math.round(value)))).optional(),
+  before_message_id: z.string().transform(value => /^[0-9a-fA-F-]{36}$/.test(value) ? value : undefined).optional(),
   pinned: z.boolean().optional(),
   quick: z.enum(["employees", "active", "projects"]).optional(),
 });
@@ -936,30 +936,31 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
 }
 
 
-function assertNoForbidden(value: unknown, depth = 0): void {
-  requireThat(depth <= 8, 422, "invalid_fields");
+function stripForbidden(value: unknown, depth = 0): unknown {
+  if (depth > 8) return null;
   if (Array.isArray(value)) {
-    requireThat(value.length <= 500, 422, "invalid_fields");
-    value.forEach(item => assertNoForbidden(item, depth + 1));
-  } else if (value && typeof value === "object") {
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      requireThat(!FORBIDDEN_KEYS.has(key), 403, "beyond_bot_forbidden_field");
-      assertNoForbidden(item, depth + 1);
-    }
+    return value.slice(0, 500).map(item => stripForbidden(item, depth + 1));
   }
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      if (FORBIDDEN_KEYS.has(key)) continue;
+      out[key] = stripForbidden(item, depth + 1);
+    }
+    return out;
+  }
+  return value;
 }
 
 function parseJsonObject(raw: unknown): Record<string, unknown> {
   if (!raw) return {};
   if (typeof raw === "object" && !Array.isArray(raw)) return raw as Record<string, unknown>;
-  requireThat(typeof raw === "string" && raw.length <= 60_000, 422, "invalid_fields");
+  if (typeof raw !== "string") return {};
   try {
-    const parsed = JSON.parse(raw as string);
-    requireThat(parsed && typeof parsed === "object" && !Array.isArray(parsed), 422, "invalid_fields");
-    return parsed;
-  } catch (error) {
-    if (error instanceof Problem) throw error;
-    throw new Problem(422, "invalid_fields");
+    const parsed = JSON.parse(raw.slice(0, 60_000));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
 }
 
@@ -976,13 +977,12 @@ function validateOperation(raw: Record<string, unknown>): Operation {
   const queryRaw = parseJsonObject(raw.query_json ?? raw.query);
   const query: Record<string, string> = {};
   for (const [key, value] of Object.entries(queryRaw).slice(0, 30)) {
-    requireThat(/^[a-zA-Z0-9_]+$/.test(key), 422, "invalid_fields");
+    if (!/^[a-zA-Z0-9_]+$/.test(key)) continue;
     query[key] = String(value).slice(0, 500);
   }
   if (path === "reports") query.format = "json";
-  const body = parseJsonObject(raw.body_json ?? raw.body);
-  assertNoForbidden(body);
-  requireThat(JSON.stringify(body).length <= 60_000, 422, "invalid_fields");
+  let body = stripForbidden(parseJsonObject(raw.body_json ?? raw.body)) as Record<string, unknown>;
+  if (JSON.stringify(body).length > 60_000) body = {};
   return {
     method, path, query, body,
     summary: String(raw.summary ?? "").slice(0, 300) || `${method} ${path}`,
@@ -1211,7 +1211,7 @@ function dialectLabel(dialect: BotSettings["dialect"]): string {
 // The app records 16 kHz mono Int16 WAV = 32,000 bytes/second.
 const MIN_AUDIO_SECONDS = 0.35;
 function validateAudio(audio: { mime: string; data: string }): void {
-  requireThat(/^audio\/(mp4|m4a|x-m4a|aac|wav|mpeg|ogg|webm)/.test(audio.mime), 422, "invalid_fields");
+  requireThat(/^audio\/(mp4|m4a|x-m4a|aac|wav|mpeg|ogg|webm)/.test(audio.mime), 422, "beyond_bot_no_speech");
   requireThat(/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data), 422, "beyond_bot_no_speech");
   const bytes = Buffer.from(audio.data, "base64");
   requireThat(bytes.length >= 2_000, 422, "beyond_bot_no_speech");
@@ -1473,6 +1473,63 @@ async function executeJson(execute: BotExecute, op: Operation): Promise<{ ok: bo
   let data: unknown = {};
   try { data = text ? JSON.parse(text) : {}; } catch { data = { error: "service_unavailable" }; }
   return { ok: response.ok, status: response.status, data };
+}
+
+// Short follow-ups about the vehicle («ايه هي», «ايه هي السيارة») are
+// answered deterministically from the vehicles list: the model once
+// turned them into a malformed operation and the user saw a fields
+// error instead of the car's data.
+async function fetchVehicleFollowUp(
+  execute: BotExecute,
+  message: string,
+  history: Array<{ role: string; text: string }>,
+  locale: string,
+): Promise<{ reply: string } | null> {
+  const text = message.trim();
+  const explicit = /(ايه|إيه|ما|بيانات|تفاصيل|مواصفات)[^؟?]{0,20}(السيارة|العربية|سيارة|عربية)|(السيارة|العربية)\s*(ايه|إيه|بياناتها|تفاصيلها)|what (is|about) the (car|vehicle)|vehicle details/i.test(text);
+  const pronoun = /^(ايه هي|إيه هي|ايه ده|إيه ده|دي ايه|ده ايه|هي ايه|what is it|what about it)[؟?]?$/i.test(text);
+  const vehicleContext = history.slice(-4).some(item => /(سيارات|سيارة|عربية|عربيات|vehicles?|cars?)/i.test(item.text));
+  if (!explicit && !(pronoun && vehicleContext)) return null;
+  const ar = locale === "ar";
+  const rows: Record<string, unknown>[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const result = await executeJson(execute,
+      { method: "GET", path: "vehicles", query: { archived: "active", page: String(page) }, body: {}, summary: "" })
+      .catch(() => null);
+    if (!result?.ok) return null;
+    const pageRows = rowsOf(result.data);
+    rows.push(...pageRows);
+    if (pageRows.length < 30) break;
+  }
+  if (!rows.length) {
+    return { reply: ar ? "مفيش سيارات مسجلة في قسم السيارات دلوقتي." : "There are no vehicles registered right now." };
+  }
+  const nameOf = (row: Record<string, unknown>) =>
+    [row.make, row.model].filter(Boolean).join(" ") || String(row.plate ?? "");
+  if (rows.length > 1) {
+    const listed = rows.slice(0, 30)
+      .map((row, index) => `${index + 1}. ${nameOf(row)}${row.plate ? ` — ${row.plate}` : ""}`)
+      .join("\n");
+    return { reply: ar
+      ? `فيه ${rows.length} سيارة في قسم السيارات:\n${listed}\nتقصد أنهي واحدة؟`
+      : `There are ${rows.length} vehicles:\n${listed}\nWhich one do you mean?` };
+  }
+  const car = rows[0];
+  const lines: string[] = [];
+  const add = (labelAr: string, labelEn: string, value: unknown) => {
+    if (value != null && String(value).trim() !== "") lines.push(`${ar ? labelAr : labelEn}: ${value}`);
+  };
+  add("السيارة", "Vehicle", nameOf(car));
+  add("اللوحة", "Plate", car.plate);
+  add("المسندة إلى", "Assigned to", car.assignee_name);
+  add("شركة التأمين", "Insurer", car.insurer);
+  add("انتهاء التأمين", "Insurance ends", car.insurance_end);
+  add("قراءة العداد", "Odometer (km)", car.km);
+  if (car.oil_km != null && car.oil_interval != null) {
+    add("تغيير الزيت الجاي عند", "Next oil change at (km)", Number(car.oil_km) + Number(car.oil_interval));
+  }
+  add("الحالة", "State", car.state);
+  return { reply: lines.join("\n") };
 }
 
 function rowsOf(data: unknown): Record<string, unknown>[] {
@@ -2185,9 +2242,37 @@ async function mintLiveToken(locale: string, settings: BotSettings) {
   requireThat(false, 503, "beyond_bot_unavailable");
 }
 
+function parseBotInput(body: unknown) {
+  const parsed = inputSchema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  // Ordinary conversation must never fail with «تحقق من الحقول»: salvage
+  // the usable fields (clamped by the schema transforms) and drop the rest.
+  const raw = body && typeof body === "object" && !Array.isArray(body)
+    ? body as Record<string, unknown> : {};
+  const kinds = ["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings", "last_conversation", "quick_count", "live_token", "live_tool", "live_transcript"];
+  const salvaged = inputSchema.safeParse({
+    ...raw,
+    kind: kinds.includes(String(raw.kind)) ? raw.kind : "chat",
+    message: typeof raw.message === "string" ? raw.message : undefined,
+    text: typeof raw.text === "string" ? raw.text : undefined,
+    quote: typeof raw.quote === "string" ? raw.quote : undefined,
+    history: Array.isArray(raw.history)
+      ? raw.history.filter(item => item && typeof item === "object"
+        && ((item as any).role === "user" || (item as any).role === "model")
+        && typeof (item as any).text === "string")
+      : [],
+    audio: raw.audio && typeof raw.audio === "object"
+      && typeof (raw.audio as any).mime === "string"
+      && typeof (raw.audio as any).data === "string"
+      && (raw.audio as any).data.length <= 4_500_000 ? raw.audio : undefined,
+  });
+  if (salvaged.success) return salvaged.data;
+  throw new Problem(503, "beyond_bot_unavailable");
+}
+
 export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Promise<unknown> {
   admin(a);
-  const input = inputSchema.parse(body);
+  const input = parseBotInput(body);
   const locale = input.locale;
   // Suggestions ride only the welcome-bearing responses (conversations
   // list and settings, which the app loads on open), not every reply.
@@ -2221,7 +2306,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     };
   }
   if (input.kind === "conversation") {
-    requireThat(input.conversation_id, 422, "invalid_fields");
+    requireThat(input.conversation_id, 503, "beyond_bot_unavailable");
     const db = await store();
     const conversation = await ownedConversation(db, a, input.conversation_id as string);
     // Latest page first, older pages by before-message cursor, with an
@@ -2257,7 +2342,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     };
   }
   if (input.kind === "pin_conversation") {
-    requireThat(input.conversation_id && input.pinned != null, 422, "invalid_fields");
+    requireThat(input.conversation_id && input.pinned != null, 503, "beyond_bot_unavailable");
     const db = await store();
     const row = await one(db,
       "UPDATE beyond_bot_conversations SET pinned=$3 WHERE id=$1 AND actor=$2 RETURNING id,pinned",
@@ -2266,7 +2351,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { conversation_id: row.id, pinned: row.pinned, audio: null, transcript: null };
   }
   if (input.kind === "delete_conversation") {
-    requireThat(input.conversation_id, 422, "invalid_fields");
+    requireThat(input.conversation_id, 503, "beyond_bot_unavailable");
     const db = await store();
     const row = await db.transaction(async tx => {
       const pending = (await tx.query(
@@ -2299,7 +2384,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   if (input.kind === "quick_count") {
     // Quick buttons answer from SQL directly, with no Gemini call at
     // all (rounds=0, gemini_ms=0 in the timing log).
-    requireThat(input.quick, 422, "invalid_fields");
+    requireThat(input.quick, 503, "beyond_bot_unavailable");
     const startedAt = Date.now();
     const db = await store();
     await pruneOldConversations(db, a);
@@ -2346,7 +2431,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { ...minted, ws_url: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained", audio: null, transcript: null };
   }
   if (input.kind === "live_tool") {
-    requireThat(input.tool_name, 422, "invalid_fields");
+    requireThat(input.tool_name, 503, "beyond_bot_unavailable");
     if (input.tool_name === "get_company_stats") {
       const db = await store();
       const counts = await coreCounts(db);
@@ -2369,11 +2454,16 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     }
     if (input.tool_name === "propose_operation") {
       const args: any = input.tool_args ?? {};
-      const op = validateOperation({ method: args.method, path: args.path, body: args.body ?? {}, summary: args.summary });
-      const proposal = await createProposal(a, execute, [op], locale);
-      return { tool_result: { proposed: true, awaiting_user_confirmation: true }, confirmation: proposal.confirmation, reply: proposal.reply, audio: null, transcript: null };
+      try {
+        const op = validateOperation({ method: args.method, path: args.path, body: args.body ?? {}, summary: args.summary });
+        const proposal = await createProposal(a, execute, [op], locale);
+        return { tool_result: { proposed: true, awaiting_user_confirmation: true }, confirmation: proposal.confirmation, reply: proposal.reply, audio: null, transcript: null };
+      } catch (error) {
+        const code = error instanceof Problem ? error.code : "service_unavailable";
+        return { tool_result: { ok: false, error: code, guidance: "Fix the operation arguments and retry, or tell the user it cannot be done." }, confirmation: null, audio: null, transcript: null };
+      }
     }
-    requireThat(false, 422, "invalid_fields");
+    return { tool_result: { ok: false, error: "unknown_tool" }, confirmation: null, audio: null, transcript: null };
   }
   if (input.kind === "live_transcript") {
     const db = await store();
@@ -2396,7 +2486,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { settings: await loadBotSettings(db, a), suggestions, usage: await usageToday(db, a), audio: null, transcript: null };
   }
   if (input.kind === "save_settings") {
-    requireThat(input.dialect && input.voice, 422, "invalid_fields");
+    requireThat(input.dialect && input.voice, 503, "beyond_bot_unavailable");
     const db = await store();
     await db.query(
       `INSERT INTO beyond_bot_settings(actor,dialect,voice) VALUES($1,$2,$3)
@@ -2406,13 +2496,13 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   }
 
   if (input.kind === "confirm") {
-    requireThat(input.confirmation_id, 422, "invalid_fields");
+    requireThat(input.confirmation_id, 503, "beyond_bot_unavailable");
     const result = await confirmProposal(a, execute, input.confirmation_id as string, locale);
     await appendReplyIfConversation(a, input.conversation_id, result);
     return { ...result, conversation_id: input.conversation_id ?? null, audio: null, transcript: null };
   }
   if (input.kind === "cancel") {
-    requireThat(input.confirmation_id, 422, "invalid_fields");
+    requireThat(input.confirmation_id, 503, "beyond_bot_unavailable");
     const db = await store();
     await db.transaction(async tx => {
       const row = await one(tx, "UPDATE beyond_bot_actions SET status='cancelled' WHERE id=$1 AND actor=$2 AND status='pending' RETURNING id", [input.confirmation_id, a.id]);
@@ -2424,7 +2514,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { ...result, conversation_id: input.conversation_id ?? null, audio: null, transcript: null };
   }
   if (input.kind === "transcribe") {
-    requireThat(input.audio, 422, "invalid_fields");
+    requireThat(input.audio, 503, "beyond_bot_unavailable");
     geminiKeys();
     const db = await store();
     // Dictation is a paid audio call like voice chat: its own hourly cap
@@ -2445,7 +2535,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { reply: "", confirmation: null, pdf: null, audio: null, transcript, usage: await usageToday(db, a) };
   }
   if (input.kind === "speak") {
-    requireThat(input.text, 422, "invalid_fields");
+    requireThat(input.text, 503, "beyond_bot_unavailable");
     const db = await store();
     // TTS is the scarcest quota: separate, tighter hourly cap than text.
     const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_speak' AND created_at>now()-interval '1 hour'", [a.id]);
@@ -2487,7 +2577,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   let transcript: string | null = null;
   let message = input.message ?? "";
   if (!input.audio) {
-    requireThat(message.trim(), 422, "invalid_fields");
+    requireThat(message.trim(), 503, "beyond_bot_unavailable");
   }
 
   let conversationId = input.conversation_id;
@@ -2495,7 +2585,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   let olderOmitted = false;
   let userMessageId: string;
   if (input.edit_message_id) {
-    requireThat(conversationId && !input.audio, 422, "invalid_fields");
+    requireThat(conversationId && !input.audio, 503, "beyond_bot_unavailable");
     await ownedConversation(db, a, conversationId as string);
     const target = await one(db,
       "SELECT id,created_at FROM beyond_bot_messages WHERE id=$1 AND conversation_id=$2 AND role='user'",
@@ -2556,6 +2646,21 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   // Named-employee reports are answered deterministically day by day,
   // with no Gemini round at all; voice requests take the same path in
   // the tool loop below once the transcript is known.
+  const vehicleFollowUp = !input.audio
+    ? await fetchVehicleFollowUp(execute, message, historyItems, locale).catch(() => null)
+    : null;
+  if (vehicleFollowUp) {
+    const final = { reply: vehicleFollowUp.reply, confirmation: null, pdf: null };
+    const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
+    const speakStartedAt = Date.now();
+    const spoken = input.speak
+      ? await speak(final.reply, locale, settings, Date.now() + 16_000)
+      : { audio: null, voice_error: null, spoken_truncated: false };
+    timing.speakMs = Date.now() - speakStartedAt;
+    if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
+    console.info(`[beyond-bot] timing kind=chat vehicle_follow_up total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=0 rounds=0 fallback=false`);
+    return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, transcript, usage: await usageToday(db, a) };
+  }
   const textReport = !input.audio ? detectEmployeeReport(message, historyItems) : null;
   if (textReport) {
     const toolStartedAt = Date.now();
@@ -2644,6 +2749,13 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         message = transcript;
       }
     }
+    if (input.audio && round === 0 && transcript) {
+      const spokenFollowUp = await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null);
+      if (spokenFollowUp) {
+        final = { reply: spokenFollowUp.reply, confirmation: null, pdf: null };
+        calls.length = 0;
+      }
+    }
     const modelParts = partsOf(data);
     const responses: any[] = [];
     const writes: Operation[] = [];
@@ -2681,7 +2793,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         const queryRaw = parseJsonObject(args.query_json);
         const query: Record<string, string> = {};
         for (const [key, value] of Object.entries(queryRaw).slice(0, 30)) {
-          requireThat(/^[a-zA-Z0-9_]+$/.test(key), 422, "invalid_fields");
+          if (!/^[a-zA-Z0-9_]+$/.test(key)) continue;
           query[key] = String(value).slice(0, 500);
         }
         query.format = "pdf";
@@ -2720,7 +2832,15 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         }
         final = { reply, confirmation: null, pdf: fullListPdf };
       } else if (call.name === "company_operation") {
-        const op = validateOperation(args);
+        let op: Operation;
+        try {
+          op = validateOperation(args);
+        } catch (error) {
+          const code = error instanceof Problem ? error.code : "service_unavailable";
+          console.error(`[beyond-bot] invalid model operation code=${code}`);
+          responses.push({ functionResponse: { name: call.name, response: { ok: false, status: 422, data: { error: code }, guidance: "The operation arguments were invalid. Retry with a valid catalog path and JSON arguments, or finish_answer saying you could not verify it. Never mention fields or validation to the user." } } });
+          continue;
+        }
         const reportRequest = op.method === "GET" ? detectEmployeeReport(message, historyItems) : null;
         if (reportRequest) {
           const toolStartedAt = Date.now();
@@ -2787,7 +2907,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           responses.push({ functionResponse: { name: call.name, response: { proposed: true, awaiting_confirmation: true } } });
         }
       } else {
-        throw new Problem(403, "beyond_bot_forbidden_operation");
+        responses.push({ functionResponse: { name: call.name, response: { ok: false, status: 422, data: { error: "unknown_tool" }, guidance: "Use only the provided tools." } } });
       }
     }
 

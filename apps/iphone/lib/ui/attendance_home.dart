@@ -538,10 +538,13 @@ class _SuccessOverlayState extends State<_SuccessOverlay>
               Text(
                 widget.title,
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
+                  fontFamily:
+                      Theme.of(context).textTheme.bodyMedium?.fontFamily,
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
                   color: Colors.white,
+                  decoration: TextDecoration.none,
                 ),
               ),
               if (widget.subtitle != null) ...[
@@ -549,9 +552,12 @@ class _SuccessOverlayState extends State<_SuccessOverlay>
                 Text(
                   widget.subtitle!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
+                    fontFamily:
+                        Theme.of(context).textTheme.bodyMedium?.fontFamily,
                     fontSize: 15,
-                    color: Color(0xffc9d8ff),
+                    color: Colors.white,
+                    decoration: TextDecoration.none,
                   ),
                 ),
               ],
