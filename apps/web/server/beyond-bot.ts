@@ -1023,19 +1023,27 @@ function payloadForModel(model: string, payload: unknown): unknown {
   return { ...body, generationConfig };
 }
 
-// Warm-instance memory of keys that just hit their quota, per model: an
-// exhausted key is skipped first on later requests instead of being retried
-// (and waited on) at the head of every voice turn. Cooled keys are still
+// Warm-instance memory of the last key that worked and of keys that just
+// failed, GLOBAL across models: live logs showed every request retrying
+// key 1/4 first, eating a 401 in the text call and again in TTS, because
+// the cooldown was per-model and a rejected key got no cooldown at all.
+// Now rotation starts at the last good key, a rejected key cools for 6h,
+// a quota wall for 1h, timeout/5xx for 5 minutes. Cooled keys are still
 // tried last if every other key also fails, and a success clears the mark.
-const keyCooldownUntil = new Map<string, number>();
+const keyCooldownUntil = new Map<number, number>();
+let lastGoodKeyIndex = 0;
+const KEY_COOLDOWN_AUTH_MS = 6 * 60 * 60_000;
+const KEY_COOLDOWN_QUOTA_MS = 60 * 60_000;
+const KEY_COOLDOWN_TRANSIENT_MS = 5 * 60_000;
 
 async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(1_000, timeoutMs);
   const allKeys = geminiKeys();
   const nowMs = Date.now();
-  const fresh = allKeys.filter((_, i) => (keyCooldownUntil.get(`${model}:${i}`) ?? 0) <= nowMs);
-  const cooled = allKeys.filter((_, i) => (keyCooldownUntil.get(`${model}:${i}`) ?? 0) > nowMs);
+  const order = allKeys.map((_, i) => (lastGoodKeyIndex + i) % allKeys.length);
+  const fresh = order.filter(i => (keyCooldownUntil.get(i) ?? 0) <= nowMs).map(i => allKeys[i] as string);
+  const cooled = order.filter(i => (keyCooldownUntil.get(i) ?? 0) > nowMs).map(i => allKeys[i] as string);
   const keys = fresh.length ? [...fresh, ...cooled] : allKeys;
   const keyIndexOf = (key: string) => allKeys.indexOf(key);
   const body = JSON.stringify(payloadForModel(model, payload));
@@ -1067,7 +1075,7 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       // Timeout/network on one key rotates to the next key in the same
       // request (live: TTS died on a TimeoutError with 3 keys unused).
       lastProblem = new Problem(503, "beyond_bot_unavailable");
-      keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 60_000);
+      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
       if (index + 1 < keys.length) {
         console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} reason=network`);
       }
@@ -1075,7 +1083,8 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
     }
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
-      keyCooldownUntil.delete(`${model}:${keyIndexOf(keys[index] as string)}`);
+      keyCooldownUntil.delete(keyIndexOf(keys[index] as string));
+      lastGoodKeyIndex = keyIndexOf(keys[index] as string);
       // Safe stage timing: model, key position and duration only, never the
       // key value, payload or company data.
       console.info(`[beyond-bot] timing gemini model=${model} key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} ms=${Date.now() - startedAt}`);
@@ -1091,14 +1100,17 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       || /api[_ ]?key|SERVICE_DISABLED|PERMISSION_DENIED|UNAUTHENTICATED/i.test(`${apiError.status ?? ""} ${message}`);
     if (response.status === 429) {
       lastProblem = new Problem(429, "beyond_bot_quota");
-      keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 5 * 60_000);
+      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_QUOTA_MS);
     }
-    else if (keyOrSetup) lastProblem = new Problem(503, "beyond_bot_setup");
+    else if (keyOrSetup) {
+      lastProblem = new Problem(503, "beyond_bot_setup");
+      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_AUTH_MS);
+    }
     else if (response.status >= 500) {
       // Transient Google-side failure (503 high demand etc.) also rotates
       // to the next key instead of dying on the first one.
       lastProblem = new Problem(503, "beyond_bot_unavailable");
-      keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 60_000);
+      keyCooldownUntil.set(keyIndexOf(keys[index] as string), Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
     }
     else throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
     if (index + 1 < keys.length) {
@@ -2267,8 +2279,9 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   geminiKeys();
   if (input.audio) validateAudio(input.audio);
   const db = await store();
-  await pruneOldConversations(db, a);
-  const settings = await loadBotSettings(db, a);
+  // Retention cleanup is not on the reply's critical path.
+  void pruneOldConversations(db, a).catch(() => undefined);
+  const settingsPromise = loadBotSettings(db, a);
   // 90 chats/hour overall stays (generous for one admin, bounds runaway
   // loops), with a tighter 30/hour subset for voice chats, which cost an
   // audio understanding call plus TTS on top of the text rounds.
@@ -2278,7 +2291,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
      FROM audit WHERE actor=$1 AND action='beyond_bot_chat' AND created_at>now()-interval '1 hour'`, [a.id]);
   if (Number(recent?.n ?? 0) >= 90) { await recordQuotaFailure(db, a, "chat"); throw new Problem(429, "beyond_bot_quota"); }
   if (input.audio && Number(recent?.voice_n ?? 0) >= 30) { await recordQuotaFailure(db, a, "voice"); throw new Problem(429, "beyond_bot_quota"); }
-  await audit(db, a.id, "beyond_bot_chat", a.id, { voice: !!input.audio });
+  const settings = await settingsPromise;
+  void audit(db, a.id, "beyond_bot_chat", a.id, { voice: !!input.audio }).catch(() => undefined);
 
   const deadline = Date.now() + REQUEST_BUDGET_MS;
   // Safe stage timing for the whole request (durations only, no content):
@@ -2626,13 +2640,19 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       [conversationId, fallbackTitle],
     ).catch(() => undefined);
   }
-  const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
+  // Saving the reply, synthesizing speech and reading usage are
+  // independent: run them together instead of stacking three waits
+  // between the answer being ready and the user hearing it.
   const speakStartedAt = Date.now();
-  const spoken = input.speak
-    ? await speak(final.reply, locale, settings, Date.now() + 9_000)
-    : { audio: null, voice_error: null, spoken_truncated: false };
+  const [replyMessageId, spoken, usage] = await Promise.all([
+    saveBotMessage(db, conversationId as string, "model", final),
+    input.speak
+      ? speak(final.reply, locale, settings, Date.now() + 9_000)
+      : Promise.resolve({ audio: null, voice_error: null, spoken_truncated: false } as SpeakResult),
+    usageToday(db, a),
+  ]);
   timing.speakMs = Date.now() - speakStartedAt;
-  if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, input.audio ? "voice" : "speaker");
-  console.info(`[beyond-bot] timing kind=chat voice=${!!input.audio} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=${timing.geminiMs} tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=${timing.rounds} fallback=${usedFallback}`);
-  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, transcript, usage: await usageToday(db, a) };
+  if (spoken.voice_error === "quota") void recordQuotaFailure(db, a, input.audio ? "voice" : "speaker").catch(() => undefined);
+  console.info(`[beyond-bot] timing kind=chat voice=${!!input.audio} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=${timing.geminiMs} tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=${timing.rounds} fallback=${usedFallback} audio_kb=${input.audio ? Math.round(input.audio.data.length * 0.75 / 1024) : 0}`);
+  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: false, transcript, usage };
 }
