@@ -747,12 +747,12 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
     }
     const doc = result.data as Record<string, unknown>;
     const employees = Number(doc.total ?? (Array.isArray(doc.rows) ? doc.rows.length : 0));
-    const weekday = new Intl.DateTimeFormat(ar ? "ar-EG-u-nu-latn" : "en-US",
+    const weekdayFmt = new Intl.DateTimeFormat(ar ? "ar-EG-u-nu-latn" : "en-US",
       { timeZone: "UTC", weekday: "long" });
     const days: string[] = [];
     for (let index = 0; index < spanDays; index++) {
       const day = iso(addDays(dateOf(request.from), index));
-      days.push(`${index + 1}. ${weekday.format(dateOf(day))} ${day}`);
+      days.push(`${index + 1}. ${weekdayFmt.format(dateOf(day))} ${day}`);
     }
     const title = ar ? request.titleAr : request.titleEn;
     const header = ar
