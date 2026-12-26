@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -687,7 +688,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
             alignment: AlignmentDirectional.centerStart,
             child: Padding(
               padding: EdgeInsets.only(bottom: 16),
-              child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3, color: _blue)),
+              child: _TypingBubble(),
             ),
           );
         }
@@ -884,6 +885,86 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           Expanded(child: _messages.isEmpty ? _welcome() : _chat()),
           _composer(),
         ]),
+      ),
+    );
+  }
+}
+
+/// Modern typing indicator: a small gray pill with three light dots that
+/// pulse in sequence, shown on the bot side while a reply is on its way.
+class _TypingBubble extends StatefulWidget {
+  const _TypingBubble();
+
+  @override
+  State<_TypingBubble> createState() => _TypingBubbleState();
+}
+
+class _TypingBubbleState extends State<_TypingBubble>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1200),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return Semantics(
+      label: ar ? 'بيوند بوت بيكتب' : 'Beyond Bot is typing',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xff2c2c2e) : const Color(0xffe9e9eb),
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            return Row(mainAxisSize: MainAxisSize.min, children: [
+              for (var i = 0; i < 3; i++) ...[
+                if (i > 0) const SizedBox(width: 5),
+                _dot(i, dark),
+              ],
+            ]);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _dot(int index, bool dark) {
+    // Each dot follows the previous one by a third of a cycle: it rises,
+    // grows and brightens, then settles back, like a typing wave.
+    final phase = (_controller.value + index / 3) % 1.0;
+    final wave = (math.sin(phase * 2 * math.pi) + 1) / 2;
+    final size = 7.0 + wave * 2.5;
+    return Transform.translate(
+      offset: Offset(0, -wave * 3),
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: (dark ? const Color(0xffd1d1d6) : const Color(0xff8e8e93))
+              .withValues(alpha: 0.45 + wave * 0.55),
+        ),
       ),
     );
   }
