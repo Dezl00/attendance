@@ -834,10 +834,21 @@ function payloadForModel(model: string, payload: unknown): unknown {
   return { ...body, generationConfig };
 }
 
+// Warm-instance memory of keys that just hit their quota, per model: an
+// exhausted key is skipped first on later requests instead of being retried
+// (and waited on) at the head of every voice turn. Cooled keys are still
+// tried last if every other key also fails, and a success clears the mark.
+const keyCooldownUntil = new Map<string, number>();
+
 async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<any> {
   const startedAt = Date.now();
   const deadline = startedAt + Math.max(1_000, timeoutMs);
-  const keys = geminiKeys();
+  const allKeys = geminiKeys();
+  const nowMs = Date.now();
+  const fresh = allKeys.filter((_, i) => (keyCooldownUntil.get(`${model}:${i}`) ?? 0) <= nowMs);
+  const cooled = allKeys.filter((_, i) => (keyCooldownUntil.get(`${model}:${i}`) ?? 0) > nowMs);
+  const keys = fresh.length ? [...fresh, ...cooled] : allKeys;
+  const keyIndexOf = (key: string) => allKeys.indexOf(key);
   const body = JSON.stringify(payloadForModel(model, payload));
   let lastProblem: Problem | null = null;
   // Try each key in order inside the same request: a quota wall (429) or a
@@ -861,14 +872,15 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
     } catch (error) {
       // Timeout and network failures surface as a clean unavailable error so
       // the caller can fall back instead of hanging on one stuck call.
-      console.error(`[beyond-bot] gemini network failure model=${model} key=${index + 1}/${keys.length} error=${error instanceof Error ? error.name : "unknown"}`);
+      console.error(`[beyond-bot] gemini network failure model=${model} key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} error=${error instanceof Error ? error.name : "unknown"}`);
       throw new Problem(503, "beyond_bot_unavailable");
     }
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
+      keyCooldownUntil.delete(`${model}:${keyIndexOf(keys[index] as string)}`);
       // Safe stage timing: model, key position and duration only, never the
       // key value, payload or company data.
-      console.info(`[beyond-bot] timing gemini model=${model} key=${index + 1}/${keys.length} ms=${Date.now() - startedAt}`);
+      console.info(`[beyond-bot] timing gemini model=${model} key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} ms=${Date.now() - startedAt}`);
       return data;
     }
     const apiError = (data as any)?.error ?? {};
@@ -876,14 +888,17 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
     // Safe one-line diagnostic: model, key position, HTTP status and
     // Google's own error status/message only — never the key, the user
     // payload, or company data.
-    console.error(`[beyond-bot] gemini http failure model=${model} key=${index + 1}/${keys.length} http=${response.status} status=${String(apiError.status ?? "")} message=${message}`);
+    console.error(`[beyond-bot] gemini http failure model=${model} key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} http=${response.status} status=${String(apiError.status ?? "")} message=${message}`);
     const keyOrSetup = response.status === 401 || response.status === 403
       || /api[_ ]?key|SERVICE_DISABLED|PERMISSION_DENIED|UNAUTHENTICATED/i.test(`${apiError.status ?? ""} ${message}`);
-    if (response.status === 429) lastProblem = new Problem(429, "beyond_bot_quota");
+    if (response.status === 429) {
+      lastProblem = new Problem(429, "beyond_bot_quota");
+      keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 5 * 60_000);
+    }
     else if (keyOrSetup) lastProblem = new Problem(503, "beyond_bot_setup");
     else throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
     if (index + 1 < keys.length) {
-      console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${index + 1}/${keys.length} reason=${lastProblem.code}`);
+      console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} reason=${lastProblem.code}`);
     }
   }
   throw lastProblem ?? new Problem(503, "beyond_bot_unavailable");
@@ -2136,7 +2151,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
     const speakStartedAt = Date.now();
     const spoken = input.speak
-      ? await speak(final.reply, locale, settings, Date.now() + 6_000)
+      ? await speak(final.reply, locale, settings, Date.now() + 4_500)
       : { audio: null, voice_error: null, spoken_truncated: false };
     timing.speakMs = Date.now() - speakStartedAt;
     if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
@@ -2365,7 +2380,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
   const speakStartedAt = Date.now();
   const spoken = input.speak
-    ? await speak(final.reply, locale, settings, Date.now() + 6_000)
+    ? await speak(final.reply, locale, settings, Date.now() + 4_500)
     : { audio: null, voice_error: null, spoken_truncated: false };
   timing.speakMs = Date.now() - speakStartedAt;
   if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, input.audio ? "voice" : "speaker");

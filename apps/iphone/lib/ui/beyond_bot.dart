@@ -82,6 +82,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Timer? _silenceTimer;
   DateTime? _recordStartedAt;
   DateTime? _lastLoudAt;
+  DateTime? _lastStrongAt;
   DateTime? _speechStartedAt;
   bool _heardSpeech = false;
   int _loudFrames = 0;
@@ -89,8 +90,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // Adaptive silence threshold: ambient noise is sampled at the start of
   // each take and the speech bar rises above it, instead of one fixed
   // level that site noise crosses and quiet speech misses.
-  double _noiseFloor = 0.02;
-  double _speechThreshold = 0.06;
+  double _noiseFloor = 0.10;
+  double _speechThreshold = 0.22;
   int? _playingIndex;
   int? _listenLoadingIndex;
   Timer? _dictationTimer;
@@ -166,16 +167,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ..add(level);
         _levelHistoryNotifier.value = history;
         if (_recording && !_muted) {
-          // Root cause of auto-send never firing: the old adaptive bar
-          // (floor x 2.4, up to 0.30) learned the user's own first words
-          // during the 700ms calibration and sat above normal speech
-          // level, so _heardSpeech never became true. Now the floor only
-          // learns from clearly quiet samples, slowly, and the bar is
-          // capped low; real speech is a few sustained loud frames.
-          if (raw < _speechThreshold && raw < 0.06) {
-            _noiseFloor = _noiseFloor * 0.98 + raw * 0.02;
+          // The native level is a decibel scale (-50dB..0dB mapped to
+          // 0..1), so the old 0.05-0.16 bar sat at about -47dB: ordinary
+          // room noise crossed it every buffer, _lastLoudAt kept moving,
+          // and the 1.2s silence never accumulated (the take sat at
+          // "heard you (18.1s)" forever). Real speech RMS is roughly
+          // -30..-20dB (level 0.4-0.6); room noise is nearer -45..-38dB
+          // (0.1-0.24). The bar therefore starts at 0.22 and only adapts
+          // within 0.20-0.34, learning the floor from samples below the
+          // bar. Only clearly strong frames move the hard deadline, so
+          // light noise after speech can never postpone sending forever.
+          if (raw < _speechThreshold) {
+            _noiseFloor = _noiseFloor * 0.96 + raw * 0.04;
             _speechThreshold =
-                (_noiseFloor * 1.8 + 0.03).clamp(0.05, 0.16).toDouble();
+                (_noiseFloor + 0.12).clamp(0.20, 0.34).toDouble();
           }
           if (raw >= _speechThreshold) {
             _loudFrames++;
@@ -183,9 +188,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               if (!_heardSpeech) _speechStartedAt = DateTime.now();
               _heardSpeech = true;
               _lastLoudAt = DateTime.now();
+              if (raw >= _speechThreshold + 0.08) {
+                _lastStrongAt = DateTime.now();
+              }
             }
-          } else if (_loudFrames > 0) {
-            _loudFrames--;
+          } else {
+            _loudFrames = 0;
           }
         }
       }
@@ -790,38 +798,37 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _loudFrames = 0;
         _smoothedLevel = 0;
         _speechStartedAt = null;
-        _noiseFloor = 0.02;
-        _speechThreshold = 0.06;
+        _noiseFloor = 0.10;
+        _speechThreshold = 0.22;
+        _lastStrongAt = null;
         _recordStartedAt = DateTime.now();
         _lastLoudAt = null;
       });
       _silenceTimer?.cancel();
-      _silenceTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      _silenceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
         if (!mounted || !_voiceMode || !_recording || _loading || _muted) return;
         final now = DateTime.now();
         final started = _recordStartedAt;
         if (started == null) return;
         final elapsed = now.difference(started);
-        // Auto-send after real speech plus about 1.2s of silence. There is
-        // no on-device transcript by design, so the indicator shows that
-        // speech was heard and for how long, not what was said.
         if (_heardSpeech && _lastLoudAt != null) {
-          final speechFor = _lastLoudAt!.difference(_speechStartedAt ?? started);
-          const silenceNeeded = Duration(milliseconds: 1200);
+          // Short status only: no waited-seconds counter on screen.
+          _heardNotifier.value = t(context, 'Heard you… keep going');
           final silentFor = now.difference(_lastLoudAt!);
-          final heardSeconds =
-              (speechFor.inMilliseconds / 1000).toStringAsFixed(1);
-          _heardNotifier.value = silentFor >= const Duration(milliseconds: 600)
-              ? _s('سمعتك ($heardSeconds ثانية)، هبعت كمان لحظة لو سكت… أو دوس إيقاف',
-                  'Heard you (${heardSeconds}s), sending in a moment if you pause… or tap stop')
-              : t(context, 'Heard you… keep going');
+          final strongSilentFor = _lastStrongAt == null
+              ? silentFor
+              : now.difference(_lastStrongAt!);
+          // Send after about 0.9s below the speech bar, and in every
+          // case no later than 2.5s after the last clearly strong
+          // speech, so light background noise cannot hold the take open.
           if (elapsed >= const Duration(milliseconds: 800) &&
-              silentFor >= silenceNeeded) {
+              (silentFor >= const Duration(milliseconds: 900) ||
+                  strongSilentFor >= const Duration(milliseconds: 2500))) {
             _stopAndSendVoice();
             return;
           }
         }
-        if (elapsed >= const Duration(seconds: 60) && _heardSpeech) {
+        if (elapsed >= const Duration(seconds: 45) && _heardSpeech) {
           _stopAndSendVoice();
         }
       });
@@ -931,8 +938,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _loudFrames = 0;
         _smoothedLevel = 0;
         _speechStartedAt = null;
-        _noiseFloor = 0.02;
-        _speechThreshold = 0.06;
+        _noiseFloor = 0.10;
+        _speechThreshold = 0.22;
+        _lastStrongAt = null;
         _recordStartedAt = DateTime.now();
       });
       _dictationTimer?.cancel();
