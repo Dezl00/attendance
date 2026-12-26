@@ -105,16 +105,43 @@ import UIKit
 
   private func beginRecording() throws {
     _ = stopRecording()
+    // Playback switches the session to .playback; leaving a player or that
+    // category behind makes the input node report a zero format below.
+    finishPlayback(completed: false)
     do {
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
       try session.setActive(true, options: .notifyOthersOnDeactivation)
 
-      let input = audioEngine.inputNode
-      let inputFormat = input.outputFormat(forBus: 0)
-      guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+      // Root cause of "No microphone input format": the shared engine was
+      // stopped (and the session category had just changed, e.g. after
+      // playing a reply), so inputNode still carried a stale zero format.
+      // Reset and prepare the graph after activating the session, then
+      // read the format; retry once with a fresh session activation if
+      // the hardware format has not settled yet.
+      var resolvedFormat: AVAudioFormat?
+      for attempt in 0..<3 {
+        if attempt > 0 {
+          try? session.setActive(false, options: .notifyOthersOnDeactivation)
+          try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+          try session.setActive(true, options: .notifyOthersOnDeactivation)
+        }
+        audioEngine.reset()
+        audioEngine.prepare()
+        let input = audioEngine.inputNode
+        var candidate = input.outputFormat(forBus: 0)
+        if candidate.sampleRate <= 0 || candidate.channelCount == 0 {
+          candidate = input.inputFormat(forBus: 0)
+        }
+        if candidate.sampleRate > 0, candidate.channelCount > 0 {
+          resolvedFormat = candidate
+          break
+        }
+      }
+      guard let inputFormat = resolvedFormat else {
         throw NSError(domain: "BeyondBot", code: 2, userInfo: [NSLocalizedDescriptionKey: "No microphone input format"])
       }
+      let input = audioEngine.inputNode
 
       let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       let url = documents.appendingPathComponent("beyond-bot-voice.wav")

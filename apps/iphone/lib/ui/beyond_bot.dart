@@ -71,13 +71,30 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   int? _playingIndex;
   List<String> _suggestions = const [];
   String? _conversationId;
+  bool _showScrollDown = false;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
   String _s(String ar, String en) => _ar ? ar : en;
 
+  // Native microphone failures arrive as PlatformException, never as
+  // Failure, so they must be mapped here or the raw exception text would
+  // be shown to the user.
+  String _micError(Object error, {required bool dictation}) {
+    if (error is PlatformException && error.code == 'beyond_bot_microphone') {
+      return _s('المايك مش جاهز دلوقتي، جرّب تاني', 'The microphone is not ready right now, try again');
+    }
+    if (error is Failure && error.code == 'beyond_bot_microphone') {
+      return dictation
+          ? _s('اسمح باستخدام المايك عشان تملي رسالتك', 'Allow microphone access to dictate')
+          : _s('اسمح باستخدام المايك عشان تتكلم مع بيوند بوت', 'Allow microphone access to talk to Beyond Bot');
+    }
+    return issue(context, error);
+  }
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
       setState(() {
@@ -101,6 +118,15 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     unawaited(_channel.invokeMethod('cancelRecording').catchError((_) => null));
     unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    final show = position.maxScrollExtent - position.pixels > 240;
+    if (show != _showScrollDown && mounted) {
+      setState(() => _showScrollDown = show);
+    }
   }
 
   void _toBottom() {
@@ -327,9 +353,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         _voiceMode = false;
         _recording = false;
       });
-      notify(context, error is Failure && error.code == 'beyond_bot_microphone'
-          ? _s('اسمح باستخدام المايك عشان تتكلم مع بيوند بوت', 'Allow microphone access to talk to Beyond Bot')
-          : issue(context, error));
+      notify(context, _micError(error, dictation: false));
     }
   }
 
@@ -413,9 +437,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         _dictating = false;
         _recording = false;
       });
-      notify(context, error is Failure && error.code == 'beyond_bot_microphone'
-          ? _s('اسمح باستخدام المايك عشان تملي رسالتك', 'Allow microphone access to dictate')
-          : issue(context, error));
+      notify(context, _micError(error, dictation: true));
     }
   }
 
@@ -1063,33 +1085,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   Widget _composer() {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final scheme = Theme.of(context).colorScheme;
-    final chips = _messages.isEmpty
-        ? const <String>[]
-        : [
-            _s('مين غايب؟', 'Who is absent?'),
-            _s('ملخص الأسبوع', 'Weekly summary'),
-            _s('صدّر PDF', 'Export PDF'),
-          ];
     return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (chips.isNotEmpty)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final chip in chips)
-                  ActionChip(
-                    label: Text(chip),
-                    onPressed: _loading ? null : () => _sendText(chip),
-                    backgroundColor: dark ? const Color(0xff203651) : const Color(0xffeff6ff),
-                    side: BorderSide(color: dark ? const Color(0xff364256) : const Color(0xffbfdbfe)),
-                    labelStyle: const TextStyle(color: _blue, fontSize: 13),
-                  ),
-              ]),
-            ),
-          if (chips.isNotEmpty) const SizedBox(height: 12),
           if (_dictating) _dictationBar(dark) else Row(children: [
             Expanded(child: Container(
               height: 54,
@@ -1235,7 +1235,46 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
         bottom: false,
         child: Column(children: [
           _header(chat: _messages.isNotEmpty),
-          Expanded(child: _messages.isEmpty ? _welcome() : _chat()),
+          Expanded(
+            child: Stack(children: [
+              Positioned.fill(child: _messages.isEmpty ? _welcome() : _chat()),
+              if (_messages.isNotEmpty)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 12,
+                  child: Center(
+                    child: AnimatedScale(
+                      scale: _showScrollDown ? 1 : 0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOut,
+                      child: AnimatedOpacity(
+                        opacity: _showScrollDown ? 1 : 0,
+                        duration: const Duration(milliseconds: 180),
+                        child: IgnorePointer(
+                          ignoring: !_showScrollDown,
+                          child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: FilledButton(
+                              onPressed: _toBottom,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: _blue,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: EdgeInsets.zero,
+                                shape: const CircleBorder(),
+                              ),
+                              child: const Icon(Icons.arrow_downward_rounded, size: 22),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ]),
+          ),
           _composer(),
         ]),
       ),
