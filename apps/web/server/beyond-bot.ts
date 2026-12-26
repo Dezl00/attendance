@@ -734,6 +734,14 @@ function detectTextFilter(message: string): ListFilter | null {
   // total-count questions answered by the count symbols, never a
   // department filter: «الشركة» is not a department. A department filter
   // needs the explicit word قسم/department before the name.
+  // «موظفي المكتب» / «أسماء موظفين في المكتب» names a department without
+  // the word قسم; it once depended on the model and failed with it.
+  if (/(موظف|أسماء|اسماء|مين|كام|كم|عدد|اعرض|استعراض|هات|جيب|وريني)/.test(message)
+    && /(المكتب|\boffice\b)/i.test(message)
+    && !/(مشروع|project)/i.test(message)) {
+    return { textField: "department", textQuery: "المكتب",
+      labelAr: "اللي في قسم «المكتب»", labelEn: 'Those in department "office"' };
+  }
   const dept = message.match(/(?:قسم|department)\s+([^؟?]+)/i);
   if (dept) {
     const query = cleanTextQuery(dept[1]);
@@ -743,6 +751,15 @@ function detectTextFilter(message: string): ListFilter | null {
     if (/^(ال)?(سيارات|عربيات|vehicles|cars)(\s|$)/i.test(query.trim())) return null;
     if (query) return { textField: "department", textQuery: query,
       labelAr: `اللي في قسم «${query}»`, labelEn: `Those in department "${query}"` };
+  }
+  const employeesOf = message.match(/(?:موظفين|موظفي|الموظفين)\s+(?:في\s+)?(?:قسم\s+)?([^؟?]+)/i);
+  if (employeesOf) {
+    const query = cleanTextQuery(employeesOf[1]);
+    const excluded = /^(الشركة|شركة|النظام|نظام|مشروع|المشروع|كلهم|الكل|عندنا|نشطين|النشطين|متأخرين|المتأخرين|غائبين|الغائبين|حاضرين|الحاضرين|company|system|project|active|late|absent|present)(\s|$)/i;
+    if (query && !excluded.test(query)) {
+      return { textField: "department", textQuery: query,
+        labelAr: `اللي في قسم «${query}»`, labelEn: `Those in department "${query}"` };
+    }
   }
   if (/(جنسيات|nationalities)/i.test(message)) return null;
   if (/(كام|كم|عدد|مين|how many|who)/i.test(message)) {
@@ -964,7 +981,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   const hasMore = to < labels.length;
   // Count questions («كام/كم/عدد») get the number only, never a name
   // list; names come only when asked («مين/اذكرهم/قائمة»).
-  const wantsNames = /(مين|من اللي|اذكر|أسماء|اسماء|أسمائهم|اسمائهم|قائمة|كمل|الباقي|اعرضهم|هاتهم|who|list|names|continue|more)/i.test(message);
+  const wantsNames = /(مين|من اللي|اذكر|أسماء|اسماء|أسمائهم|اسمائهم|قائمة|كمل|الباقي|اعرضهم|استعراض|اعرض|عرض|هاتهم|هات|جيب|وريني|who|list|names|continue|more)/i.test(message);
   const countOnly = filter.textField
     ? !wantsNames
     : /(كام|كم|عدد|how many|count)/i.test(message) && !wantsNames;
@@ -996,6 +1013,25 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
     lastLabel: batch[batch.length - 1] ?? "",
     total: labels.length,
   };
+}
+
+// List filters (department incl. «موظفي المكتب», nationality, job title,
+// boolean property, status) answer deterministically BEFORE any Gemini
+// round, like group counts and project employees: they once waited for
+// the model to call the employees operation first, so a Gemini outage
+// turned a pure data question into «لم تُرسل». Report/PDF requests keep
+// their own path and are never hijacked here.
+async function fetchDeterministicListFilter(execute: BotExecute, message: string,
+  history: Array<{ role: string; text: string }>, locale: string) {
+  if (/(تقرير|pdf)/i.test(message)) return null;
+  const filter = detectListFilter(message, history);
+  if (!filter || filter.unknown) return null;
+  const op: Operation = { method: "GET", path: "employees", query: { page: "1" }, body: {}, summary: "" };
+  const first = await executeJson(execute, op).catch(() => null);
+  if (!first?.ok) return null;
+  const result = await fetchFilteredList(execute, op, first.data, filter, message, history, locale)
+    .catch(() => null);
+  return result ? { reply: result.reply } : null;
 }
 
 // Employee attendance reports must list EVERY day, never a summary:
@@ -1559,8 +1595,13 @@ function payloadForModel(model: string, payload: unknown): unknown {
 
 // Shared key health in the DB (migration 043), keyed by SHA-256 fingerprint
 // per key+scope, so every server instance agrees: a 401/403 key cools for
-// 6h in the auth scope, a 429 for 1h in its scope, timeout/5xx for 5
-// minutes. A cooled key is NOT retried while a healthy key exists, and if
+// 6h in the auth scope and a 429 for 1h in its scope. Timeout/5xx does NOT
+// cool the key: a 503 is model demand, not a key fault, and cooling the
+// only working key for 5 minutes (the other keys being dead) made every
+// following request fail fast as «لم تُرسل» without even trying, including
+// the fallback model on the same key. Rotation within the request still
+// moves to the next key; the next request may retry this one. A cooled key
+// is NOT retried while a healthy key exists, and if
 // every key is cooled the request fails fast instead of re-trying a dead
 // key on every request. In-memory maps remain only as a fallback when the
 // health table is unreachable. Logs carry key position/fingerprint prefix,
@@ -1569,7 +1610,6 @@ const keyCooldownUntil = new Map<string, number>();
 const lastGoodKeyIndex: Record<string, number> = { text: -1, tts: -1, live: -1 };
 const KEY_COOLDOWN_AUTH_MS = 6 * 60 * 60_000;
 const KEY_COOLDOWN_QUOTA_MS = 60 * 60_000;
-const KEY_COOLDOWN_TRANSIENT_MS = 5 * 60_000;
 const keyFingerprint = (key: string): string =>
   createHash("sha256").update(key).digest("hex");
 
@@ -1580,9 +1620,12 @@ async function loadKeyHealth(keys: string[]): Promise<KeyHealth> {
     const db = await store();
     const fps = keys.map(keyFingerprint);
     const rows = (await db.query(
-      `SELECT key_fingerprint,scope,cooldown_until FROM beyond_bot_key_health
+      `SELECT key_fingerprint,scope,cooldown_until,last_error FROM beyond_bot_key_health
        WHERE key_fingerprint=ANY($1::text[]) AND cooldown_until>now()`, [fps])).rows;
     for (const row of rows) {
+      // Legacy transient/network cooldown rows (pre-fix) must not keep
+      // locking the only working key after this deploy.
+      if (row.last_error === "transient" || row.last_error === "network") continue;
       const index = fps.indexOf(String(row.key_fingerprint));
       if (index < 0) continue;
       const until = new Date(row.cooldown_until).getTime();
@@ -1703,8 +1746,6 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
     } catch (error) {
       console.error(`[beyond-bot] gemini network failure model=${model} key=${index + 1}/${allKeys.length} error=${error instanceof Error ? error.name : "unknown"}`);
       lastProblem = new Problem(503, "beyond_bot_unavailable");
-      keyCooldownUntil.set(`${scope}:${index}`, Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
-      void recordKeyHealth(key, scope, KEY_COOLDOWN_TRANSIENT_MS, 0, "network");
       void recordGeminiUsage({ kind: scope, scope, model, key, ok: false, status: 0, durationMs: Date.now() - callStarted });
       continue;
     }
@@ -1743,9 +1784,8 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       keyCooldownUntil.set(`auth:${index}`, Date.now() + KEY_COOLDOWN_AUTH_MS);
       void recordKeyHealth(key, "auth", KEY_COOLDOWN_AUTH_MS, response.status, "auth_rejected");
     } else if (response.status >= 500) {
+      // No cooldown: see the key-health note above.
       lastProblem = new Problem(503, "beyond_bot_unavailable");
-      keyCooldownUntil.set(`${scope}:${index}`, Date.now() + KEY_COOLDOWN_TRANSIENT_MS);
-      void recordKeyHealth(key, scope, KEY_COOLDOWN_TRANSIENT_MS, response.status, "transient");
     } else if (response.status === 400) {
       // Model-specific bad request: surface as 400 so the caller can try
       // the fallback model once instead of dying as generic unavailable.
@@ -3862,7 +3902,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
         ?? await fetchAttendanceState(execute, question, [], locale).catch(() => null)
         ?? await fetchPendingRequests(execute, question, locale).catch(() => null)
         ?? await fetchVehicleFollowUp(execute, question, [], locale).catch(() => null)
-        ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null);
+        ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null)
+        ?? await fetchDeterministicListFilter(execute, question, [], locale).catch(() => null);
       return { tool_result: answer ? { reply: answer.reply } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "company_operation") {
@@ -3893,6 +3934,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
           ?? await fetchPendingRequests(execute, question, locale).catch(() => null)
           ?? await fetchVehicleFollowUp(execute, question, [], locale).catch(() => null)
           ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null)
+          ?? await fetchDeterministicListFilter(execute, question, [], locale).catch(() => null)
         : null;
       if (deterministic) {
         return { tool_result: { ok: true, reply: deterministic.reply, guidance: "Speak this reply exactly and completely." }, confirmation: null, audio: null, transcript: null };
@@ -4150,6 +4192,7 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       ?? await fetchPendingRequests(execute, message, locale).catch(() => null)
       ?? await fetchVehicleFollowUp(execute, message, historyItems, locale).catch(() => null)
       ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
+      ?? await fetchDeterministicListFilter(execute, message, historyItems, locale).catch(() => null)
     : null;
   if (vehicleFollowUp) {
     const evidence = [{ source: "deterministic", day: riyadhDay() }];
@@ -4269,7 +4312,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
         ?? await fetchAttendanceState(execute, transcript, historyItems, locale).catch(() => null)
         ?? await fetchPendingRequests(execute, transcript, locale).catch(() => null)
         ?? await fetchVehicleFollowUp(execute, transcript, historyItems, locale).catch(() => null)
-        ?? await fetchComplaintsAnswer(execute, transcript, locale).catch(() => null);
+        ?? await fetchComplaintsAnswer(execute, transcript, locale).catch(() => null)
+        ?? await fetchDeterministicListFilter(execute, transcript, historyItems, locale).catch(() => null);
       if (spokenFollowUp) {
         final = { reply: spokenFollowUp.reply, confirmation: null, pdf: null,
           evidence: [{ source: "deterministic", day: riyadhDay() }] };
