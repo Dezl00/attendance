@@ -3063,33 +3063,44 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           else
             Container(
               height: 62,
-              padding: const EdgeInsets.all(6),
+              // 5 + 52 button + 5 = 62: the row is exactly button-height
+              // so the field centers on the same axis as the button.
+              padding: const EdgeInsets.all(5),
               decoration: BoxDecoration(
                 border: Border.all(color: _refBorder(context)),
                 borderRadius: BorderRadius.circular(34),
               ),
-              child: Row(children: [
+              child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
                 Expanded(
-                    child: TextField(
+                    child: SizedBox(
+                  height: 52,
+                  child: TextField(
                   controller: _input,
                   focusNode: _inputFocus,
                   minLines: 1,
                   maxLines: 1,
+                  // Hint and typed text sit exactly on the composer's
+                  // vertical center (Arabic leading pushed them up).
+                  textAlignVertical: TextAlignVertical.center,
                   textInputAction: TextInputAction.send,
                   onSubmitted: _sendText,
-                  style: TextStyle(fontSize: 15, color: _refText(context)),
+                  style: TextStyle(
+                      fontSize: 15, height: 1, color: _refText(context)),
                   decoration: InputDecoration(
                     hintText: _messages.isEmpty
                         ? t(context, 'Type your question...')
                         : t(context, 'Type your message...'),
-                    hintStyle:
-                        TextStyle(fontSize: 15, color: _refSub(context)),
+                    hintStyle: TextStyle(
+                        fontSize: 15, height: 1, color: _refSub(context)),
+                    isDense: true,
                     filled: false,
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
-                    contentPadding:
-                        const EdgeInsets.symmetric(horizontal: 14),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 0),
                     suffixIcon: IconButton(
                       style: IconButton.styleFrom(
                           minimumSize: const Size(44, 44)),
@@ -3098,6 +3109,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       icon: Icon(Icons.mic_none_rounded,
                           size: 21, color: _refSub(context)),
                     ),
+                  ),
                   ),
                 )),
                 ValueListenableBuilder<TextEditingValue>(
