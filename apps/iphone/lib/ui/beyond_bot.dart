@@ -99,6 +99,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   String? _lastReplyAudio;
   List<String> _suggestions = const [];
   String? _conversationId;
+  Map<String, dynamic>? _lastConversation;
   bool _showScrollDown = false;
   _BotMessage? _quote;
   // Session cache of spoken replies keyed by text, so listening to the same
@@ -144,6 +145,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     unawaited(_refreshSettings());
+    unawaited(_loadLastConversation());
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
       if (event['interrupted'] == true) {
@@ -359,6 +361,100 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _applyUsage(data['usage']);
       if (mounted) setState(() {});
     } catch (_) {}
+  }
+
+  // Every entry opens a fresh chat; the last-conversation bar is only
+  // an offer to resume, loaded in the background so entry never waits.
+  Future<void> _loadLastConversation() async {
+    try {
+      final data = await _call({'kind': 'last_conversation'});
+      final last = data['last_conversation'];
+      if (!mounted) return;
+      setState(() => _lastConversation =
+          last is Map ? Map<String, dynamic>.from(last) : null);
+    } catch (_) {}
+  }
+
+  bool get _showLastBar =>
+      _messages.isEmpty && _conversationId == null && _lastConversation != null;
+
+  Widget _lastConversationBar() {
+    final last = _lastConversation!;
+    final title = last['title']?.toString() ?? '';
+    final when = _historyTime(last['updated_at']?.toString() ?? '');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: OutlinedButton(
+        onPressed: _loading
+            ? null
+            : () {
+                final id = last['id']?.toString();
+                if (id != null) _loadConversation(id);
+              },
+        style: OutlinedButton.styleFrom(
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        ),
+        child: Row(children: [
+          const Icon(Icons.history_rounded, color: _blue, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t(context, 'Last conversation'),
+                      style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _mutedFor(context))),
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Theme.of(context).colorScheme.onSurface)),
+                  if (when.isNotEmpty)
+                    Text(when,
+                        style: TextStyle(
+                            fontSize: 12, color: _mutedFor(context))),
+                ]),
+          ),
+          Icon(_ar ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+              color: _mutedFor(context)),
+        ]),
+      ),
+    );
+  }
+
+  // Quick counts are answered by the server from SQL with no Gemini
+  // call; the reply still lands in a saved conversation like any chat.
+  Future<void> _quickCount(String quick, String label) async {
+    if (_loading) return;
+    final mine = _BotMessage(mine: true, text: label);
+    setState(() {
+      _messages.add(mine);
+      _loading = true;
+    });
+    _toBottom();
+    try {
+      final data = await _call({
+        'kind': 'quick_count',
+        'quick': quick,
+        if (_conversationId != null) 'conversation_id': _conversationId,
+      });
+      if (!mounted) return;
+      mine.id = data['user_message_id']?.toString();
+      _markSuccess();
+      _addReply(_fromResponse(data));
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loading = false);
+      _toBottom();
+    }
   }
 
   String _voiceKey(String text) => '$_dialect/$_voice/$text';
@@ -1819,6 +1915,22 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         const SizedBox(height: 10),
         Text(t(context, 'Ask about attendance, projects, or company vehicles, by text or voice.'),
             style: TextStyle(fontSize: 15, height: 1.7, color: muted)),
+        const SizedBox(height: 20),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final quick in [
+            ('employees', t(context, 'Employee count')),
+            ('active', t(context, 'Active employees')),
+            ('projects', t(context, 'Project count')),
+          ])
+            OutlinedButton(
+              onPressed: _loading ? null : () => _quickCount(quick.$1, quick.$2),
+              style: OutlinedButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(999)),
+              ),
+              child: Text(quick.$2, style: const TextStyle(fontSize: 14)),
+            ),
+        ]),
         const SizedBox(height: 28),
         Text(t(context, 'Quick suggestions'),
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: muted)),
@@ -2337,6 +2449,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         bottom: false,
         child: Column(children: [
           _header(chat: _messages.isNotEmpty),
+          if (_showLastBar) _lastConversationBar(),
           Expanded(
             child: Stack(children: [
               Positioned.fill(child: _messages.isEmpty ? _welcome() : _chat()),
