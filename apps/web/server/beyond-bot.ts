@@ -20,7 +20,7 @@ type Operation = {
 };
 
 const inputSchema = z.object({
-  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings"]),
+  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings", "last_conversation", "quick_count"]),
   locale: z.enum(["ar", "en"]).default("ar"),
   message: z.string().trim().max(4000).optional(),
   audio: z.object({
@@ -48,6 +48,7 @@ const inputSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
   before_message_id: z.uuid().optional(),
   pinned: z.boolean().optional(),
+  quick: z.enum(["employees", "active", "projects"]).optional(),
 });
 
 const UUID = "[0-9a-fA-F-]{36}";
@@ -931,6 +932,7 @@ Boolean and permission fields (active, attendance_enabled, mobile_attendance, ac
 For a write, propose the smallest complete operation. The server shows a confirmation card; do not claim it was executed.
 Never request or reveal passwords, tokens, API keys, bank/identity/passport numbers. Sensitive values returned to you are masked; keep them masked.
 Use Latin digits only. Times in replies use 12-hour format with صباحاً/مساءً in Arabic or AM/PM in English.
+${countTokenPrompt()}
 ${catalog}${olderOmitted ? "\nOlder messages in this conversation were omitted for length; if the user refers to something not shown, ask them to restate it." : ""}`;
 }
 
@@ -1240,6 +1242,69 @@ function arrayLengths(value: unknown, depth = 0): number[] {
     return Object.values(value as Record<string, unknown>).flatMap(item => arrayLengths(item, depth + 1));
   }
   return [];
+}
+
+
+// Core counts are never written by the model and never sent in the
+// prompt: the prompt carries only token names and meanings, the model
+// puts a token like {active_employees} in its reply, and the server
+// computes the value by SQL at reply time and substitutes it. One
+// Gemini call can therefore answer a core-count question. A token
+// whose value cannot be computed becomes «غير متاح» (never zero);
+// a real zero stays zero.
+const COUNT_TOKEN_MEANINGS: Record<string, string> = {
+  total_employees: "employees (role=employee, not deleted), active or not",
+  active_employees: "active employees (role=employee, active=true, not deleted)",
+  inactive_employees: "inactive employees (role=employee, active=false, not deleted)",
+  admin_count: "admins (role=admin, not deleted), counted separately from employees and the owner",
+  owner_count: "owners (role=owner, not deleted), counted separately",
+  total_accounts: "all accounts (every role, not deleted)",
+  mobile_attendance_count: "employees allowed to check in from anywhere (mobile_attendance=true, not deleted)",
+  total_projects: "projects (not deleted), active or not",
+  active_projects: "active projects (active=true, not deleted)",
+  departments_count: "distinct non-empty department text values on employees; there is no departments table, department is a free-text field on the employee",
+};
+async function coreCounts(db: any): Promise<Record<string, number> | null> {
+  try {
+    const row = await one(db, `SELECT
+      count(*) FILTER (WHERE role='employee')::int AS total_employees,
+      count(*) FILTER (WHERE role='employee' AND active)::int AS active_employees,
+      count(*) FILTER (WHERE role='employee' AND NOT active)::int AS inactive_employees,
+      count(*) FILTER (WHERE role='admin')::int AS admin_count,
+      count(*) FILTER (WHERE role='owner')::int AS owner_count,
+      count(*)::int AS total_accounts,
+      count(*) FILTER (WHERE role='employee' AND mobile_attendance)::int AS mobile_attendance_count,
+      (SELECT count(*)::int FROM projects WHERE deleted_at IS NULL) AS total_projects,
+      (SELECT count(*)::int FROM projects WHERE deleted_at IS NULL AND active) AS active_projects,
+      count(DISTINCT NULLIF(btrim(department),'')) FILTER (WHERE role='employee')::int AS departments_count
+      FROM users WHERE deleted_at IS NULL`, []);
+    if (!row) return null;
+    const out: Record<string, number> = {};
+    for (const key of Object.keys(COUNT_TOKEN_MEANINGS)) {
+      const value = Number(row[key]);
+      if (Number.isFinite(value)) out[key] = value;
+    }
+    return out;
+  } catch { return null; }
+}
+const COUNT_TOKEN_RE = /\{([a-z_]+)\}/g;
+async function resolveCountTokens(reply: string, db: any, locale: string): Promise<{ text: string; values: Record<string, number> }> {
+  const names = [...reply.matchAll(COUNT_TOKEN_RE)].map(match => match[1]);
+  if (!names.length) return { text: reply, values: {} };
+  const counts = await coreCounts(db);
+  const values: Record<string, number> = {};
+  const unavailable = locale === "ar" ? "غير متاح" : "unavailable";
+  const text = reply.replace(COUNT_TOKEN_RE, (_whole, name: string) => {
+    const value = counts?.[name];
+    if (typeof value !== "number") return unavailable;
+    values[name] = value;
+    return String(value);
+  });
+  return { text, values };
+}
+function countTokenPrompt(): string {
+  const lines = Object.entries(COUNT_TOKEN_MEANINGS).map(([name, meaning]) => `{${name}} = ${meaning}`).join("; ");
+  return `Core counts: never write these numbers yourself and never fetch a list just to count them. Put the token in your finish_answer reply and the server substitutes the real SQL value at reply time: ${lines}. If the question only needs core counts, call finish_answer immediately in the first turn with the tokens (no company_operation). «Active employee» means role=employee, active=true, not deleted; admins and the owner are counted separately, never inside the employee count. Departments have no table: department is free text on the employee, so never invent a department list or hierarchy; {departments_count} is only the count of distinct non-empty department values. If information is missing or the question is ambiguous, say so or ask_clarification; never guess.`;
 }
 
 // A reply number is grounded when it appears in the tool evidence or the
@@ -1583,6 +1648,61 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     return { deleted: true, conversation_id: input.conversation_id, audio: null, transcript: null };
   }
 
+
+  if (input.kind === "last_conversation") {
+    const db = await store();
+    await pruneOldConversations(db, a);
+    const row = await one(db,
+      `SELECT c.id,c.title,c.updated_at,
+              (SELECT count(*)::int FROM beyond_bot_messages m WHERE m.conversation_id=c.id) AS message_count
+       FROM beyond_bot_conversations c
+       WHERE c.actor=$1 AND EXISTS (SELECT 1 FROM beyond_bot_messages m WHERE m.conversation_id=c.id)
+       ORDER BY c.updated_at DESC LIMIT 1`, [a.id]);
+    return { last_conversation: row ?? null, suggestions, audio: null, transcript: null };
+  }
+  if (input.kind === "quick_count") {
+    // Quick buttons answer from SQL directly, with no Gemini call at
+    // all (rounds=0, gemini_ms=0 in the timing log).
+    requireThat(input.quick, 422, "invalid_fields");
+    const startedAt = Date.now();
+    const db = await store();
+    await pruneOldConversations(db, a);
+    const counts = await coreCounts(db);
+    const label = input.quick === "employees"
+      ? (locale === "ar" ? "عدد الموظفين" : "Employee count")
+      : input.quick === "active"
+        ? (locale === "ar" ? "الموظفين النشطين" : "Active employees")
+        : (locale === "ar" ? "عدد المشاريع" : "Project count");
+    const unavailable = locale === "ar" ? "غير متاح في الوقت الحالي." : "Unavailable right now.";
+    let reply = unavailable;
+    if (counts) {
+      reply = input.quick === "employees"
+        ? (locale === "ar"
+          ? `عدد الموظفين ${counts.total_employees}، منهم النشطين ${counts.active_employees}. الأدمن ${counts.admin_count} والمالك ${counts.owner_count} محسوبين لوحدهم، وإجمالي الحسابات ${counts.total_accounts}.`
+          : `Employees: ${counts.total_employees}, of whom ${counts.active_employees} are active. Admins (${counts.admin_count}) and the owner (${counts.owner_count}) are counted separately; total accounts: ${counts.total_accounts}.`)
+        : input.quick === "active"
+          ? (locale === "ar"
+            ? `الموظفين النشطين ${counts.active_employees} من أصل ${counts.total_employees} موظف.`
+            : `Active employees: ${counts.active_employees} of ${counts.total_employees}.`)
+          : (locale === "ar"
+            ? `عدد المشاريع ${counts.total_projects}، منهم النشطة ${counts.active_projects}.`
+            : `Projects: ${counts.total_projects}, of which ${counts.active_projects} are active.`);
+    }
+    let conversationId = input.conversation_id;
+    if (conversationId) {
+      await ownedConversation(db, a, conversationId);
+    } else {
+      conversationId = randomUUID();
+      await db.query("INSERT INTO beyond_bot_conversations(id,actor,title) VALUES($1,$2,$3)",
+        [conversationId, a.id, label.slice(0, 80)]);
+    }
+    const userMessageId = await saveBotMessage(db, conversationId, "user", { text: label });
+    const final = { reply, confirmation: null, pdf: null };
+    const replyMessageId = await saveBotMessage(db, conversationId, "model", final);
+    console.info(`[beyond-bot] timing kind=quick_count total_ms=${Date.now() - startedAt} gemini_ms=0 rounds=0`);
+    return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: null, voice_error: null, spoken_truncated: false, model_fallback: false, transcript: null, usage: await usageToday(db, a) };
+  }
+
   if (input.kind === "settings") {
     const db = await store();
     return { settings: await loadBotSettings(db, a), suggestions, usage: await usageToday(db, a), audio: null, transcript: null };
@@ -1864,14 +1984,15 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
             [], pendingFilter, message, historyItems, locale).catch(() => null);
           if (filtered) { fullListReply = filtered.reply; fullListLastLabel = filtered.lastLabel; }
         }
-        let reply = humanizeReply(String(args.reply ?? "").slice(0, fullListReply ? 12000 : 3000), locale);
+        const resolved = await resolveCountTokens(String(args.reply ?? ""), db, locale);
+        let reply = humanizeReply(resolved.text.slice(0, fullListReply ? 12000 : 3000), locale);
         if (fullListReply && detectListFilter(message)) {
           // Filter answers are computed on the server; the model's own
           // wording must never replace the matched count and names.
           reply = fullListReply;
         } else if (fullListReply && (!fullListLastLabel || !reply.includes(fullListLastLabel))) {
           reply = fullListReply;
-        } else if (!reply.trim() || !grounded(reply, readResults, message)) {
+        } else if (!reply.trim() || !grounded(reply, [...readResults, { op: { method: "GET", path: "core_counts", query: {}, body: {}, summary: "" }, data: resolved.values }], message)) {
           reply = fullListReply ?? summarizeResults(readResults, locale);
         }
         final = { reply, confirmation: null, pdf: null };
