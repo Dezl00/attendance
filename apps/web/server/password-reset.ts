@@ -49,16 +49,26 @@ function phoneDigitVariants(phone: string): string[] {
   return [...variants];
 }
 
-const ipOf = (r: Request) =>
-  process.env.TRUST_PROXY === "1"
-    ? (r.headers.get("x-real-ip") ?? r.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim().slice(0, 70)
-    : "";
+// On Vercel the platform sets x-vercel-forwarded-for/x-real-ip itself, so
+// they are trustworthy there without any env opt-in. The old code required
+// TRUST_PROXY=1, which was never set, so ip was always "" and the per-IP
+// limit below never ran at all. TRUST_PROXY=0 still disables it explicitly
+// for a self-hosted deployment behind an untrusted proxy.
+const ipOf = (r: Request) => {
+  if (process.env.TRUST_PROXY === "0") return "";
+  const raw = r.headers.get("x-vercel-forwarded-for")
+    ?? r.headers.get("x-real-ip")
+    ?? r.headers.get("x-forwarded-for")?.split(",")[0]
+    ?? "";
+  const ip = raw.trim().slice(0, 70);
+  return /^[0-9a-fA-F.:]+$/.test(ip) ? ip : "";
+};
 
-async function rateLimit(key: string, max: number) {
+async function rateLimit(key: string, max: number, windowMinutes = 15) {
   const db = await store();
   const limit = await one(db, `INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
-    attempts=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN 1 ELSE login_limits.attempts+1 END,
-    since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END RETURNING attempts`, [key]);
+    attempts=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN 1 ELSE login_limits.attempts+1 END,
+    since=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN now() ELSE login_limits.since END RETURNING attempts`, [key, String(windowMinutes)]);
   requireThat(limit.attempts <= max, 429, "rate_limited");
 }
 
@@ -206,8 +216,22 @@ export async function requestPasswordReset(req: Request, input: z.infer<typeof r
   const ip = ipOf(req);
   const user = await findUser(input.phone);
   requireThat(user, 404, "user_not_found");
-  await rateLimit("reset:phone:" + digest(input.phone), 3);
-  if (ip) await rateLimit("reset:ip:" + digest(ip), 20);
+  // Strict send limits. The old cap was only 3 per 15 minutes with no
+  // daily ceiling and a per-IP cap that never ran (see ipOf), so anyone
+  // who knew a registered number could text it 3 codes every quarter
+  // hour all day: 20+ codes in a day without the owner asking once.
+  // Now: one send per minute per account (the app resend cooldown is
+  // already 60s), 3 per hour and 5 per day per account, 10 per hour and
+  // 20 per day per IP, and a global daily ceiling against SMS bombing
+  // many numbers. Keyed by account id, not phone spelling.
+  await rateLimit("reset-send-cooldown:user:" + user.id, 1, 1);
+  await rateLimit("reset-send-hour:user:" + user.id, 3, 60);
+  await rateLimit("reset-send-day:user:" + user.id, 5, 24 * 60);
+  if (ip) {
+    await rateLimit("reset-send-hour:ip:" + digest(ip), 10, 60);
+    await rateLimit("reset-send-day:ip:" + digest(ip), 20, 24 * 60);
+  }
+  await rateLimit("reset-send-day:global", 200, 24 * 60);
   const started = await tawked("/verify/start",
     { to: input.phone, lang: input.locale === "en" ? "en" : "ar" }, input.phone);
   const verificationId = typeof started?.id === "string" ? started.id : null;
@@ -218,6 +242,7 @@ export async function requestPasswordReset(req: Request, input: z.infer<typeof r
      VALUES($1,$2,$3,now()+($4||' minutes')::interval)`,
     [randomUUID(), user.id, verificationId, String(RESET_TTL_MINUTES)]);
   await audit(db, user.id, "password_reset_requested", user.id, { ip });
+  console.info("[password-reset] code sent ip_hash=" + (ip ? digest(ip).slice(0, 12) : "none"));
   return { ok: true };
 }
 
