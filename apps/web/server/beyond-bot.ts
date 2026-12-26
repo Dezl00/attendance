@@ -780,7 +780,7 @@ async function ownedConversation(db: any, a: Auth, id: string) {
 const CONVERSATION_RETENTION_DAYS = 90;
 async function pruneOldConversations(db: any, a: Auth): Promise<void> {
   try {
-    await db.transaction(async tx => {
+    await db.transaction(async (tx: any) => {
       const stale = (await tx.query(
         `SELECT m.confirmation->>'id' AS action_id FROM beyond_bot_messages m
          JOIN beyond_bot_conversations c ON c.id=m.conversation_id

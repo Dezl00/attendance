@@ -185,7 +185,7 @@ export async function verifyPasswordReset(req: Request, input: z.infer<typeof re
 export async function confirmPasswordReset(req: Request, input: z.infer<typeof resetConfirmSchema>) {
   const ip = ipOf(req);
   const db = await store();
-  let reset: { id: string; user_id: string } | undefined;
+  let reset: any;
   if (input.reset_token) {
     reset = await one(db,
       `SELECT r.id, r.user_id FROM password_resets r
