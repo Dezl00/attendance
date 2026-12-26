@@ -388,8 +388,64 @@ const STATUS_FILTERS: Array<{ re: RegExp; values: string[]; labelAr: string; lab
   { re: /(مفتوح|open)/i, values: ["open"], labelAr: "المفتوحين", labelEn: "Those open" },
   { re: /(مغلق|مقفول|closed)/i, values: ["closed"], labelAr: "المغلقين", labelEn: "Those closed" },
 ];
-type ListFilter = { field?: string; desired?: boolean; values?: string[]; labelAr: string; labelEn: string };
-function detectListFilter(message: string): ListFilter | null {
+type ListFilter = { field?: string; desired?: boolean; values?: string[]; textField?: "department" | "job_title"; textQuery?: string; labelAr: string; labelEn: string };
+// Department and job title are free text: «السعودة» must match a stored
+// «سعودة», and ة/ه, ى/ي, hamza and spacing variants must not hide people.
+// The model once searched the raw text, found nobody, and only found the
+// employees after being given their names. Text filters therefore run
+// deterministically over every employee with Arabic normalization.
+function normalizeArabicText(text: string): string {
+  return text.toLowerCase().replace(/[ً-ٰٟـ]/g, "")
+    .replace(/[إأآٱ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي")
+    .replace(/ؤ/g, "و").replace(/ئ/g, "ي").replace(/ء/g, "")
+    .replace(/[؟?!.,،:؛"«»()\[\]{}_/\\|-]/g, " ")
+    .split(/\s+/).filter(Boolean)
+    .map(token => token.length > 4 && token.startsWith("ال") ? token.slice(2) : token)
+    .join(" ").trim();
+}
+function arabicTextMatches(value: unknown, query: string): boolean {
+  const hay = normalizeArabicText(String(value ?? ""));
+  const needle = normalizeArabicText(query);
+  if (!hay || !needle) return false;
+  if (hay === needle || hay.includes(needle) || needle.includes(hay)) return true;
+  const hayTokens = hay.split(" ");
+  return needle.split(" ").every(token =>
+    hayTokens.some(hayToken => hayToken === token || hayToken.startsWith(token) || token.startsWith(hayToken)));
+}
+const TEXT_FILTER_STOP = new Set(("كام كم عدد مين من اللي فيهم موجود موجودين موظف موظفين الموظفين الذين عنده عندهم ليهم فيه فيها ده دي هذا هذه لو سمحت يا بوت بيوند " +
+  "how many count who list employees in the of department job title").split(/\s+/));
+function cleanTextQuery(raw: string): string {
+  const tokens = raw.replace(/[؟?!.,،:؛"«»()]/g, " ").split(/\s+/).filter(Boolean)
+    .filter(token => !TEXT_FILTER_STOP.has(token) && !TEXT_FILTER_STOP.has(normalizeArabicText(token)));
+  return tokens.slice(0, 4).join(" ").trim();
+}
+function detectTextFilter(message: string): ListFilter | null {
+  const dept = message.match(/(?:قسم|department)\s+([^؟?]+)/i)
+    ?? message.match(/(?:مين|من|كام|كم|عدد)[^؟?]*?(?:في|ب)\s+([^؟?]+)/i);
+  if (dept) {
+    const query = cleanTextQuery(dept[1]);
+    if (query) return { textField: "department", textQuery: query,
+      labelAr: `اللي في قسم «${query}»`, labelEn: `Those in department "${query}"` };
+  }
+  const job = message.match(/(?:وظيفته|وظيفتها|وظيفتهم|وظيفة|وظيفه|مسمى|مسمي|شغلانة|job title|job)\s+([^؟?]+)/i);
+  if (job) {
+    const query = cleanTextQuery(job[1]);
+    if (query) return { textField: "job_title", textQuery: query,
+      labelAr: `اللي وظيفتهم «${query}»`, labelEn: `Those with job title "${query}"` };
+  }
+  return null;
+}
+function detectListFilter(message: string, history: Array<{ role: string; text: string }> = []): ListFilter | null {
+  const textFilter = detectTextFilter(message);
+  if (textFilter) return textFilter;
+  // A bare department name («السعودة») right after department talk is a
+  // department question, not a name search.
+  const bare = cleanTextQuery(message);
+  if (bare && bare.split(" ").length <= 3
+    && history.slice(-4).some(item => /(قسم|أقسام|department)/i.test(item.text))) {
+    return { textField: "department", textQuery: bare,
+      labelAr: `اللي في قسم «${bare}»`, labelEn: `Those in department "${bare}"` };
+  }
   // Count phrasings count too: «كام واحد ليه صلاحية الحضور من اي مكان»
   // slipped past a gate that only knew «مين/اللي ليهم», so no filter ran
   // and the fallback summarized the unfiltered first page three times.
@@ -425,7 +481,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   // chose (a single employee, view=options which omits every boolean, a
   // narrowed search), fetch the plain employees list view from page 1 so
   // the field is present and every employee is scanned, never a sample.
-  if (filter.field) {
+  if (filter.field || filter.textField) {
     query = { view: "list", page: "1" };
     const listOp: Operation = { method: "GET", path: "employees", query, body: {}, summary: op.summary };
     const refetched = await executeJson(execute, listOp).catch(() => null);
@@ -433,7 +489,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
     if (refetchedRows) { rows = refetchedRows; op = listOp; }
   }
   if (!rows) return null;
-  if (filter.field && !rows.some(row => filter.field! in row)) {
+  if ((filter.field || filter.textField) && !rows.some(row => (filter.field ?? filter.textField)! in row)) {
     // Never fall through to an unfiltered summary: say it could not be
     // verified instead of showing the first page as if it were the answer.
     const label = locale === "ar" ? filter.labelAr : filter.labelEn;
@@ -463,11 +519,31 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
       if (page >= 20) complete = false;
     }
   }
-  const matched = rows.filter(row => filter.field
-    ? row[filter.field] === filter.desired
-    : ["status", "state", "kind", "type"].some(key =>
-        typeof row[key] === "string" && filter.values!.includes(String(row[key]).toLowerCase())));
-  const labels = matched.map(row => rowLabel(op, row, false)).filter(Boolean);
+  const matched = rows.filter(row => filter.textField
+    ? arabicTextMatches(row[filter.textField], filter.textQuery ?? "")
+    : filter.field
+      ? row[filter.field] === filter.desired
+      : ["status", "state", "kind", "type"].some(key =>
+          typeof row[key] === "string" && filter.values!.includes(String(row[key]).toLowerCase())));
+  const labels = matched.map(row => rowLabel(op, row, !!filter.textField)).filter(Boolean);
+  // No match at all: offer the closest stored values instead of a bare
+  // «none», so a spelling variant is one tap away from the right answer.
+  let suggestions: string[] = [];
+  if (filter.textField && !matched.length) {
+    const needle = normalizeArabicText(filter.textQuery ?? "");
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const value = String(row[filter.textField] ?? "").trim();
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      const norm = normalizeArabicText(value);
+      const close = norm.split(" ").some(token => needle.split(" ").some(part =>
+        token.startsWith(part.slice(0, 3)) || part.startsWith(token.slice(0, 3))));
+      if (close) suggestions.push(value);
+      if (suggestions.length >= 5) break;
+    }
+    if (!suggestions.length) suggestions = [...seen].slice(0, 5);
+  }
   const scanned = rows.length;
   const offset = Math.min(listBatchOffset(message, history), labels.length);
   const batch: string[] = [];
@@ -490,9 +566,13 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   return {
     modelData: {
       total_scanned: scanned, total_count: labels.length, shown_count: batch.length,
+      ...(suggestions.length ? { suggestions } : {}),
       batch_from: from, batch_to: to, has_more: hasMore, complete_scan: complete, items: batch,
     },
-    reply: numbered ? `${header}\n${numbered}` : header,
+    reply: (numbered ? `${header}\n${numbered}` : header)
+      + (suggestions.length
+        ? (locale === "ar" ? `\nأقرب قيم موجودة: ${suggestions.join("، ")}` : `\nClosest existing values: ${suggestions.join(", ")}`)
+        : ""),
     lastLabel: batch[batch.length - 1] ?? "",
     total: labels.length,
   };
@@ -522,9 +602,7 @@ const REPORT_MONTHS: Array<[RegExp, number, string, string]> = [
 const REPORT_STOPWORDS = new Set(("عاوز عايز اريد أريد هات جيب اعرض أعرض وريني وريّني تقرير تقارير حضور انصراف شهري الشهري شهر الشهر يومي اليومي اسبوعي الأسبوعي الاسبوعي موظف الموظف لموظف للموظف عن في بتاع آخر اخر كامل كله كل الايام الأيام ايام أيام تفاصيل مفصل لو سمحت يا بوت بيوند النهارده النهاردة اليوم امبارح أمس الماضي اللي فات الحالي ده هذا من الى إلى لحد حتى مشروع المشروع كام عدد " +
   "report reports monthly daily weekly employee attendance for of the last this month today yesterday full details show give me please").split(/\s+/));
 function normalizeName(text: string): string {
-  return text.toLowerCase().replace(/[ً-ٰٟ]/g, "")
-    .replace(/[إأآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
-    .replace(/^(ال)/, "").replace(/\s+/g, " ").trim();
+  return normalizeArabicText(text);
 }
 function reportDatesIn(message: string): string[] {
   const found: string[] = [];
@@ -1106,8 +1184,8 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
 const CATALOG_HEADER = `Existing operations only. R first to search/get real UUIDs; never invent IDs. R=GET paths, W=writes (admin confirms in app before execution).`;
 const CATALOG_SECTIONS: Record<string, { keywords: RegExp; text: string }> = {
   employees: {
-    keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|مسموح|صلاحية|من أي مكان|employee|worker|staff|engineer|supervisor|hire|disable|enable|mobile_attendance|anywhere/i,
-    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it.
+    keywords: /موظف|عامل|مهندس|مشرف|اداري|إداري|راتب|رواتب|مسموح|صلاحية|من أي مكان|قسم|وظيفة|مسمى|employee|worker|staff|engineer|supervisor|hire|disable|enable|mobile_attendance|anywhere|department|job/i,
+    text: `R employees(?q,type,active,role,without_login,tracked,page,view=list|options|devices);employees/{id};employees/{id}/devices. Employee boolean fields: active=account enabled, attendance_enabled=attendance tracking enabled, mobile_attendance=check-in from anywhere allowed, account_ready=login ready. view=options returns only id,name,role and omits every boolean; a missing field means UNKNOWN, never false: fetch employees/{id} before answering about it. department and job_title are free text with spelling variants (ال التعريف، ة/ه): never claim nobody is in a department from a raw q search; the server filters them deterministically with Arabic normalization.
 W POST employees{name,phone,employee_type=worker|supervisor|engineer|administrative,role=employee|admin,active,attendance_enabled,mobile_attendance,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry};PATCH employees/{id} only changed fields from same list;DELETE employees/{id};POST employees/bulk{action=disable|enable|revoke|delete|alternate_device,ids:[uuid]};PATCH employees/{id}/devices{allow};POST employees/{id}/revoke{};POST employees/{id}/unbind{}.`,
   },
   attendance: {
@@ -2197,7 +2275,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         contents,
         tools: TOOLS,
         toolConfig: { functionCallingConfig: { mode: "ANY" } },
-        generationConfig: { temperature: 0.1, maxOutputTokens: wantsFullList(message, historyItems) || detectListFilter(message) || detectEmployeeReport(message, historyItems) ? 4000 : 900, thinkingConfig: { thinkingBudget: 0 } },
+        generationConfig: { temperature: 0.1, maxOutputTokens: wantsFullList(message, historyItems) || detectListFilter(message, historyItems) || detectEmployeeReport(message, historyItems) ? 4000 : 900, thinkingConfig: { thinkingBudget: 0 } },
       }, deadline);
     } catch (error) {
       if (error instanceof Problem && error.code === "beyond_bot_quota") {
@@ -2275,8 +2353,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           const report = await fetchEmployeeReport(execute, pendingReport, locale).catch(() => null);
           if (report) { fullListReply = report.reply; fullListLastLabel = report.lastLabel; }
         }
-        const pendingFilter = detectListFilter(message);
-        if (pendingFilter?.field && !fullListReply) {
+        const pendingFilter = detectListFilter(message, historyItems);
+        if ((pendingFilter?.field || pendingFilter?.textField) && !fullListReply) {
           // The model answered without fetching the list; run the
           // deterministic filter now instead of trusting its wording.
           const filtered = await fetchFilteredList(execute,
@@ -2286,7 +2364,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         }
         const resolved = await resolveCountTokens(String(args.reply ?? ""), db, locale);
         let reply = humanizeReply(resolved.text.slice(0, fullListReply ? 12000 : 3000), locale);
-        if (fullListReply && (detectListFilter(message) || detectEmployeeReport(message, historyItems))) {
+        if (fullListReply && (detectListFilter(message, historyItems) || detectEmployeeReport(message, historyItems))) {
           // Filter answers are computed on the server; the model's own
           // wording must never replace the matched count and names.
           reply = fullListReply;
@@ -2315,7 +2393,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         } else if (op.method === "GET") {
           const toolStartedAt = Date.now();
           const result = await executeJson(execute, op);
-          const listFilter = detectListFilter(message);
+          const listFilter = detectListFilter(message, historyItems);
           const full = !result.ok ? null
             : listFilter
               ? await fetchFilteredList(execute, op, result.data, listFilter, message, historyItems, locale)

@@ -274,7 +274,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       const view=url.searchParams.get("view");
       const sessions="(SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions";
-      const list="id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready";
+      const list="id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title";
       // Keep the original full response for mobile and existing API clients.
       const fields=view==="options"?"id,name,role":view==="list"?list:
         view==="devices"?list+","+sessions:employeeFields+",allow_multiple_devices,"+sessions;
