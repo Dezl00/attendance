@@ -3339,10 +3339,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
           child: Column(children: [
-            // Focusing the composer hides everything else (header, last
-            // conversation, welcome title and moving tabs) at once.
-            if (!_inputFocused) ...[
-              _header(chat: _messages.isNotEmpty || _openingConversation || _conversationId != null),
+            // The header is always visible, including while typing with
+            // the keyboard open (Mohamed). Typing hides only the last
+            // conversation, the welcome title and the moving tabs, and
+            // they return as soon as the keyboard closes: hiding is
+            // keyed to the keyboard actually being open, not to focus
+            // alone, so a swipe-dismissed keyboard (focus retained)
+            // never leaves a blank screen.
+            _header(chat: _messages.isNotEmpty || _openingConversation || _conversationId != null),
+            if (!(_inputFocused &&
+                MediaQuery.viewInsetsOf(context).bottom > 0)) ...[
               const SizedBox(height: 16),
               _lastConversationSlot(),
               if (_messages.isEmpty) const SizedBox(height: 16),
@@ -3353,7 +3359,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     child: _openingConversation && _messages.isEmpty
                         ? _skeletonChat()
                         : _messages.isEmpty
-                            ? (_inputFocused
+                            ? ((_inputFocused &&
+                                    MediaQuery.viewInsetsOf(context).bottom >
+                                        0)
                                 ? const SizedBox.shrink()
                                 : _welcome())
                             : _chat()),
@@ -3520,6 +3528,7 @@ class _MarqueeRowState extends State<_MarqueeRow>
     ..repeat();
   final _rowKey = GlobalKey();
   double _halfWidth = 0;
+  bool _measureScheduled = false;
 
   @override
   void dispose() {
@@ -3527,52 +3536,73 @@ class _MarqueeRowState extends State<_MarqueeRow>
     super.dispose();
   }
 
+  void _scheduleMeasure() {
+    if (_measureScheduled) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      final box =
+          _rowKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null &&
+          box.hasSize &&
+          (box.size.width - _halfWidth).abs() > 0.5 &&
+          mounted) {
+        setState(() => _halfWidth = box.size.width);
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final reduced = MediaQuery.disableAnimationsOf(context);
-    Widget row(List<Widget> chips, {Key? key}) => Row(
+    _scheduleMeasure();
+    Widget copy({Key? key}) => Row(
           key: key,
           mainAxisSize: MainAxisSize.min,
           children: [
-            for (final chip in chips) ...[chip, const SizedBox(width: 8)],
+            for (final chip in widget.chips) ...[
+              chip,
+              const SizedBox(width: 8)
+            ],
           ],
         );
+    // Deterministic full-bleed marquee: a clipped stack with the doubled
+    // row positioned explicitly. The previous nested OverflowBoxes in an
+    // RTL tree could slide both rows completely off screen, leaving the
+    // welcome blank under the title. Layout is forced LTR (chip text
+    // still renders Arabic correctly) so the offset math is physical:
+    // dx stays within [-halfWidth, 0] and the second copy always covers
+    // the viewport, so a row can never disappear.
     return SizedBox(
       height: 40,
-      child: OverflowBox(
-        maxWidth: double.infinity,
-        alignment: AlignmentDirectional.centerStart,
-        child: ClipRect(
-          child: SizedBox(
-            width: MediaQuery.sizeOf(context).width,
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, child) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  final box = _rowKey.currentContext?.findRenderObject()
-                      as RenderBox?;
-                  if (box != null && box.size.width != _halfWidth && mounted) {
-                    setState(() => _halfWidth = box.size.width);
-                  }
-                });
-                final t = reduced ? 0.0 : _controller.value;
-                final dx = _halfWidth == 0
-                    ? 0.0
-                    : (widget.reverse ? -(1 - t) : -t) * _halfWidth;
-                return Transform.translate(
-                  offset: Offset(dx, 0),
-                  child: OverflowBox(
-                    maxWidth: double.infinity,
-                    alignment: Alignment.centerLeft,
+      width: MediaQuery.sizeOf(context).width,
+      child: ClipRect(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final viewport = MediaQuery.sizeOf(context).width;
+            final t = reduced ? 0.0 : _controller.value;
+            final dx = (_halfWidth <= viewport)
+                ? 0.0
+                : (widget.reverse ? -(1 - t) : -t) * _halfWidth;
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  left: dx,
+                  top: 0,
+                  height: 40,
+                  child: Directionality(
+                    textDirection: TextDirection.ltr,
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      row(widget.chips, key: _rowKey),
-                      row(widget.chips),
+                      copy(key: _rowKey),
+                      copy(),
                     ]),
                   ),
-                );
-              },
-            ),
-          ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
