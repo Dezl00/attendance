@@ -249,7 +249,12 @@ import UIKit
           }
           rms = sqrt(sum / Float(buffer.frameLength))
         }
-        let level = min(1, max(0, Double(rms) * 8))
+        // Decibel scale, not linear RMS x 8: normal speech RMS sits near
+        // 0.02-0.05, which linear scaling mapped to 0.16-0.40, so waves
+        // barely moved and the silence bar was hard to cross. -50dB..0dB
+        // maps speech to roughly 0.3-0.6 and silence to 0.
+        let db = rms > 0 ? 20 * log10(Double(rms)) : -50
+        let level = min(1, max(0, (db + 50) / 50))
         DispatchQueue.main.async { self.eventSink?(["level": level]) }
         if converter == nil
             || converter!.inputFormat.sampleRate != buffer.format.sampleRate

@@ -84,11 +84,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   DateTime? _lastLoudAt;
   DateTime? _speechStartedAt;
   bool _heardSpeech = false;
+  int _loudFrames = 0;
+  double _smoothedLevel = 0;
   // Adaptive silence threshold: ambient noise is sampled at the start of
   // each take and the speech bar rises above it, instead of one fixed
   // level that site noise crosses and quiet speech misses.
-  double _noiseFloor = 0.04;
-  double _speechThreshold = 0.12;
+  double _noiseFloor = 0.02;
+  double _speechThreshold = 0.06;
   int? _playingIndex;
   int? _listenLoadingIndex;
   Timer? _dictationTimer;
@@ -149,29 +151,39 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         return;
       }
       if (event['level'] != null) {
-        final level = (event['level'] as num).toDouble().clamp(0, 1);
+        final raw = (event['level'] as num).toDouble().clamp(0.0, 1.0).toDouble();
+        // Fast attack, slower decay: circles/waves jump with the voice and
+        // settle smoothly in silence instead of flickering per buffer.
+        _smoothedLevel = raw > _smoothedLevel
+            ? _smoothedLevel * 0.35 + raw * 0.65
+            : _smoothedLevel * 0.82 + raw * 0.18;
+        final level = _smoothedLevel;
         _levelNotifier.value = level;
         final history = List<double>.of(_levelHistoryNotifier.value)
           ..removeAt(0)
           ..add(level);
         _levelHistoryNotifier.value = history;
         if (_recording && !_muted) {
-          final started = _recordStartedAt;
-          final calibrating = started != null &&
-              DateTime.now().difference(started) <
-                  const Duration(milliseconds: 700) &&
-              !_heardSpeech;
-          if (calibrating || level < _speechThreshold) {
-            // Track the ambient floor slowly; speech above the bar does
-            // not raise it, so a noisy site lifts the bar while a quiet
-            // room lowers it back toward the minimum.
-            _noiseFloor = _noiseFloor * 0.92 + level * 0.08;
-            _speechThreshold = (_noiseFloor * 2.4).clamp(0.08, 0.30);
+          // Root cause of auto-send never firing: the old adaptive bar
+          // (floor x 2.4, up to 0.30) learned the user's own first words
+          // during the 700ms calibration and sat above normal speech
+          // level, so _heardSpeech never became true. Now the floor only
+          // learns from clearly quiet samples, slowly, and the bar is
+          // capped low; real speech is a few sustained loud frames.
+          if (raw < _speechThreshold && raw < 0.06) {
+            _noiseFloor = _noiseFloor * 0.98 + raw * 0.02;
+            _speechThreshold =
+                (_noiseFloor * 1.8 + 0.03).clamp(0.05, 0.16).toDouble();
           }
-          if (level >= _speechThreshold) {
-            if (!_heardSpeech) _speechStartedAt = DateTime.now();
-            _heardSpeech = true;
-            _lastLoudAt = DateTime.now();
+          if (raw >= _speechThreshold) {
+            _loudFrames++;
+            if (_loudFrames >= 3) {
+              if (!_heardSpeech) _speechStartedAt = DateTime.now();
+              _heardSpeech = true;
+              _lastLoudAt = DateTime.now();
+            }
+          } else if (_loudFrames > 0) {
+            _loudFrames--;
           }
         }
       }
@@ -680,9 +692,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _recording = true;
         _voiceState = 'listening';
         _heardSpeech = false;
+        _loudFrames = 0;
+        _smoothedLevel = 0;
         _speechStartedAt = null;
-        _noiseFloor = 0.04;
-        _speechThreshold = 0.12;
+        _noiseFloor = 0.02;
+        _speechThreshold = 0.06;
         _recordStartedAt = DateTime.now();
         _lastLoudAt = null;
       });
@@ -693,16 +707,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         final started = _recordStartedAt;
         if (started == null) return;
         final elapsed = now.difference(started);
-        // Auto-send after real speech plus silence. A short utterance
-        // gets a longer thinking pause (2s) than a long one (1.4s), so
-        // pausing to think mid-sentence does not cut the take. There is
+        // Auto-send after real speech plus about 1.2s of silence. There is
         // no on-device transcript by design, so the indicator shows that
         // speech was heard and for how long, not what was said.
         if (_heardSpeech && _lastLoudAt != null) {
           final speechFor = _lastLoudAt!.difference(_speechStartedAt ?? started);
-          final silenceNeeded = speechFor < const Duration(seconds: 2)
-              ? const Duration(milliseconds: 2000)
-              : const Duration(milliseconds: 1400);
+          const silenceNeeded = Duration(milliseconds: 1200);
           final silentFor = now.difference(_lastLoudAt!);
           final heardSeconds =
               (speechFor.inMilliseconds / 1000).toStringAsFixed(1);
@@ -823,9 +833,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       setState(() {
         _recording = true;
         _heardSpeech = false;
+        _loudFrames = 0;
+        _smoothedLevel = 0;
         _speechStartedAt = null;
-        _noiseFloor = 0.04;
-        _speechThreshold = 0.12;
+        _noiseFloor = 0.02;
+        _speechThreshold = 0.06;
         _recordStartedAt = DateTime.now();
       });
       _dictationTimer?.cancel();
@@ -958,9 +970,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   for (var i = 0; i < history.length; i++) ...[
                     if (i > 0) const SizedBox(width: 3),
                     AnimatedContainer(
-                      duration: const Duration(milliseconds: 120),
+                      duration: const Duration(milliseconds: 60),
                       width: 3,
-                      height: 4 + 26 * history[i].clamp(0, 1),
+                      height: 4 + 26 * history[i].clamp(0.0, 1.0).toDouble(),
                       decoration: BoxDecoration(
                         color: dark ? Colors.white70 : _blue,
                         borderRadius: BorderRadius.circular(2),
@@ -2229,7 +2241,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     );
   }
 
-  Widget _voice() {
+  Widget _voiceScreen() {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final status = _voiceState == 'speaking'
         ? t(context, 'Beyond Bot is speaking...')
@@ -2261,7 +2273,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           const Spacer(),
           ValueListenableBuilder<double>(
             valueListenable: _levelNotifier,
-            builder: (context, level, _) => _VoiceFace(
+            builder: (context, level, _) => _VoiceCircles(
               state: _muted ? 'muted' : _voiceState,
               level: level,
             ),
@@ -2332,7 +2344,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   @override
   Widget build(BuildContext context) {
     if (_voiceMode) {
-      return Scaffold(body: _voice());
+      return Scaffold(body: _voiceScreen());
     }
     return Scaffold(
       body: SafeArea(
@@ -2414,8 +2426,8 @@ class _SwipeReplyState extends State<_SwipeReply> {
       _dragging = true;
       // Resistance past the limit keeps the motion short and soft.
       final next = _offset + delta;
-      _offset = next <= 56 ? next.clamp(0, 56) : 56 + (next - 56) * 0.25;
-      _offset = _offset.clamp(0, 64);
+      _offset = next <= 56 ? next.clamp(0.0, 56.0).toDouble() : 56 + (next - 56) * 0.25;
+      _offset = _offset.clamp(0.0, 64.0).toDouble();
     });
   }
 
@@ -2447,23 +2459,23 @@ class _SwipeReplyState extends State<_SwipeReply> {
   }
 }
 
-/// Abstract flat white circular face for voice mode: two eyes and a simple
-/// mouth, drawn in code. It reacts to the conversation state — pupils track
-/// the voice level while listening, drift while thinking, and the mouth
-/// opens and closes while speaking. It blinks on its own.
-class _VoiceFace extends StatefulWidget {
-  const _VoiceFace({required this.state, required this.level});
+/// Interactive flat circles for voice mode, drawn in code: concentric
+/// rings expand and brighten with the live voice level while listening,
+/// orbit while thinking, pulse while speaking, and sit still and gray
+/// when muted. No face, no logo.
+class _VoiceCircles extends StatefulWidget {
+  const _VoiceCircles({required this.state, required this.level});
   final String state;
   final double level;
   @override
-  State<_VoiceFace> createState() => _VoiceFaceState();
+  State<_VoiceCircles> createState() => _VoiceCirclesState();
 }
 
-class _VoiceFaceState extends State<_VoiceFace>
+class _VoiceCirclesState extends State<_VoiceCircles>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 3200),
+    duration: const Duration(milliseconds: 2400),
   );
 
   @override
@@ -2493,14 +2505,14 @@ class _VoiceFaceState extends State<_VoiceFace>
     };
     return Semantics(
       liveRegion: true,
-      label: '${t(context, 'Beyond Bot interactive face')}, $stateLabel',
+      label: '${t(context, 'Beyond Bot interactive circles')}, $stateLabel',
       child: AnimatedBuilder(
         animation: _controller,
         builder: (context, _) => CustomPaint(
           size: const Size(240, 240),
-          painter: _VoiceFacePainter(
+          painter: _VoiceCirclesPainter(
             state: widget.state,
-            level: widget.level,
+            level: widget.level.clamp(0.0, 1.0).toDouble(),
             t: _controller.value,
             dark: dark,
           ),
@@ -2510,8 +2522,8 @@ class _VoiceFaceState extends State<_VoiceFace>
   }
 }
 
-class _VoiceFacePainter extends CustomPainter {
-  _VoiceFacePainter({
+class _VoiceCirclesPainter extends CustomPainter {
+  _VoiceCirclesPainter({
     required this.state,
     required this.level,
     required this.t,
@@ -2525,99 +2537,57 @@ class _VoiceFacePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
-    final radius = size.width / 2 - 4;
-    final breathe = state == 'listening' ? level * 6 : math.sin(t * 2 * math.pi) * 2;
-    final facePaint = Paint()..color = Colors.white;
-    canvas.drawCircle(center, radius + breathe * 0.4, facePaint);
-    if (!dark) {
+    final muted = state == 'muted';
+    final base = muted
+        ? (dark ? const Color(0xff636366) : const Color(0xffaeaeb2))
+        : _blue;
+    // Energy drives expansion: live level while listening, a steady
+    // breathing pulse while speaking/thinking, still when muted.
+    final energy = switch (state) {
+      'listening' => level,
+      'speaking' => 0.35 + 0.3 * math.sin(t * 4 * math.pi).abs(),
+      'thinking' => 0.18 + 0.12 * math.sin(t * 2 * math.pi),
+      _ => 0.0,
+    };
+    // Concentric rings, outermost faintest, expanding with energy and a
+    // slow ripple so the rings feel alive even at low level.
+    for (var i = 3; i >= 1; i--) {
+      final ripple = muted ? 0.0 : math.sin(t * 2 * math.pi - i * 0.9) * 3;
+      final radius = 34.0 + i * 26 + energy * (14 + i * 10) + ripple;
       canvas.drawCircle(
         center,
-        radius + breathe * 0.4,
+        radius,
         Paint()
-          ..color = const Color(0xffd1d5db)
+          ..color = base.withValues(alpha: 0.10 + (3 - i) * 0.07 + energy * 0.10)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5,
+          ..strokeWidth = 2.5,
       );
     }
-    final ink = Paint()..color = const Color(0xff1c1c1e);
-    // Blink: eyelids close briefly once per cycle.
-    final blinkPhase = (t * 1.0) % 1.0;
-    final blink = blinkPhase > 0.94
-        ? math.sin((blinkPhase - 0.94) / 0.06 * math.pi)
-        : 0.0;
-    final eyeY = center.dy - radius * 0.18;
-    final eyeDx = radius * 0.34;
-    var pupilShift = Offset.zero;
-    if (state == 'listening') {
-      pupilShift = Offset(math.sin(t * 2 * math.pi) * 4, -level * 4);
-    } else if (state == 'thinking') {
-      pupilShift = Offset(math.sin(t * 2 * math.pi) * 9, -7);
-    }
-    for (final side in [-1.0, 1.0]) {
-      final eyeCenter = Offset(center.dx + side * eyeDx, eyeY) + pupilShift;
-      final eyeR = state == 'listening' ? 11.0 + level * 5 : 11.0;
-      final eyeH = math.max(1.5, eyeR * (1 - blink * 0.92));
-      if (state == 'muted') {
-        canvas.drawLine(
-          Offset(eyeCenter.dx - 11, eyeCenter.dy),
-          Offset(eyeCenter.dx + 11, eyeCenter.dy),
-          Paint()
-            ..color = const Color(0xff1c1c1e)
-            ..strokeWidth = 4
-            ..strokeCap = StrokeCap.round,
+    // Orbiting dots while thinking; they settle on the ring otherwise.
+    if (state == 'thinking') {
+      for (var i = 0; i < 3; i++) {
+        final angle = t * 2 * math.pi + i * 2 * math.pi / 3;
+        final orbit = 86.0 + energy * 20;
+        canvas.drawCircle(
+          center + Offset(math.cos(angle) * orbit, math.sin(angle) * orbit),
+          5,
+          Paint()..color = base.withValues(alpha: 0.85),
         );
-      } else {
-        canvas.drawOval(
-          Rect.fromCenter(center: eyeCenter, width: eyeR * 2, height: eyeH * 2),
-          ink,
-        );
-        if (blink < 0.5) {
-          canvas.drawCircle(
-            eyeCenter + const Offset(3.5, -3.5),
-            3.2,
-            Paint()..color = Colors.white,
-          );
-        }
       }
     }
-    final mouthCenter = Offset(center.dx, center.dy + radius * 0.34);
-    final mouthPaint = Paint()
-      ..color = const Color(0xff1c1c1e)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 6
-      ..strokeCap = StrokeCap.round;
-    if (state == 'speaking') {
-      final open = 8 + 20 * (math.sin(t * 4 * math.pi).abs());
-      canvas.drawOval(
-        Rect.fromCenter(center: mouthCenter, width: 44, height: open * 2),
-        Paint()..color = const Color(0xff1c1c1e),
-      );
-    } else if (state == 'thinking') {
-      canvas.drawCircle(mouthCenter, 7, mouthPaint);
-    } else if (state == 'muted') {
-      canvas.drawLine(
-        Offset(mouthCenter.dx - 18, mouthCenter.dy),
-        Offset(mouthCenter.dx + 18, mouthCenter.dy),
-        mouthPaint,
-      );
-    } else {
-      final smile = 34.0 + level * 22;
-      canvas.drawArc(
-        Rect.fromCenter(
-          center: Offset(mouthCenter.dx, mouthCenter.dy - 14),
-          width: smile * 2,
-          height: 56,
-        ),
-        math.pi * 0.15,
-        math.pi * 0.7,
-        false,
-        mouthPaint,
-      );
-    }
+    // Solid core grows with the voice; white inner dot keeps it flat and
+    // readable on both backgrounds.
+    final core = 34.0 + energy * 22;
+    canvas.drawCircle(center, core, Paint()..color = base);
+    canvas.drawCircle(
+      center,
+      core * 0.38,
+      Paint()..color = Colors.white.withValues(alpha: muted ? 0.55 : 0.95),
+    );
   }
 
   @override
-  bool shouldRepaint(_VoiceFacePainter old) =>
+  bool shouldRepaint(_VoiceCirclesPainter old) =>
       old.state != state || old.level != level || old.t != t || old.dark != dark;
 }
 

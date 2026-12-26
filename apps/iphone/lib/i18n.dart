@@ -298,7 +298,7 @@ const arabic = <String, String>{
   'Back': 'رجوع',
   'Before': 'قبل',
   'Beyond Bot': 'بيوند بوت',
-  'Beyond Bot interactive face': 'وجه بيوند بوت التفاعلي',
+  'Beyond Bot interactive circles': 'دوائر بيوند بوت التفاعلية',
   'Beyond Bot is speaking...': 'بيوند بوت بيتكلم...',
   'Beyond Bot is typing': 'بيوند بوت بيكتب',
   'Cancel quote': 'إلغاء الاقتباس',
