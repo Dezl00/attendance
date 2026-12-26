@@ -765,7 +765,7 @@ async function fetchEmployeeReport(execute: BotExecute, request: EmployeeReportR
       lastLabel: days[days.length - 1] ?? "",
       total: spanDays,
       pdf: {
-        query: { type: "matrix", from: request.from, to: request.to, format: "pdf", locale },
+        query: { type: "matrix", from: request.from, to: request.to, format: "pdf", locale } as Record<string, string>,
         title: `${title} — ${ar ? "كل الموظفين" : "All employees"}`,
         file_name: `Beyond-Attendance-${request.from}-${request.to}.pdf`,
       },
