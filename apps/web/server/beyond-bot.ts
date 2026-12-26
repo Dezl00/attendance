@@ -279,8 +279,54 @@ function dialectLabel(dialect: BotSettings["dialect"]): string {
   return dialect === "saudi" ? "Saudi Arabic" : dialect === "fusha" ? "Modern Standard Arabic (فصحى)" : "Egyptian Arabic";
 }
 
-async function transcribeOnly(audio: { mime: string; data: string }, locale: string): Promise<string> {
+// Reject empty/corrupt/too-short audio before spending a Gemini call on it
+// (live logs showed 400 "file empty/corrupted" reaching both models).
+// The app records 16 kHz mono Int16 WAV = 32,000 bytes/second.
+const MIN_AUDIO_SECONDS = 0.35;
+function validateAudio(audio: { mime: string; data: string }): void {
   requireThat(/^audio\/(mp4|m4a|x-m4a|aac|wav|mpeg|ogg|webm)/.test(audio.mime), 422, "invalid_fields");
+  requireThat(/^[A-Za-z0-9+/]+={0,2}$/.test(audio.data), 422, "beyond_bot_no_speech");
+  const bytes = Buffer.from(audio.data, "base64");
+  requireThat(bytes.length >= 2_000, 422, "beyond_bot_no_speech");
+  if (audio.mime.includes("wav")) {
+    requireThat(bytes.length > 44 && bytes.toString("ascii", 0, 4) === "RIFF"
+      && bytes.toString("ascii", 8, 12) === "WAVE", 422, "beyond_bot_no_speech");
+    const sampleRate = bytes.readUInt32LE(24);
+    const channels = bytes.readUInt16LE(22);
+    const bits = bytes.readUInt16LE(34);
+    requireThat(sampleRate >= 8_000 && sampleRate <= 48_000 && channels >= 1 && channels <= 2
+      && (bits === 16 || bits === 8), 422, "beyond_bot_no_speech");
+    // Find the data chunk instead of assuming a bare 44-byte header.
+    let offset = 12, dataStart = -1, dataLength = 0;
+    while (offset + 8 <= bytes.length) {
+      const size = bytes.readUInt32LE(offset + 4);
+      if (bytes.toString("ascii", offset, offset + 4) === "data") {
+        dataStart = offset + 8;
+        dataLength = Math.min(size, bytes.length - dataStart);
+        break;
+      }
+      if (size > bytes.length) break;
+      offset += 8 + size + (size % 2);
+    }
+    requireThat(dataStart >= 0 && dataLength > 0, 422, "beyond_bot_no_speech");
+    const seconds = dataLength / (sampleRate * channels * (bits / 8));
+    requireThat(seconds >= MIN_AUDIO_SECONDS, 422, "beyond_bot_no_speech");
+    if (bits === 16) {
+      // A muted or dead microphone produces digital silence of normal size;
+      // near-zero peak means there is no speech to understand.
+      let peak = 0;
+      for (let i = dataStart; i + 1 < dataStart + dataLength; i += 2) {
+        const sample = Math.abs(bytes.readInt16LE(i));
+        if (sample > peak) peak = sample;
+        if (peak >= 200) break;
+      }
+      requireThat(peak >= 200, 422, "beyond_bot_no_speech");
+    }
+  }
+}
+
+async function transcribeOnly(audio: { mime: string; data: string }, locale: string): Promise<string> {
+  validateAudio(audio);
   const data = await geminiText({
     contents: [{ role: "user", parts: [
       { text: locale === "ar"
@@ -306,9 +352,16 @@ function wavFromPcm(pcm: Buffer, sampleRate = 24000): Buffer {
   return Buffer.concat([header, pcm]);
 }
 
-async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 12_000): Promise<{ mime: string; data: string } | null> {
+type SpeakResult = { audio: { mime: string; data: string } | null; voice_error: "quota" | "unavailable" | null };
+
+// TTS quota is exhausted in production (live 429 on both models), so a 429
+// or a setup error must fail fast with a clear reason instead of retrying
+// the second model into the same wall. Only a missing model (404) or a
+// transient failure may fall back, inside a short total deadline: worst
+// case about 5s + 3.5s instead of the old 16s of silence.
+async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 9_000): Promise<SpeakResult> {
   const clean = text.replace(/[*_#>`]/g, "").slice(0, 700);
-  if (!clean) return null;
+  if (!clean) return { audio: null, voice_error: null };
   const payload = {
     contents: [{ role: "user", parts: [{ text: clean }] }],
     generationConfig: {
@@ -316,22 +369,34 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
       speechConfig: { languageCode: locale === "ar" ? (settings.dialect === "egyptian" ? "ar-EG" : settings.dialect === "saudi" ? "ar-SA" : "ar") : "en-US", voiceConfig: { prebuiltVoiceConfig: { voiceName: settings.voice === "male" ? "Charon" : "Aoede" } } },
     },
   };
-  for (const model of [...new Set([process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL, FALLBACK_TTS_MODEL])]) {
+  const models = [...new Set([process.env.GEMINI_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL, FALLBACK_TTS_MODEL])];
+  for (let index = 0; index < models.length; index++) {
+    const remaining = deadline - Date.now();
+    if (remaining < 2_000) break;
+    const model = models[index];
+    if (!model) break;
     try {
-      if (deadline - Date.now() < 2_500) break;
-      const data = await gemini(model, payload, Math.min(8_000, deadline - Date.now()));
+      const data = await gemini(model, payload, Math.min(index === 0 ? 5_000 : 3_500, remaining));
       const part = partsOf(data).find(item => item.inlineData?.data);
       if (!part) continue;
       const mime = String(part.inlineData.mimeType ?? "audio/wav");
       const bytes = Buffer.from(part.inlineData.data, "base64");
+      if (bytes.length < 1_000) continue;
       if (mime.includes("wav") || mime.includes("mpeg") || mime.includes("mp4")) {
-        return { mime, data: part.inlineData.data };
+        return { audio: { mime, data: part.inlineData.data }, voice_error: null };
       }
       const rate = Number(mime.match(/rate=(\d+)/)?.[1] ?? 24000);
-      return { mime: "audio/wav", data: wavFromPcm(bytes, rate).toString("base64") };
-    } catch { /* Text remains available when voice quota/model fails. */ }
+      return { audio: { mime: "audio/wav", data: wavFromPcm(bytes, rate).toString("base64") }, voice_error: null };
+    } catch (error) {
+      const code = error instanceof Problem ? error.code : "";
+      // Quota and setup errors are definitive: the second model shares the
+      // same quota/key, so retrying only adds silent waiting.
+      if (code === "beyond_bot_quota") return { audio: null, voice_error: "quota" };
+      if (code === "beyond_bot_setup") return { audio: null, voice_error: "unavailable" };
+      /* 404/transient: fall through to the second model if time remains. */
+    }
   }
-  return null;
+  return { audio: null, voice_error: "unavailable" };
 }
 
 const CATALOG = `
@@ -515,7 +580,15 @@ async function proposalDetails(execute: BotExecute, ops: Operation[]): Promise<u
 }
 
 function isDanger(ops: Operation[]): boolean {
-  return ops.some(op => op.method === "DELETE" || /delete|bulk|revoke|unbind|archive/.test(op.path) || op.path === "policy" || op.path === "notifications/send");
+  // High-blast-radius writes get the red confirmation card: salaries and
+  // payroll, attendance policy, mass notifications, bulk employee actions,
+  // deductions/warnings, and anything that deletes, revokes or archives.
+  return ops.some(op =>
+    op.method === "DELETE"
+    || /delete|bulk|revoke|unbind|archive/.test(op.path)
+    || ["policy", "notifications/send", "salaries", "payroll", "employees/bulk"].includes(op.path)
+    || (op.path === "adjustments" && ["deduction", "warning"].includes(String(op.body.kind ?? "")))
+    || (op.path === "planning" && String(op.body.action ?? "") === "remove_holiday"));
 }
 
 async function createProposal(a: Auth, execute: BotExecute, ops: Operation[], locale: string) {
@@ -559,13 +632,18 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
     return { reply: locale === "ar" ? "العملية دي اتنفذت قبل كده." : "This operation was already executed.", source: "", cards: [], confirmation: null, pdf: null, result: claimed.result };
   }
   const results: unknown[] = [];
+  const executed: string[] = [];
+  let failedOp: Operation | null = null;
   try {
     for (const raw of claimed.operations) {
       const op = validateOperation(raw as unknown as Record<string, unknown>);
+      failedOp = op;
       requireThat(op.method !== "GET", 403, "beyond_bot_forbidden_operation");
       const result = await executeJson(execute, op);
       requireThat(result.ok, result.status || 503, String((result.data as any)?.error ?? "service_unavailable"));
       results.push(sanitize(result.data));
+      executed.push(op.summary);
+      failedOp = null;
     }
     const result = { ok: true, results };
     await db.transaction(async tx => {
@@ -577,29 +655,154 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
       source: claimed.operations[0]?.source ?? "", cards: [], confirmation: null, pdf: null, result,
     };
   } catch (error) {
+    // Multi-operation confirmations are not atomic: say exactly what ran
+    // and where it stopped instead of a bare failure that hides the part
+    // already executed (which will not be rolled back).
+    const code = error instanceof Problem ? error.code : "service_unavailable";
+    const failedSummary = failedOp?.summary ?? claimed.summary;
+    const result = { ok: false, partial: executed.length > 0, executed, failed: failedSummary, error: code, results };
     await db.transaction(async tx => {
       await tx.query("UPDATE beyond_bot_actions SET status='failed',result=$2::jsonb WHERE id=$1",
-        [id, JSON.stringify({ ok: false, error: error instanceof Problem ? error.code : "service_unavailable" })]);
-      await audit(tx, a.id, "beyond_bot_failed", id, { summary: claimed.summary });
+        [id, JSON.stringify(result)]);
+      await audit(tx, a.id, "beyond_bot_failed", id, { summary: claimed.summary, executed, failed: failedSummary, error: code });
     }).catch(() => undefined);
-    throw error;
+    const reply = executed.length
+      ? (locale === "ar"
+        ? `نفذت جزء من العمليات: ${executed.join("، ")}. لكن وقفت عند: ${failedSummary}، فما كملتش الباقي. اللي اتنفذ مش هيتراجع، راجع البيانات قبل ما تطلب الباقي تاني.`
+        : `I executed part of it: ${executed.join(", ")}. But I stopped at: ${failedSummary}, so the rest did not run. What executed will not be rolled back; review before asking for the rest again.`)
+      : (locale === "ar"
+        ? `ما نفذتش حاجة، وقفت عند: ${failedSummary}. راجع البيانات وحاول تاني.`
+        : `Nothing was executed; I stopped at: ${failedSummary}. Review the data and try again.`);
+    return {
+      reply,
+      source: claimed.operations[0]?.source ?? "", cards: [], confirmation: null, pdf: null, result,
+    };
   }
 }
 
-function numbersIn(text: string): string[] {
-  const latin = text.replace(/[٠-٩]/g, char => String(char.charCodeAt(0) - 1632));
-  return latin.match(/\d+(?:\.\d+)?/g) ?? [];
+function normalizeDigits(text: string): string {
+  return text
+    .replace(/[٠-٩]/g, char => String(char.charCodeAt(0) - 1632))
+    .replace(/[۰-۹]/g, char => String(char.charCodeAt(0) - 1776))
+    .replace(/٫/g, ".")
+    .replace(/(\d)[,٬](?=\d{3}\b)/g, "$1");
 }
 
+function numbersIn(text: string): string[] {
+  return normalizeDigits(text).match(/\d+(?:\.\d+)?/g) ?? [];
+}
+
+function arrayLengths(value: unknown, depth = 0): number[] {
+  if (depth > 5) return [];
+  if (Array.isArray(value)) {
+    return [value.length, ...value.slice(0, 20).flatMap(item => arrayLengths(item, depth + 1))];
+  }
+  if (value && typeof value === "object") {
+    return Object.values(value as Record<string, unknown>).flatMap(item => arrayLengths(item, depth + 1));
+  }
+  return [];
+}
+
+// A reply number is grounded when it appears in the tool evidence or the
+// user's message after normalizing Arabic digits, thousands separators and
+// decimals; date parts (2026-12-26 vs 26/12/2026), 12-hour conversions
+// (13:30 said as 1:30 مساءً), row counters, percentages written with or
+// without %, and fragments of a long phone/ID number all count as grounded
+// so a correct reply is not thrown away for formatting alone.
 function grounded(reply: string, evidence: unknown, userMessage: string): boolean {
-  const allowed = new Set([...numbersIn(JSON.stringify(evidence)), ...numbersIn(userMessage), ...numbersIn(riyadhDay())]);
-  return numbersIn(reply).every(number => allowed.has(number) || allowed.has(String(Number(number))));
+  const evidenceText = JSON.stringify(evidence);
+  const allowed = new Set<string>();
+  for (const number of [...numbersIn(evidenceText), ...numbersIn(userMessage), ...numbersIn(riyadhDay())]) {
+    allowed.add(number);
+    allowed.add(String(Number(number)));
+    const value = Number(number);
+    if (Number.isInteger(value) && value >= 13 && value <= 23) allowed.add(String(value - 12));
+    if (value === 0) allowed.add("12");
+  }
+  for (const length of arrayLengths(evidence)) allowed.add(String(length));
+  const longDigitRuns = normalizeDigits(evidenceText + " " + userMessage).match(/\d{7,}/g) ?? [];
+  return numbersIn(reply).every(number =>
+    allowed.has(number)
+    || allowed.has(String(Number(number)))
+    || (number.length >= 3 && longDigitRuns.some(run => run.includes(number))));
+}
+
+// Textual summary of tool results for the fallback reply. Data cards are
+// hidden in the app by request, so the fallback must carry the data itself
+// instead of pointing at a card that is not shown.
+function summarizeResults(results: Array<{ op: Operation; data: unknown }>, locale: string): string {
+  const lines: string[] = [];
+  for (const { op, data } of results.slice(-3)) {
+    const rows = rowsOf(data).slice(0, 8);
+    if (rows.length) {
+      lines.push(op.summary + ":");
+      for (const row of rows) {
+        const title = row.name ?? row.title ?? row.plate ?? row.subject ?? row.code ?? row.day ?? row.work_day ?? "";
+        const parts = [title, row.project ?? row.assignee_name ?? row.department ?? row.job_title ?? row.make ?? row.kind ?? "",
+          row.in_at ?? row.status ?? row.state ?? row.amount ?? row.km ?? row.start_day ?? row.period ?? ""]
+          .map(value => String(sanitize(value))).filter(value => value && value !== "—");
+        if (parts.length) lines.push("- " + parts.join(" — "));
+      }
+      const total = rowsOf(data).length;
+      if (total > rows.length) {
+        lines.push(locale === "ar" ? `- و${total - rows.length} غيرهم في النظام` : `- and ${total - rows.length} more in the system`);
+      }
+    } else if (data && typeof data === "object" && !Array.isArray(data)) {
+      const entries = Object.entries(data as Record<string, unknown>)
+        .filter(([key, value]) => !/(_id|^id)$/.test(key)
+          && (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+          && String(value).length <= 80)
+        .slice(0, 8);
+      if (entries.length) {
+        lines.push(op.summary + ":");
+        for (const [key, value] of entries) lines.push(`- ${key}: ${String(sanitize(value))}`);
+      }
+    }
+  }
+  const body = lines.join("\n").slice(0, 1800);
+  if (!body) {
+    return locale === "ar"
+      ? "جبت البيانات من النظام بس ما قدرتش ألخصها بأمان. اسألني عن جزء محدد وأنا أجاوبك عليه."
+      : "I fetched the data but could not summarize it safely. Ask me about a specific part.";
+  }
+  return (locale === "ar" ? "دي البيانات اللي لقيتها في النظام:\n" : "Here is the data I found in the system:\n") + body;
 }
 
 async function ownedConversation(db: any, a: Auth, id: string) {
   const row = await one(db, "SELECT id,title,created_at,updated_at FROM beyond_bot_conversations WHERE id=$1 AND actor=$2", [id, a.id]);
   requireThat(row, 404, "not_found");
   return row;
+}
+
+// Conversations carry employee data in replies and titles, so they do not
+// live forever: anything untouched for 90 days is deleted opportunistically
+// on use (no new cron), together with its pending confirmations.
+const CONVERSATION_RETENTION_DAYS = 90;
+async function pruneOldConversations(db: any, a: Auth): Promise<void> {
+  try {
+    await db.transaction(async tx => {
+      const stale = (await tx.query(
+        `SELECT m.confirmation->>'id' AS action_id FROM beyond_bot_messages m
+         JOIN beyond_bot_conversations c ON c.id=m.conversation_id
+         WHERE c.actor=$1 AND c.updated_at<now()-($2||' days')::interval
+           AND m.confirmation IS NOT NULL`,
+        [a.id, String(CONVERSATION_RETENTION_DAYS)])).rows
+        .map((row: any) => row.action_id).filter(Boolean);
+      if (stale.length) {
+        await tx.query(
+          "UPDATE beyond_bot_actions SET status='cancelled' WHERE id=ANY($1::uuid[]) AND actor=$2 AND status='pending'",
+          [stale, a.id]);
+      }
+      await tx.query(
+        "DELETE FROM beyond_bot_conversations WHERE actor=$1 AND updated_at<now()-($2||' days')::interval",
+        [a.id, String(CONVERSATION_RETENTION_DAYS)]);
+      await tx.query(
+        "UPDATE beyond_bot_actions SET status='cancelled' WHERE actor=$1 AND status='pending' AND expires_at<now()",
+        [a.id]);
+    });
+  } catch (error) {
+    console.error("[beyond-bot] retention prune failed", error instanceof Error ? error.name : "Error");
+  }
 }
 
 async function saveBotMessage(db: any, conversationId: string, role: "user" | "model", data: any, voiceSeconds: number | null = null, quote = "") {
@@ -634,6 +837,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
 
   if (input.kind === "conversations") {
     const db = await store();
+    await pruneOldConversations(db, a);
     const rows = (await db.query(
       `SELECT c.id,c.title,c.created_at,c.updated_at,
               (SELECT m.text FROM beyond_bot_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
@@ -660,7 +864,18 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   if (input.kind === "delete_conversation") {
     requireThat(input.conversation_id, 422, "invalid_fields");
     const db = await store();
-    const row = await one(db, "DELETE FROM beyond_bot_conversations WHERE id=$1 AND actor=$2 RETURNING id", [input.conversation_id, a.id]);
+    const row = await db.transaction(async tx => {
+      const pending = (await tx.query(
+        `SELECT confirmation->>'id' AS action_id FROM beyond_bot_messages
+         WHERE conversation_id=$1 AND confirmation IS NOT NULL`, [input.conversation_id])).rows
+        .map((item: any) => item.action_id).filter(Boolean);
+      if (pending.length) {
+        await tx.query(
+          "UPDATE beyond_bot_actions SET status='cancelled' WHERE id=ANY($1::uuid[]) AND actor=$2 AND status='pending'",
+          [pending, a.id]);
+      }
+      return one(tx, "DELETE FROM beyond_bot_conversations WHERE id=$1 AND actor=$2 RETURNING id", [input.conversation_id, a.id]);
+    });
     requireThat(row, 404, "not_found");
     return { deleted: true, conversation_id: input.conversation_id, suggestions, audio: null, transcript: null };
   }
@@ -707,11 +922,14 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     requireThat(input.text, 422, "invalid_fields");
     const db = await store();
     const settings = await loadBotSettings(db, a);
-    return { reply: input.text, source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: await speak(input.text as string, locale, settings), transcript: null };
+    const spoken = await speak(input.text as string, locale, settings);
+    return { reply: input.text, source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, transcript: null };
   }
 
   geminiKey();
+  if (input.audio) validateAudio(input.audio);
   const db = await store();
+  await pruneOldConversations(db, a);
   const settings = await loadBotSettings(db, a);
   const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_chat' AND created_at>now()-interval '1 hour'", [a.id]);
   requireThat(Number(recent?.n ?? 0) < 90, 429, "beyond_bot_quota");
@@ -724,9 +942,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   // only a provisional title/fallback.
   let transcript: string | null = input.audio ? (input.live_transcript?.trim() || null) : null;
   let message = input.message ?? transcript ?? "";
-  if (input.audio) {
-    requireThat(/^audio\/(mp4|m4a|x-m4a|aac|wav|mpeg|ogg|webm)/.test(input.audio.mime), 422, "invalid_fields");
-  } else {
+  if (!input.audio) {
     requireThat(message.trim(), 422, "invalid_fields");
   }
 
@@ -745,6 +961,19 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       [conversationId, target.created_at])).rows;
     storedHistory = before.reverse().map((row: any) => ({ role: String(row.role), text: String(row.text) }));
     await db.transaction(async tx => {
+      // Pending confirmations attached to the messages being deleted must
+      // die with them, or they stay executable with no card on screen.
+      const orphaned = (await tx.query(
+        `SELECT confirmation->>'id' AS action_id FROM beyond_bot_messages
+         WHERE conversation_id=$1 AND created_at>$2 AND confirmation IS NOT NULL`,
+        [conversationId, target.created_at])).rows
+        .map((row: any) => row.action_id).filter(Boolean);
+      if (orphaned.length) {
+        await tx.query(
+          "UPDATE beyond_bot_actions SET status='cancelled' WHERE id=ANY($1::uuid[]) AND actor=$2 AND status='pending'",
+          [orphaned, a.id]);
+        await audit(tx, a.id, "beyond_bot_cancelled", orphaned[0], { reason: "message_edited", actions: orphaned });
+      }
       await tx.query("DELETE FROM beyond_bot_messages WHERE conversation_id=$1 AND created_at>$2",
         [conversationId, target.created_at]);
       await tx.query("UPDATE beyond_bot_messages SET text=$2, quote=$3 WHERE id=$1",
@@ -858,10 +1087,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         };
       } else if (call.name === "finish_answer") {
         let reply = String(args.reply ?? "").slice(0, 3000);
-        if (!grounded(reply, readResults, message)) {
-          reply = locale === "ar"
-            ? "دي البيانات اللي لقيتها في النظام، راجع الكارت اللي تحت."
-            : "Here is the data I found in the system. Please review the card below.";
+        if (!reply.trim() || !grounded(reply, readResults, message)) {
+          reply = summarizeResults(readResults, locale);
         }
         final = { reply, source: String(args.source ?? readResults[readResults.length - 1]?.op.source ?? "").slice(0, 160), cards: buildCards(readResults), confirmation: null, pdf: null };
       } else if (call.name === "company_operation") {
@@ -895,9 +1122,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   if (!final) {
     final = readResults.length
       ? {
-          reply: locale === "ar"
-            ? "دي البيانات اللي لقيتها في النظام، راجع الكارت اللي تحت. ولو عاوز تفاصيل أكتر اسألني عن جزء محدد."
-            : "Here is the data I found in the system. Review the card below, or ask about a specific part for more detail.",
+          reply: summarizeResults(readResults, locale),
           source: readResults[readResults.length - 1]?.op.source ?? "", cards: buildCards(readResults), confirmation: null, pdf: null,
         }
       : {
@@ -908,6 +1133,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         };
   }
   const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
-  const audio = input.speak ? await speak(final.reply, locale, settings, Date.now() + 10_000) : null;
-  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, suggestions, audio, transcript };
+  const spoken = input.speak
+    ? await speak(final.reply, locale, settings, Date.now() + 6_000)
+    : { audio: null, voice_error: null };
+  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, transcript };
 }

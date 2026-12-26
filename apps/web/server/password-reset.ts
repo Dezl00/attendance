@@ -1,29 +1,52 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, digest, one, Problem, requireThat, store } from "./db";
-import { hashPassword, passwordInput, phoneInput } from "./identity";
+import { hashPassword, passwordInput, phoneInput, secret } from "./identity";
 
 // Forgot-password by SMS OTP (Tawked Verify). Public routes, iPhone first.
 // The Tawked application key lives only in the TAWKED_API_KEY env var.
+// Flow: request (send code) -> verify (code only, returns a short-lived
+// reset token, password untouched) -> confirm (token + new password).
+// The old single-step confirm with {phone, code, password} still works so
+// an older app build is not stranded.
 const TAWKED_BASE = "https://tawked.com/v1";
 const RESET_TTL_MINUTES = 10;
+const TOKEN_TTL_MINUTES = 10;
 
 export const resetRequestSchema = z.object({
   phone: phoneInput,
   locale: z.enum(["ar", "en"]).optional(),
 });
-export const resetConfirmSchema = z.object({
+export const resetVerifySchema = z.object({
   phone: phoneInput,
   code: z.string().trim().regex(/^\d{4,8}$/),
+});
+export const resetConfirmSchema = z.object({
+  phone: phoneInput,
+  code: z.string().trim().regex(/^\d{4,8}$/).optional(),
+  reset_token: z.string().trim().min(20).max(120).optional(),
   password: passwordInput,
+}).refine(input => Boolean(input.code) !== Boolean(input.reset_token), {
+  message: "code or reset_token is required",
 });
 
-// Stored numbers may carry any Saudi format; match them all against the
-// canonical +9665 form the app sends.
-function phoneVariants(phone: string): string[] {
-  if (!phone.startsWith("+9665")) return [phone];
-  const local = phone.slice(4);
-  return [phone, "966" + local, "0" + local, local];
+// Stored numbers may carry spaces, dashes, parentheses, Arabic digits, or a
+// different international spelling (00966..., 966..., 05..., 5...). Match on
+// digits only: normalize the stored value in SQL and compare against every
+// digit spelling of the canonical number the app sends.
+const STORED_DIGITS =
+  "regexp_replace(translate(phone,'٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹','01234567890123456789'),'[^0-9]','','g')";
+const USER_STORED_DIGITS = STORED_DIGITS.replace("phone", "u.phone");
+
+function phoneDigitVariants(phone: string): string[] {
+  const digits = phone.replace(/\D/g, "");
+  const variants = new Set([digits, "00" + digits]);
+  if (digits.startsWith("9665") && digits.length === 12) {
+    variants.add("0" + digits.slice(3));
+    variants.add(digits.slice(3));
+    variants.add("00966" + digits.slice(3));
+  }
+  return [...variants];
 }
 
 const ipOf = (r: Request) =>
@@ -39,7 +62,17 @@ async function rateLimit(key: string, max: number) {
   requireThat(limit.attempts <= max, 429, "rate_limited");
 }
 
-async function tawked(path: string, body: Record<string, unknown>, idempotency = false) {
+// Stable idempotency key per phone per minute: a network retry inside the
+// same minute replays the same Tawked send instead of texting (and billing)
+// twice, while the app's 60-second resend cooldown always lands in a later
+// window and therefore sends a fresh code.
+function idempotencyKey(phone: string): string {
+  const window = Math.floor(Date.now() / 60_000);
+  const hex = digest(`password-reset:${phone}:${window}`);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+async function tawked(path: string, body: Record<string, unknown>, idempotencyPhone?: string) {
   const key = process.env.TAWKED_API_KEY?.trim();
   if (!key) {
     console.error("[password-reset] setup error: TAWKED_API_KEY env var is missing");
@@ -53,7 +86,7 @@ async function tawked(path: string, body: Record<string, unknown>, idempotency =
       headers: {
         "Content-Type": "application/json",
         Authorization: "Bearer " + key,
-        ...(idempotency ? { "Idempotency-Key": randomUUID() } : {}),
+        ...(idempotencyPhone ? { "Idempotency-Key": idempotencyKey(idempotencyPhone) } : {}),
       },
       body: JSON.stringify(body),
     });
@@ -71,46 +104,28 @@ async function tawked(path: string, body: Record<string, unknown>, idempotency =
   }
 }
 
-// Always answers the same generic success so the route never reveals
-// whether a phone number is registered.
-export async function requestPasswordReset(req: Request, input: z.infer<typeof resetRequestSchema>) {
-  const ip = ipOf(req);
-  await rateLimit("reset:phone:" + digest(input.phone), 3);
-  if (ip) await rateLimit("reset:ip:" + digest(ip), 20);
+async function findUser(phone: string) {
   const db = await store();
-  const user = await one(db,
-    "SELECT id FROM users WHERE phone=ANY($1::text[]) AND deleted_at IS NULL AND account_ready AND active",
-    [phoneVariants(input.phone)]);
-  if (user) {
-    const started = await tawked("/verify/start",
-      { to: input.phone, lang: input.locale === "en" ? "en" : "ar" }, true);
-    const verificationId = typeof started?.id === "string" ? started.id : null;
-    if (verificationId) {
-      await db.query(
-        `INSERT INTO password_resets(id,user_id,verification_id,expires_at)
-         VALUES($1,$2,$3,now()+($4||' minutes')::interval)`,
-        [randomUUID(), user.id, verificationId, String(RESET_TTL_MINUTES)]);
-      await audit(db, user.id, "password_reset_requested", user.id, { ip });
-    }
-  }
-  return { ok: true };
+  return one(db,
+    `SELECT id FROM users WHERE ${STORED_DIGITS}=ANY($1::text[])
+       AND deleted_at IS NULL AND account_ready AND active`,
+    [phoneDigitVariants(phone)]);
 }
 
-export async function confirmPasswordReset(req: Request, input: z.infer<typeof resetConfirmSchema>) {
-  const ip = ipOf(req);
-  await rateLimit("reset-check:phone:" + digest(input.phone), 10);
-  if (ip) await rateLimit("reset-check:ip:" + digest(ip), 40);
+async function latestReset(phone: string) {
   const db = await store();
-  const reset = await one(db,
-    `SELECT r.id, r.verification_id, r.user_id FROM password_resets r
+  return one(db,
+    `SELECT r.id, r.verification_id, r.user_id, r.verified_at FROM password_resets r
      JOIN users u ON u.id=r.user_id
-     WHERE u.phone=ANY($1::text[]) AND u.deleted_at IS NULL AND u.account_ready AND u.active
+     WHERE ${USER_STORED_DIGITS}=ANY($1::text[])
+       AND u.deleted_at IS NULL AND u.account_ready AND u.active
        AND r.used_at IS NULL AND r.expires_at>now()
      ORDER BY r.created_at DESC LIMIT 1`,
-    [phoneVariants(input.phone)]);
-  requireThat(reset, 422, "invalid_code");
-  const checked = await tawked("/verify/check",
-    { id: reset.verification_id, code: input.code });
+    [phoneDigitVariants(phone)]);
+}
+
+async function checkCodeWithTawked(verificationId: string, code: string) {
+  const checked = await tawked("/verify/check", { id: verificationId, code });
   requireThat(checked, 503, "service_unavailable");
   const status = String(checked.status ?? "");
   if (checked.verified !== true && status !== "verified") {
@@ -118,25 +133,103 @@ export async function confirmPasswordReset(req: Request, input: z.infer<typeof r
     if (status === "too_many_attempts") throw new Problem(429, "too_many_attempts");
     throw new Problem(422, "invalid_code");
   }
+}
+
+// The owner explicitly chose an honest answer over the generic one: an
+// unregistered number gets "user not found" in the UI instead of a fake
+// "code on its way". The rate limit is consumed only after the number
+// matches a real user, so mistyped numbers never lock the owner out.
+export async function requestPasswordReset(req: Request, input: z.infer<typeof resetRequestSchema>) {
+  const ip = ipOf(req);
+  const user = await findUser(input.phone);
+  requireThat(user, 404, "user_not_found");
+  await rateLimit("reset:phone:" + digest(input.phone), 3);
+  if (ip) await rateLimit("reset:ip:" + digest(ip), 20);
+  const started = await tawked("/verify/start",
+    { to: input.phone, lang: input.locale === "en" ? "en" : "ar" }, input.phone);
+  const verificationId = typeof started?.id === "string" ? started.id : null;
+  requireThat(verificationId, 503, "service_unavailable");
+  const db = await store();
+  await db.query(
+    `INSERT INTO password_resets(id,user_id,verification_id,expires_at)
+     VALUES($1,$2,$3,now()+($4||' minutes')::interval)`,
+    [randomUUID(), user.id, verificationId, String(RESET_TTL_MINUTES)]);
+  await audit(db, user.id, "password_reset_requested", user.id, { ip });
+  return { ok: true };
+}
+
+// Code-only step: proves the code and hands back a short-lived token. The
+// password is not touched here, so the app can show the code screen and the
+// new-password screen as two fully separate steps.
+export async function verifyPasswordReset(req: Request, input: z.infer<typeof resetVerifySchema>) {
+  const ip = ipOf(req);
+  const reset = await latestReset(input.phone);
+  requireThat(reset, 422, "invalid_code");
+  await rateLimit("reset-check:phone:" + digest(input.phone), 10);
+  if (ip) await rateLimit("reset-check:ip:" + digest(ip), 40);
+  await checkCodeWithTawked(reset.verification_id, input.code);
+  const token = secret();
+  const db = await store();
+  const claimed = await one(db,
+    `UPDATE password_resets
+     SET verified_at=now(), reset_token_hash=$2,
+         token_expires_at=now()+($3||' minutes')::interval
+     WHERE id=$1 AND used_at IS NULL AND expires_at>now()
+     RETURNING id`,
+    [reset.id, digest(token), String(TOKEN_TTL_MINUTES)]);
+  requireThat(claimed, 422, "invalid_code");
+  await audit(db, reset.user_id, "password_reset_verified", reset.user_id, { ip });
+  return { ok: true, reset_token: token };
+}
+
+export async function confirmPasswordReset(req: Request, input: z.infer<typeof resetConfirmSchema>) {
+  const ip = ipOf(req);
+  const db = await store();
+  let reset: { id: string; user_id: string } | undefined;
+  if (input.reset_token) {
+    reset = await one(db,
+      `SELECT r.id, r.user_id FROM password_resets r
+       JOIN users u ON u.id=r.user_id
+       WHERE ${USER_STORED_DIGITS}=ANY($1::text[])
+         AND u.deleted_at IS NULL AND u.account_ready AND u.active
+         AND r.used_at IS NULL AND r.verified_at IS NOT NULL
+         AND r.reset_token_hash=$2 AND r.token_expires_at>now()
+       ORDER BY r.created_at DESC LIMIT 1`,
+      [phoneDigitVariants(input.phone), digest(input.reset_token)]);
+    requireThat(reset, 422, "code_expired");
+  } else {
+    const pending = await latestReset(input.phone);
+    requireThat(pending, 422, "invalid_code");
+    await rateLimit("reset-check:phone:" + digest(input.phone), 10);
+    if (ip) await rateLimit("reset-check:ip:" + digest(ip), 40);
+    await checkCodeWithTawked(pending.verification_id, input.code as string);
+    reset = pending;
+  }
   const passwordHash = await hashPassword(input.password);
+  const resetId = reset.id;
+  const userId = reset.user_id;
   await db.transaction(async tx => {
     const claimed = await one(tx,
-      "UPDATE password_resets SET used_at=now() WHERE id=$1 AND used_at IS NULL AND expires_at>now() RETURNING user_id",
-      [reset.id]);
+      `UPDATE password_resets SET used_at=now()
+       WHERE id=$1 AND used_at IS NULL
+         AND (($2::text IS NULL AND expires_at>now())
+           OR ($2::text IS NOT NULL AND reset_token_hash=$2 AND token_expires_at>now()))
+       RETURNING user_id`,
+      [resetId, input.reset_token ? digest(input.reset_token) : null]);
     requireThat(claimed, 422, "invalid_code");
     await tx.query(
       "UPDATE users SET password_hash=$2,change_required=false WHERE id=$1 AND active AND deleted_at IS NULL",
-      [reset.user_id, passwordHash]);
+      [userId, passwordHash]);
     await tx.query(
       "UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",
-      [reset.user_id]);
+      [userId]);
     await tx.query(
       "UPDATE devices SET quick_hash=NULL,quick_password_version=NULL WHERE user_id=$1",
-      [reset.user_id]);
+      [userId]);
     await tx.query(
       "UPDATE password_resets SET used_at=now() WHERE user_id=$1 AND used_at IS NULL",
-      [reset.user_id]);
-    await audit(tx, reset.user_id, "password_reset_otp", reset.user_id, { ip });
+      [userId]);
+    await audit(tx, userId, "password_reset_otp", userId, { ip });
   });
   return { ok: true };
 }

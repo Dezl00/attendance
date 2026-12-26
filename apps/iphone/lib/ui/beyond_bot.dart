@@ -52,7 +52,8 @@ class BeyondBotPage extends StatefulWidget implements OwnPageHeader {
   State<BeyondBotPage> createState() => _BeyondBotPageState();
 }
 
-class _BeyondBotPageState extends State<BeyondBotPage> {
+class _BeyondBotPageState extends State<BeyondBotPage>
+    with WidgetsBindingObserver {
   static const _channel = MethodChannel('beyond/bot_audio');
   static const _events = EventChannel('beyond/bot_audio_events');
   final _input = TextEditingController();
@@ -81,6 +82,10 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   String? _conversationId;
   bool _showScrollDown = false;
   _BotMessage? _quote;
+  // Session cache of spoken replies keyed by text, so listening to the same
+  // reply again never spends another TTS call (quota is the scarce part).
+  final Map<String, String> _voiceCache = {};
+  bool _quotaNotified = false;
   Timer? _revealTimer;
   int _revealingIndex = -1;
   int _revealedWords = 0;
@@ -106,9 +111,14 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onScroll);
     _eventSub = _events.receiveBroadcastStream().listen((event) {
       if (!mounted || event is! Map) return;
+      if (event['interrupted'] == true) {
+        _onAudioInterrupted();
+        return;
+      }
       setState(() {
         if (event['level'] != null) {
           _level = (event['level'] as num).toDouble().clamp(0, 1);
@@ -124,7 +134,35 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
   @override
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Leaving the app mid-take: native stops the engine, so mirror that in
+    // the UI instead of showing a recording that no longer exists.
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _onAudioInterrupted(notifyUser: false);
+    }
+  }
+
+  void _onAudioInterrupted({bool notifyUser = true}) {
+    _silenceTimer?.cancel();
+    _dictationTimer?.cancel();
+    if (!mounted) return;
+    final wasActive = _recording || _dictating || _voiceMode || _speaking;
+    setState(() {
+      _recording = false;
+      _dictating = false;
+      _dictationBusy = false;
+      _voiceMode = false;
+      _speaking = false;
+      _level = 0;
+    });
+    if (notifyUser && wasActive) {
+      notify(context, _s('اتقطع التسجيل، جرّب تاني', 'Recording was interrupted, try again'));
+    }
+  }
+
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
     _revealTimer?.cancel();
@@ -200,6 +238,12 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     if (suggestions is List) {
       _suggestions = suggestions.map((item) => item.toString()).toList();
     }
+    final replyText = data['reply']?.toString() ?? '';
+    final replyAudio =
+        data['audio'] is Map ? (data['audio'] as Map)['data']?.toString() : null;
+    if (replyAudio != null && replyText.isNotEmpty) {
+      _cacheVoice(replyText, replyAudio);
+    }
     return _BotMessage(
       mine: false,
       text: data['reply']?.toString() ?? '',
@@ -210,7 +254,7 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
           : null,
       pdf: data['pdf'] is Map ? Map<String, dynamic>.from(data['pdf'] as Map) : null,
       options: data['options'] is List ? data['options'] as List : const [],
-      audioData: data['audio'] is Map ? (data['audio'] as Map)['data']?.toString() : null,
+      audioData: replyAudio,
       id: data['message_id']?.toString(),
     );
   }
@@ -311,7 +355,34 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     }
   }
 
+  void _cacheVoice(String text, String data) {
+    _voiceCache[text] = data;
+    while (_voiceCache.length > 20) {
+      _voiceCache.remove(_voiceCache.keys.first);
+    }
+  }
+
+  void _notifyVoiceError(Object? voiceError) {
+    if (!mounted) return;
+    if (voiceError == 'quota') {
+      notify(context, _s(
+        'حصة الصوت خلصت دلوقتي، الرد مكتوب قدامك. جرّب الصوت بعد شوية',
+        'The voice quota is used up right now; the reply is written above. Try voice again later',
+      ));
+    } else {
+      notify(context, _s('الصوت غير متاح دلوقتي، الرد مكتوب قدامك',
+          'Voice is unavailable right now; the reply is written above'));
+    }
+  }
+
+  // 16 kHz mono Int16 WAV is about 32 KB per second; anything under roughly
+  // 0.35s (or a missing file) is an empty/corrupt take that must not be
+  // sent to Gemini.
+  bool _audioTooShort(List<int> bytes, num? durationSeconds) =>
+      bytes.length < 12000 || (durationSeconds != null && durationSeconds < 0.35);
+
   Future<void> _playData(String data, {int? index}) async {
+    if (!mounted || data.isEmpty) return;
     setState(() {
       _speaking = true;
       _playingIndex = index;
@@ -336,8 +407,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       await _channel.invokeMethod('stopAudio').catchError((_) => null);
       return;
     }
-    if (message.audioData != null) {
-      await _playData(message.audioData!, index: index);
+    if (_listenLoadingIndex != null || _recording || _dictating) return;
+    final cached = message.audioData ?? _voiceCache[message.text];
+    if (cached != null) {
+      message.audioData = cached;
+      await _playData(cached, index: index);
       return;
     }
     // The speaker button itself becomes the loader; _loading would also
@@ -348,10 +422,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       final audio = data['audio'];
       if (audio is Map && audio['data'] != null) {
         message.audioData = audio['data'].toString();
+        _cacheVoice(message.text, message.audioData!);
         if (mounted) setState(() => _listenLoadingIndex = null);
         await _playData(message.audioData!, index: index);
       } else if (mounted) {
-        notify(context, _s('الصوت غير متاح دلوقتي، الرد مكتوب قدامك', 'Voice is unavailable right now; the reply is written above'));
+        _notifyVoiceError(data['voice_error']);
       }
     } catch (error) {
       if (mounted) notify(context, issue(context, error));
@@ -391,9 +466,15 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
   }
 
   Future<void> _startRecording() async {
+    if (_recording) return;
     try {
       final ok = await _channel.invokeMethod<bool>('startRecording');
-      if (!mounted) return;
+      if (!mounted) {
+        // Page left while the permission prompt was up: do not leave the
+        // microphone running with nobody owning it.
+        await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+        return;
+      }
       if (ok != true) throw const Failure('beyond_bot_microphone');
       setState(() {
         _recording = true;
@@ -448,6 +529,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       final seconds = (result?['duration'] as num?)?.round() ?? 0;
       if (path == null) throw const Failure('beyond_bot_no_speech');
       final bytes = await File(path).readAsBytes();
+      if (_audioTooShort(bytes, result?['duration'] as num?)) {
+        throw const Failure('beyond_bot_no_speech');
+      }
       final data = await _call({
         'kind': 'chat',
         'history': _history(),
@@ -469,6 +553,11 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       _toBottom();
       if (reply.audioData != null && _voiceMode) {
         await _playData(reply.audioData!);
+      } else if (_voiceMode && data['voice_error'] != null && !_quotaNotified) {
+        // Say it once per session instead of silent text-only replies, but
+        // do not nag on every turn while the quota is exhausted.
+        _quotaNotified = true;
+        _notifyVoiceError(data['voice_error']);
       }
       if (mounted && _voiceMode) {
         await _startRecording();
@@ -503,11 +592,15 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     });
     try {
       final ok = await _channel.invokeMethod<bool>('startRecording');
-      if (!mounted) return;
+      if (!mounted) {
+        await _channel.invokeMethod('cancelRecording').catchError((_) => null);
+        return;
+      }
       if (ok != true) throw const Failure('beyond_bot_microphone');
       setState(() {
         _recording = true;
         _level = 0;
+        _heardSpeech = false;
         _recordStartedAt = DateTime.now();
       });
       _dictationTimer?.cancel();
@@ -552,6 +645,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
       final path = result?['path']?.toString();
       if (path == null) throw const Failure('beyond_bot_no_speech');
       final bytes = await File(path).readAsBytes();
+      if (_audioTooShort(bytes, result?['duration'] as num?)) {
+        throw const Failure('beyond_bot_no_speech');
+      }
       final data = await _call({
         'kind': 'transcribe',
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
@@ -662,7 +758,9 @@ class _BeyondBotPageState extends State<BeyondBotPage> {
     setState(() {
       _voiceMode = false;
       _recording = false;
+      _dictating = false;
       _speaking = false;
+      _level = 0;
     });
   }
 

@@ -988,7 +988,10 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
   final codeFocus = List.generate(6, (_) => FocusNode());
   final password = TextEditingController();
   final confirm = TextEditingController();
+  // Three fully separate steps: 0 phone, 1 code only, 2 new password only.
   int step = 0;
+  String? resetToken;
+  final codePrev = List.filled(6, '');
   int resendIn = 0;
   bool busy = false;
   bool visible = false;
@@ -1034,8 +1037,16 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
     }
   }
 
+  String get _canonicalPhone {
+    var digits = phone.text.replaceAll(RegExp(r'\D'), '');
+    if (digits.startsWith('00966')) digits = digits.substring(5);
+    if (digits.startsWith('966') && digits.length > 9) digits = digits.substring(3);
+    if (digits.startsWith('0')) digits = digits.substring(1);
+    return '+966$digits';
+  }
+
   Future<void> _request() => _run(() async {
-        if (phone.text.trim().isEmpty) {
+        if (phone.text.replaceAll(RegExp(r'\D'), '').length < 9) {
           notify(context, t(context, 'Required'));
           return;
         }
@@ -1043,19 +1054,45 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
           'auth/password-reset/request',
           method: 'POST',
           body: {
-            'phone': '+966${phone.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0'), '')}',
+            'phone': _canonicalPhone,
             'locale': widget.session.locale,
           },
         );
         if (!mounted) return;
+        // A fresh code invalidates any earlier verification.
+        resetToken = null;
+        for (var i = 0; i < 6; i++) {
+          codeBoxes[i].clear();
+          codePrev[i] = '';
+        }
         setState(() => step = 1);
         _countdown();
+        codeFocus[0].requestFocus();
       });
 
-  Future<void> _confirm() => _run(() async {
+  Future<void> _verify() => _run(() async {
         final digits = codeBoxes.map((c) => c.text).join();
         if (digits.length < 6) {
           notify(context, t(context, 'Enter the code from the message'));
+          return;
+        }
+        final result = await widget.session.api.json(
+          'auth/password-reset/verify',
+          method: 'POST',
+          body: {'phone': _canonicalPhone, 'code': digits},
+        );
+        if (!mounted) return;
+        resetToken = (result as Map)['reset_token']?.toString();
+        if (resetToken == null || resetToken!.isEmpty) {
+          notify(context, t(context, 'Enter the code from the message'));
+          return;
+        }
+        setState(() => step = 2);
+      });
+
+  Future<void> _confirm() => _run(() async {
+        if (resetToken == null) {
+          setState(() => step = 1);
           return;
         }
         if (password.text.length < 10) {
@@ -1070,8 +1107,8 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
           'auth/password-reset/confirm',
           method: 'POST',
           body: {
-            'phone': '+966${phone.text.replaceAll(RegExp(r'\D'), '').replaceFirst(RegExp(r'^0'), '')}',
-            'code': digits,
+            'phone': _canonicalPhone,
+            'reset_token': resetToken,
             'password': password.text,
           },
         );
@@ -1081,45 +1118,80 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
         Navigator.of(context).pop();
       });
 
+  void _setBox(int index, String digit) {
+    codeBoxes[index].text = digit;
+    codePrev[index] = digit;
+    if (digit.isNotEmpty) {
+      codeBoxes[index].selection =
+          TextSelection(baseOffset: 0, extentOffset: digit.length);
+    }
+  }
+
   void _codeChanged(int index, String value) {
     final digits = value.replaceAll(RegExp(r'\D'), '');
-    if (digits.length > 1) {
-      // Paste: spread the whole code across the boxes from the first one.
-      for (var i = 0; i < 6; i++) {
-        codeBoxes[i].text = i < digits.length ? digits[i] : '';
-      }
-      final filled = digits.length.clamp(0, 6);
-      if (filled >= 6) {
-        _codeComplete();
-      } else {
-        codeFocus[filled].requestFocus();
+    final previous = codePrev[index];
+    if (digits.isEmpty) {
+      // The system deleted this box's digit (soft keyboard path): step
+      // back to the previous box automatically.
+      codePrev[index] = '';
+      if (previous.isNotEmpty && index > 0) {
+        codeFocus[index - 1].requestFocus();
       }
       return;
     }
-    codeBoxes[index].text = digits;
-    if (digits.isNotEmpty && index < 5) {
-      codeFocus[index + 1].requestFocus();
-    } else if (digits.isNotEmpty && index == 5) {
+    if (digits.length == 1) {
+      _setBox(index, digits);
+      if (index < 5) {
+        codeFocus[index + 1].requestFocus();
+      } else {
+        _codeComplete();
+      }
+      return;
+    }
+    // Typing over a filled box produces two digits: the new keystroke is
+    // the one that is not the previous digit. Anything longer is a paste
+    // or SMS autofill and spreads across the boxes.
+    if (digits.length == 2 && previous.isNotEmpty) {
+      final typed = digits[0] == previous ? digits[1] : digits[0];
+      _setBox(index, typed);
+      if (index < 5) {
+        codeFocus[index + 1].requestFocus();
+      } else {
+        _codeComplete();
+      }
+      return;
+    }
+    final start = digits.length >= 6 ? 0 : index;
+    var filled = start;
+    for (var i = 0; i < digits.length && start + i < 6; i++) {
+      _setBox(start + i, digits[i]);
+      filled = start + i + 1;
+    }
+    if (codeBoxes.every((c) => c.text.isNotEmpty)) {
       _codeComplete();
+    } else if (filled < 6) {
+      codeFocus[filled].requestFocus();
     }
   }
 
   void _codeComplete() {
-    if (password.text.length >= 10 && password.text == confirm.text) {
-      _confirm();
-    } else {
-      FocusScope.of(context).nextFocus();
-    }
+    if (step == 1 && !busy) _verify();
   }
 
   Widget _codeBox(int index) => Focus(
         onKeyEvent: (node, event) {
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.backspace &&
-              codeBoxes[index].text.isEmpty &&
-              index > 0) {
-            codeBoxes[index - 1].clear();
-            codeFocus[index - 1].requestFocus();
+          if ((event is KeyDownEvent || event is KeyRepeatEvent) &&
+              event.logicalKey == LogicalKeyboardKey.backspace) {
+            // Deleting always steps back: with a digit here, delete it and
+            // move to the previous box; empty here, delete the previous
+            // box's digit and move to it.
+            if (codeBoxes[index].text.isNotEmpty) {
+              _setBox(index, '');
+              if (index > 0) codeFocus[index - 1].requestFocus();
+            } else if (index > 0) {
+              _setBox(index - 1, '');
+              codeFocus[index - 1].requestFocus();
+            }
             return KeyEventResult.handled;
           }
           return KeyEventResult.ignored;
@@ -1134,6 +1206,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
           style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600),
           decoration: InputDecoration(
             counterText: '',
+            filled: false,
             contentPadding: const EdgeInsets.symmetric(vertical: 14),
             border:
                 OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -1142,6 +1215,12 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
               borderSide: const BorderSide(color: Color(0xff0759ea), width: 2),
             ),
           ),
+          onTap: () {
+            if (codeBoxes[index].text.isNotEmpty) {
+              codeBoxes[index].selection = TextSelection(
+                  baseOffset: 0, extentOffset: codeBoxes[index].text.length);
+            }
+          },
           onChanged: (value) => _codeChanged(index, value),
         ),
       );
@@ -1192,7 +1271,9 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                   context,
                   step == 0
                       ? 'Enter your registered mobile number and we will send a code by SMS.'
-                      : 'If the number is registered, a code was sent by SMS. Enter it and choose a new password.',
+                      : step == 1
+                          ? 'Enter the code sent by SMS.'
+                          : 'Choose a new password.',
                 ),
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
@@ -1225,6 +1306,9 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                           child: TextField(
                             controller: phone,
                             keyboardType: TextInputType.phone,
+                            inputFormatters: [
+                              FilteringTextInputFormatter.digitsOnly,
+                            ],
                             textDirection: TextDirection.ltr,
                             autofillHints: const [
                               AutofillHints.telephoneNumber
@@ -1248,7 +1332,7 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                 ),
                 const SizedBox(height: 20),
                 _primary(t(context, 'Send code'), _request),
-              ] else ...[
+              ] else if (step == 1) ...[
                 Directionality(
                   textDirection: TextDirection.ltr,
                   child: Row(
@@ -1260,7 +1344,27 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 20),
+                _primary(t(context, 'Verify code'), _verify),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: busy || resendIn > 0 ? null : _request,
+                  child: Text(
+                    resendIn > 0
+                        ? '${t(context, 'Resend code')} ($resendIn)'
+                        : t(context, 'Resend code'),
+                  ),
+                ),
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                            step = 0;
+                            resetToken = null;
+                          }),
+                  child: Text(t(context, 'Change number')),
+                ),
+              ] else ...[
                 TextField(
                   controller: password,
                   obscureText: !visible,
@@ -1288,15 +1392,6 @@ class _ForgotPasswordSheetState extends State<_ForgotPasswordSheet> {
                 ),
                 const SizedBox(height: 20),
                 _primary(t(context, 'Change password'), _confirm),
-                const SizedBox(height: 8),
-                TextButton(
-                  onPressed: busy || resendIn > 0 ? null : _request,
-                  child: Text(
-                    resendIn > 0
-                        ? '${t(context, 'Resend code')} ($resendIn)'
-                        : t(context, 'Resend code'),
-                  ),
-                ),
               ],
             ],
           ),

@@ -16,6 +16,7 @@ import UIKit
   private var player: AVAudioPlayer?
   private var playResult: FlutterResult?
   private var eventSink: FlutterEventSink?
+  private var observersInstalled = false
 
   override func application(
     _ application: UIApplication,
@@ -32,6 +33,7 @@ import UIKit
     let botChannel = FlutterMethodChannel(name: "beyond/bot_audio", binaryMessenger: messenger)
     let botEvents = FlutterEventChannel(name: "beyond/bot_audio_events", binaryMessenger: messenger)
     botEvents.setStreamHandler(self)
+    installAudioObservers()
 
     urlChannel.setMethodCallHandler { call, result in
       if call.method == "open",
@@ -58,8 +60,9 @@ import UIKit
       case "stopRecording":
         result(self.stopRecording())
       case "cancelRecording":
+        let url = self.recordingURL
         _ = self.stopRecording()
-        if let url = self.recordingURL { try? FileManager.default.removeItem(at: url) }
+        if let url { try? FileManager.default.removeItem(at: url) }
         result(nil)
       case "setMuted":
         self.muted = args["muted"] as? Bool ?? false
@@ -83,6 +86,50 @@ import UIKit
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     eventSink = nil
     return nil
+  }
+
+  // A phone call, Siri, a route change, or leaving the app must never leave
+  // a dead engine that Dart still believes is recording, or a player whose
+  // completion callback never arrives. Stop cleanly and tell Dart.
+  private func installAudioObservers() {
+    guard !observersInstalled else { return }
+    observersInstalled = true
+    let center = NotificationCenter.default
+    center.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self,
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+            AVAudioSession.InterruptionType(rawValue: raw) == .began else { return }
+      self.handleAudioInterruption()
+    }
+    center.addObserver(
+      forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self,
+            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
+            AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
+      // Headphones unplugged: stop playback instead of blasting the speaker.
+      self.finishPlayback(completed: false)
+    }
+    center.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.handleAudioInterruption()
+    }
+  }
+
+  private func handleAudioInterruption() {
+    let wasRecording = audioEngine != nil
+    if wasRecording {
+      let url = recordingURL
+      _ = stopRecording()
+      if let url { try? FileManager.default.removeItem(at: url) }
+    }
+    finishPlayback(completed: false)
+    if wasRecording {
+      eventSink?(["interrupted": true])
+    }
   }
 
   private func startRecording(result: @escaping FlutterResult) {
@@ -109,10 +156,17 @@ import UIKit
     // One start at a time: a second start while the first is settling
     // would install a second tap on bus 0, which raises an ObjC
     // exception that Swift cannot catch and crashes the app.
-    guard !startingRecording else { return }
+    // Already recording (double tap / restart race): keep the live take
+    // instead of tearing it down and starting over.
+    if audioEngine != nil { return }
+    guard !startingRecording else {
+      throw NSError(domain: "BeyondBot", code: 5, userInfo: [NSLocalizedDescriptionKey: "Recording is already starting"])
+    }
     startingRecording = true
     defer { startingRecording = false }
-    _ = stopRecording()
+    guard AVAudioSession.sharedInstance().isInputAvailable else {
+      throw NSError(domain: "BeyondBot", code: 6, userInfo: [NSLocalizedDescriptionKey: "No microphone input is available"])
+    }
     // Playback switches the session to .playback; leaving a player or that
     // category behind makes the input node report a zero format below.
     finishPlayback(completed: false)
@@ -141,7 +195,9 @@ import UIKit
         throw NSError(domain: "BeyondBot", code: 2, userInfo: [NSLocalizedDescriptionKey: "No microphone input format"])
       }
 
-      let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+      guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {
+        throw NSError(domain: "BeyondBot", code: 7, userInfo: [NSLocalizedDescriptionKey: "Documents directory unavailable"])
+      }
       let url = documents.appendingPathComponent("beyond-bot-voice.wav")
       try? FileManager.default.removeItem(at: url)
       recordingURL = url
@@ -235,13 +291,27 @@ import UIKit
       engine.prepare()
       try engine.start()
     } catch {
-      // Never leave a tap or a running engine behind after a failed start.
+      // Never leave a tap, a running engine, an open file, or an active
+      // session behind after a failed start.
       _ = stopRecording()
+      audioFile = nil
+      recordingStartedAt = nil
+      if let url = recordingURL {
+        try? FileManager.default.removeItem(at: url)
+        recordingURL = nil
+      }
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       throw error
     }
   }
 
   private func stopRecording() -> [String: Any]? {
+    // Nothing recording: return nil instead of the previous take's file, so
+    // a stale recording can never be sent as if it were new.
+    guard audioEngine != nil else {
+      recordingStartedAt = nil
+      return nil
+    }
     recordingGeneration += 1
     if let engine = audioEngine {
       engine.inputNode.removeTap(onBus: 0)
@@ -252,13 +322,25 @@ import UIKit
     audioFile = nil
     let duration = recordingStartedAt.map { Date().timeIntervalSince($0) } ?? 0
     recordingStartedAt = nil
-    guard let url = recordingURL, FileManager.default.fileExists(atPath: url.path) else { return nil }
-    return ["path": url.path, "duration": duration, "mime": "audio/wav"]
+    let url = recordingURL
+    recordingURL = nil
+    if player == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+    guard let url, FileManager.default.fileExists(atPath: url.path) else { return nil }
+    let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    return ["path": url.path, "duration": duration, "mime": "audio/wav", "bytes": bytes]
   }
 
   private func playAudio(base64: String, result: @escaping FlutterResult) {
+    // Never switch the session to playback under a live recording: that
+    // starves the input node and can kill the take.
+    guard audioEngine == nil, !startingRecording else {
+      result(false)
+      return
+    }
     finishPlayback(completed: false)
-    guard let data = Data(base64Encoded: base64) else {
+    guard let data = Data(base64Encoded: base64), data.count >= 1_000 else {
       result(false)
       return
     }
@@ -266,12 +348,19 @@ import UIKit
       let session = AVAudioSession.sharedInstance()
       try session.setCategory(.playback, mode: .default, options: [.duckOthers])
       try session.setActive(true, options: .notifyOthersOnDeactivation)
-      player = try AVAudioPlayer(data: data)
+      let newPlayer = try AVAudioPlayer(data: data)
+      guard newPlayer.duration > 0 else {
+        result(false)
+        return
+      }
+      player = newPlayer
       player?.delegate = self
       player?.prepareToPlay()
       playResult = result
       if player?.play() != true { finishPlayback(completed: false) }
     } catch {
+      player = nil
+      playResult = nil
       result(false)
     }
   }
@@ -281,14 +370,20 @@ import UIKit
     player = nil
     let result = playResult
     playResult = nil
+    if audioEngine == nil {
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
     result?(completed)
   }
 
   func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+    // A stale player finishing late must not resolve a newer playback.
+    guard player === self.player else { return }
     finishPlayback(completed: flag)
   }
 
   func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+    guard player === self.player else { return }
     finishPlayback(completed: false)
   }
 }

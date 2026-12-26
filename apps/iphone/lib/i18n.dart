@@ -127,8 +127,10 @@ const arabic = <String, String>{
   'Forgot password?': 'نسيت كلمة السر؟',
   'Enter your registered mobile number and we will send a code by SMS.':
       'اكتب رقم جوالك المسجل وهنبعتلك كود في رسالة.',
-  'If the number is registered, a code was sent by SMS. Enter it and choose a new password.':
-      'لو الرقم مسجل، الكود اتبعت في رسالة. اكتبه واختار كلمة سر جديدة.',
+  'Enter the code sent by SMS.': 'اكتب الكود اللي وصلك في رسالة.',
+  'Choose a new password.': 'اختار كلمة سر جديدة.',
+  'Verify code': 'تحقق من الكود',
+  'Change number': 'تغيير الرقم',
   'Send code': 'إرسال الكود',
   'Verification code': 'كود التحقق',
   'Confirm new password': 'تأكيد كلمة السر الجديدة',
@@ -433,6 +435,10 @@ const failures = <String, List<String>>{
   'device_blocked': [
     'Ask an administrator to approve this installation.',
     'اطلب من المسؤول اعتماد هذا التثبيت.',
+  ],
+  'user_not_found': [
+    'User not found. Check the number and try again.',
+    'مستخدم غير موجود. راجع الرقم وحاول تاني.',
   ],
   'invalid_code': [
     'The code is wrong. Check it and try again.',
