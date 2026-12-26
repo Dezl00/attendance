@@ -596,16 +596,16 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
   const from = offset + 1;
   const to = offset + batch.length;
   const hasMore = to < labels.length;
+  // Count questions («كام/كم/عدد») get the number only, never a name
+  // list; names come only when asked («مين/اذكرهم/قائمة»).
+  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
+    && !/(مين|من اللي|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
   const label = locale === "ar" ? filter.labelAr : filter.labelEn;
   const header = !labels.length
     ? (locale === "ar" ? `فحصت كل السجلات (${scanned})، ولا يوجد ${label}.` : `I checked all ${scanned} records; none match: ${label}.`)
     : offset === 0
       ? (locale === "ar" ? `${label}: ${labels.length} من أصل ${scanned}${countOnly ? "." : hasMore ? ` — دي أول ${to}، قول «كمل» وأكملك الباقي:` : ":"}` : `${label}: ${labels.length} of ${scanned}${countOnly ? "." : hasMore ? ` — first ${to}, say "continue" for the rest:` : ":"}`)
       : (locale === "ar" ? `من ${from} إلى ${to} من أصل ${labels.length}${hasMore ? " — قول «كمل» وأكملك الباقي" : ""}:` : `From ${from} to ${to} of ${labels.length}${hasMore ? ' — say "continue" for the rest' : ""}:`);
-  // Count questions («كام/كم/عدد») get the number only, never a name
-  // list; names come only when asked («مين/اذكرهم/قائمة»).
-  const countOnly = /(كام|كم|عدد|how many|count)/i.test(message)
-    && !/(مين|من اللي|اذكر|أسماء|اسماء|قائمة|who|list|names)/i.test(message);
   const numbered = countOnly ? "" : batch.map((item, index) => `${offset + index + 1}. ${item}`).join("\n");
   return {
     modelData: {
