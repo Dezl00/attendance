@@ -393,7 +393,7 @@ async function annotateList(execute: BotExecute, op: Operation, data: unknown): 
   // Only these endpoints actually honour page=; others (projects,
   // vehicles/people) return their whole (capped) array, so their length
   // is the total and re-fetching page 2 would recount the same rows.
-  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:/sent)?|events)$/.test(op.path)
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:\/sent)?|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   let total = Number.isFinite(existingTotal) ? existingTotal : (paged ? (page - 1) * size : 0) + rows.length;
   let hasMore = rows.length >= size && (paged || op.path === "vehicles/people");
@@ -599,7 +599,7 @@ async function fetchFullList(execute: BotExecute, op: Operation, firstData: unkn
   };
   let rows = rowsOfData(firstData);
   if (!rows) return null;
-  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:/sent)?|events)$/.test(op.path)
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:\/sent)?|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   const size = pageSizeOf(op);
   let complete = true;
@@ -1035,7 +1035,7 @@ async function fetchFilteredList(execute: BotExecute, op: Operation, firstData: 
       : `I could not verify ${label} right now. Please ask again.`;
     return { modelData: { total_scanned: 0, total_count: 0, shown_count: 0, batch_from: 0, batch_to: 0, has_more: false, complete_scan: false, items: [] }, reply, lastLabel: "", total: 0 };
   }
-  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:/sent)?|events)$/.test(op.path)
+  const paged = /^(employees|leaves|corrections|complaints|salaries|contracts|vehicles|audit|exceptions|adjustments|notifications(?:\/sent)?|events)$/.test(op.path)
     || /^(attendance\/history|vehicles\/[^/]+\/events|policy\/history)$/.test(op.path);
   const size = pageSizeOf(op);
   let complete = true;
