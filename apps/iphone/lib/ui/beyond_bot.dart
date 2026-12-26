@@ -98,6 +98,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   String _dialect = 'egyptian';
   String _voice = 'female';
   String? _lastReplyAudio;
+  // Shortened last reply shown inside the voice screen itself, so the
+  // answer is visible there and not only back in the chat.
+  String _voiceReplyText = '';
   List<String> _suggestions = const [];
   String? _conversationId;
   Map<String, dynamic>? _lastConversation;
@@ -274,7 +277,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       .take(12)
       .toList()
       .reversed
-      .map((message) => {'role': message.mine ? 'user' : 'model', 'text': message.text})
+      .map((message) => {'role': message.mine ? 'user' : 'model', 'text': message.text.length > 1500 ? message.text.substring(0, 1500) : message.text})
       .toList();
 
   Future<Json> _call(Json body) async {
@@ -774,6 +777,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _voiceMode = true;
       _voiceState = 'listening';
       _muted = false;
+      _voiceReplyText = '';
     });
     await _startRecording();
   }
@@ -884,6 +888,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _markSuccess();
       _addReply(reply);
       _toBottom();
+      if (_voiceMode) {
+        final short = reply.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+        setState(() => _voiceReplyText =
+            short.length > 240 ? '${short.substring(0, 240)}…' : short);
+      }
       if (_lastReplyAudio != null && _voiceMode) {
         _quotaNotified = false;
         if (data['spoken_truncated'] == true && mounted) {
@@ -891,9 +900,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         }
         await _playData(_lastReplyAudio!);
         _lastReplyAudio = null;
-      } else if (_voiceMode && data['voice_error'] != null && !_quotaNotified) {
-        // Say it once per session instead of silent text-only replies, but
-        // do not nag on every turn while the quota is exhausted.
+      } else if (_voiceMode && data['voice_error'] != null) {
+        // Voice failed after every key: say so clearly in the voice
+        // screen (reply text above stays visible), then resume listening.
         _quotaNotified = true;
         _notifyVoiceError(data['voice_error']);
       }
@@ -2392,11 +2401,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             child: ValueListenableBuilder<String>(
               valueListenable: _heardNotifier,
               builder: (context, heard, _) => Text(
-                _voiceState == 'listening' && !_muted
-                    ? (heard.isNotEmpty
-                        ? heard
-                        : t(context, 'Speak, and I will start as soon as you pause'))
-                    : '',
+                _voiceReplyText.isNotEmpty &&
+                        (_voiceState == 'speaking' || _voiceState == 'listening')
+                    ? _voiceReplyText
+                    : _voiceState == 'listening' && !_muted
+                        ? (heard.isNotEmpty
+                            ? heard
+                            : t(context, 'Speak, and I will start as soon as you pause'))
+                        : '',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 17,

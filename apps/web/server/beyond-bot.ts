@@ -29,7 +29,7 @@ const inputSchema = z.object({
   }).optional(),
   history: z.array(z.object({
     role: z.enum(["user", "model"]),
-    text: z.string().max(4000),
+    text: z.string().transform(value => value.slice(0, 4000)),
   })).max(12).default([]),
   speak: z.boolean().default(false),
   confirmation_id: z.uuid().optional(),
@@ -434,8 +434,11 @@ function cleanTextQuery(raw: string): string {
   return tokens.slice(0, 4).join(" ").trim();
 }
 function detectTextFilter(message: string): ListFilter | null {
-  const dept = message.match(/(?:قسم|department)\s+([^؟?]+)/i)
-    ?? message.match(/(?:مين|من|كام|كم|عدد)[^؟?]*?(?:في|ب)\s+([^؟?]+)/i);
+  // General count questions («كم عدد الموظفين في الشركة/عندنا/كلهم») are
+  // total-count questions answered by the count symbols, never a
+  // department filter: «الشركة» is not a department. A department filter
+  // needs the explicit word قسم/department before the name.
+  const dept = message.match(/(?:قسم|department)\s+([^؟?]+)/i);
   if (dept) {
     const query = cleanTextQuery(dept[1]);
     if (query) return { textField: "department", textQuery: query,
@@ -461,7 +464,7 @@ function detectListFilter(message: string, history: Array<{ role: string; text: 
   if (textFilter) return textFilter;
   // A bare department name («السعودة») right after department talk is a
   // department question, not a name search.
-  const bare = cleanTextQuery(message);
+  const bare = /(الشركة|عندنا|كلهم|الكل|company|in total|overall)/i.test(message) ? "" : cleanTextQuery(message);
   if (bare && bare.split(" ").length <= 3
     && history.slice(-4).some(item => /(قسم|أقسام|department)/i.test(item.text))) {
     return { textField: "department", textQuery: bare,
@@ -1052,14 +1055,23 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
           method: "POST",
           headers: { "content-type": "application/json", "x-goog-api-key": keys[index] as string },
           body,
-          signal: AbortSignal.timeout(Math.max(1_000, remaining)),
+          // Cap each key's wait so one stuck key cannot eat the whole
+          // budget: at least ~4s per key, more when few keys remain.
+          signal: AbortSignal.timeout(Math.max(1_000, Math.min(remaining, Math.max(4_000, Math.ceil(remaining / (keys.length - index)))))),
         },
       );
     } catch (error) {
       // Timeout and network failures surface as a clean unavailable error so
       // the caller can fall back instead of hanging on one stuck call.
       console.error(`[beyond-bot] gemini network failure model=${model} key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} error=${error instanceof Error ? error.name : "unknown"}`);
-      throw new Problem(503, "beyond_bot_unavailable");
+      // Timeout/network on one key rotates to the next key in the same
+      // request (live: TTS died on a TimeoutError with 3 keys unused).
+      lastProblem = new Problem(503, "beyond_bot_unavailable");
+      keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 60_000);
+      if (index + 1 < keys.length) {
+        console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} reason=network`);
+      }
+      continue;
     }
     const data = await response.json().catch(() => ({}));
     if (response.ok) {
@@ -1082,6 +1094,12 @@ async function gemini(model: string, payload: unknown, timeoutMs = CALL_TIMEOUT_
       keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 5 * 60_000);
     }
     else if (keyOrSetup) lastProblem = new Problem(503, "beyond_bot_setup");
+    else if (response.status >= 500) {
+      // Transient Google-side failure (503 high demand etc.) also rotates
+      // to the next key instead of dying on the first one.
+      lastProblem = new Problem(503, "beyond_bot_unavailable");
+      keyCooldownUntil.set(`${model}:${keyIndexOf(keys[index] as string)}`, Date.now() + 60_000);
+    }
     else throw new Problem(response.status === 404 ? 404 : 503, "beyond_bot_unavailable");
     if (index + 1 < keys.length) {
       console.error(`[beyond-bot] gemini key rotation model=${model} from_key=${keyIndexOf(keys[index] as string) + 1}/${allKeys.length} reason=${lastProblem.code}`);
@@ -1243,7 +1261,7 @@ function spokenText(text: string, cap = 700): { text: string; truncated: boolean
 // the second model into the same wall. Only a missing model (404) or a
 // transient failure may fall back, inside a short total deadline: worst
 // case about 5s + 3.5s instead of the old 16s of silence.
-async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 9_000): Promise<SpeakResult> {
+async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 12_000): Promise<SpeakResult> {
   const { text: clean, truncated } = spokenText(text);
   if (!clean) return { audio: null, voice_error: null, spoken_truncated: false };
   const payload = {
@@ -1260,7 +1278,7 @@ async function speak(text: string, locale: string, settings: BotSettings = DEFAU
     const model = models[index];
     if (!model) break;
     try {
-      const data = await gemini(model, payload, Math.min(index === 0 ? 5_000 : 3_500, remaining));
+      const data = await gemini(model, payload, Math.min(index === 0 ? 8_000 : 4_000, remaining));
       const part = partsOf(data).find(item => item.inlineData?.data);
       if (!part) continue;
       const mime = String(part.inlineData.mimeType ?? "audio/wav");
@@ -2350,7 +2368,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
     const speakStartedAt = Date.now();
     const spoken = input.speak
-      ? await speak(final.reply, locale, settings, Date.now() + 4_500)
+      ? await speak(final.reply, locale, settings, Date.now() + 9_000)
       : { audio: null, voice_error: null, spoken_truncated: false };
     timing.speakMs = Date.now() - speakStartedAt;
     if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
@@ -2611,7 +2629,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   const replyMessageId = await saveBotMessage(db, conversationId as string, "model", final);
   const speakStartedAt = Date.now();
   const spoken = input.speak
-    ? await speak(final.reply, locale, settings, Date.now() + 4_500)
+    ? await speak(final.reply, locale, settings, Date.now() + 9_000)
     : { audio: null, voice_error: null, spoken_truncated: false };
   timing.speakMs = Date.now() - speakStartedAt;
   if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, input.audio ? "voice" : "speaker");
