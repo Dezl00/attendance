@@ -2121,7 +2121,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         [conversationId, a.id, label.slice(0, 80)]);
     }
     const userMessageId = await saveBotMessage(db, conversationId, "user", { text: label });
-    const final = { reply, confirmation: null, pdf: fullListPdf };
+    const final = { reply, confirmation: null, pdf: null };
     const replyMessageId = await saveBotMessage(db, conversationId, "model", final);
     console.info(`[beyond-bot] timing kind=quick_count total_ms=${Date.now() - startedAt} gemini_ms=0 rounds=0`);
     return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: null, voice_error: null, spoken_truncated: false, model_fallback: false, transcript: null, usage: await usageToday(db, a) };
@@ -2452,7 +2452,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         } else if (!reply.trim() || !grounded(reply, [...readResults, { op: { method: "GET", path: "core_counts", query: {}, body: {}, summary: "" }, data: resolved.values }], message)) {
           reply = fullListReply ?? summarizeResults(readResults, locale);
         }
-        final = { reply, confirmation: null, pdf: null };
+        final = { reply, confirmation: null, pdf: fullListPdf };
       } else if (call.name === "company_operation") {
         const op = validateOperation(args);
         const reportRequest = op.method === "GET" ? detectEmployeeReport(message, historyItems) : null;
