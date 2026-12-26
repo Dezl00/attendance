@@ -800,7 +800,7 @@ function cleanTextQuery(raw: string): string {
 // attributes and let the group follow-up path (or the model, with the
 // saved conversation state) handle the sentence instead.
 const QUESTION_SENTENCE_RE = /(امتى|إمتى|متى|ايه|إيه|كام|كم|مين|فين|ازاي|إزاي|ليه|هل|موعد|دوام|حضورهم|انصرافهم|أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|جنسياتهم|أقسامهم|اقسامهم|مسمياتهم|وظائفهم|ايميلاتهم|إيميلاتهم|when|what|how|who|where|why|their|them)/i;
-const GROUP_ATTRIBUTE_RE = /(موعد حضورهم|حضورهم|انصرافهم|دوامهم|مواعيد دوامهم|بيحضروا|بييجوا|أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|هواتفهم|جنسياتهم|أقسامهم|اقسامهم|مسمياتهم|وظائفهم|ايميلاتهم|إيميلاتهم|their (shift|check|phone|phones|nationalit|department|job)|when do they)/i;
+const GROUP_ATTRIBUTE_RE = /(موعد حضورهم|حضورهم|انصرافهم|دوامهم|مواعيد دوامهم|بيحضروا|بييجوا|حضر(وا)?\s+(امتى|إمتى|متى)|انصرف(وا)?\s+(امتى|إمتى|متى)|بصم(وا)?\s+(امتى|إمتى|متى)|وصلوا\s+(امتى|إمتى|متى)|جم\s+(امتى|إمتى|متى)|كل واحد منهم|مين منهم حضر|حضروا ولا|سجل حضورهم|أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|هواتفهم|جنسياتهم|أقسامهم|اقسامهم|مسمياتهم|وظائفهم|ايميلاتهم|إيميلاتهم|their (shift|check|phone|phones|nationalit|department|job)|when did they (check|arrive|leave)|when do they)/i;
 function detectTextFilter(message: string): ListFilter | null {
   // General count questions («كم عدد الموظفين في الشركة/عندنا/كلهم») are
   // total-count questions answered by the count symbols, never a
@@ -2521,10 +2521,17 @@ async function fetchAttendanceState(
 // deterministic path must never hijack a sentence it does not understand
 // (it once read «موعد حضورهم امتى» as a department name and scanned 86
 // records for it).
-type GroupAttribute = "shift" | "phone" | "nationality" | "department" | "job_title";
+type GroupAttribute = "shift" | "checkin" | "checkout" | "phone" | "nationality" | "department" | "job_title";
 function detectGroupAttribute(message: string): GroupAttribute | null {
   if (!GROUP_ATTRIBUTE_RE.test(message)
     && !/(أرقام|ارقام|تليفونات|جوالات|جنسيات|أقسام|اقسام|مسميات|دوام|موعد حضور|phones?|nationalities|departments|job titles|shift)/i.test(message)) return null;
+  // Actual attendance today («كل واحد منهم حضر امتى اليوم؟») is not the
+  // scheduled shift («موعد حضورهم امتى»): past-tense verbs or an explicit
+  // today/yesterday mean the recorded check-in/out time per member. This
+  // phrasing once matched no attribute at all, fell to the model, and the
+  // fallback summary dumped «المعروض 8 من أصل 72» plus an empty-report line.
+  if (/(انصرف(وا)?\s+(امتى|إمتى|متى)|انصرافهم\s+(اليوم|النهارده|النهاردة|امبارح|أمس)|مشيوا\s+(امتى|إمتى|متى)|when did they leave|check.?out times?)/i.test(message)) return "checkout";
+  if (/(حضر(وا)?\s+(امتى|إمتى|متى)|بصم(وا)?\s+(امتى|إمتى|متى)|وصلوا\s+(امتى|إمتى|متى)|جم\s+(امتى|إمتى|متى)|كل واحد منهم\s+حضر|مين منهم حضر|حضروا ولا|سجل حضورهم|(حضورهم|انصرافهم)\s+(اليوم|النهارده|النهاردة|امبارح|أمس)|when did they (check|arrive)|check.?in times?)/i.test(message)) return "checkin";
   if (/(أرقامهم|ارقامهم|تليفوناتهم|جوالاتهم|هواتفهم|أرقام|ارقام|تليفونات|جوالات|phones?)/i.test(message)) return "phone";
   if (/(جنسياتهم|جنسيات|nationalities)/i.test(message)) return "nationality";
   if (/(أقسامهم|اقسامهم|أقسام|اقسام|departments)/i.test(message)) return "department";
@@ -2678,6 +2685,60 @@ async function fetchGroupFollowUp(
       end_time: resolved.project.end_time ? String(resolved.project.end_time) : undefined } } : {}),
     last_question: message, last_attribute: attribute,
   });
+  if (attribute === "checkin" || attribute === "checkout") {
+    // Recorded check-in/out per member for the day, from the attendance
+    // report rows (in_at/out_at already Riyadh 12-hour wall times).
+    // Members with no row or no punch say so explicitly; the whole group
+    // is listed, never a shown/total sample.
+    const yesterday = /(امبارح|أمس|yesterday)/i.test(message);
+    const day = yesterday ? iso(addDays(dateOf(riyadhDay()), -1)) : riyadhDay();
+    const byName = new Map<string, { time: string; status: string }>();
+    let fetched = false;
+    for (let page = 1; page <= 20; page++) {
+      const result = await executeJson(execute,
+        { method: "GET", path: "reports",
+          query: { type: "attendance", from: day, to: day, locale, size: "200", page: String(page) },
+          body: {}, summary: "" }).catch(() => null);
+      if (!result?.ok || !result.data || typeof result.data !== "object") break;
+      fetched = true;
+      const doc = result.data as Record<string, unknown>;
+      const keys = Array.isArray(doc.keys) ? doc.keys.map(String) : [];
+      const nameAt = keys.indexOf("name");
+      const timeAt = keys.indexOf(attribute === "checkin" ? "in_at" : "out_at");
+      const statusAt = keys.indexOf("status");
+      if (Array.isArray(doc.rows) && nameAt >= 0) {
+        for (const row of doc.rows as unknown[]) {
+          if (!Array.isArray(row)) continue;
+          const name = String(row[nameAt] ?? "");
+          if (!name) continue;
+          const raw = timeAt >= 0 && row[timeAt] != null ? String(row[timeAt]).trim() : "";
+          const time = raw
+            ? (riyadhDateTime(raw)?.split(" · ")[1] ?? wallClock12(raw.slice(0, 5))
+              ?? raw.replace(/\s*ص$/, " صباحاً").replace(/\s*م$/, " مساءً"))
+            : "";
+          byName.set(normalizeArabicText(name), {
+            time, status: statusAt >= 0 ? String(row[statusAt] ?? "") : "" });
+        }
+      }
+      const total = Number(doc.total ?? 0);
+      if (page * 200 >= total || !Array.isArray(doc.rows) || doc.rows.length < 200) break;
+    }
+    if (!fetched) return null;
+    const whenAr = yesterday ? "امبارح" : "النهارده";
+    const whenEn = yesterday ? "yesterday" : "today";
+    const verbAr = attribute === "checkin" ? "حضور" : "انصراف";
+    const lines = resolved.names.map((name, index) => {
+      const entry = byName.get(normalizeArabicText(name.replace(/\s*\([^)]*\)\s*$/, "")));
+      const value = entry?.time
+        ? (ar ? `${verbAr} ${entry.time}` : `${attribute === "checkin" ? "in" : "out"} ${entry.time}`)
+        : (ar ? `لسه ما سجلش ${verbAr}${entry?.status ? ` (${entry.status})` : ""}`
+          : `no ${attribute === "checkin" ? "check-in" : "check-out"} recorded${entry?.status ? ` (${entry.status})` : ""}`);
+      return `${index + 1}. ${name} — ${value}`;
+    });
+    return { reply: ar
+      ? `${verbAr} ${resolved.label} ${whenAr} (${resolved.names.length} موظف):\n${lines.join("\n")}`
+      : `${attribute === "checkin" ? "Check-in" : "Check-out"} of ${resolved.label} ${whenEn} (${resolved.names.length} employees):\n${lines.join("\n")}` };
+  }
   if (attribute === "shift") {
     // Scheduled shift per member from today's attendance report rows
     // (shift_start/shift_end are Riyadh wall times), grouped by identical
@@ -3640,6 +3701,25 @@ function summarizeResults(results: Array<{ op: Operation; data: unknown }>, loca
       : "I fetched the data but could not summarize it safely. Ask me about a specific part.";
   }
   return (locale === "ar" ? "دي البيانات اللي لقيتها في النظام:\n" : "Here is the data I found in the system:\n") + body;
+}
+
+// A group follow-up must never end in the raw fallback summary
+// («المعروض 8 من أصل 72» / empty-report lines): retry the deterministic
+// group path once (state may have been saved during the model rounds),
+// and if the group still cannot be resolved say so and ask, instead of
+// summarizing whatever tool rows happened to come back.
+async function groupFollowUpReply(
+  execute: BotExecute, message: string,
+  history: Array<{ role: string; text: string }>, locale: string,
+): Promise<string | null> {
+  if (!detectGroupAttribute(message)) return null;
+  if (!/(هم|هما|ليهم|منهم|بتوعهم|their|them)/i.test(message)
+    && !/(موظفين|موظفي|الموظفين|مشروع|project)/i.test(message)) return null;
+  const answer = await fetchGroupFollowUp(execute, message, history, locale).catch(() => null);
+  if (answer) return answer.reply;
+  return locale === "ar"
+    ? "ما قدرتش أحدد المجموعة اللي تقصدها من المحادثة. قولّي اسم المشروع أو القسم وأنا أجاوبك عن كل واحد فيهم."
+    : "I could not tell which group you mean from this conversation. Tell me the project or department name and I will answer for each of them.";
 }
 
 async function ownedConversation(db: any, a: Auth, id: string) {
@@ -4792,7 +4872,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
           ?? await fetchPendingRequests(execute, message, locale).catch(() => null)
           ?? await fetchComplaintsAnswer(execute, message, locale).catch(() => null)
           ?? await fetchDeterministicListFilter(execute, message, historyItems, locale).catch(() => null);
-        final = { reply: deterministic?.reply ?? (readResults.length ? summarizeResults(readResults, locale)
+        final = { reply: deterministic?.reply ?? await groupFollowUpReply(execute, message, historyItems, locale)
+          ?? (readResults.length ? summarizeResults(readResults, locale)
           : (locale === "ar" ? "قولّي عاوز أسماء مين بالضبط وأذكرهم لك كلهم هنا." : "Tell me exactly whose names you want and I will list them all here.")),
           confirmation: null, pdf: null };
       } else if (call.name === "export_report_pdf") {
@@ -4845,7 +4926,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
         } else if (fullListReply && (!fullListLastLabel || !reply.includes(fullListLastLabel))) {
           reply = fullListReply;
         } else if (!reply.trim() || !grounded(reply, [...readResults, { op: { method: "GET", path: "core_counts", query: {}, body: {}, summary: "" }, data: resolved.values }], message)) {
-          reply = fullListReply ?? summarizeResults(readResults, locale);
+          reply = fullListReply ?? await groupFollowUpReply(execute, message, historyItems, locale)
+            ?? summarizeResults(readResults, locale);
         }
         final = { reply, confirmation: null, pdf: fullListPdf };
       } else if (call.name === "company_operation") {
@@ -4965,7 +5047,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
     }
     final = readResults.length || fullListReply
       ? {
-          reply: fullListReply ?? summarizeResults(readResults, locale),
+          reply: fullListReply ?? await groupFollowUpReply(execute, message, historyItems, locale)
+            ?? summarizeResults(readResults, locale),
           confirmation: null, pdf: fullListPdf,
         }
       : {
