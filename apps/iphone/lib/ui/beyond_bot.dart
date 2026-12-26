@@ -17,12 +17,17 @@ import 'common.dart';
 
 const _blue = Color(0xff0759ea);
 
+// Stronger muted text than the default variant: small gray labels (times,
+// hints, before/after) stay readable in daylight and dark mode alike.
+Color _mutedFor(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xffc7c7cc)
+        : const Color(0xff475569);
+
 class _BotMessage {
   _BotMessage({
     required this.mine,
     required this.text,
-    this.source = '',
-    this.cards = const [],
     this.confirmation,
     this.pdf,
     this.options = const [],
@@ -32,8 +37,6 @@ class _BotMessage {
   });
   final bool mine;
   final String text;
-  final String source;
-  final List<dynamic> cards;
   Json? confirmation;
   final Json? pdf;
   final List<dynamic> options;
@@ -100,10 +103,22 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // reply again never spends another TTS call (quota is the scarce part).
   final Map<String, String> _voiceCache = {};
   bool _quotaNotified = false;
+  // Today's usage + last quota failure from the server (audit-based), so
+  // the header never claims "ready" blindly while the quota is exhausted.
+  Map<String, dynamic>? _usage;
+  bool _quotaBlocked = false;
+  DateTime? _lastSuccessAt;
+  // Older-message pagination for the open conversation.
+  bool _hasMoreOlder = false;
+  bool _loadingOlder = false;
+  int _totalMessages = 0;
   Timer? _revealTimer;
   int _revealingIndex = -1;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
+  // Only interpolated strings stay inline: i18n.dart t() has no
+  // placeholder support, so counts/times are composed here. Every static
+  // Beyond Bot string lives in i18n.dart (phase 3 audit).
   String _s(String ar, String en) => _ar ? ar : en;
 
   // Native microphone failures arrive as PlatformException, never as
@@ -111,12 +126,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // be shown to the user.
   String _micError(Object error, {required bool dictation}) {
     if (error is PlatformException && error.code == 'beyond_bot_microphone') {
-      return _s('المايك مش جاهز دلوقتي، جرّب تاني', 'The microphone is not ready right now, try again');
+      return t(context, 'The microphone is not ready right now, try again');
     }
     if (error is Failure && error.code == 'beyond_bot_microphone') {
       return dictation
-          ? _s('اسمح باستخدام المايك عشان تملي رسالتك', 'Allow microphone access to dictate')
-          : _s('اسمح باستخدام المايك عشان تتكلم مع بيوند بوت', 'Allow microphone access to talk to Beyond Bot');
+          ? t(context, 'Allow microphone access to dictate')
+          : t(context, 'Allow microphone access to talk to Beyond Bot');
     }
     return issue(context, error);
   }
@@ -188,7 +203,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _levelNotifier.value = 0;
     _heardNotifier.value = '';
     if (notifyUser && wasActive) {
-      notify(context, _s('اتقطع التسجيل، جرّب تاني', 'Recording was interrupted, try again'));
+      notify(context, t(context, 'Recording was interrupted, try again'));
     }
   }
 
@@ -252,8 +267,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final message = _BotMessage(
       mine: data['role']?.toString() == 'user',
       text: data['text']?.toString() ?? '',
-      source: data['source']?.toString() ?? '',
-      cards: data['cards'] is List ? data['cards'] as List : const [],
       confirmation: data['confirmation'] is Map
           ? Map<String, dynamic>.from(data['confirmation'] as Map)
           : null,
@@ -276,6 +289,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     if (suggestions is List) {
       _suggestions = suggestions.map((item) => item.toString()).toList();
     }
+    _applyUsage(data['usage']);
     final replyText = data['reply']?.toString() ?? '';
     final replyAudio =
         data['audio'] is Map ? (data['audio'] as Map)['data']?.toString() : null;
@@ -288,8 +302,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final message = _BotMessage(
       mine: false,
       text: data['reply']?.toString() ?? '',
-      source: data['source']?.toString() ?? '',
-      cards: data['cards'] is List ? data['cards'] as List : const [],
       confirmation: data['confirmation'] is Map
           ? Map<String, dynamic>.from(data['confirmation'] as Map)
           : null,
@@ -301,6 +313,25 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     return message;
   }
 
+  void _applyUsage(Object? raw) {
+    if (raw is! Map) return;
+    _usage = Map<String, dynamic>.from(raw);
+    final failedAt = DateTime.tryParse(_usage?['quota_failed_at']?.toString() ?? '');
+    // A quota failure inside the last hour with no success after it means
+    // the header must say so instead of "ready".
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt.toLocal()) <
+            const Duration(minutes: 60) &&
+        (_lastSuccessAt == null || failedAt.toLocal().isAfter(_lastSuccessAt!))) {
+      _quotaBlocked = true;
+    }
+  }
+
+  void _markSuccess() {
+    _lastSuccessAt = DateTime.now();
+    _quotaBlocked = false;
+  }
+
   Future<void> _refreshSettings() async {
     try {
       final data = await _call({'kind': 'settings'});
@@ -309,6 +340,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _dialect = settings['dialect']?.toString() ?? _dialect;
         _voice = settings['voice']?.toString() ?? _voice;
       }
+      final suggestions = data['suggestions'];
+      if (suggestions is List && suggestions.isNotEmpty) {
+        _suggestions = suggestions.map((item) => item.toString()).toList();
+      }
+      _applyUsage(data['usage']);
+      if (mounted) setState(() {});
     } catch (_) {}
   }
 
@@ -377,6 +414,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, if (_conversationId != null) 'conversation_id': _conversationId, if (quote != null) 'quote': quote.text});
       if (!mounted) return;
       mine.id = data['user_message_id']?.toString();
+      _markSuccess();
       _addReply(_fromResponse(data));
     } catch (error) {
       if (mounted) notify(context, issue(context, error));
@@ -398,6 +436,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       });
       if (!mounted) return;
       setState(() => message.handled = true);
+      _markSuccess();
       _addReply(_fromResponse(data));
     } catch (error) {
       if (mounted) notify(context, issue(context, error));
@@ -427,13 +466,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _notifyVoiceError(Object? voiceError) {
     if (!mounted) return;
     if (voiceError == 'quota') {
-      notify(context, _s(
-        'حصة الصوت خلصت دلوقتي، الرد مكتوب قدامك. جرّب الصوت بعد شوية',
-        'The voice quota is used up right now; the reply is written above. Try voice again later',
-      ));
+      setState(() => _quotaBlocked = true);
+      notify(context, t(context,
+          'The voice quota is used up right now; the reply is written above. Try voice again later'));
     } else {
-      notify(context, _s('الصوت غير متاح دلوقتي، الرد مكتوب قدامك',
-          'Voice is unavailable right now; the reply is written above'));
+      notify(context, t(context, 'Voice is unavailable right now; the reply is written above'));
     }
   }
 
@@ -544,7 +581,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     try {
       await _channel.invokeMethod('playAudio', {'data': data});
     } catch (_) {
-      if (mounted) notify(context, _s('تعذر تشغيل الصوت', 'Could not play audio'));
+      if (mounted) notify(context, t(context, 'Could not play audio'));
     } finally {
       if (mounted) {
         setState(() {
@@ -575,14 +612,15 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     setState(() => _listenLoadingIndex = index);
     try {
       final data = await _call({'kind': 'speak', 'text': message.text});
+      _applyUsage(data['usage']);
       final audio = data['audio'];
       if (audio is Map && audio['data'] != null) {
         final spoken = audio['data'].toString();
+        _markSuccess();
         _cacheVoice(message.text, spoken);
         if (mounted) setState(() => _listenLoadingIndex = null);
         if (data['spoken_truncated'] == true && mounted) {
-          notify(context, _s('الرد طويل، نطقت أول جزء منه والباقي مكتوب قدامك',
-              'Long reply: I spoke the first part; the rest is written above'));
+          notify(context, t(context, 'Long reply: I spoke the first part; the rest is written above'));
         }
         await _playData(spoken, index: index);
       } else if (mounted) {
@@ -671,7 +709,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           _heardNotifier.value = silentFor >= const Duration(milliseconds: 600)
               ? _s('سمعتك ($heardSeconds ثانية)، هبعت كمان لحظة لو سكت… أو دوس إيقاف',
                   'Heard you (${heardSeconds}s), sending in a moment if you pause… or tap stop')
-              : _s('سمعتك… كمّل', 'Heard you… keep going');
+              : t(context, 'Heard you… keep going');
           if (elapsed >= const Duration(milliseconds: 800) &&
               silentFor >= silenceNeeded) {
             _stopAndSendVoice();
@@ -731,12 +769,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         }
         _loading = false;
       });
+      _markSuccess();
       _addReply(reply);
       _toBottom();
       if (_lastReplyAudio != null && _voiceMode) {
+        _quotaNotified = false;
         if (data['spoken_truncated'] == true && mounted) {
-          notify(context, _s('الرد طويل، نطقت أول جزء منه والباقي مكتوب قدامك',
-              'Long reply: I spoke the first part; the rest is written above'));
+          notify(context, t(context, 'Long reply: I spoke the first part; the rest is written above'));
         }
         await _playData(_lastReplyAudio!);
         _lastReplyAudio = null;
@@ -838,6 +877,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'audio': {'mime': result?['mime']?.toString() ?? 'audio/wav', 'data': base64Encode(bytes)},
       });
       if (!mounted) return;
+      _applyUsage(data['usage']);
       final transcript = data['transcript']?.toString().trim() ?? '';
       _levelNotifier.value = 0;
       setState(() {
@@ -845,7 +885,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _recording = false;
       });
       if (transcript.isEmpty) {
-        notify(context, _s('ما سمعتش كلام واضح، جرّب تاني', 'I did not hear clear speech, try again'));
+        notify(context, t(context, 'I did not hear clear speech, try again'));
         return;
       }
       // Manual send only: the transcript lands in the field and waits
@@ -896,7 +936,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       ),
       child: Row(children: [
         IconButton(
-          tooltip: _s('إلغاء', 'Cancel'),
+          style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+          tooltip: t(context, 'Cancel'),
           onPressed: _dictationBusy ? null : _cancelDictation,
           icon: const Icon(Icons.close_rounded),
         ),
@@ -930,7 +971,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ),
         ),
         IconButton(
-          tooltip: _s('إيقاف وتحويل لنص', 'Stop and convert to text'),
+          style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+          tooltip: t(context, 'Stop and convert to text'),
           onPressed: _dictationBusy ? null : _finishDictation,
           icon: _dictationBusy
               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
@@ -981,7 +1023,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           : null,
       child: Row(children: [
         IconButton(
-          tooltip: _s('رجوع', 'Back'),
+          tooltip: t(context, 'Back'),
           onPressed: () => Navigator.pop(context),
           icon: Icon(_ar ? Icons.chevron_right : Icons.chevron_left),
           style: IconButton.styleFrom(
@@ -993,14 +1035,41 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         const SizedBox(width: 12),
         if (chat) ...[_logo(40), const SizedBox(width: 10)],
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(_s('بيوند بوت', 'Beyond Bot'),
+          Text(t(context, 'Beyond Bot'),
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
           if (chat)
-            Text(_loading ? _s('بيفكر...', 'Thinking...') : _s('جاهز', 'Ready'),
-                style: const TextStyle(fontSize: 12, color: _blue)),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _loading
+                    ? t(context, 'Thinking...')
+                    : _quotaBlocked
+                        ? t(context, 'Quota used up for now')
+                        : _usage == null
+                            ? t(context, 'Ready')
+                            : '${t(context, 'Ready')} · ${t(context, 'today')} ${(_usage?['messages'] as num?)?.round() ?? 0} ${t(context, 'messages')}',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _quotaBlocked && !_loading
+                        ? Theme.of(context).colorScheme.error
+                        : _blue),
+              ),
+            ),
         ])),
         IconButton(
-            tooltip: _s('سجل المحادثات', 'Conversation history'),
+            tooltip: t(context, 'Assistant settings'),
+            onPressed: _loading ? null : _openBotSettings,
+            icon: const Icon(Icons.tune_rounded),
+            style: IconButton.styleFrom(
+              minimumSize: const Size(44, 44),
+              side: BorderSide(color: scheme.outlineVariant),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        const SizedBox(width: 8),
+        IconButton(
+            tooltip: t(context, 'Conversation history'),
             onPressed: _loading ? null : _openHistory,
             icon: const Icon(Icons.history_rounded),
             style: IconButton.styleFrom(
@@ -1014,6 +1083,141 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
 
+  String _usageLine() {
+    final usage = _usage;
+    if (usage == null) return t(context, 'No usage data yet today');
+    int n(String key) => (usage[key] as num?)?.round() ?? 0;
+    return _s(
+        'استخدام النهارده: ${n('messages')} رسالة · ${n('voice')} صوت/إملاء · ${n('speaker')} سماعة',
+        'Today: ${n('messages')} messages · ${n('voice')} voice/dictation · ${n('speaker')} speaker');
+  }
+
+  String? _quotaLine() {
+    final failedAt =
+        DateTime.tryParse(_usage?['quota_failed_at']?.toString() ?? '')?.toLocal();
+    if (failedAt == null) return null;
+    final hour12 = failedAt.hour % 12 == 0 ? 12 : failedAt.hour % 12;
+    final minute = failedAt.minute.toString().padLeft(2, '0');
+    final period = _ar
+        ? (failedAt.hour < 12 ? 'صباحاً' : 'مساءً')
+        : (failedAt.hour < 12 ? 'AM' : 'PM');
+    return _s('آخر فشل حصة النهارده: $hour12:$minute $period',
+        'Last quota failure today: $hour12:$minute $period');
+  }
+
+  // Assistant settings inside Beyond Bot itself (dialect, voice, today's
+  // usage and quota state), so they are discoverable without leaving to
+  // the admin settings page. Same server settings, sliding sheet.
+  Future<void> _openBotSettings() async {
+    await _refreshSettings();
+    if (!mounted) return;
+    var dialect = _dialect;
+    var voice = _voice;
+    var busy = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) {
+          Future<void> save() async {
+            setSheetState(() => busy = true);
+            try {
+              final data = await _call(
+                  {'kind': 'save_settings', 'dialect': dialect, 'voice': voice});
+              _dialect = dialect;
+              _voice = voice;
+              _applyUsage(data['usage']);
+              if (mounted) setState(() {});
+            } catch (error) {
+              if (mounted) notify(this.context, issue(this.context, error));
+            } finally {
+              if (sheetContext.mounted) setSheetState(() => busy = false);
+            }
+          }
+
+          Widget choices(List<(String, String)> options, String value,
+              ValueChanged<String> onPick) {
+            return Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final option in options)
+                ChoiceChip(
+                  label: Text(option.$2),
+                  selected: value == option.$1,
+                  selectedColor: _blue.withValues(alpha: 0.16),
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
+                  onSelected: busy
+                      ? null
+                      : (_) {
+                          setSheetState(() => onPick(option.$1));
+                          save();
+                        },
+                ),
+            ]);
+          }
+
+          final quota = _quotaLine();
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(t(context, 'Assistant settings'),
+                        style: const TextStyle(
+                            fontSize: 18, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 16),
+                    Text(t(context, 'Assistant dialect'),
+                        style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 8),
+                    choices(
+                      [
+                        ('egyptian', t(context, 'Egyptian')),
+                        ('saudi', t(context, 'Saudi')),
+                        ('fusha', t(context, 'Fusha')),
+                      ],
+                      dialect,
+                      (value) => dialect = value,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(t(context, 'Assistant voice'),
+                        style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 8),
+                    choices(
+                      [
+                        ('male', t(context, 'Male voice')),
+                        ('female', t(context, 'Female voice')),
+                      ],
+                      voice,
+                      (value) => voice = value,
+                    ),
+                    const SizedBox(height: 18),
+                    Text(_usageLine(),
+                        style: const TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w600)),
+                    if (quota != null) ...[
+                      const SizedBox(height: 6),
+                      Text(quota,
+                          style: TextStyle(
+                              fontSize: 13,
+                              color: Theme.of(context).colorScheme.error)),
+                    ],
+                    const SizedBox(height: 8),
+                    Text(
+                      t(context, 'These settings apply to new replies and to listening to any older reply in the current voice.'),
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.5,
+                          color: _mutedFor(context)),
+                    ),
+                  ]),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _editMessage(_BotMessage message, int index) async {
     if (!message.mine || _loading) return;
     final afterCount = _messages.length - index - 1;
@@ -1025,7 +1229,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       builder: (sheetContext) => Padding(
         padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(sheetContext).bottom + 20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text(_s('تعديل الرسالة', 'Edit message'),
+          Text(t(context, 'Edit message'),
               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
           TextField(
@@ -1055,8 +1259,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               onPressed: () => Navigator.pop(sheetContext, controller.text.trim()),
               style: FilledButton.styleFrom(backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0),
               child: Text(afterCount > 0
-                  ? _s('حفظ ومسح اللي بعدها', 'Save and delete what follows')
-                  : _s('حفظ وإرسال', 'Save and send')),
+                  ? t(context, 'Save and delete what follows')
+                  : t(context, 'Save and send')),
             ),
           ),
         ]),
@@ -1096,6 +1300,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _clearVoiceCache();
     setState(() {
       _messages.clear();
+      _hasMoreOlder = false;
+      _totalMessages = 0;
       _conversationId = null;
       _quote = null;
       _input.clear();
@@ -1116,12 +1322,15 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Future<void> _loadConversation(String id) async {
     setState(() => _loading = true);
     try {
-      final data = await _call({'kind': 'conversation', 'conversation_id': id});
+      final data = await _call(
+          {'kind': 'conversation', 'conversation_id': id, 'limit': 50});
       if (!mounted) return;
       final rows = data['messages'] is List ? data['messages'] as List : const [];
       _clearVoiceCache();
       setState(() {
         _conversationId = id;
+        _hasMoreOlder = data['has_more_older'] == true;
+        _totalMessages = (data['total_messages'] as num?)?.round() ?? rows.length;
         _messages
           ..clear()
           ..addAll(rows.whereType<Map>().map(
@@ -1135,6 +1344,46 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
   }
 
+  Future<void> _loadOlderMessages() async {
+    final id = _conversationId;
+    final firstId = _messages.isEmpty ? null : _messages.first.id;
+    if (id == null || firstId == null || _loadingOlder || !_hasMoreOlder) return;
+    setState(() => _loadingOlder = true);
+    final beforeExtent =
+        _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
+    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
+    try {
+      final data = await _call({
+        'kind': 'conversation',
+        'conversation_id': id,
+        'limit': 50,
+        'before_message_id': firstId,
+      });
+      if (!mounted) return;
+      final rows = data['messages'] is List ? data['messages'] as List : const [];
+      setState(() {
+        _hasMoreOlder = data['has_more_older'] == true;
+        _totalMessages =
+            (data['total_messages'] as num?)?.round() ?? _totalMessages;
+        _messages.insertAll(
+            0,
+            rows.whereType<Map>().map(
+                (row) => _fromStored(Map<String, dynamic>.from(row))));
+      });
+      // Keep the reader where they were: shift by the added height.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_scroll.hasClients) {
+          final delta = _scroll.position.maxScrollExtent - beforeExtent;
+          _scroll.jumpTo(beforePixels + delta);
+        }
+      });
+    } catch (error) {
+      if (mounted) notify(context, issue(context, error));
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
   Future<void> _openHistory() async {
     final scheme = Theme.of(context).colorScheme;
     await showModalBottomSheet<void>(
@@ -1142,163 +1391,384 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       isScrollControlled: true,
       showDragHandle: true,
       builder: (sheetContext) {
-        var future = _call({'kind': 'conversations'});
+        final searchController = TextEditingController();
+        Timer? debounce;
+        var rows = <Map<String, dynamic>>[];
+        var total = 0;
+        var hasMore = false;
+        var loading = true;
+        var loadingMore = false;
+        var failed = false;
+        var query = '';
+        var started = false;
         return StatefulBuilder(builder: (context, setSheetState) {
+          Future<void> load({bool reset = true}) async {
+            if (reset) {
+              setSheetState(() {
+                loading = true;
+                failed = false;
+              });
+            } else {
+              setSheetState(() => loadingMore = true);
+            }
+            try {
+              final data = await _call({
+                'kind': 'conversations',
+                'limit': 30,
+                'offset': reset ? 0 : rows.length,
+                if (query.isNotEmpty) 'search': query,
+              });
+              if (!sheetContext.mounted) return;
+              final page = data['conversations'] is List
+                  ? (data['conversations'] as List)
+                      .whereType<Map>()
+                      .map((row) => Map<String, dynamic>.from(row))
+                      .toList()
+                  : <Map<String, dynamic>>[];
+              final suggestions = data['suggestions'];
+              if (suggestions is List && suggestions.isNotEmpty) {
+                _suggestions =
+                    suggestions.map((item) => item.toString()).toList();
+              }
+              _applyUsage(data['usage']);
+              setSheetState(() {
+                rows = reset ? page : [...rows, ...page];
+                total = (data['total'] as num?)?.round() ?? rows.length;
+                hasMore = data['has_more'] == true;
+                loading = false;
+                loadingMore = false;
+              });
+            } catch (_) {
+              if (!sheetContext.mounted) return;
+              setSheetState(() {
+                loading = false;
+                loadingMore = false;
+                failed = reset;
+              });
+            }
+          }
+
+          if (!started) {
+            started = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (sheetContext.mounted) load();
+            });
+          }
+
+          Future<void> togglePin(Map<String, dynamic> row) async {
+            final id = row['id']?.toString() ?? '';
+            final pinned = row['pinned'] != true;
+            try {
+              await _call({
+                'kind': 'pin_conversation',
+                'conversation_id': id,
+                'pinned': pinned,
+              });
+              await load();
+            } catch (error) {
+              if (mounted) notify(this.context, issue(this.context, error));
+            }
+          }
+
+          Future<void> deleteRow(Map<String, dynamic> row) async {
+            final id = row['id']?.toString() ?? '';
+            final count = (row['message_count'] as num?)?.round() ?? 0;
+            final confirmed = await showModalBottomSheet<bool>(
+              context: sheetContext,
+              showDragHandle: true,
+              builder: (confirmContext) => SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(t(context, 'Delete conversation?'),
+                            style: const TextStyle(
+                                fontSize: 18, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 10),
+                        Text(
+                          _s('هيتمسح $count رسالة نهائياً ومفيش تراجع.',
+                              '$count message(s) will be deleted permanently, with no undo.'),
+                          style: const TextStyle(fontSize: 14, height: 1.55),
+                        ),
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          height: 52,
+                          child: FilledButton(
+                            onPressed: () =>
+                                Navigator.pop(confirmContext, true),
+                            style: FilledButton.styleFrom(
+                                backgroundColor: scheme.error,
+                                foregroundColor: Colors.white,
+                                elevation: 0),
+                            child:
+                                Text(t(context, 'Delete permanently')),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 52,
+                          child: OutlinedButton(
+                            onPressed: () =>
+                                Navigator.pop(confirmContext, false),
+                            child: Text(t(context, 'Cancel')),
+                          ),
+                        ),
+                      ]),
+                ),
+              ),
+            );
+            if (confirmed != true) return;
+            try {
+              await _call(
+                  {'kind': 'delete_conversation', 'conversation_id': id});
+              if (_conversationId == id) _newConversation();
+              await load();
+            } catch (error) {
+              if (mounted) notify(this.context, issue(this.context, error));
+            }
+          }
+
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Row(children: [
-                  Expanded(child: Text(_s('سجل المحادثات', 'Conversation history'),
-                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      _newConversation();
-                    },
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: Text(_s('محادثة جديدة', 'New conversation')),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: _blue,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      minimumSize: const Size(0, 44),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                  ),
-                ]),
-                const SizedBox(height: 14),
-                SizedBox(height: MediaQuery.sizeOf(sheetContext).height * 0.62, child: FutureBuilder<Json>(
-                  future: future,
-                  builder: (context, snapshot) {
-                    if (snapshot.connectionState != ConnectionState.done) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 36),
-                        child: Center(child: _TypingBubble()),
-                      );
-                    }
-                    if (snapshot.hasError) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 28),
-                        child: Text(_s('تعذر تحميل السجل، جرّب تاني', 'Could not load history, try again'),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: scheme.onSurfaceVariant)),
-                      );
-                    }
-                    final rows = snapshot.data?['conversations'] is List
-                        ? snapshot.data!['conversations'] as List
-                        : const [];
-                    if (rows.isEmpty) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 28),
-                        child: Text(_s('لسه مفيش محادثات قديمة', 'No previous conversations yet'),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: scheme.onSurfaceVariant)),
-                      );
-                    }
-                    return ListView.separated(
-                      shrinkWrap: true,
-                      itemCount: rows.length,
-                      separatorBuilder: (_, __) => Divider(height: 1, color: scheme.outlineVariant),
-                      itemBuilder: (context, index) {
-                        final row = Map<String, dynamic>.from(rows[index] as Map);
-                        final id = row['id']?.toString() ?? '';
-                        final title = (row['title']?.toString() ?? '').trim();
-                        final last = (row['last_message']?.toString() ?? '').trim();
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                          title: Text(title.isEmpty ? _s('محادثة', 'Conversation') : title,
-                              maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                          subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            if (last.isNotEmpty)
-                              Text(last, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
-                            Text(_historyTime(row['updated_at']?.toString() ?? ''),
-                                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
-                          ]),
-                          trailing: IconButton(
-                            tooltip: _s('حذف المحادثة', 'Delete conversation'),
-                            icon: Icon(Icons.delete_outline_rounded, color: scheme.error),
-                            onPressed: () async {
-                              final count =
-                                  (row['message_count'] as num?)?.round() ?? 0;
-                              final confirmed =
-                                  await showModalBottomSheet<bool>(
-                                context: sheetContext,
-                                showDragHandle: true,
-                                builder: (confirmContext) => SafeArea(
-                                  child: Padding(
-                                    padding:
-                                        const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                                    child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          Text(
-                                              _s('حذف المحادثة؟',
-                                                  'Delete conversation?'),
-                                              style: const TextStyle(
-                                                  fontSize: 18,
-                                                  fontWeight: FontWeight.w700)),
-                                          const SizedBox(height: 10),
-                                          Text(
-                                            _s('هيتمسح $count رسالة نهائياً ومفيش تراجع.',
-                                                '$count message(s) will be deleted permanently, with no undo.'),
-                                            style: const TextStyle(
-                                                fontSize: 14, height: 1.55),
-                                          ),
-                                          const SizedBox(height: 16),
-                                          SizedBox(
-                                            height: 52,
-                                            child: FilledButton(
-                                              onPressed: () => Navigator.pop(
-                                                  confirmContext, true),
-                                              style: FilledButton.styleFrom(
-                                                  backgroundColor: scheme.error,
-                                                  foregroundColor: Colors.white,
-                                                  elevation: 0),
-                                              child: Text(_s('حذف نهائي',
-                                                  'Delete permanently')),
-                                            ),
-                                          ),
-                                          const SizedBox(height: 10),
-                                          SizedBox(
-                                            height: 52,
-                                            child: OutlinedButton(
-                                              onPressed: () => Navigator.pop(
-                                                  confirmContext, false),
-                                              child:
-                                                  Text(_s('إلغاء', 'Cancel')),
-                                            ),
-                                          ),
-                                        ]),
-                                  ),
-                                ),
-                              );
-                              if (confirmed != true) return;
-                              try {
-                                await _call({'kind': 'delete_conversation', 'conversation_id': id});
-                                if (_conversationId == id) _newConversation();
-                                setSheetState(() {
-                                  future = _call({'kind': 'conversations'});
-                                });
-                              } catch (error) {
-                                if (mounted) notify(this.context, issue(this.context, error));
-                              }
-                            },
-                          ),
-                          onTap: () {
-                            Navigator.pop(sheetContext);
-                            _loadConversation(id);
-                          },
-                        );
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Expanded(
+                          child: Text(
+                              t(context, 'Conversation history'),
+                              style: const TextStyle(
+                                  fontSize: 18, fontWeight: FontWeight.w700))),
+                      FilledButton.icon(
+                        onPressed: () {
+                          Navigator.pop(sheetContext);
+                          _newConversation();
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 18),
+                        label: Text(t(context, 'New conversation')),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _blue,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: const Size(0, 44),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: searchController,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        hintText: t(context, 'Search by title or message text...'),
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: query.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: t(context, 'Clear search'),
+                                icon: const Icon(Icons.close_rounded),
+                                onPressed: () {
+                                  searchController.clear();
+                                  query = '';
+                                  load();
+                                },
+                              ),
+                        filled: true,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide(color: scheme.outlineVariant),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          borderSide: BorderSide(color: scheme.outlineVariant),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                      ),
+                      onChanged: (value) {
+                        debounce?.cancel();
+                        debounce =
+                            Timer(const Duration(milliseconds: 350), () {
+                          query = value.trim();
+                          if (sheetContext.mounted) load();
+                        });
                       },
-                    );
-                  },
-                )),
-              ]),
+                    ),
+                    const SizedBox(height: 10),
+                    if (!loading && !failed)
+                      Text(
+                        _s('عرض ${rows.length} من $total محادثة',
+                            'Showing ${rows.length} of $total conversations'),
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: _mutedFor(context)),
+                      ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: MediaQuery.sizeOf(sheetContext).height * 0.55,
+                      child: loading
+                          ? const Center(child: _TypingBubble())
+                          : failed
+                              ? Center(
+                                  child: Text(
+                                      t(context, 'Could not load history, try again'),
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          color: _mutedFor(context))))
+                              : rows.isEmpty
+                                  ? Center(
+                                      child: Text(
+                                          query.isEmpty
+                                              ? t(context, 'No previous conversations yet')
+                                              : t(context, 'No results for your search'),
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                              color: _mutedFor(context))))
+                                  : ListView.separated(
+                                      itemCount:
+                                          rows.length + (hasMore ? 1 : 0),
+                                      separatorBuilder: (_, __) => Divider(
+                                          height: 1,
+                                          color: scheme.outlineVariant),
+                                      itemBuilder: (context, index) {
+                                        if (index == rows.length) {
+                                          return Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                vertical: 10),
+                                            child: OutlinedButton(
+                                              onPressed: loadingMore
+                                                  ? null
+                                                  : () => load(reset: false),
+                                              style: OutlinedButton.styleFrom(
+                                                minimumSize:
+                                                    const Size(0, 48),
+                                                shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            14)),
+                                              ),
+                                              child: loadingMore
+                                                  ? const SizedBox(
+                                                      width: 20,
+                                                      height: 20,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                              strokeWidth: 2))
+                                                  : Text(_s(
+                                                      'عرض المزيد (باقي ${total - rows.length})',
+                                                      'Show more (${total - rows.length} left)')),
+                                            ),
+                                          );
+                                        }
+                                        final row = rows[index];
+                                        final id = row['id']?.toString() ?? '';
+                                        final title =
+                                            (row['title']?.toString() ?? '')
+                                                .trim();
+                                        final last =
+                                            (row['last_message']?.toString() ??
+                                                    '')
+                                                .trim();
+                                        final pinned = row['pinned'] == true;
+                                        return ListTile(
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 4, vertical: 6),
+                                          title: Row(children: [
+                                            if (pinned) ...[
+                                              const Icon(
+                                                  Icons.push_pin_rounded,
+                                                  size: 16,
+                                                  color: _blue),
+                                              const SizedBox(width: 6),
+                                            ],
+                                            Expanded(
+                                              child: Text(
+                                                  title.isEmpty
+                                                      ? t(context, 'Conversation')
+                                                      : title,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                      fontSize: 15,
+                                                      fontWeight:
+                                                          FontWeight.w600)),
+                                            ),
+                                          ]),
+                                          subtitle: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                if (last.isNotEmpty)
+                                                  Text(last,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow
+                                                          .ellipsis,
+                                                      style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: _mutedFor(
+                                                              context))),
+                                                Text(
+                                                    _historyTime(row[
+                                                                'updated_at']
+                                                            ?.toString() ??
+                                                        ''),
+                                                    style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: _mutedFor(
+                                                            context))),
+                                              ]),
+                                          trailing: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                IconButton(
+                                                  tooltip: pinned
+                                                      ? t(context, 'Unpin')
+                                                      : t(context, 'Pin to top'),
+                                                  icon: Icon(
+                                                      pinned
+                                                          ? Icons
+                                                              .push_pin_rounded
+                                                          : Icons
+                                                              .push_pin_outlined,
+                                                      color: pinned
+                                                          ? _blue
+                                                          : _mutedFor(context)),
+                                                  style: IconButton.styleFrom(
+                                                      minimumSize:
+                                                          const Size(44, 44)),
+                                                  onPressed: () =>
+                                                      togglePin(row),
+                                                ),
+                                                IconButton(
+                                                  tooltip: t(context, 'Delete conversation'),
+                                                  icon: Icon(
+                                                      Icons
+                                                          .delete_outline_rounded,
+                                                      color: scheme.error),
+                                                  style: IconButton.styleFrom(
+                                                      minimumSize:
+                                                          const Size(44, 44)),
+                                                  onPressed: () =>
+                                                      deleteRow(row),
+                                                ),
+                                              ]),
+                                          onTap: () {
+                                            Navigator.pop(sheetContext);
+                                            _loadConversation(id);
+                                          },
+                                        );
+                                      },
+                                    ),
+                    ),
+                  ]),
             ),
           );
         });
@@ -1307,31 +1777,52 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _welcome() {
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final muted = _mutedFor(context);
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? t(context, 'Good morning, I am Beyond Bot')
+        : hour < 18
+            ? t(context, 'Hello, I am Beyond Bot')
+            : t(context, 'Good evening, I am Beyond Bot');
+    // Server suggestions (Riyadh time/weekday) win; local fallback mirrors
+    // the same time-of-day idea so the welcome is never fully static.
     final suggestions = _suggestions.isNotEmpty
         ? _suggestions
-        : [
-            _s('مين اتأخر النهارده؟', 'Who is late today?'),
-            _s('تقرير حضور المشروع', 'Project attendance report'),
-            _s('مواعيد تغيير الزيت الجاية', 'Upcoming oil changes'),
-            _s('عربية كل موظف', "Each employee's vehicle"),
-          ];
+        : hour < 11
+            ? [
+                t(context, 'Who is late today?'),
+                t(context, 'Who has not checked in yet?'),
+                t(context, 'Project attendance report'),
+                t(context, 'Pending correction requests'),
+              ]
+            : hour < 22
+                ? [
+                    t(context, "Today's attendance summary"),
+                    t(context, 'Who did not check out?'),
+                    t(context, 'Upcoming oil changes'),
+                    t(context, 'Pending leave requests'),
+                  ]
+                : [
+                    t(context, "Today's attendance report"),
+                    t(context, 'Who was late today?'),
+                    t(context, 'Upcoming oil changes'),
+                    t(context, "Each employee's vehicle"),
+                  ];
     const icons = [Icons.schedule_rounded, Icons.bar_chart_rounded, Icons.water_drop_outlined, Icons.directions_car_outlined];
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
       children: [
         Align(alignment: AlignmentDirectional.centerStart, child: _logo(60)),
         const SizedBox(height: 18),
-        Text(_s('أهلاً بيك، أنا بيوند بوت', 'Hello, I am Beyond Bot'),
+        Text(greeting,
             style: const TextStyle(fontSize: 28, height: 1.4, fontWeight: FontWeight.w700)),
-        Text(_s('أقدر أساعدك في إيه؟', 'How can I help?'),
+        Text(t(context, 'How can I help?'),
             style: const TextStyle(fontSize: 28, height: 1.4, fontWeight: FontWeight.w700, color: _blue)),
         const SizedBox(height: 10),
-        Text(_s('اسأل عن الحضور أو المشاريع أو سيارات الشركة، بالكتابة أو بالصوت.',
-                'Ask about attendance, projects, or company vehicles, by text or voice.'),
+        Text(t(context, 'Ask about attendance, projects, or company vehicles, by text or voice.'),
             style: TextStyle(fontSize: 15, height: 1.7, color: muted)),
         const SizedBox(height: 28),
-        Text(_s('اقتراحات سريعة', 'Quick suggestions'),
+        Text(t(context, 'Quick suggestions'),
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: muted)),
         const SizedBox(height: 12),
         GridView.count(
@@ -1376,7 +1867,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text(_s('راجع العملية قبل التنفيذ', 'Review before executing'),
+        Text(t(context, 'Review before executing'),
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
         const SizedBox(height: 6),
         Text(confirmation['title']?.toString() ?? '', style: const TextStyle(fontSize: 14, height: 1.55)),
@@ -1384,11 +1875,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           const SizedBox(height: 12),
           Row(children: [
             const SizedBox(width: 104),
-            Expanded(child: Text(_s('قبل', 'Before'),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant))),
+            Expanded(child: Text(t(context, 'Before'),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _mutedFor(context)))),
             const SizedBox(width: 28),
-            Expanded(child: Text(_s('بعد', 'After'),
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: scheme.onSurfaceVariant))),
+            Expanded(child: Text(t(context, 'After'),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: _mutedFor(context)))),
           ]),
           const SizedBox(height: 8),
         ],
@@ -1398,7 +1889,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               padding: const EdgeInsets.only(bottom: 8),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SizedBox(width: 104, child: Text(raw['label']?.toString() ?? '',
-                    style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant))),
+                    style: TextStyle(fontSize: 12, color: _mutedFor(context)))),
                 Expanded(child: Text(raw['before']?.toString() ?? '—',
                     style: const TextStyle(fontSize: 13))),
                 Padding(padding: const EdgeInsets.symmetric(horizontal: 6), child: Icon(_ar ? Icons.arrow_back_rounded : Icons.arrow_forward_rounded, size: 16)),
@@ -1408,8 +1899,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ),
         const SizedBox(height: 8),
         if (message.handled)
-          Text(_s('تم التعامل مع العملية دي', 'This operation was handled'),
-              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13))
+          Text(t(context, 'This operation was handled'),
+              style: TextStyle(color: _mutedFor(context), fontSize: 13))
         else
           Row(children: [
             Expanded(child: FilledButton(
@@ -1421,7 +1912,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 minimumSize: const Size(0, 50),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
-              child: Text(_s('تأكيد التنفيذ', 'Confirm')),
+              child: Text(t(context, 'Confirm execution')),
             )),
             const SizedBox(width: 10),
             Expanded(child: OutlinedButton(
@@ -1430,7 +1921,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 minimumSize: const Size(0, 50),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
               ),
-              child: Text(_s('إلغاء', 'Cancel')),
+              child: Text(t(context, 'Cancel')),
             )),
           ]),
       ]),
@@ -1441,7 +1932,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final scheme = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     if (message.mine) {
-      return GestureDetector(
+      return Semantics(
+        hint: t(context, 'Long press to edit this message'),
+        child: GestureDetector(
         onLongPress: () => _editMessage(message, index),
         child: Align(
         alignment: _ar ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
@@ -1480,6 +1973,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ]),
         ),
         ),
+        ),
       );
     }
     return GestureDetector(
@@ -1510,10 +2004,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               if (message.modelFallback && !_isRevealing(index)) ...[
                 const SizedBox(height: 6),
                 Text(
-                    _s('الرد ده اتعمل بنموذج احتياطي لانشغال الأساسي',
-                        'Answered by a fallback model while the primary was busy'),
+                    t(context, 'Answered by a fallback model while the primary was busy'),
                     style: TextStyle(
-                        fontSize: 11.5, color: scheme.onSurfaceVariant)),
+                        fontSize: 11.5, color: _mutedFor(context))),
               ],
             ]),
           ),
@@ -1525,7 +2018,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             child: OutlinedButton.icon(
               onPressed: _loading ? null : () => _openPdf(message.pdf!),
               icon: const Icon(Icons.picture_as_pdf_outlined),
-              label: Text(_s('عرض الـPDF', 'Open PDF')),
+              label: Text(t(context, 'Open PDF')),
               style: OutlinedButton.styleFrom(
                 minimumSize: const Size(0, 50),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1538,6 +2031,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             child: Wrap(spacing: 8, runSpacing: 8, children: [
               for (final option in message.options)
                 ActionChip(
+                  materialTapTargetSize: MaterialTapTargetSize.padded,
                   label: Text(option.toString()),
                   onPressed: _loading ? null : () => _sendText(option.toString()),
                 ),
@@ -1545,19 +2039,21 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ),
         if (!_isRevealing(index)) Row(mainAxisAlignment: _ar ? MainAxisAlignment.end : MainAxisAlignment.start, children: [
           IconButton(
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
             tooltip: _playingIndex == index && _speaking
-                ? _s('إيقاف', 'Stop')
-                : _s('استمع بالصوت واللهجة الحاليين', 'Listen in the current voice and dialect'),
+                ? t(context, 'Stop')
+                : t(context, 'Listen in the current voice and dialect'),
             onPressed: _listenLoadingIndex == index ? null : () => _listen(message, index),
             icon: _listenLoadingIndex == index
                 ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                 : Icon(_playingIndex == index && _speaking ? Icons.stop_rounded : Icons.volume_up_outlined),
           ),
           IconButton(
-            tooltip: _s('نسخ', 'Copy'),
+            style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+            tooltip: t(context, 'Copy'),
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: message.text));
-              if (mounted) notify(context, _s('اتنسخ الرد', 'Reply copied'), error: false);
+              if (mounted) notify(context, t(context, 'Reply copied'), error: false);
             },
             icon: const Icon(Icons.copy_outlined),
           ),
@@ -1568,12 +2064,38 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _chat() {
+    final olderHeader = _hasMoreOlder ? 1 : 0;
     return ListView.builder(
       controller: _scroll,
       padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-      itemCount: _messages.length + (_loading ? 1 : 0),
+      itemCount: olderHeader + _messages.length + (_loading ? 1 : 0),
       itemBuilder: (context, index) {
-        if (index == _messages.length) {
+        if (olderHeader == 1 && index == 0) {
+          final remaining = _totalMessages - _messages.length;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: OutlinedButton.icon(
+              onPressed: _loadingOlder ? null : _loadOlderMessages,
+              icon: _loadingOlder
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.history_rounded, size: 18),
+              label: Text(remaining > 0
+                  ? _s('تحميل رسائل أقدم (باقي $remaining)',
+                      'Load older messages ($remaining left)')
+                  : t(context, 'Load older messages')),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          );
+        }
+        final messageIndex = index - olderHeader;
+        if (messageIndex == _messages.length) {
           return Align(
             alignment: _ar ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
             child: const Padding(
@@ -1582,12 +2104,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ),
           );
         }
-        final message = _messages[index];
+        final message = _messages[messageIndex];
         return _SwipeReply(
-          key: ValueKey('bot-msg-$index-${message.id ?? message.hashCode}'),
+          key: ValueKey(
+              'bot-msg-$messageIndex-${message.id ?? message.hashCode}'),
           rtl: _ar,
           onReply: () => setState(() => _quote = message),
-          child: _messageBubble(message, index),
+          child: _messageBubble(message, messageIndex),
         );
       },
     );
@@ -1613,9 +2136,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 const Icon(Icons.reply_rounded, color: _blue, size: 18),
                 const SizedBox(width: 8),
                 Expanded(child: Text(_quote!.text, maxLines: 2, overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant, height: 1.4))),
+                    style: TextStyle(fontSize: 13, color: _mutedFor(context), height: 1.4))),
                 IconButton(
-                  tooltip: _s('إلغاء الاقتباس', 'Cancel quote'),
+                  style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+                  tooltip: t(context, 'Cancel quote'),
                   onPressed: () => setState(() => _quote = null),
                   icon: const Icon(Icons.close_rounded, size: 19),
                 ),
@@ -1629,7 +2153,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               textInputAction: TextInputAction.send,
               onSubmitted: _sendText,
               decoration: InputDecoration(
-                hintText: _messages.isEmpty ? _s('اكتب سؤالك هنا...', 'Type your question...') : _s('اكتب رسالتك...', 'Type your message...'),
+                hintText: _messages.isEmpty ? t(context, 'Type your question...') : t(context, 'Type your message...'),
                 filled: true,
                 fillColor: dark ? scheme.surfaceContainerHighest : const Color(0xfff1f5f9),
                 border: OutlineInputBorder(
@@ -1655,7 +2179,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 ),
                 contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
                 suffixIcon: IconButton(
-                  tooltip: _s('إملاء صوتي', 'Dictate'),
+                  style: IconButton.styleFrom(minimumSize: const Size(44, 44)),
+                  tooltip: t(context, 'Dictate'),
                   onPressed: _loading ? null : _startDictation,
                   icon: const Icon(Icons.mic_none_rounded),
                 ),
@@ -1665,7 +2190,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             // Only this button rebuilds per keystroke, not the whole page.
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: _input,
-              builder: (context, value, _) => SizedBox(
+              builder: (context, value, _) => Tooltip(
+                message: value.text.trim().isEmpty
+                    ? t(context, 'Voice conversation')
+                    : t(context, 'Send'),
+                child: Semantics(
+                  button: true,
+                  label: value.text.trim().isEmpty
+                      ? t(context, 'Start voice conversation')
+                      : t(context, 'Send message'),
+                  child: SizedBox(
                 width: 54,
                 height: 54,
                 child: FilledButton(
@@ -1685,6 +2219,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       ? _waveBars(color: Colors.white)
                       : const Icon(Icons.arrow_upward_rounded, size: 24),
                 ),
+                  ),
+                ),
               ),
             ),
           ]),
@@ -1696,19 +2232,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Widget _voice() {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final status = _voiceState == 'speaking'
-        ? _s('بيوند بوت بيتكلم...', 'Beyond Bot is speaking...')
+        ? t(context, 'Beyond Bot is speaking...')
         : _voiceState == 'thinking'
-            ? _s('بيفكر...', 'Thinking...')
+            ? t(context, 'Thinking...')
             : _muted
-                ? _s('المايك مكتوم', 'Microphone muted')
-                : _s('بسمعك...', 'Listening...');
+                ? t(context, 'Microphone muted')
+                : t(context, 'Listening...');
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
         child: Column(children: [
           Row(children: [
             IconButton(
-              tooltip: _s('إغلاق', 'Close'),
+              tooltip: t(context, 'Close'),
               onPressed: () => _closeVoice(keyboard: false),
               icon: const Icon(Icons.close_rounded),
               style: IconButton.styleFrom(
@@ -1717,7 +2253,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
               ),
             ),
-            Expanded(child: Text(_s('المحادثة الصوتية', 'Voice conversation'),
+            Expanded(child: Text(t(context, 'Voice conversation'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
             const SizedBox(width: 44),
@@ -1741,35 +2277,44 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 _voiceState == 'listening' && !_muted
                     ? (heard.isNotEmpty
                         ? heard
-                        : _s('اتكلم، وأول ما تسكت هبدأ على طول',
-                            'Speak, and I will start as soon as you pause'))
+                        : t(context, 'Speak, and I will start as soon as you pause'))
                     : '',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 17,
                     height: 1.7,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    color: _mutedFor(context)),
               ),
             ),
           ),
           const Spacer(),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            SizedBox(width: 58, height: 58, child: FilledButton.tonal(
+            Tooltip(
+              message: t(context, 'Type instead of voice'),
+              child: SizedBox(width: 58, height: 58, child: FilledButton.tonal(
               onPressed: () => _closeVoice(keyboard: true),
               style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
               child: const Icon(Icons.keyboard_outlined),
-            )),
+            ))),
             const SizedBox(width: 28),
-            SizedBox(width: 80, height: 80, child: FilledButton(
+            Tooltip(
+              message: _speaking
+                  ? t(context, 'Stop speaking')
+                  : t(context, 'Stop and send'),
+              child: SizedBox(width: 80, height: 80, child: FilledButton(
               onPressed: _voiceState == 'thinking' ? null : _stopAndSendVoice,
               style: FilledButton.styleFrom(
                 backgroundColor: _blue, foregroundColor: Colors.white,
                 padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0,
               ),
               child: Icon(_speaking ? Icons.stop_rounded : Icons.stop_rounded, size: 30),
-            )),
+            ))),
             const SizedBox(width: 28),
-            SizedBox(width: 58, height: 58, child: FilledButton.tonal(
+            Tooltip(
+              message: _muted
+                  ? t(context, 'Unmute microphone')
+                  : t(context, 'Mute microphone'),
+              child: SizedBox(width: 58, height: 58, child: FilledButton.tonal(
               onPressed: () async {
                 final next = !_muted;
                 await _channel.invokeMethod('setMuted', {'muted': next}).catchError((_) => null);
@@ -1777,7 +2322,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               },
               style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
               child: Icon(_muted ? Icons.mic_off_outlined : Icons.mic_none_rounded),
-            )),
+            ))),
           ]),
         ]),
       ),
@@ -1815,7 +2360,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                           child: SizedBox(
                             width: 44,
                             height: 44,
-                            child: FilledButton(
+                            child: Tooltip(
+                              message: t(context, 'Scroll to latest'),
+                              child: FilledButton(
                               onPressed: _toBottom,
                               style: FilledButton.styleFrom(
                                 backgroundColor: _blue,
@@ -1825,6 +2372,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                 shape: const CircleBorder(),
                               ),
                               child: const Icon(Icons.arrow_downward_rounded, size: 22),
+                              ),
                             ),
                           ),
                         ),
@@ -1937,9 +2485,15 @@ class _VoiceFaceState extends State<_VoiceFace>
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final stateLabel = switch (widget.state) {
+      'speaking' => t(context, 'speaking'),
+      'thinking' => t(context, 'thinking'),
+      'muted' => t(context, 'microphone muted'),
+      _ => t(context, 'listening'),
+    };
     return Semantics(
-      label: ar ? 'وجه بيوند بوت' : 'Beyond Bot face',
+      liveRegion: true,
+      label: '${t(context, 'Beyond Bot interactive face')}, $stateLabel',
       child: AnimatedBuilder(
         animation: _controller,
         builder: (context, _) => CustomPaint(
@@ -2102,9 +2656,9 @@ class _TypingBubbleState extends State<_TypingBubble>
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Semantics(
-      label: ar ? 'بيوند بوت بيكتب' : 'Beyond Bot is typing',
+      liveRegion: true,
+      label: t(context, 'Beyond Bot is typing'),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
@@ -2167,13 +2721,12 @@ class _BotPdfPreviewState extends State<_BotPdfPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
     final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(
         elevation: 0,
-        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
-        title: Text(ar ? 'معاينة الطباعة' : 'Print preview'),
+        leading: IconButton(tooltip: t(context, 'Close'), icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        title: Text(t(context, 'Print preview')),
       ),
       body: PdfViewPinch(controller: _controller),
       bottomNavigationBar: SafeArea(
@@ -2187,7 +2740,7 @@ class _BotPdfPreviewState extends State<_BotPdfPreview> {
                 minimumSize: const Size(0, 52),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
               ),
-              child: Text(ar ? 'حفظ' : 'Save'),
+              child: Text(t(context, 'Save')),
             )),
             const SizedBox(width: 10),
             Expanded(child: FilledButton.tonal(
@@ -2203,7 +2756,7 @@ class _BotPdfPreviewState extends State<_BotPdfPreview> {
                 minimumSize: const Size(0, 52),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
               ),
-              child: Text(ar ? 'مشاركة' : 'Share'),
+              child: Text(t(context, 'Share')),
             )),
           ]),
         ),

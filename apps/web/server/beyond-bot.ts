@@ -17,11 +17,10 @@ type Operation = {
   query: Record<string, string>;
   body: Record<string, unknown>;
   summary: string;
-  source: string;
 };
 
 const inputSchema = z.object({
-  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "settings", "save_settings"]),
+  kind: z.enum(["chat", "confirm", "cancel", "speak", "transcribe", "conversations", "conversation", "delete_conversation", "pin_conversation", "settings", "save_settings"]),
   locale: z.enum(["ar", "en"]).default("ar"),
   message: z.string().trim().max(4000).optional(),
   audio: z.object({
@@ -41,6 +40,14 @@ const inputSchema = z.object({
   voice: z.enum(["male", "female"]).optional(),
   quote: z.string().trim().max(1000).optional(),
   edit_message_id: z.uuid().optional(),
+  // History search/pagination (phase 3): search matches title or message
+  // text on the server; conversations page by offset, messages page by a
+  // before-message cursor so new replies never shift older pages.
+  search: z.string().trim().max(100).optional(),
+  offset: z.number().int().min(0).max(10_000).default(0),
+  limit: z.number().int().min(1).max(100).optional(),
+  before_message_id: z.uuid().optional(),
+  pinned: z.boolean().optional(),
 });
 
 const UUID = "[0-9a-fA-F-]{36}";
@@ -198,7 +205,6 @@ function validateOperation(raw: Record<string, unknown>): Operation {
   return {
     method, path, query, body,
     summary: String(raw.summary ?? "").slice(0, 300) || `${method} ${path}`,
-    source: String(raw.source ?? path).slice(0, 120),
   };
 }
 
@@ -537,7 +543,6 @@ const TOOLS = [{
         query_json: { type: "STRING", description: "JSON object string, values as strings" },
         body_json: { type: "STRING", description: "JSON object string" },
         summary: { type: "STRING", description: "Short summary in the user's language" },
-        source: { type: "STRING", description: "Short source label in the user's language" },
         heard_text: { type: "STRING", description: "Exact transcript of the user audio, only when the user sent audio" },
       }, required: ["method", "path", "summary"] },
     },
@@ -552,7 +557,7 @@ const TOOLS = [{
       name: "finish_answer",
       description: "Finish with a grounded answer using only tool results already returned in this conversation.",
       parameters: { type: "OBJECT", properties: {
-        reply: { type: "STRING" }, source: { type: "STRING" }, heard_text: { type: "STRING", description: "Exact transcript of the user audio, only when the user sent audio" },
+        reply: { type: "STRING" }, heard_text: { type: "STRING", description: "Exact transcript of the user audio, only when the user sent audio" },
       }, required: ["reply"] },
     },
     {
@@ -599,20 +604,6 @@ function rowsOf(data: unknown): Record<string, unknown>[] {
     }
   }
   return [];
-}
-
-function buildCards(results: Array<{ op: Operation; data: unknown }>): unknown[] {
-  const cards: unknown[] = [];
-  for (const { op, data } of results.slice(-3)) {
-    const rows = rowsOf(data).slice(0, 8).map(row => {
-      const title = row.name ?? row.title ?? row.plate ?? row.subject ?? row.code ?? row.day ?? row.work_day ?? "—";
-      const value = row.in_at ?? row.status ?? row.state ?? row.amount ?? row.km ?? row.start_day ?? row.period ?? "";
-      const subtitle = row.project ?? row.assignee_name ?? row.department ?? row.job_title ?? row.make ?? row.kind ?? "";
-      return { title: String(sanitize(title)), subtitle: String(sanitize(subtitle)), value: String(sanitize(value)) };
-    }).filter(row => row.title !== "—" || row.value);
-    if (rows.length) cards.push({ title: op.summary, source: op.source, rows });
-  }
-  return cards;
 }
 
 // Confirmation-card labels in the admin's language, never raw field keys,
@@ -728,19 +719,19 @@ async function currentFor(execute: BotExecute, op: Operation): Promise<Record<st
   const project = op.path.match(new RegExp(`^projects/(${UUID})$`));
   try {
     if (employee && op.method !== "POST") {
-      const result = await executeJson(execute, { method: "GET", path: `employees/${employee[1]}`, query: {}, body: {}, summary: "", source: "" });
+      const result = await executeJson(execute, { method: "GET", path: `employees/${employee[1]}`, query: {}, body: {}, summary: "" });
       return result.ok ? result.data as Record<string, unknown> : null;
     }
     if (vehicle) {
-      const result = await executeJson(execute, { method: "GET", path: `vehicles/${vehicle[1]}`, query: {}, body: {}, summary: "", source: "" });
+      const result = await executeJson(execute, { method: "GET", path: `vehicles/${vehicle[1]}`, query: {}, body: {}, summary: "" });
       return result.ok ? result.data as Record<string, unknown> : null;
     }
     if (project) {
-      const result = await executeJson(execute, { method: "GET", path: "projects", query: { all: "1" }, body: {}, summary: "", source: "" });
+      const result = await executeJson(execute, { method: "GET", path: "projects", query: { all: "1" }, body: {}, summary: "" });
       return rowsOf(result.data).find(row => row.id === project[1]) ?? null;
     }
     if (op.path === "policy") {
-      const result = await executeJson(execute, { method: "GET", path: "policy", query: {}, body: {}, summary: "", source: "" });
+      const result = await executeJson(execute, { method: "GET", path: "policy", query: {}, body: {}, summary: "" });
       return result.ok ? result.data as Record<string, unknown> : null;
     }
   } catch { return null; }
@@ -763,7 +754,7 @@ async function proposalDetails(execute: BotExecute, ops: Operation[], locale = "
       if (typeof value === "string" && /^[0-9a-fA-F-]{36}$/.test(value)
           && ["user_id", "assignee"].includes(key)) {
         try {
-          const found = await executeJson(execute, { method: "GET", path: `employees/${value}`, query: {}, body: {}, summary: "", source: "" });
+          const found = await executeJson(execute, { method: "GET", path: `employees/${value}`, query: {}, body: {}, summary: "" });
           const name = (found.data as any)?.name;
           if (found.ok && name) after = String(name);
         } catch { /* keep the generic label */ }
@@ -806,8 +797,6 @@ async function createProposal(a: Auth, execute: BotExecute, ops: Operation[], lo
     reply: locale === "ar"
       ? "جهزت العملية. راجع الكارت ودوس تأكيد عشان أنفذها."
       : "I prepared the operation. Review the card and confirm to execute it.",
-    source: ops[0]?.source ?? "",
-    cards: [],
     confirmation: { id, title: summary, details, danger: isDanger(ops) },
     pdf: null,
   };
@@ -828,7 +817,7 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
     return { done: false, operations: row.operations as Operation[], summary: row.summary as string };
   });
   if (claimed.done) {
-    return { reply: locale === "ar" ? "العملية دي اتنفذت قبل كده." : "This operation was already executed.", source: "", cards: [], confirmation: null, pdf: null, result: claimed.result };
+    return { reply: locale === "ar" ? "العملية دي اتنفذت قبل كده." : "This operation was already executed.", confirmation: null, pdf: null, result: claimed.result };
   }
   const results: unknown[] = [];
   const executed: string[] = [];
@@ -851,7 +840,7 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
     });
     return {
       reply: locale === "ar" ? `تمام، نفذت: ${claimed.summary}` : `Done: ${claimed.summary}`,
-      source: claimed.operations[0]?.source ?? "", cards: [], confirmation: null, pdf: null, result,
+      confirmation: null, pdf: null, result,
     };
   } catch (error) {
     // Multi-operation confirmations are not atomic: say exactly what ran
@@ -874,7 +863,7 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
         : `Nothing was executed; I stopped at: ${failedSummary}. Review the data and try again.`);
     return {
       reply,
-      source: claimed.operations[0]?.source ?? "", cards: [], confirmation: null, pdf: null, result,
+      confirmation: null, pdf: null, result,
     };
   }
 }
@@ -968,7 +957,7 @@ function summarizeResults(results: Array<{ op: Operation; data: unknown }>, loca
 }
 
 async function ownedConversation(db: any, a: Auth, id: string) {
-  const row = await one(db, "SELECT id,title,created_at,updated_at FROM beyond_bot_conversations WHERE id=$1 AND actor=$2", [id, a.id]);
+  const row = await one(db, "SELECT id,title,pinned,created_at,updated_at FROM beyond_bot_conversations WHERE id=$1 AND actor=$2", [id, a.id]);
   requireThat(row, 404, "not_found");
   return row;
 }
@@ -1028,7 +1017,9 @@ async function saveBotMessage(db: any, conversationId: string, role: "user" | "m
     `INSERT INTO beyond_bot_messages(id,conversation_id,role,text,source,cards,confirmation,pdf,options,voice_seconds,quote)
      VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8::jsonb,$9::jsonb,$10,$11)`,
     [id, conversationId, role, String(data?.text ?? data?.reply ?? "").slice(0, 6000),
-     String(data?.source ?? "").slice(0, 160), JSON.stringify(data?.cards ?? []),
+     // Data cards/source are hidden by request and no longer computed,
+     // sent, or stored; the columns stay only so old rows keep reading.
+     "", "[]",
      data?.confirmation ? JSON.stringify(data.confirmation) : null,
      data?.pdf ? JSON.stringify(data.pdf) : null,
      JSON.stringify(data?.options ?? []), voiceSeconds, quote.slice(0, 1000)],
@@ -1044,39 +1035,145 @@ async function appendReplyIfConversation(a: Auth, conversationId: string | undef
   await saveBotMessage(db, conversationId, "model", reply);
 }
 
+
+// Welcome suggestions only (never attached to every reply), chosen by
+// Riyadh time of day and weekday so the welcome screen is not static.
+function suggestionsFor(locale: string): string[] {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Riyadh", hour: "numeric", hourCycle: "h23", weekday: "short",
+  }).formatToParts(new Date());
+  const hour = Number(parts.find(part => part.type === "hour")?.value ?? 12);
+  const friday = parts.find(part => part.type === "weekday")?.value === "Fri";
+  const ar = locale === "ar";
+  if (friday) return ar
+    ? ["تقرير حضور الأسبوع", "مين غاب الأسبوع ده؟", "مواعيد تغيير الزيت الجاية", "طلبات الإجازة المعلقة"]
+    : ["This week's attendance report", "Who was absent this week?", "Upcoming oil changes", "Pending leave requests"];
+  if (hour < 11) return ar
+    ? ["مين اتأخر النهارده؟", "مين لسه ما بصمش؟", "تقرير حضور المشروع", "طلبات التصحيح المعلقة"]
+    : ["Who is late today?", "Who has not checked in yet?", "Project attendance report", "Pending correction requests"];
+  if (hour < 16) return ar
+    ? ["حضور النهارده لحد دلوقتي", "مين غايب النهارده؟", "عربية كل موظف", "طلبات الإجازة المعلقة"]
+    : ["Today's attendance so far", "Who is absent today?", "Each employee's vehicle", "Pending leave requests"];
+  if (hour < 22) return ar
+    ? ["ملخص حضور النهارده", "مين ما سجلش انصراف؟", "مواعيد تغيير الزيت الجاية", "تأمينات السيارات اللي قربت تنتهي"]
+    : ["Today's attendance summary", "Who did not check out?", "Upcoming oil changes", "Vehicle insurance expiring soon"];
+  return ar
+    ? ["تقرير حضور النهارده", "مين اتأخر النهارده؟", "مواعيد تغيير الزيت الجاية", "عربية كل موظف"]
+    : ["Today's attendance report", "Who was late today?", "Upcoming oil changes", "Each employee's vehicle"];
+}
+
+// Today's usage from the audit trail (Riyadh day): chat messages, voice
+// (voice chats + dictation), and speaker-button TTS, plus the last quota
+// failure today so the header/settings can say the quota is exhausted
+// instead of a blind "ready". Quota failures are recorded as
+// beyond_bot_quota audit rows by recordQuotaFailure.
+async function usageToday(db: any, a: Auth) {
+  const row = await one(db,
+    `SELECT
+       count(*) FILTER (WHERE action='beyond_bot_chat')::int AS messages,
+       (count(*) FILTER (WHERE action='beyond_bot_chat' AND detail->>'voice'='true')
+        + count(*) FILTER (WHERE action='beyond_bot_transcribe'))::int AS voice,
+       count(*) FILTER (WHERE action='beyond_bot_speak')::int AS speaker,
+       (SELECT max(created_at) FROM audit WHERE actor=$1 AND action='beyond_bot_quota'
+          AND (created_at AT TIME ZONE 'Asia/Riyadh')::date=(now() AT TIME ZONE 'Asia/Riyadh')::date) AS quota_failed_at,
+       (SELECT detail->>'kind' FROM audit WHERE actor=$1 AND action='beyond_bot_quota'
+          AND (created_at AT TIME ZONE 'Asia/Riyadh')::date=(now() AT TIME ZONE 'Asia/Riyadh')::date
+        ORDER BY created_at DESC LIMIT 1) AS quota_kind
+     FROM audit WHERE actor=$1 AND action LIKE 'beyond_bot_%'
+       AND (created_at AT TIME ZONE 'Asia/Riyadh')::date=(now() AT TIME ZONE 'Asia/Riyadh')::date`,
+    [a.id]);
+  return {
+    messages: Number(row?.messages ?? 0),
+    voice: Number(row?.voice ?? 0),
+    speaker: Number(row?.speaker ?? 0),
+    quota_failed_at: row?.quota_failed_at ?? null,
+    quota_kind: row?.quota_kind ?? null,
+  };
+}
+
+async function recordQuotaFailure(db: any, a: Auth, kind: string): Promise<void> {
+  try { await audit(db, a.id, "beyond_bot_quota", a.id, { kind }); } catch { /* never mask the quota error */ }
+}
+
 export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Promise<unknown> {
   admin(a);
   const input = inputSchema.parse(body);
   const locale = input.locale;
-  const suggestions = locale === "ar"
-    ? ["مين اتأخر النهارده؟", "تقرير حضور المشروع", "مواعيد تغيير الزيت الجاية", "عربية كل موظف"]
-    : ["Who is late today?", "Project attendance report", "Upcoming oil changes", "Each employee's vehicle"];
+  // Suggestions ride only the welcome-bearing responses (conversations
+  // list and settings, which the app loads on open), not every reply.
+  const suggestions = suggestionsFor(locale);
 
   if (input.kind === "conversations") {
     const db = await store();
     await pruneOldConversations(db, a);
+    // Search by title or message text, pinned first, paged with an
+    // explicit total/has_more instead of the old silent 50 cap.
+    const limit = input.limit ?? 30;
+    const term = (input.search ?? "").replace(/[\\%_]/g, char => "\\" + char);
+    const pattern = term ? `%${term}%` : "";
     const rows = (await db.query(
-      `SELECT c.id,c.title,c.created_at,c.updated_at,
+      `SELECT c.id,c.title,c.pinned,c.created_at,c.updated_at,
               (SELECT m.text FROM beyond_bot_messages m WHERE m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
-              (SELECT count(*)::int FROM beyond_bot_messages m WHERE m.conversation_id=c.id) AS message_count
-       FROM beyond_bot_conversations c WHERE c.actor=$1 ORDER BY c.updated_at DESC LIMIT 50`, [a.id])).rows;
-    return { conversations: rows, suggestions, audio: null, transcript: null };
+              (SELECT count(*)::int FROM beyond_bot_messages m WHERE m.conversation_id=c.id) AS message_count,
+              count(*) OVER ()::int AS total
+       FROM beyond_bot_conversations c
+       WHERE c.actor=$1 AND ($2='' OR c.title ILIKE $3 ESCAPE '\\'
+              OR EXISTS (SELECT 1 FROM beyond_bot_messages m WHERE m.conversation_id=c.id AND m.text ILIKE $3 ESCAPE '\\'))
+       ORDER BY c.pinned DESC, c.updated_at DESC LIMIT $4 OFFSET $5`,
+      [a.id, term, pattern, limit + 1, input.offset])).rows;
+    const total = Number(rows[0]?.total ?? 0);
+    const page = rows.slice(0, limit).map(({ total: _total, ...row }: any) => row);
+    return {
+      conversations: page, total,
+      has_more: input.offset + page.length < total,
+      next_offset: input.offset + page.length,
+      suggestions, usage: await usageToday(db, a), audio: null, transcript: null,
+    };
   }
   if (input.kind === "conversation") {
     requireThat(input.conversation_id, 422, "invalid_fields");
     const db = await store();
     const conversation = await ownedConversation(db, a, input.conversation_id as string);
+    // Latest page first, older pages by before-message cursor, with an
+    // explicit total/has_more_older instead of the old silent 200 cap.
+    // Old rows' source/cards are not selected, so they never resurface.
+    const limit = input.limit ?? 50;
+    let cursor: any = null;
+    if (input.before_message_id) {
+      cursor = await one(db,
+        "SELECT id,created_at FROM beyond_bot_messages WHERE id=$1 AND conversation_id=$2",
+        [input.before_message_id, conversation.id]);
+      requireThat(cursor, 404, "not_found");
+    }
     const rows = (await db.query(
-      `SELECT m.id,m.role,m.text,m.source,m.cards,m.confirmation,m.pdf,m.options,m.voice_seconds,m.quote,m.created_at,
+      `SELECT m.id,m.role,m.text,m.confirmation,m.pdf,m.options,m.voice_seconds,m.quote,m.created_at,
               CASE WHEN m.confirmation IS NULL THEN NULL
-                   ELSE (SELECT act.status FROM beyond_bot_actions act WHERE act.id=(m.confirmation->>'id')::uuid AND act.actor=$2) END AS confirmation_status
-       FROM beyond_bot_messages m WHERE m.conversation_id=$1 ORDER BY m.created_at ASC LIMIT 200`,
-      [conversation.id, a.id])).rows;
-    const messages = rows.map((row: any) => ({
-      ...row,
-      handled: row.confirmation ? row.confirmation_status !== "pending" : false,
-    }));
-    return { conversation, conversation_id: conversation.id, messages, suggestions, audio: null, transcript: null };
+                   ELSE (SELECT act.status FROM beyond_bot_actions act WHERE act.id=(m.confirmation->>'id')::uuid AND act.actor=$2) END AS confirmation_status,
+              (SELECT count(*)::int FROM beyond_bot_messages all_m WHERE all_m.conversation_id=$1) AS total_messages
+       FROM beyond_bot_messages m
+       WHERE m.conversation_id=$1
+         AND ($3::timestamptz IS NULL OR (m.created_at,m.id) < ($3::timestamptz,$4::uuid))
+       ORDER BY m.created_at DESC, m.id DESC LIMIT $5`,
+      [conversation.id, a.id, cursor?.created_at ?? null, cursor?.id ?? null, limit + 1])).rows;
+    const totalMessages = Number(rows[0]?.total_messages ?? 0);
+    const messages = rows.slice(0, limit).reverse().map((row: any) => {
+      const { total_messages: _total, ...rest } = row;
+      return { ...rest, handled: row.confirmation ? row.confirmation_status !== "pending" : false };
+    });
+    return {
+      conversation, conversation_id: conversation.id, messages,
+      total_messages: totalMessages, has_more_older: rows.length > limit,
+      audio: null, transcript: null,
+    };
+  }
+  if (input.kind === "pin_conversation") {
+    requireThat(input.conversation_id && input.pinned != null, 422, "invalid_fields");
+    const db = await store();
+    const row = await one(db,
+      "UPDATE beyond_bot_conversations SET pinned=$3 WHERE id=$1 AND actor=$2 RETURNING id,pinned",
+      [input.conversation_id, a.id, input.pinned]);
+    requireThat(row, 404, "not_found");
+    return { conversation_id: row.id, pinned: row.pinned, audio: null, transcript: null };
   }
   if (input.kind === "delete_conversation") {
     requireThat(input.conversation_id, 422, "invalid_fields");
@@ -1094,12 +1191,12 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       return one(tx, "DELETE FROM beyond_bot_conversations WHERE id=$1 AND actor=$2 RETURNING id", [input.conversation_id, a.id]);
     });
     requireThat(row, 404, "not_found");
-    return { deleted: true, conversation_id: input.conversation_id, suggestions, audio: null, transcript: null };
+    return { deleted: true, conversation_id: input.conversation_id, audio: null, transcript: null };
   }
 
   if (input.kind === "settings") {
     const db = await store();
-    return { settings: await loadBotSettings(db, a), suggestions, audio: null, transcript: null };
+    return { settings: await loadBotSettings(db, a), suggestions, usage: await usageToday(db, a), audio: null, transcript: null };
   }
   if (input.kind === "save_settings") {
     requireThat(input.dialect && input.voice, 422, "invalid_fields");
@@ -1108,14 +1205,14 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       `INSERT INTO beyond_bot_settings(actor,dialect,voice) VALUES($1,$2,$3)
        ON CONFLICT (actor) DO UPDATE SET dialect=EXCLUDED.dialect, voice=EXCLUDED.voice, updated_at=now()`,
       [a.id, input.dialect, input.voice]);
-    return { settings: { dialect: input.dialect, voice: input.voice }, suggestions, audio: null, transcript: null };
+    return { settings: { dialect: input.dialect, voice: input.voice }, usage: await usageToday(db, a), audio: null, transcript: null };
   }
 
   if (input.kind === "confirm") {
     requireThat(input.confirmation_id, 422, "invalid_fields");
     const result = await confirmProposal(a, execute, input.confirmation_id as string, locale);
     await appendReplyIfConversation(a, input.conversation_id, result);
-    return { ...result, conversation_id: input.conversation_id ?? null, suggestions, audio: null, transcript: null };
+    return { ...result, conversation_id: input.conversation_id ?? null, audio: null, transcript: null };
   }
   if (input.kind === "cancel") {
     requireThat(input.confirmation_id, 422, "invalid_fields");
@@ -1125,9 +1222,9 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
       requireThat(row, 409, "beyond_bot_already_handled");
       await audit(tx, a.id, "beyond_bot_cancelled", input.confirmation_id);
     });
-    const result = { reply: locale === "ar" ? "تمام، لغيت العملية ومفيش حاجة اتنفذت." : "Cancelled. Nothing was executed.", source: "", cards: [], confirmation: null, pdf: null };
+    const result = { reply: locale === "ar" ? "تمام، لغيت العملية ومفيش حاجة اتنفذت." : "Cancelled. Nothing was executed.", confirmation: null, pdf: null };
     await appendReplyIfConversation(a, input.conversation_id, result);
-    return { ...result, conversation_id: input.conversation_id ?? null, suggestions, audio: null, transcript: null };
+    return { ...result, conversation_id: input.conversation_id ?? null, audio: null, transcript: null };
   }
   if (input.kind === "transcribe") {
     requireThat(input.audio, 422, "invalid_fields");
@@ -1136,26 +1233,33 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     // Dictation is a paid audio call like voice chat: its own hourly cap
     // so repeated dictation cannot drain the shared quota unnoticed.
     const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_transcribe' AND created_at>now()-interval '1 hour'", [a.id]);
-    requireThat(Number(recent?.n ?? 0) < 40, 429, "beyond_bot_quota");
+    if (Number(recent?.n ?? 0) >= 40) { await recordQuotaFailure(db, a, "dictation"); throw new Problem(429, "beyond_bot_quota"); }
     await audit(db, a.id, "beyond_bot_transcribe", a.id, {});
     const settings = await loadBotSettings(db, a);
     const startedAt = Date.now();
-    const transcript = await transcribeOnly(input.audio as { mime: string; data: string }, locale, settings.dialect);
+    let transcript: string;
+    try {
+      transcript = await transcribeOnly(input.audio as { mime: string; data: string }, locale, settings.dialect);
+    } catch (error) {
+      if (error instanceof Problem && error.code === "beyond_bot_quota") await recordQuotaFailure(db, a, "dictation");
+      throw error;
+    }
     console.info(`[beyond-bot] timing kind=transcribe total_ms=${Date.now() - startedAt}`);
-    return { reply: "", source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: null, transcript };
+    return { reply: "", confirmation: null, pdf: null, audio: null, transcript, usage: await usageToday(db, a) };
   }
   if (input.kind === "speak") {
     requireThat(input.text, 422, "invalid_fields");
     const db = await store();
     // TTS is the scarcest quota: separate, tighter hourly cap than text.
     const recent = await one(db, "SELECT count(*)::int AS n FROM audit WHERE actor=$1 AND action='beyond_bot_speak' AND created_at>now()-interval '1 hour'", [a.id]);
-    requireThat(Number(recent?.n ?? 0) < 30, 429, "beyond_bot_quota");
+    if (Number(recent?.n ?? 0) >= 30) { await recordQuotaFailure(db, a, "speaker"); throw new Problem(429, "beyond_bot_quota"); }
     await audit(db, a.id, "beyond_bot_speak", a.id, {});
     const settings = await loadBotSettings(db, a);
     const startedAt = Date.now();
     const spoken = await speak(input.text as string, locale, settings);
+    if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, "speaker");
     console.info(`[beyond-bot] timing kind=speak total_ms=${Date.now() - startedAt} ok=${spoken.audio != null}`);
-    return { reply: input.text, source: "", cards: [], confirmation: null, pdf: null, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, transcript: null };
+    return { reply: input.text, confirmation: null, pdf: null, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, transcript: null, usage: await usageToday(db, a) };
   }
 
   geminiKey();
@@ -1170,8 +1274,8 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     `SELECT count(*)::int AS n,
             count(*) FILTER (WHERE detail->>'voice'='true')::int AS voice_n
      FROM audit WHERE actor=$1 AND action='beyond_bot_chat' AND created_at>now()-interval '1 hour'`, [a.id]);
-  requireThat(Number(recent?.n ?? 0) < 90, 429, "beyond_bot_quota");
-  if (input.audio) requireThat(Number(recent?.voice_n ?? 0) < 30, 429, "beyond_bot_quota");
+  if (Number(recent?.n ?? 0) >= 90) { await recordQuotaFailure(db, a, "chat"); throw new Problem(429, "beyond_bot_quota"); }
+  if (input.audio && Number(recent?.voice_n ?? 0) >= 30) { await recordQuotaFailure(db, a, "voice"); throw new Problem(429, "beyond_bot_quota"); }
   await audit(db, a.id, "beyond_bot_chat", a.id, { voice: !!input.audio });
 
   const deadline = Date.now() + REQUEST_BUDGET_MS;
@@ -1280,13 +1384,21 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
   for (let round = 0; round < 3 && !final && deadline - Date.now() > 3_000; round++) {
     timing.rounds = round + 1;
     const geminiStartedAt = Date.now();
-    const result = await geminiTextMeta({
-      systemInstruction: { parts: [{ text: systemPrompt(locale, settings.dialect, catalogText(), olderOmitted) }] },
-      contents,
-      tools: TOOLS,
-      toolConfig: { functionCallingConfig: { mode: "ANY" } },
-      generationConfig: { temperature: 0.1, maxOutputTokens: 900, thinkingConfig: { thinkingBudget: 0 } },
-    }, deadline);
+    let result: GeminiResult;
+    try {
+      result = await geminiTextMeta({
+        systemInstruction: { parts: [{ text: systemPrompt(locale, settings.dialect, catalogText(), olderOmitted) }] },
+        contents,
+        tools: TOOLS,
+        toolConfig: { functionCallingConfig: { mode: "ANY" } },
+        generationConfig: { temperature: 0.1, maxOutputTokens: 900, thinkingConfig: { thinkingBudget: 0 } },
+      }, deadline);
+    } catch (error) {
+      if (error instanceof Problem && error.code === "beyond_bot_quota") {
+        await recordQuotaFailure(db, a, input.audio ? "voice" : "chat");
+      }
+      throw error;
+    }
     timing.geminiMs += Date.now() - geminiStartedAt;
     if (result.fallback) usedFallback = true;
     const data = result.data;
@@ -1322,19 +1434,19 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
           reply: locale === "ar"
             ? "أنا بيوند بوت، أقدر أساعدك في بيانات الشركة ونظام الحضور بس. تحب تعرف مين اتأخر النهارده؟"
             : "I am Beyond Bot. I can only help with company data and this attendance system. Would you like today's late employees?",
-          source: "", cards: [], confirmation: null, pdf: null,
+          confirmation: null, pdf: null,
         };
       } else if (call.name === "company_help") {
         final = {
           reply: locale === "ar"
             ? "أهلاً بيك، أنا بيوند بوت. أقدر أراجع الحضور والتقارير والموظفين والمشاريع والسيارات والطلبات، وأنفذ أي عملية موجودة في النظام بعد تأكيدك."
             : "Hello, I am Beyond Bot. I can review attendance, reports, employees, projects, vehicles and requests, and execute existing system operations after your confirmation.",
-          source: "", cards: [], confirmation: null, pdf: null,
+          confirmation: null, pdf: null,
         };
       } else if (call.name === "ask_clarification") {
         final = {
           reply: String(args.question ?? "").slice(0, 600),
-          source: "", cards: buildCards(readResults), confirmation: null, pdf: null,
+          confirmation: null, pdf: null,
           options: Array.isArray(args.options) ? args.options.slice(0, 6).map(String) : [],
         };
       } else if (call.name === "export_report_pdf") {
@@ -1348,8 +1460,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         query.locale = locale;
         final = {
           reply: locale === "ar" ? "جهزت الـPDF. دوس عرض عشان تراجعه وتحفظه أو تشاركه." : "The PDF is ready. Open it to preview, save, or share.",
-          source: locale === "ar" ? "تقارير النظام" : "System reports",
-          cards: buildCards(readResults), confirmation: null,
+          confirmation: null,
           pdf: { query, title: String(args.summary ?? "Beyond Attendance").slice(0, 160), file_name: `Beyond-Attendance-${riyadhDay()}.pdf` },
         };
       } else if (call.name === "finish_answer") {
@@ -1357,7 +1468,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         if (!reply.trim() || !grounded(reply, readResults, message)) {
           reply = summarizeResults(readResults, locale);
         }
-        final = { reply, source: String(args.source ?? readResults[readResults.length - 1]?.op.source ?? "").slice(0, 160), cards: buildCards(readResults), confirmation: null, pdf: null };
+        final = { reply, confirmation: null, pdf: null };
       } else if (call.name === "company_operation") {
         const op = validateOperation(args);
         if (op.method === "GET") {
@@ -1379,7 +1490,6 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
 
     if (writes.length && !final) {
       final = await createProposal(a, execute, writes, locale);
-      final.cards = buildCards(readResults);
     }
     if (!final) {
       contents.push({ role: "model", parts: modelParts });
@@ -1391,13 +1501,13 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     final = readResults.length
       ? {
           reply: summarizeResults(readResults, locale),
-          source: readResults[readResults.length - 1]?.op.source ?? "", cards: buildCards(readResults), confirmation: null, pdf: null,
+          confirmation: null, pdf: null,
         }
       : {
           reply: locale === "ar"
             ? "الرد اتأخر عليا المرة دي. جرّب تسألني تاني بصيغة أقصر."
             : "That took too long this time. Please ask again in a shorter form.",
-          source: "", cards: [], confirmation: null, pdf: null,
+          confirmation: null, pdf: null,
         };
   }
   // A voice conversation whose transcript never arrived still gets a
@@ -1416,6 +1526,7 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     ? await speak(final.reply, locale, settings, Date.now() + 6_000)
     : { audio: null, voice_error: null, spoken_truncated: false };
   timing.speakMs = Date.now() - speakStartedAt;
+  if (spoken.voice_error === "quota") await recordQuotaFailure(db, a, input.audio ? "voice" : "speaker");
   console.info(`[beyond-bot] timing kind=chat voice=${!!input.audio} total_ms=${Date.now() - timing.startedAt} prep_ms=${timing.prepMs} gemini_ms=${timing.geminiMs} tools_ms=${timing.toolsMs} speak_ms=${timing.speakMs} rounds=${timing.rounds} fallback=${usedFallback}`);
-  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, suggestions, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: usedFallback, transcript };
+  return { ...final, conversation_id: conversationId, user_message_id: userMessageId, message_id: replyMessageId, audio: spoken.audio, voice_error: spoken.voice_error, spoken_truncated: spoken.spoken_truncated, model_fallback: usedFallback, transcript, usage: await usageToday(db, a) };
 }
