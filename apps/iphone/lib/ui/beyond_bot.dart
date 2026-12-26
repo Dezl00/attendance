@@ -165,6 +165,16 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   bool _hasMoreOlder = false;
   bool _loadingOlder = false;
   int _totalMessages = 0;
+  // Opening an old conversation switches to the chat in the same frame
+  // (header/composer/buttons fixed); only the message area shows
+  // skeleton bubbles until the rows arrive. Messages are cached across
+  // entries (max 6 conversations) so a reopen is instant, then the
+  // fresh copy swaps in underneath.
+  bool _openingConversation = false;
+  int _openGeneration = 0;
+  static final Map<String, List<_BotMessage>> _cachedMessages = {};
+  static final Map<String, bool> _cachedHasMore = {};
+  static final Map<String, int> _cachedTotal = {};
   Timer? _revealTimer;
   int _revealingIndex = -1;
 
@@ -738,7 +748,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Future<void> _sendText(String raw) async {
     final text = raw.trim();
-    if (text.isEmpty || _loading) return;
+    if (text.isEmpty || _loading || _openingConversation) return;
     _input.clear();
     final history = _history();
     final quote = _quote;
@@ -1922,9 +1932,27 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
   }
 
+  void _stashCurrentConversation() {
+    final id = _conversationId;
+    if (id == null || _messages.isEmpty) return;
+    _cachedMessages.remove(id);
+    _cachedMessages[id] = List.of(_messages);
+    _cachedHasMore[id] = _hasMoreOlder;
+    _cachedTotal[id] = _totalMessages;
+    while (_cachedMessages.length > 6) {
+      final oldest = _cachedMessages.keys.first;
+      _cachedMessages.remove(oldest);
+      _cachedHasMore.remove(oldest);
+      _cachedTotal.remove(oldest);
+    }
+  }
+
   void _newConversation() {
+    _stashCurrentConversation();
+    _openGeneration++;
     _clearVoiceCache();
     setState(() {
+      _openingConversation = false;
       _messages.clear();
       _hasMoreOlder = false;
       _totalMessages = 0;
@@ -1947,15 +1975,36 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Future<void> _loadConversation(String id) async {
-    setState(() => _loading = true);
+    // Direct entry: the chat (header, composer, buttons) appears in the
+    // same frame as the tap; only the message area waits, showing
+    // skeleton bubbles — or the cached copy instantly on a reopen.
+    _stashCurrentConversation();
+    final generation = ++_openGeneration;
+    final previousId = _conversationId;
+    final previousMessages = List.of(_messages);
+    final previousHasMore = _hasMoreOlder;
+    final previousTotal = _totalMessages;
+    final cached = _cachedMessages[id];
+    _clearVoiceCache();
+    setState(() {
+      _conversationId = id;
+      _openingConversation = cached == null;
+      _bubbleMenuIndex = null;
+      _quote = null;
+      _hasMoreOlder = _cachedHasMore[id] ?? false;
+      _totalMessages = _cachedTotal[id] ?? 0;
+      _messages
+        ..clear()
+        ..addAll(cached ?? const []);
+    });
+    if (cached != null) _toBottom();
     try {
       final data = await _call(
           {'kind': 'conversation', 'conversation_id': id, 'limit': 50});
-      if (!mounted) return;
+      if (!mounted || generation != _openGeneration) return;
       final rows = data['messages'] is List ? data['messages'] as List : const [];
-      _clearVoiceCache();
       setState(() {
-        _conversationId = id;
+        _openingConversation = false;
         _hasMoreOlder = data['has_more_older'] == true;
         _totalMessages = (data['total_messages'] as num?)?.round() ?? rows.length;
         _messages
@@ -1963,12 +2012,103 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ..addAll(rows.whereType<Map>().map(
               (row) => _fromStored(Map<String, dynamic>.from(row))));
       });
+      _stashCurrentConversation();
       _toBottom();
     } catch (error) {
-      if (mounted) notify(context, issue(context, error));
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      if (!mounted || generation != _openGeneration) return;
+      if (cached == null) {
+        // Nothing to show: go back to exactly where he was.
+        setState(() {
+          _openingConversation = false;
+          _conversationId = previousId;
+          _hasMoreOlder = previousHasMore;
+          _totalMessages = previousTotal;
+          _messages
+            ..clear()
+            ..addAll(previousMessages);
+        });
+      } else {
+        setState(() => _openingConversation = false);
+      }
+      notify(context, issue(context, error));
     }
+  }
+
+  // Skeleton bubbles in the exact message area while an old
+  // conversation loads: same sides, radii, padding and spacing as the
+  // real bubbles, with a light pulse (static under reduced motion).
+  Widget _skeletonChat() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final scheme = Theme.of(context).colorScheme;
+    // (mine, width factor, line count)
+    const pattern = <(bool, double, int)>[
+      (true, 0.55, 1),
+      (false, 0.78, 3),
+      (true, 0.42, 1),
+      (false, 0.66, 2),
+      (true, 0.36, 1),
+      (false, 0.72, 2),
+    ];
+    return Semantics(
+      label: _s('جاري تحميل الرسائل', 'Loading messages'),
+      child: _SkeletonPulse(
+        builder: (alpha) => ListView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+          children: [
+            for (final (mine, widthFactor, lines) in pattern)
+              Align(
+                alignment: mine
+                    ? AlignmentDirectional.centerStart
+                    : AlignmentDirectional.centerEnd,
+                child: Container(
+                  width: MediaQuery.sizeOf(context).width * widthFactor,
+                  margin: EdgeInsets.only(bottom: mine ? 14 : 16),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: 16, vertical: mine ? 11 : 12),
+                  decoration: BoxDecoration(
+                    color: (mine
+                            ? _blue
+                            : (dark
+                                ? scheme.surfaceContainerHighest
+                                : const Color(0xfff1f5f9)))
+                        .withValues(alpha: mine ? alpha + 0.10 : alpha + 0.35),
+                    borderRadius: mine
+                        ? const BorderRadiusDirectional.only(
+                            topStart: Radius.circular(6),
+                            topEnd: Radius.circular(18),
+                            bottomStart: Radius.circular(18),
+                            bottomEnd: Radius.circular(18),
+                          )
+                        : BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var line = 0; line < lines; line++) ...[
+                        if (line > 0) const SizedBox(height: 8),
+                        FractionallySizedBox(
+                          widthFactor: line == lines - 1 && lines > 1
+                              ? 0.55
+                              : 1,
+                          child: Container(
+                            height: 10,
+                            decoration: BoxDecoration(
+                              color: (mine ? Colors.white : _refMuted)
+                                  .withValues(alpha: alpha),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadOlderMessages() async {
@@ -3182,7 +3322,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             // Focusing the composer hides everything else (header, last
             // conversation, welcome title and moving tabs) at once.
             if (!_inputFocused) ...[
-              _header(chat: _messages.isNotEmpty),
+              _header(chat: _messages.isNotEmpty || _openingConversation || _conversationId != null),
               const SizedBox(height: 16),
               _lastConversationSlot(),
               if (_messages.isEmpty) const SizedBox(height: 16),
@@ -3190,11 +3330,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             Expanded(
               child: Stack(children: [
                 Positioned.fill(
-                    child: _messages.isEmpty
-                        ? (_inputFocused
-                            ? const SizedBox.shrink()
-                            : _welcome())
-                        : _chat()),
+                    child: _openingConversation && _messages.isEmpty
+                        ? _skeletonChat()
+                        : _messages.isEmpty
+                            ? (_inputFocused
+                                ? const SizedBox.shrink()
+                                : _welcome())
+                            : _chat()),
                 if (_messages.isNotEmpty)
                   Positioned(
                     left: 0,
@@ -3250,6 +3392,40 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 }
 
 
+
+/// Light opacity pulse for the skeleton bubbles; static when the
+/// system asks for reduced motion.
+class _SkeletonPulse extends StatefulWidget {
+  const _SkeletonPulse({required this.builder});
+  final Widget Function(double alpha) builder;
+  @override
+  State<_SkeletonPulse> createState() => _SkeletonPulseState();
+}
+
+class _SkeletonPulseState extends State<_SkeletonPulse>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+      vsync: this, duration: const Duration(milliseconds: 1100))
+    ..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      return widget.builder(0.28);
+    }
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) =>
+          widget.builder(0.18 + 0.20 * _controller.value),
+    );
+  }
+}
 
 /// Reference suggestion marquee: chips slide continuously (24s / 28s
 /// reverse), duplicated once for a seamless loop, frozen under
