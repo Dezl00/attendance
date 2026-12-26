@@ -2663,10 +2663,21 @@ function liveSetup(locale: string, settings: BotSettings) {
       "Speak the whole reply in one continuous flow; do not pause mid-answer or split it into pieces.",
       "When names are asked («اذكر/مين/مين هم/أسماء»), list EVERY matching name in the reply text with the count; never list a sample and never say the rest remain. A PDF is only an addition to an explicit report request («تقرير»), never a substitute for names in the text.",
       "«قسم السيارات» means the vehicles module of the system (vehicle count, status, maintenance, oil), NOT an employee department value. Employee departments are free text on the employee record and never include vehicles. For any vehicle number call get_company_stats and use its vehicles fields.",
+      "You have the SAME data access as the text assistant, within the admin permissions: projects and contracts, every employee field (phone numbers, employee number, department, job title, nationality, national ID/residence, passport, bank account, contract, insurance, address, dates), vehicles, complaints, attendance and reports, leave/correction requests, salaries and payroll, notifications, policies and audit. For ANY company data question that is not a pure count and not covered by list_company_names, call company_operation GET with a catalog path below (search by name first to get real UUIDs; employees?q=<name> then employees/{id} for the full record including phone). Never say data is unavailable («لا يتوفر»/«غير متاح») for anything in the catalog: fetch it first. Only if the tool itself returns an error or an empty result may you say it was not found, and then say exactly what you searched.",
+      "A field missing from a tool result is UNKNOWN, never false or zero: fetch the record detail before answering about it. Quote phone numbers and IDs digit by digit exactly as returned; never invent or alter a digit. Never request or reveal passwords, hashes, session/quick-login tokens, or API keys.",
+      "List results carry total_count (real total) and shown_count: a count comes from total_count only, and when the user wants the full list the server returns a ready reply with every item — speak that reply exactly, never a sample and never «يتبقى».",
+      catalogFor(null),
     ].join("\n") }] },
     tools: [{ functionDeclarations: [
       { name: "get_company_stats", description: "Exact company counts computed by SQL on the server. Call before stating any number.", parameters: { type: "OBJECT", properties: {} } },
       { name: "list_company_names", description: "Complete deterministic names list from the server for project employees, today attendance states, pending requests, complaints or vehicles. Pass the user question exactly.", parameters: { type: "OBJECT", properties: { question: { type: "STRING" } }, required: ["question"] } },
+      { name: "company_operation", description: "Read ANY company data with the same access as the text assistant: projects, contracts, employees (full record incl. phone), vehicles, complaints, attendance, reports, requests, salaries, payroll, notifications, policies, audit. GET only; writes go through propose_operation. Use catalog paths; search by name first for real UUIDs.", parameters: { type: "OBJECT", properties: {
+        method: { type: "STRING", enum: ["GET"] },
+        path: { type: "STRING", description: "Existing catalog GET path, e.g. projects, employees, employees/<id>, vehicles, complaints, reports" },
+        query_json: { type: "STRING", description: "JSON object string, values as strings" },
+        question: { type: "STRING", description: "The user question exactly as asked, so the server can apply its deterministic filters and full lists" },
+        summary: { type: "STRING", description: "Short summary in the user's language" },
+      }, required: ["method", "path", "question", "summary"] } },
       { name: "propose_operation", description: "Propose one company-system change for on-screen confirmation. Nothing executes until the user taps confirm.", parameters: { type: "OBJECT", properties: {
         method: { type: "STRING", enum: ["POST", "PATCH", "DELETE"] },
         path: { type: "STRING", description: "Existing API path, e.g. employees/<id>" },
@@ -2988,6 +2999,77 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
         ?? await fetchVehicleFollowUp(execute, question, [], locale).catch(() => null)
         ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null);
       return { tool_result: answer ? { reply: answer.reply } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
+    }
+    if (input.tool_name === "company_operation") {
+      // Same read access as the text assistant: deterministic paths
+      // first (group counts, project employees, attendance states,
+      // pending requests, vehicles, complaints, employee reports),
+      // then the catalog GET itself with name scan, deterministic
+      // filters/full lists, totals annotation and sanitizing — the
+      // exact pipeline the text tool loop uses. Writes stay on
+      // propose_operation with the on-screen confirmation.
+      const args: any = input.tool_args ?? {};
+      const question = String(args.question ?? "").slice(0, 500);
+      let op: Operation;
+      try {
+        op = validateOperation(args);
+      } catch (error) {
+        const code = error instanceof Problem ? error.code : "service_unavailable";
+        return { tool_result: { ok: false, error: code, guidance: "Retry with a valid catalog GET path and JSON arguments. Never tell the user the data is unavailable for a catalog domain." }, confirmation: null, audio: null, transcript: null };
+      }
+      if (op.method !== "GET") {
+        return { tool_result: { ok: false, error: "read_only", guidance: "company_operation is GET only in voice. Use propose_operation for any change; the user confirms on screen." }, confirmation: null, audio: null, transcript: null };
+      }
+      const db = await store();
+      const deterministic = question
+        ? await fetchGroupCounts(db, question, locale).catch(() => null)
+          ?? await fetchProjectEmployees(execute, question, [], locale).catch(() => null)
+          ?? await fetchAttendanceState(execute, question, [], locale).catch(() => null)
+          ?? await fetchPendingRequests(execute, question, locale).catch(() => null)
+          ?? await fetchVehicleFollowUp(execute, question, [], locale).catch(() => null)
+          ?? await fetchComplaintsAnswer(execute, question, locale).catch(() => null)
+        : null;
+      if (deterministic) {
+        return { tool_result: { ok: true, reply: deterministic.reply, guidance: "Speak this reply exactly and completely." }, confirmation: null, audio: null, transcript: null };
+      }
+      const reportRequest = question ? detectEmployeeReport(question, []) : null;
+      if (reportRequest) {
+        const report = await fetchEmployeeReport(execute, reportRequest, locale,
+          String(op.query.employee ?? ""), []).catch(() => null);
+        if (report) {
+          return { tool_result: { ok: true, reply: report.reply, data: report.modelData, total_count: report.total, guidance: "Speak this reply exactly and completely, every day." }, confirmation: null, audio: null, transcript: null };
+        }
+      }
+      let result = await executeJson(execute, op);
+      const nameSearch = op.path === "employees" && /[\u0600-\u06FFa-zA-Z]/.test(String(op.query.q ?? ""))
+        ? String(op.query.q) : "";
+      if (nameSearch) {
+        let allRows: Record<string, unknown>[] = [];
+        for (let page = 1; page <= 20; page++) {
+          const pageResult = await executeJson(execute,
+            { method: "GET", path: "employees", query: { view: "list", page: String(page) }, body: {}, summary: "" }).catch(() => null);
+          const pageRows = pageResult?.ok ? rowsOf(pageResult.data) : [];
+          allRows = [...allRows, ...pageRows];
+          if (pageRows.length < 80) break;
+        }
+        const matched = allRows.filter(row => arabicTextMatches(row.name, nameSearch));
+        if (matched.length) result = { ok: true, status: 200, data: matched };
+      }
+      const listFilter = question ? detectListFilter(question, []) : null;
+      const full = !result.ok ? null
+        : listFilter
+          ? await fetchFilteredList(execute, op, result.data, listFilter, question, [], locale).catch(() => null)
+          : question && wantsFullList(question, [])
+            ? await fetchFullList(execute, op, result.data, question, [], locale).catch(() => null)
+            : null;
+      if (full) {
+        return { tool_result: { ok: true, reply: full.reply, data: full.modelData, total_count: full.total, shown_count: full.modelData.shown_count, guidance: "Speak this reply exactly and completely, every item." }, confirmation: null, audio: null, transcript: null };
+      }
+      const annotated = result.ok ? await annotateList(execute, op, result.data) : result.data;
+      const safe = sanitize(annotated);
+      const compact = compactForModel(safe);
+      const meta = listMeta(safe);
+      return { tool_result: { ok: result.ok, status: result.status, data: compact, total_count: meta.total_count ?? meta.total_at_least ?? rowsOf(safe).length, shown_count: rowsOf(compact).length }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "propose_operation") {
       const args: any = input.tool_args ?? {};
