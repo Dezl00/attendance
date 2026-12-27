@@ -3069,6 +3069,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         var failed = false;
         var query = '';
         var started = false;
+        String? openHistoryId;
         // Stale-response guard (audit): only the newest load may
         // write rows; a slow earlier search never overwrites it.
         var loadGeneration = 0;
@@ -3143,15 +3144,52 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           Future<void> togglePin(Map<String, dynamic> row) async {
             final id = row['id']?.toString() ?? '';
             final pinned = row['pinned'] != true;
+            // Optimistic local reorder: the row regroups immediately
+            // (after the swipe closes) instead of waiting for a reload.
+            void apply(bool value) {
+              row['pinned'] = value;
+              final cached = _cachedHistoryRows
+                  ?.where((r) => r['id']?.toString() == id)
+                  .firstOrNull;
+              if (cached != null) cached['pinned'] = value;
+              if (sheetContext.mounted) setSheetState(() {});
+            }
+
+            apply(pinned);
             try {
               await _call({
                 'kind': 'pin_conversation',
                 'conversation_id': id,
                 'pinned': pinned,
               });
-              await load();
+            } catch (error) {
+              apply(!pinned);
+              if (mounted) notify(this.context, _botIssue(error));
+            }
+          }
+
+          // Swipe delete: same server path as the long-press delete,
+          // without the confirmation sheet (like notifications).
+          // Throwing restores the collapsed row.
+          Future<void> swipeDeleteRow(Map<String, dynamic> row) async {
+            final id = row['id']?.toString() ?? '';
+            try {
+              await _call(
+                  {'kind': 'delete_conversation', 'conversation_id': id});
             } catch (error) {
               if (mounted) notify(this.context, _botIssue(error));
+              rethrow;
+            }
+            if (_conversationId == id) _newConversation();
+            _cachedHistoryRows
+                ?.removeWhere((r) => r['id']?.toString() == id);
+            if (_cachedHistoryTotal > 0) _cachedHistoryTotal--;
+            if (sheetContext.mounted) {
+              setSheetState(() {
+                rows.removeWhere((r) => r['id']?.toString() == id);
+                if (total > 0) total--;
+                if (openHistoryId == id) openHistoryId = null;
+              });
             }
           }
 
@@ -3305,7 +3343,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             if (choice == 'delete') await deleteRow(row);
           }
 
-          Widget historyRow(Map<String, dynamic> row) {
+          Widget historyRow(Map<String, dynamic> row,
+              {bool revealed = false, VoidCallback? close}) {
             final id = row['id']?.toString() ?? '';
             final title = (row['title']?.toString() ?? '').trim();
             final last = (row['last_message']?.toString() ?? '').trim();
@@ -3328,10 +3367,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               child: InkWell(
                 borderRadius: BorderRadius.circular(15),
                 onTap: () {
+                  if (revealed) {
+                    close?.call();
+                    return;
+                  }
                   Navigator.pop(sheetContext);
                   _loadConversation(id);
                 },
-                onLongPress: () => rowMenu(row),
+                onLongPress: () {
+                  if (revealed) close?.call();
+                  rowMenu(row);
+                },
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 66),
                   padding:
@@ -3592,8 +3638,67 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                         final next = index + 1 < entries.length
                                             ? entries[index + 1]
                                             : null;
-                                        return Column(children: [
-                                          historyRow(row),
+                                        final rowId =
+                                            row['id']?.toString() ?? '';
+                                        final rowPinned =
+                                            row['pinned'] == true;
+                                        final rowDark =
+                                            Theme.of(context).brightness ==
+                                                Brightness.dark;
+                                        return SwipeDeleteRow(
+                                          key: ValueKey('history-$rowId'),
+                                          borderRadius: 15,
+                                          isOpen: openHistoryId == rowId,
+                                          onOpenChanged: (open) =>
+                                              setSheetState(() =>
+                                                  openHistoryId =
+                                                      open ? rowId : null),
+                                          deleteSemanticsLabel: t(context,
+                                              'Delete conversation'),
+                                          secondaryAction: SwipeRowAction(
+                                            label: rowPinned
+                                                ? t(context, 'Unpin')
+                                                : t(context, 'Pin'),
+                                            icon: rowPinned
+                                                ? Icons.push_pin_rounded
+                                                : Icons.push_pin_outlined,
+                                            background: rowPinned
+                                                ? (rowDark
+                                                    ? const Color(0xff2c313d)
+                                                    : const Color(0xffeef0f4))
+                                                : (rowDark
+                                                    ? const Color(0xff1d2f52)
+                                                    : const Color(0xffe3ecfd)),
+                                            foreground: rowPinned
+                                                ? (rowDark
+                                                    ? const Color(0xffc3cad4)
+                                                    : const Color(0xff475467))
+                                                : (rowDark
+                                                    ? const Color(0xff84adff)
+                                                    : const Color(0xff0759ea)),
+                                            onTap: () async {
+                                              // Let the row close first,
+                                              // then regroup smoothly.
+                                              if (!MediaQuery
+                                                  .disableAnimationsOf(
+                                                      sheetContext)) {
+                                                await Future<void>.delayed(
+                                                    const Duration(
+                                                        milliseconds: 260));
+                                              }
+                                              if (sheetContext.mounted) {
+                                                await togglePin(row);
+                                              }
+                                            },
+                                          ),
+                                          onDelete: () =>
+                                              swipeDeleteRow(row),
+                                          builder:
+                                              (context, revealed, close) =>
+                                                  Column(children: [
+                                            historyRow(row,
+                                                revealed: revealed,
+                                                close: close),
                                           if (next is Map &&
                                               row['pinned'] != true)
                                             Container(
@@ -3607,7 +3712,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                                                   ? const Color(0xff232833)
                                                   : const Color(0xffe3e5ea),
                                             ),
-                                        ]);
+                                          ]),
+                                        );
                                       },
                                     ),
                     ),

@@ -7,7 +7,6 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../data/api.dart';
 import '../data/session.dart';
@@ -800,231 +799,6 @@ class _NoticeTile extends StatelessWidget {
   }
 }
 
-/// Swipe-to-delete from the Inbox design: a short swipe (left-to-right
-/// in Arabic, mirrored in English) reveals an 84px red delete button;
-/// a long swipe past 200px deletes on release. Deletion is two-stage:
-/// the red first expands across the whole row (240ms), then the row
-/// collapses (360ms) while the rows below rise gently.
-class _SwipeNotice extends StatefulWidget {
-  const _SwipeNotice({
-    super.key,
-    required this.row,
-    required this.open,
-    required this.isOpen,
-    required this.onOpenChanged,
-    required this.remove,
-  });
-  final Json row;
-  final VoidCallback open;
-  final bool isOpen;
-  final ValueChanged<bool> onOpenChanged;
-  final Future<void> Function() remove;
-  @override
-  State<_SwipeNotice> createState() => _SwipeNoticeState();
-}
-
-class _SwipeNoticeState extends State<_SwipeNotice>
-    with SingleTickerProviderStateMixin {
-  static const _openWidth = 84.0;
-  static const _fullThreshold = 200.0;
-  double _offset = 0;
-  bool _dragging = false;
-  bool _leaving = false;
-  bool _collapsed = false;
-  late final AnimationController _anim = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 300),
-  );
-  Animation<double>? _tween;
-
-  @override
-  void didUpdateWidget(_SwipeNotice old) {
-    super.didUpdateWidget(old);
-    if (!_dragging && !_leaving && old.isOpen != widget.isOpen) {
-      _animateTo(widget.isOpen ? _openWidth : 0);
-    }
-  }
-
-  @override
-  void dispose() {
-    _anim.dispose();
-    super.dispose();
-  }
-
-  void _animateTo(double target, {Duration? duration, VoidCallback? done}) {
-    if (MediaQuery.disableAnimationsOf(context)) {
-      setState(() => _offset = target);
-      done?.call();
-      return;
-    }
-    _anim.duration = duration ?? const Duration(milliseconds: 300);
-    _tween =
-        Tween(begin: _offset, end: target).animate(
-          CurvedAnimation(parent: _anim, curve: const Cubic(0.32, 0.72, 0, 1)),
-        )..addListener(() {
-          if (mounted) setState(() => _offset = _tween!.value);
-        });
-    _anim.forward(from: 0).whenComplete(() {
-      if (mounted) done?.call();
-    });
-  }
-
-  Future<void> _delete(double width) async {
-    if (_leaving) return;
-    setState(() => _leaving = true);
-    widget.onOpenChanged(false);
-    // Stage 1: red expands across the full row.
-    await Future<void>.delayed(Duration.zero);
-    if (!mounted) return;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    if (!reduced) {
-      _animateTo(width, duration: const Duration(milliseconds: 240));
-      await Future<void>.delayed(const Duration(milliseconds: 240));
-      if (!mounted) return;
-      // Stage 2: row collapses, rows below rise.
-      setState(() => _collapsed = true);
-      await Future<void>.delayed(const Duration(milliseconds: 360));
-      if (!mounted) return;
-    }
-    try {
-      await widget.remove();
-    } catch (_) {
-      // remove() already notified; restore the row.
-      if (mounted) {
-        setState(() {
-          _leaving = false;
-          _collapsed = false;
-          _offset = 0;
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final rtl = Directionality.of(context) == TextDirection.rtl;
-    final sign = rtl ? 1.0 : -1.0;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    return LayoutBuilder(
-      builder: (context, box) {
-        final width = box.maxWidth;
-        return AnimatedSize(
-          duration: reduced ? Duration.zero : const Duration(milliseconds: 360),
-          curve: const Cubic(0.32, 0.72, 0, 1),
-          alignment: Alignment.topCenter,
-          child: AnimatedOpacity(
-            duration: reduced
-                ? Duration.zero
-                : const Duration(milliseconds: 360),
-            opacity: _collapsed ? 0 : 1,
-            child: _collapsed
-                ? const SizedBox(width: double.infinity, height: 0)
-                : Semantics(
-                    customSemanticsActions: {
-                      CustomSemanticsAction(
-                        label: t(context, 'Delete notification'),
-                      ): () =>
-                          _delete(width),
-                    },
-                    child: Stack(
-                      children: [
-                        if (_offset > 0)
-                          Positioned(
-                            top: 0,
-                            bottom: 0,
-                            left: rtl ? 0 : null,
-                            right: rtl ? null : 0,
-                            width: _offset,
-                            child: Material(
-                              color: const Color(0xffe5484d),
-                              child: InkWell(
-                                onTap: () => _delete(width),
-                                child: Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        Icons.delete_outline,
-                                        size: 22,
-                                        color: Colors.white,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        t(context, 'Delete'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.clip,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        Transform.translate(
-                          offset: Offset(sign * _offset, 0),
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onHorizontalDragStart: _leaving
-                                ? null
-                                : (_) {
-                                    _anim.stop();
-                                    setState(() => _dragging = true);
-                                  },
-                            onHorizontalDragUpdate: _leaving
-                                ? null
-                                : (details) => setState(() {
-                                    _offset =
-                                        (_offset + sign * details.delta.dx)
-                                            .clamp(0.0, width);
-                                  }),
-                            onHorizontalDragEnd: _leaving
-                                ? null
-                                : (_) {
-                                    setState(() => _dragging = false);
-                                    if (_offset >= _fullThreshold) {
-                                      _delete(width);
-                                    } else if (_offset > 40) {
-                                      widget.onOpenChanged(true);
-                                      _animateTo(_openWidth);
-                                    } else {
-                                      widget.onOpenChanged(false);
-                                      _animateTo(0);
-                                    }
-                                  },
-                            onHorizontalDragCancel: _leaving
-                                ? null
-                                : () {
-                                    setState(() => _dragging = false);
-                                    _animateTo(widget.isOpen ? _openWidth : 0);
-                                  },
-                            child: _NoticeTile(
-                              widget.row,
-                              open: () {
-                                if (_offset > 0) {
-                                  widget.onOpenChanged(false);
-                                  _animateTo(0);
-                                } else {
-                                  widget.open();
-                                }
-                              },
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-          ),
-        );
-      },
-    );
-  }
-}
-
 class NotificationMenu extends StatefulWidget {
   const NotificationMenu({
     super.key,
@@ -1195,13 +969,22 @@ class _NotificationListState extends State<NotificationList> {
           }
           final row = session.inbox.rows[index];
           final id = row['id']?.toString() ?? '$index';
-          return _SwipeNotice(
+          return SwipeDeleteRow(
             key: ValueKey(id),
-            row: row,
             isOpen: _openId == id,
             onOpenChanged: (open) => setState(() => _openId = open ? id : null),
-            open: () => openNotification(context, session, row),
-            remove: () async {
+            deleteSemanticsLabel: t(context, 'Delete notification'),
+            builder: (context, revealed, close) => _NoticeTile(
+              row,
+              open: () {
+                if (revealed) {
+                  close();
+                } else {
+                  openNotification(context, session, row);
+                }
+              },
+            ),
+            onDelete: () async {
               try {
                 await session.inbox.change(
                   id: row['id'] as String,

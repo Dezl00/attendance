@@ -406,6 +406,7 @@ const arabic = <String, String>{
   'Open PDF': 'عرض الـPDF',
   'Pending correction requests': 'طلبات التصحيح المعلقة',
   'Pending leave requests': 'طلبات الإجازة المعلقة',
+  'Pin': 'تثبيت',
   'Pin to top': 'تثبيت فوق',
   'Print preview': 'معاينة الطباعة',
   'Project attendance report': 'تقرير حضور المشروع',

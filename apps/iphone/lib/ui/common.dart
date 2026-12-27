@@ -3,6 +3,10 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart'
     show CupertinoPageRoute, CupertinoPicker, FixedExtentScrollController;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart'
+    show SpringDescription, SpringSimulation;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 
 import '../data/api.dart';
@@ -2179,6 +2183,394 @@ class _LiquidStatusTabsState extends State<LiquidStatusTabs>
                 ],
               );
             },
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One secondary swipe action (for example pin) shown before the
+/// delete button on a short swipe.
+class SwipeRowAction {
+  const SwipeRowAction({
+    required this.label,
+    required this.icon,
+    required this.background,
+    required this.foreground,
+    required this.onTap,
+  });
+  final String label;
+  final IconData icon;
+  final Color background;
+  final Color foreground;
+  final VoidCallback onTap;
+}
+
+/// Professional swipe-to-delete row shared by notifications and the
+/// Beyond Bot conversation history.
+///
+/// A short swipe (left-to-right in Arabic, mirrored in English)
+/// reveals the optional secondary action first, beside the row, then
+/// the 84px red delete button outside it. A long swipe past 200px
+/// expands delete smoothly and deletes on release. Deletion is
+/// two-stage: the red first expands across the whole row (240ms),
+/// then the row collapses (360ms) while the rows below rise gently.
+/// Buttons fade and scale in with the drag, the row settles with a
+/// spring, and a light haptic marks opening and crossing the delete
+/// threshold. Reduced Motion removes the gradients, spring and
+/// haptics. The builder receives whether the actions are revealed
+/// and a close callback, so a tap on an open row closes it instead
+/// of opening the row.
+class SwipeDeleteRow extends StatefulWidget {
+  const SwipeDeleteRow({
+    super.key,
+    required this.builder,
+    required this.isOpen,
+    required this.onOpenChanged,
+    required this.onDelete,
+    required this.deleteSemanticsLabel,
+    this.secondaryAction,
+    this.borderRadius = 0,
+  });
+  final Widget Function(BuildContext context, bool revealed, VoidCallback close)
+  builder;
+  final bool isOpen;
+  final ValueChanged<bool> onOpenChanged;
+
+  /// Performs the real (server) deletion. Throwing restores the row;
+  /// the caller is responsible for notifying the user.
+  final Future<void> Function() onDelete;
+  final String deleteSemanticsLabel;
+  final SwipeRowAction? secondaryAction;
+  final double borderRadius;
+
+  @override
+  State<SwipeDeleteRow> createState() => _SwipeDeleteRowState();
+}
+
+class _SwipeDeleteRowState extends State<SwipeDeleteRow>
+    with SingleTickerProviderStateMixin {
+  static const _buttonWidth = 84.0;
+  static const _fullThreshold = 200.0;
+  double _offset = 0;
+  bool _dragging = false;
+  bool _leaving = false;
+  bool _collapsed = false;
+  bool _openHapticDone = false;
+  bool _deleteHapticDone = false;
+  late final AnimationController _anim = AnimationController.unbounded(
+    vsync: this,
+  );
+
+  double get _openWidth =>
+      _buttonWidth * (widget.secondaryAction == null ? 1 : 2);
+
+  @override
+  void initState() {
+    super.initState();
+    _anim.addListener(() {
+      if (mounted) setState(() => _offset = _anim.value);
+    });
+  }
+
+  @override
+  void didUpdateWidget(SwipeDeleteRow old) {
+    super.didUpdateWidget(old);
+    if (!_dragging && !_leaving && old.isOpen != widget.isOpen) {
+      _animateTo(widget.isOpen ? _openWidth : 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _anim.dispose();
+    super.dispose();
+  }
+
+  bool get _reduced => MediaQuery.disableAnimationsOf(context);
+
+  void _animateTo(
+    double target, {
+    double velocity = 0,
+    Duration? duration,
+    VoidCallback? done,
+  }) {
+    _anim.stop();
+    if (_reduced) {
+      setState(() => _offset = target);
+      done?.call();
+      return;
+    }
+    if (duration != null) {
+      // Timed stage (delete expansion): a smooth ease, no spring.
+      _anim
+          .animateTo(
+            target,
+            duration: duration,
+            curve: const Cubic(0.32, 0.72, 0, 1),
+          )
+          .whenComplete(() {
+            if (mounted) done?.call();
+          });
+      return;
+    }
+    // Physical settle: a critically damped-ish spring carrying the
+    // finger velocity, like professional iOS list actions.
+    final simulation = SpringSimulation(
+      const SpringDescription(mass: 1, stiffness: 340, damping: 32),
+      _offset,
+      target,
+      velocity,
+    );
+    _anim.animateWith(simulation).whenComplete(() {
+      if (mounted) done?.call();
+    });
+  }
+
+  void _close() {
+    widget.onOpenChanged(false);
+    _animateTo(0);
+  }
+
+  Future<void> _delete(double width) async {
+    if (_leaving) return;
+    setState(() => _leaving = true);
+    widget.onOpenChanged(false);
+    // Stage 1: red expands across the full row.
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted) return;
+    if (!_reduced) {
+      _animateTo(width, duration: const Duration(milliseconds: 240));
+      await Future<void>.delayed(const Duration(milliseconds: 240));
+      if (!mounted) return;
+      // Stage 2: row collapses, rows below rise.
+      setState(() => _collapsed = true);
+      await Future<void>.delayed(const Duration(milliseconds: 360));
+      if (!mounted) return;
+    }
+    try {
+      await widget.onDelete();
+    } catch (_) {
+      // onDelete already notified; restore the row.
+      if (mounted) {
+        setState(() {
+          _leaving = false;
+          _collapsed = false;
+          _offset = 0;
+        });
+      }
+    }
+  }
+
+  Widget _actionButton({
+    required double width,
+    required Color background,
+    required Color foreground,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    final progress = (width / _buttonWidth).clamp(0.0, 1.0);
+    return Material(
+      color: background,
+      child: InkWell(
+        onTap: onTap,
+        child: Center(
+          child: Opacity(
+            opacity: _reduced ? 1 : progress,
+            child: Transform.scale(
+              scale: _reduced ? 1 : 0.8 + 0.2 * progress,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 22, color: foreground),
+                    const SizedBox(height: 4),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.clip,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: foreground,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final sign = rtl ? 1.0 : -1.0;
+    final reduced = _reduced;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final width = box.maxWidth;
+        final offset = _offset.clamp(0.0, width);
+        final secondary = widget.secondaryAction;
+        // The secondary action reveals first, beside the row; delete
+        // grows outside it and takes over on a long swipe.
+        final secondaryWidth = secondary == null
+            ? 0.0
+            : offset <= _buttonWidth
+            ? offset
+            : offset <= _openWidth
+            ? _buttonWidth
+            : math.max(0.0, _openWidth + _buttonWidth - offset);
+        final deleteWidth = math.max(0.0, offset - secondaryWidth);
+        return AnimatedSize(
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 360),
+          curve: const Cubic(0.32, 0.72, 0, 1),
+          alignment: Alignment.topCenter,
+          child: AnimatedOpacity(
+            duration: reduced
+                ? Duration.zero
+                : const Duration(milliseconds: 360),
+            opacity: _collapsed ? 0 : 1,
+            child: _collapsed
+                ? const SizedBox(width: double.infinity, height: 0)
+                : ClipRRect(
+                    borderRadius: BorderRadius.circular(widget.borderRadius),
+                    child: Semantics(
+                      customSemanticsActions: {
+                        CustomSemanticsAction(
+                          label: widget.deleteSemanticsLabel,
+                        ): () =>
+                            _delete(width),
+                        if (secondary != null)
+                          CustomSemanticsAction(label: secondary.label): () {
+                            _close();
+                            secondary.onTap();
+                          },
+                      },
+                      child: Stack(
+                        children: [
+                          if (deleteWidth > 0)
+                            Positioned(
+                              top: 0,
+                              bottom: 0,
+                              left: rtl ? 0 : null,
+                              right: rtl ? null : 0,
+                              width: deleteWidth,
+                              child: _actionButton(
+                                width: deleteWidth,
+                                background: const Color(0xffe5484d),
+                                foreground: Colors.white,
+                                icon: Icons.delete_outline,
+                                label: t(context, 'Delete'),
+                                onTap: () => _delete(width),
+                              ),
+                            ),
+                          if (secondary != null && secondaryWidth > 0)
+                            Positioned(
+                              top: 0,
+                              bottom: 0,
+                              left: rtl ? deleteWidth : null,
+                              right: rtl ? null : deleteWidth,
+                              width: secondaryWidth,
+                              child: _actionButton(
+                                width: secondaryWidth,
+                                background: secondary.background,
+                                foreground: secondary.foreground,
+                                icon: secondary.icon,
+                                label: secondary.label,
+                                onTap: () {
+                                  _close();
+                                  secondary.onTap();
+                                },
+                              ),
+                            ),
+                          Transform.translate(
+                            offset: Offset(sign * offset, 0),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onHorizontalDragStart: _leaving
+                                  ? null
+                                  : (_) {
+                                      _anim.stop();
+                                      _openHapticDone = offset > 40;
+                                      _deleteHapticDone =
+                                          offset >= _fullThreshold;
+                                      setState(() => _dragging = true);
+                                    },
+                              onHorizontalDragUpdate: _leaving
+                                  ? null
+                                  : (details) {
+                                      final next =
+                                          (_offset + sign * details.delta.dx)
+                                              .clamp(0.0, width);
+                                      if (!reduced) {
+                                        if (!_openHapticDone && next > 40) {
+                                          _openHapticDone = true;
+                                          HapticFeedback.selectionClick();
+                                        }
+                                        if (!_deleteHapticDone &&
+                                            next >= _fullThreshold) {
+                                          _deleteHapticDone = true;
+                                          HapticFeedback.mediumImpact();
+                                        }
+                                      }
+                                      if (next <= 40) _openHapticDone = false;
+                                      if (next < _fullThreshold) {
+                                        _deleteHapticDone = false;
+                                      }
+                                      setState(() => _offset = next);
+                                    },
+                              onHorizontalDragEnd: _leaving
+                                  ? null
+                                  : (details) {
+                                      setState(() => _dragging = false);
+                                      final velocity =
+                                          sign * details.primaryVelocity!;
+                                      if (_offset >= _fullThreshold) {
+                                        _delete(width);
+                                      } else if (velocity < -700) {
+                                        widget.onOpenChanged(false);
+                                        _animateTo(0, velocity: velocity);
+                                      } else if (_offset > 40 ||
+                                          velocity > 700) {
+                                        widget.onOpenChanged(true);
+                                        _animateTo(
+                                          _openWidth,
+                                          velocity: velocity,
+                                        );
+                                      } else {
+                                        widget.onOpenChanged(false);
+                                        _animateTo(0, velocity: velocity);
+                                      }
+                                    },
+                              onHorizontalDragCancel: _leaving
+                                  ? null
+                                  : () {
+                                      setState(() => _dragging = false);
+                                      _animateTo(
+                                        widget.isOpen ? _openWidth : 0,
+                                      );
+                                    },
+                              child: widget.builder(
+                                context,
+                                offset > 0,
+                                _close,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
           ),
         );
       },
