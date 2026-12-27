@@ -62,7 +62,7 @@ class PushNotifications {
       if (settings.authorizationStatus == AuthorizationStatus.notDetermined) {
         await FirebaseMessaging.instance.requestPermission(alert:true,badge:true,sound:true);
       }
-    } catch (_) {}
+    } catch (error) { debugPrint('push permission: ${error.runtimeType}'); }
   }
 
   String? get registeredToken => _registeredToken;

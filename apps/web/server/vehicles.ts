@@ -40,7 +40,7 @@ export async function dailyVehicleAlerts(db:DB){
 export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:unknown,prepared:{contract?:string|null;files?:(string|null)[]}={}){
   const [,id,action,child]=parts,method=req.method, url=new URL(req.url),manager=hasScope(a,"vehicles");
   const ok=(v:unknown)=>Response.json(v,{headers:{"Cache-Control":"private, no-store"}});
-  if(id==="people" && method==="GET"){requireScope(a,"vehicles");return ok((await db.query("SELECT id,name FROM users WHERE active AND deleted_at IS NULL AND name ILIKE $1 ORDER BY name,id LIMIT 50",[likePattern((url.searchParams.get("q")||"").slice(0,100))])).rows);}
+  if(id==="people" && method==="GET"){requireScope(a,"vehicles");return ok((await db.query("SELECT id,name FROM users WHERE active AND deleted_at IS NULL AND name ILIKE $1 ESCAPE '\\' ORDER BY name,id LIMIT 50",[likePattern((url.searchParams.get("q")||"").slice(0,100))])).rows);}
   if(!id && method==="GET"){
     const state=z.enum(["all","ok","near","late","unknown"]).parse(url.searchParams.get("state")||"all");
     const insurance=z.enum(["all","expired","near","valid"]).parse(url.searchParams.get("insurance")||"all");
@@ -49,7 +49,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     const archived=manager?z.enum(["active","archived","all"]).parse(url.searchParams.get("archived")||"active"):"active";
     const q=(url.searchParams.get("q")||"").trim().slice(0,80).replace(/[\\%_]/g,ch=>"\\"+ch);
     const scope="($1::boolean OR assignee=$2)";
-    const rows=await db.query(`SELECT id,make,model,plate,CASE WHEN $1 THEN vin END vin,CASE WHEN $1 THEN assignee END assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $1 THEN insurer END insurer,CASE WHEN $1 THEN insurance_end::text END insurance_end,oil_interval,oil_notice,CASE WHEN $1 THEN insurance_notice END insurance_notice,oil_km,km,reading_due::text,state,CASE WHEN $1 THEN contract_name END contract_name,archived_at::text FROM vehicle_status WHERE ${scope} AND ($8='all' OR ($8='archived')=(archived_at IS NOT NULL)) AND ($9='' OR plate ILIKE '%'||$9||'%' OR make ILIKE '%'||$9||'%' OR model ILIKE '%'||$9||'%' OR EXISTS(SELECT 1 FROM users u WHERE u.id=assignee AND u.name ILIKE '%'||$9||'%')) AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 31 OFFSET $7`,[manager,a.id,state,insurance,oil,riyadhDay(),(page-1)*30,archived,q]);
+    const rows=await db.query(`SELECT id,make,model,plate,CASE WHEN $1 THEN vin END vin,CASE WHEN $1 THEN assignee END assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $1 THEN insurer END insurer,CASE WHEN $1 THEN insurance_end::text END insurance_end,oil_interval,oil_notice,CASE WHEN $1 THEN insurance_notice END insurance_notice,oil_km,km,reading_due::text,state,CASE WHEN $1 THEN contract_name END contract_name,archived_at::text FROM vehicle_status WHERE ${scope} AND ($8='all' OR ($8='archived')=(archived_at IS NOT NULL)) AND ($9='' OR plate ILIKE '%'||$9||'%' ESCAPE '\\' OR make ILIKE '%'||$9||'%' ESCAPE '\\' OR model ILIKE '%'||$9||'%' ESCAPE '\\' OR EXISTS(SELECT 1 FROM users u WHERE u.id=assignee AND u.name ILIKE '%'||$9||'%' ESCAPE '\\')) AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 31 OFFSET $7`,[manager,a.id,state,insurance,oil,riyadhDay(),(page-1)*30,archived,q]);
     const counts=await db.query(`SELECT state,count(*)::int n FROM vehicle_status WHERE ${scope} AND archived_at IS NULL GROUP BY state`,[manager,a.id]);
     const archivedCount=await db.query(`SELECT count(*)::int n FROM vehicle_status WHERE ${scope} AND archived_at IS NOT NULL`,[manager,a.id]);
     return ok({rows:rows.rows.slice(0,30),more:rows.rows.length>30,counts:Object.fromEntries(counts.rows.map(r=>[r.state,r.n])),archived_count:archivedCount.rows[0].n});
@@ -167,7 +167,12 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   if(e.kind==="oil" || e.kind==="reading"){
     requireThat(e.km!=null && e.km>=car.km,422,"invalid_mileage");
     if(e.kind==="reading"){requireThat(e.km-car.km<=10000,422,"mileage_jump_too_large");requireThat(e.files.length===1 && e.files[0].mime.startsWith("image/"),422,"meter_photo_required");}
-    else requireThat(e.oil_type && e.date && e.date<=riyadhDay() && e.cost!=null && e.files.length===1,422,"oil_details_required");
+    else {
+      requireThat(e.oil_type && e.date && e.date<=riyadhDay() && e.cost!=null && e.files.length===1,422,"oil_details_required");
+      // Oil changes obey the same odometer-jump bound as readings: a
+      // typo'd extra digit used to poison km/oil_km permanently.
+      requireThat(e.km-car.km<=10000,422,"mileage_jump_too_large");
+    }
     await db.query("UPDATE vehicles SET km=$2,oil_km=CASE WHEN $3 THEN $2 ELSE oil_km END,reading_due=$4::date+7 WHERE id=$1",[id,e.km,e.kind==="oil",riyadhDay()]);
     car.km=e.km;if(e.kind==="oil")car.oil_km=e.km;
   }else{

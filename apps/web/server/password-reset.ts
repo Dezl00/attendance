@@ -138,9 +138,9 @@ async function pruneResetTables(): Promise<void> {
        WHERE (used_at IS NOT NULL AND used_at<now()-interval '30 days')
           OR (used_at IS NULL AND expires_at<now()-interval '30 days')`);
     await db.query("DELETE FROM login_limits WHERE since<now()-interval '1 day'");
-    await db.query(
-      `DELETE FROM audit WHERE created_at<now()-interval '180 days'
-         AND action LIKE 'password_reset_%'`);
+    // The audit trail is immutable by trigger (001_initial.sql):
+    // password_reset_* rows are kept, never deleted. The old delete
+    // here threw on the first old row and aborted the whole prune.
   } catch (error) {
     console.error("[password-reset] prune failed", error instanceof Error ? error.name : "Error");
   }

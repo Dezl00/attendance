@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE = "beyond-attendance-shell-v4";
+const CACHE = "beyond-attendance-shell-v5";
 const FILES = [
   "/offline.html", "/offline.css", "/offline.js", "/attendance-store.js",
   "/icon.svg", "/logo.svg", "/logo-dark.svg",
@@ -30,7 +30,13 @@ try {
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
-  const target = new URL(event.notification.data?.link || "/", self.location.origin).href;
+  // Notification payloads are data, not navigation authority: only a
+  // same-origin path may be opened, never an external URL.
+  let target = self.location.origin + "/";
+  try {
+    const parsed = new URL(event.notification.data?.link || "/", self.location.origin);
+    if (parsed.origin === self.location.origin) target = parsed.href;
+  } catch { /* keep the home target */ }
   event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(clients => {
     for (const client of clients) if (client.url.startsWith(self.location.origin)) return client.focus();
     return self.clients.openWindow(target);
@@ -54,13 +60,26 @@ self.addEventListener("activate", event => {
   })());
 });
 
-async function staticResponse(request) {
+async function staticResponse(request, revalidate) {
   const cache = await caches.open(CACHE);
   const cached = await cache.match(request);
-  if (cached) return cached;
-  const response = await fetch(request);
-  if (response.ok && response.type === "basic") await cache.put(request, response.clone());
-  return response;
+  if (cached && !revalidate) return cached;
+  // Fixed-name shell files (offline.html, logos, fonts) are
+  // stale-while-revalidate: serve the cache instantly, refresh it in
+  // the background, so a deploy is picked up without a manual cache
+  // version bump. Fingerprinted /_next/static bundles stay
+  // cache-first forever; their URL changes with their content.
+  const network = fetch(request).then(async response => {
+    if (response.ok && response.type === "basic") {
+      await cache.put(request, response.clone());
+    }
+    return response;
+  });
+  if (cached) {
+    network.catch(() => {});
+    return cached;
+  }
+  return network;
 }
 
 async function navigationResponse(request) {
@@ -87,5 +106,6 @@ self.addEventListener("fetch", event => {
   }
   // Next.js fingerprinted bundles and the public offline shell contain no account data.
   const bundle = url.pathname.startsWith("/_next/static/") && /\.(?:js|css|woff2?|ttf)$/.test(url.pathname);
-  if (FILES.includes(url.pathname) || bundle) event.respondWith(staticResponse(request));
+  if (FILES.includes(url.pathname)) event.respondWith(staticResponse(request, true));
+  else if (bundle) event.respondWith(staticResponse(request, false));
 });

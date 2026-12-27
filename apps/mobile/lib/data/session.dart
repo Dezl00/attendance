@@ -168,6 +168,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     ready = true;
     notifyListeners();
     if (owner != null) unawaited(_registerPush());
+    // Notification permission in context, right after sign-in.
+    unawaited(pushNotifications.requestFirstRunPermissions());
     unawaited(resume());
   }
 

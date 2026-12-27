@@ -147,12 +147,19 @@ export async function reviewCorrection(db:DB,a:Auth,id:string,approve:boolean,no
   requireScope(a,"reviews");
   const c=await one(db,"SELECT *,work_day::text AS day FROM corrections WHERE id=$1 FOR UPDATE",[id]);
   requireThat(c?.status==="review",409,"already_reviewed");
+  // Same self-review rule as leaves/complaints (owner exempt as sole
+  // approver), enforced here so the bot path cannot bypass it.
+  requireThat(a.role==="owner"||String(c.user_id)!==a.id,403,"self_review_forbidden");
   await assertOpen(db,c.day);
   if(approve) {
     await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[c.user_id]);
     const old=await one(db,"SELECT r.*,p.start_time::text project_start,p.end_time::text project_end FROM attendance r LEFT JOIN projects p ON p.id=r.in_project WHERE r.user_id=$1 AND r.work_day=$2 FOR UPDATE OF r",[c.user_id,c.day]);
     const start=c.requested_in??old?.in_at, end=c.requested_out??old?.out_at;
     requireThat(start && riyadhDay(new Date(start))===c.day && (!end || +new Date(end)>=+new Date(start)),422,"invalid_time");
+    // A corrected check-out may cross midnight (night shift) but
+    // never spans days, and neither punch may be in the future.
+    if(end)requireThat(+new Date(end)-+new Date(start)<=24*3600000,422,"invalid_time");
+    requireThat(+new Date(start)<=Date.now()+5*60000&&(!end||+new Date(end)<=Date.now()+5*60000),422,"invalid_time");
     const overlap=await one(db,`SELECT id FROM attendance WHERE user_id=$1 AND work_day<>$2 AND
       tstzrange(in_at,out_at,'[)') && tstzrange($3::timestamptz,$4::timestamptz,'[)') LIMIT 1`,[c.user_id,c.day,start,end??null]);
     requireThat(!overlap,409,"already_open");

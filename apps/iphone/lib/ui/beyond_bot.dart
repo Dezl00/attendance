@@ -66,6 +66,10 @@ class _BotMessage {
   // A text message whose send failed stays in the chat marked
   // not-sent with a retry, instead of looking delivered.
   bool sendFailed = false;
+  // One idempotency key per message, reused on retry so a flaky
+  // network cannot duplicate the send server-side.
+  final String sendKey =
+      'm${DateTime.now().microsecondsSinceEpoch}-${identityHashCode(Object())}';
 }
 
 class BeyondBotPage extends StatefulWidget implements OwnPageHeader {
@@ -938,7 +942,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     });
     _toBottom();
     try {
-      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, 'dialect': _dialect, 'voice': _voice, if (_conversationId != null) 'conversation_id': _conversationId, if (mine.quote.isNotEmpty) 'quote': mine.quote});
+      final data = await _call({'kind': 'chat', 'message': text, 'history': history, 'speak': false, 'dialect': _dialect, 'voice': _voice, 'idempotency_key': mine.sendKey, if (_conversationId != null) 'conversation_id': _conversationId, if (mine.quote.isNotEmpty) 'quote': mine.quote});
       if (!mounted) return;
       mine.id = data['user_message_id']?.toString();
       _markSuccess();
@@ -1330,7 +1334,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     await _startLive(manual: true);
   }
 
-  int? _liveKeyIndex;
   int _liveAttempt = 0;
 
   bool _liveCurrent(int gen) => gen == _liveGen && _liveOwned && _voiceMode;
@@ -1414,11 +1417,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         'dialect': _dialect,
         'voice': _voice,
         // Retry mints with the NEXT key, never the one that just failed.
-        if (retry && _liveKeyIndex != null) 'skip_key_index': _liveKeyIndex,
+        if (retry) 'skip_last_key': true,
         if (_conversationId != null) 'conversation_id': _conversationId,
       }).timeout(const Duration(seconds: 12));
       if (!_liveCurrent(gen)) return;
-      _liveKeyIndex = (minted['key_index'] as num?)?.toInt();
       final token = minted['token']?.toString() ?? '';
       final url = minted['ws_url']?.toString() ?? '';
       if (token.isEmpty || url.isEmpty) {
@@ -1768,12 +1770,22 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _livePcmTimer ??= Timer(const Duration(milliseconds: 80), _flushLivePcm);
   }
 
+  // Speech captured while the Live socket is still connecting is
+  // kept (bounded) and sent on setupComplete instead of dropped.
+  final List<int> _livePreSetupAudio = [];
+
   void _flushLivePcm() {
     _livePcmTimer?.cancel();
     _livePcmTimer = null;
     if (_livePcmBuffer.isEmpty) return;
     final bytes = _livePcmBuffer.takeBytes();
-    if (!_liveOwned || !_liveSetupDone || _muted) return;
+    if (!_liveOwned || _muted) return;
+    if (!_liveSetupDone) {
+      if (_livePreSetupAudio.length < 192000) {
+        _livePreSetupAudio.addAll(bytes);
+      }
+      return;
+    }
     _liveWs?.add(jsonEncode({
       'realtimeInput': {
         'audio': {'data': base64Encode(bytes), 'mimeType': 'audio/pcm;rate=16000'}
@@ -1858,6 +1870,17 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
     if (frame['setupComplete'] != null) {
       _liveSetupDone = true;
+      if (_livePreSetupAudio.isNotEmpty && !_muted) {
+        _liveWs?.add(jsonEncode({
+          'realtimeInput': {
+            'audio': {
+              'data': base64Encode(_livePreSetupAudio),
+              'mimeType': 'audio/pcm;rate=16000'
+            }
+          }
+        }));
+      }
+      _livePreSetupAudio.clear();
       _liveConnectTimer?.cancel();
       if (mounted && _voiceMode) setState(() => _voiceState = 'listening');
       return;
@@ -2027,7 +2050,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
     setState(() => _liveConfirming = true);
     try {
-      await _call({
+      final outcome = await _call({
         'kind': approve ? 'confirm' : 'cancel',
         'confirmation_id': confirmation['id'],
         if (confirmText != null) 'danger_ack': true,
@@ -2036,6 +2059,28 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       });
       if (mounted && identical(_liveConfirmation, confirmation)) {
         setState(() => _liveConfirmation = null);
+      }
+      // Tell the Live model the decision and its result, so it does
+      // not keep treating the operation as pending.
+      if (_liveOwned && _liveSetupDone) {
+        final reply = outcome['reply']?.toString() ?? '';
+        _liveWs?.add(jsonEncode({
+          'clientContent': {
+            'turns': [
+              {
+                'role': 'user',
+                'parts': [
+                  {
+                    'text': approve
+                        ? '[نتيجة التأكيد: تم التنفيذ. $reply]'
+                        : '[نتيجة التأكيد: تم الإلغاء ولم يُنفذ شيء.]'
+                  }
+                ]
+              }
+            ],
+            'turnComplete': true,
+          }
+        }));
       }
     } catch (error) {
       // Card stays up on failure so he can retry the same decision.
@@ -3653,7 +3698,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             // padded column, killing taps on chips at the edges.
             SizedBox(
               width: MediaQuery.sizeOf(context).width,
-              height: 96,
+              height: 96 *
+                  MediaQuery.textScalerOf(context)
+                      .scale(1)
+                      .clamp(1.0, 1.3),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 BeyondBotMarqueeRow(chips: rowA, seconds: 24),
                 const SizedBox(height: 8),
@@ -4116,8 +4164,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         }
         final message = _messages[messageIndex];
         return _SwipeReply(
-          key: ValueKey(
-              'bot-msg-$messageIndex-${message.id ?? message.hashCode}'),
+          // Stable across loading older messages: the server id, or
+          // the message object's own identity, never its index.
+          key: ValueKey('bot-msg-${message.id ?? identityHashCode(message)}'),
           rtl: _ar,
           onReply: () => setState(() => _quote = message),
           child: _messageBubble(message, messageIndex),
@@ -4928,8 +4977,18 @@ class BeyondBotMarqueeRow extends StatefulWidget {
 class _BeyondBotMarqueeRowState extends State<BeyondBotMarqueeRow>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
-      vsync: this, duration: Duration(seconds: widget.seconds))
-    ..repeat();
+      vsync: this, duration: Duration(seconds: widget.seconds));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduced motion: no ticker at all, not just a frozen offset.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
   final _rowKey = GlobalKey();
   double _halfWidth = 0;
   bool _measureScheduled = false;
@@ -4997,7 +5056,8 @@ class _BeyondBotMarqueeRowState extends State<BeyondBotMarqueeRow>
         if (!reduced && mounted) _controller.repeat();
       },
       child: SizedBox(
-      height: 44,
+      height: 44 *
+          MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3),
       child: ClipRect(
         child: AnimatedBuilder(
           animation: _controller,

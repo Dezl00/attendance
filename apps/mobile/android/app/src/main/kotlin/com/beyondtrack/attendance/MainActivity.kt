@@ -87,10 +87,20 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/open_url")
             .setMethodCallHandler { call, result ->
                 if (call.method == "open") {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url"))))
-                        result.success(null)
-                    } catch (e: RuntimeException) { result.success(null) }
+                    // Only https links to the known store hosts may
+                    // leave the app; anything else is refused loudly.
+                    val uri = try { Uri.parse(call.argument<String>("url")) } catch (e: RuntimeException) { null }
+                    val allowed = setOf("play.google.com", "apps.apple.com", "itunes.apple.com")
+                    if (uri == null || uri.scheme != "https" || uri.host?.lowercase() !in allowed) {
+                        result.error("url_not_allowed", "URL not allowed", null)
+                    } else {
+                        try {
+                            startActivity(Intent(Intent.ACTION_VIEW, uri))
+                            result.success(true)
+                        } catch (e: RuntimeException) {
+                            result.error("url_open_failed", "Could not open URL", null)
+                        }
+                    }
                 } else result.notImplemented()
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/notification_sound")

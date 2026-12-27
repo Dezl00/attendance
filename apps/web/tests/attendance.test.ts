@@ -232,7 +232,7 @@ test("one database serves native and browser workflows with audited decisions",a
   assert.equal(customized.payroll_day,26);assert.deepEqual(customized.days_off,[4,5]);
   await expect(request("salaries","POST",{user_id:alice.id,period:"2026-11-26",amount:"5000",note:"Payroll-cycle test"},browser));
   assert.equal((await one(db,"SELECT period_end::text FROM salary_records WHERE user_id=$1 AND period=$2",[alice.id,"2026-11-26"])).period_end,"2026-12-25");
-  const proof=await expect(request("leaves","POST",{kind:"sick",start_day:"2032-05-10",end_day:"2032-05-11",reason:"Optional proof"},mobile));
+  const proof=await expect(request("leaves","POST",{kind:"sick",start_day:"2027-05-10",end_day:"2027-05-11",reason:"Optional proof"},mobile));
   assert.equal((await one(db,"SELECT proof_required FROM leave_requests WHERE id=$1",[proof.id])).proof_required,false);
   await expect(request("policy","PATCH",{...pol,reason:"Restore proof requirement"},browser));
   const corr=await expect(request("corrections","POST",{work_day:day,requested_out:new Date(Date.now()+60000).toISOString(),reason:"Verified end time"},mobile));
@@ -390,7 +390,7 @@ test("one database serves native and browser workflows with audited decisions",a
         assert.deepEqual(sent,[employeeToken]);
         await expect(request(`leaves/${ordinary.id}/review`,"POST",{approve:false,response:"Rejected"},browser),409);
         const proof="data:application/pdf;base64,"+Buffer.from("%PDF-1.4 test").toString("base64");
-        const sick=await expect(request("leaves","POST",{...leaveInput,kind:"sick",attachment_name:"proof.pdf",attachment_type:"application/pdf",attachment_data:proof},newDevice));
+        const sick=await expect(request("leaves","POST",{...leaveInput,start_day:"2026-12-03",end_day:"2026-12-04",kind:"sick",attachment_name:"proof.pdf",attachment_type:"application/pdf",attachment_data:proof},newDevice));
         assert.equal((await expect(request(`leaves/${sick.id}`,"GET",undefined,browser))).attachment_data,proof);
         await expect(request(`leaves/${sick.id}`,"GET",undefined,newDevice),403);
         sent.length=0;

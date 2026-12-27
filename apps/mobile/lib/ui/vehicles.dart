@@ -57,6 +57,9 @@ Color _softColor(BuildContext c, String? s) {
 }
 
 bool _vAr = true;
+// Single writer called from MaterialApp's builder on every frame
+// with the session locale; build methods no longer assign it.
+void setVehiclesArabic(bool arabic) => _vAr = arabic;
 String _t(String ar, String en) => _vAr ? ar : en;
 String _num(Object? v) {
   if (v is! num) return '${v ?? '—'}';
@@ -780,7 +783,6 @@ class _VehicleDetailState extends State<VehicleDetail> {
 
   @override
   Widget build(BuildContext c) {
-    _vAr = Localizations.localeOf(c).languageCode == 'ar';
     final admin = widget.session.admin;
     final today = DateTime.now().toIso8601String().split('T').first;
     final readingLate = !admin && '${car['reading_due'] ?? ''}'.compareTo(today) <= 0;
@@ -1109,7 +1111,7 @@ class _VehicleFormState extends State<VehicleForm> {
   }
 
   @override
-  Widget build(BuildContext c) { _vAr = Localizations.localeOf(c).languageCode == 'ar'; return Form(
+  Widget build(BuildContext c) { return Form(
     key: formKey,
     child: ListView(
       shrinkWrap: true,
@@ -1255,7 +1257,7 @@ class _VehiclePeopleState extends State<VehiclePeople> {
   }
 
   @override
-  Widget build(BuildContext c) { _vAr = Localizations.localeOf(c).languageCode == 'ar'; return Column(
+  Widget build(BuildContext c) { return Column(
     children: [
       TextField(
         decoration: InputDecoration(labelText: _t('بحث بالاسم', 'Search by name')),

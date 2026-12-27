@@ -96,6 +96,19 @@ export async function pruneEphemeral(db: DB) {
   await batch("DELETE FROM attendance_reminders WHERE work_day < CURRENT_DATE - 90");
   await batch("DELETE FROM login_limits WHERE since < now() - interval '1 day'");
   await batch("DELETE FROM password_resets WHERE expires_at < now() - interval '7 days'");
+  // Phase 7 retention: only rows whose job is dedup/rate-limiting or
+  // long-dead delivery state. Attendance events (GPS evidence), the
+  // audit trail (immutable by trigger) and devices are company
+  // records and are never pruned here; sessions referenced by events
+  // cannot be deleted either, so only unreferenced dead sessions go.
+  await batch("DELETE FROM write_rate_limits WHERE window_start < now() - interval '2 days'");
+  await batch("DELETE FROM beyond_bot_rate WHERE window_start < now() - interval '2 days'");
+  await batch("DELETE FROM beyond_bot_chat_idempotency WHERE created_at < now() - interval '7 days'");
+  await batch("DELETE FROM beyond_bot_live_mints WHERE minted_at < now() - interval '1 day'");
+  await batch(`DELETE FROM sessions s WHERE (s.revoked_at IS NOT NULL OR s.expires_at < now())
+    AND s.created_at < now() - interval '90 days'
+    AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = s.id)`);
+  await batch("DELETE FROM notifications WHERE read_at IS NOT NULL AND read_at < now() - interval '365 days'");
 }
 
 const migrationState = globalThis as typeof globalThis & {

@@ -2,6 +2,8 @@ import 'package:flutter/widgets.dart';
 import 'data/api.dart';
 
 const arabic = <String, String>{
+  'Apply':'تطبيق','Export':'تصدير','Reset':'إعادة ضبط',
+  'Late check-ins can overlap with present employees; percentages use active employees.':'قد يتداخل المتأخرون مع الحاضرين؛ والنسب محسوبة من الموظفين النشطين.',
   'Vehicles':'السيارات',
   'Personal email':'البريد الشخصي','Work email':'البريد الإلكتروني للعمل','Department':'القسم','Job title':'المسمى الوظيفي','Bank account':'الحساب البنكي','Nationality':'الجنسية','National ID / residence permit':'رقم الهوية / الإقامة','Residence permit expiry':'تاريخ انتهاء الإقامة','Passport number':'رقم جواز السفر','Passport expiry':'تاريخ انتهاء الجواز','Gender':'الجنس','Date of birth':'تاريخ الميلاد','Residency status':'حالة الإقامة','Marital status':'الحالة الاجتماعية','Street':'الشارع','Country':'الدولة','City':'المدينة','State / region':'الولاية / المنطقة','Postal code':'الرمز البريدي','Contract reference':'مرجع العقد','Contract start':'تاريخ بدء العقد','Contract end':'تاريخ انتهاء العقد','Contract type':'نوع العقد','Insurance document number':'رقم وثيقة التأمين','Insurance expiry':'تاريخ انتهاء التأمين','Attach contract':'إرفاق العقد',
   'No login account':'لا يوجد حساب دخول حتى إضافة هاتف','Phone required for login':'يُنشأ حساب الدخول بعد إضافة رقم هاتف فريد',

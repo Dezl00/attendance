@@ -243,7 +243,9 @@ Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>sh
   context:context,isScrollControlled:true,useSafeArea:true,
   shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(28))),
   builder:(c){
-    final height=math.min(620.0,MediaQuery.sizeOf(c).height*.85).toDouble();
+    // Keyboard-aware: the sheet shrinks to the visible area
+    // above the keyboard instead of sliding under it.
+    final height=math.min(620.0,(MediaQuery.sizeOf(c).height-MediaQuery.viewInsetsOf(c).bottom)*.92).clamp(240.0,620.0).toDouble();
     return Padding(
       padding:EdgeInsets.only(bottom:MediaQuery.viewInsetsOf(c).bottom),
       child:ConstrainedBox(constraints:BoxConstraints(maxHeight:height),child:Column(mainAxisSize:MainAxisSize.min,children:[

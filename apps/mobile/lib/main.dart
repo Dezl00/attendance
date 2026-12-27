@@ -73,7 +73,9 @@ class _StartupState extends State<Startup> {
       ready: session != null || error != null,
       onFinished: () {
         final value = session;
-        if (value != null)
+        // Notification permission is asked in context: only for a
+        // signed-in user, never on the sign-in screen at first run.
+        if (value != null && value.user != null)
           unawaited(value.pushNotifications.requestFirstRunPermissions());
       },
       child: session != null
@@ -240,12 +242,34 @@ class AttendanceApp extends StatelessWidget {
       darkTheme: appTheme(true, session.locale),
       themeMode: session.theme,
       themeAnimationDuration: Duration.zero,
-      builder: (context, child) => AdminLayout(
+      builder: (context, child) {
+        // One writer for the vehicles language flag, before any
+        // child builds, so async callbacks never read a stale value.
+        setVehiclesArabic(session.locale == 'ar');
+        final media = MediaQuery.of(context);
+        // Clamp extreme accessibility font scaling so fixed rows
+        // (chips, plate boxes, buttons) do not clip; 1.3 still
+        // honours large-text users. Wide screens (iPad/landscape)
+        // get a centered readable column instead of stretched rows.
+        final scaler = media.textScaler.clamp(
+            minScaleFactor: 0.85, maxScaleFactor: 1.3);
+        Widget content = child!;
+        if (media.size.width > 720 && !session.admin) {
+          content = Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: content,
+            ),
+          );
+        }
+        return MediaQuery(
+          data: media.copyWith(textScaler: scaler),
+          child: AdminLayout(
         enabled: session.admin,
         child: ThemeReveal(
           child: Stack(
             children: [
-              child!,
+              content,
               _ForceUpdateGate(session: session),
               if (!session.online || session.api.staleSince != null)
                 Positioned(
@@ -256,7 +280,9 @@ class AttendanceApp extends StatelessWidget {
                     child: IgnorePointer(
                       child: Center(
                         child: Material(
-                          color: const Color(0xe6ffe3e3),
+                          color: Theme.of(context).brightness == Brightness.dark
+                                ? const Color(0xe64a1f1f)
+                                : const Color(0xe6ffe3e3),
                           borderRadius: BorderRadius.circular(18),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
@@ -290,7 +316,9 @@ class AttendanceApp extends StatelessWidget {
             ],
           ),
         ),
-      ),
+          ),
+        );
+      },
       home: session.user == null
           ? Login(session: session)
           : session.mustChange

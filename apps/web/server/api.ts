@@ -14,6 +14,7 @@ import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
 import { confirmPasswordReset, requestPasswordReset, resetConfirmSchema, resetRequestSchema, resetVerifySchema, verifyPasswordReset } from "./password-reset";
+import openapiSpec from "./openapi.json";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const persistentSessionAge=2_147_000_000;
@@ -26,6 +27,34 @@ function sessionCookie(res:Response,req:Request,name:string,val:string,age:numbe
   res.headers.append("Set-Cookie",name+"="+val+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+age+(secure?"; Secure":""));
 }
 const review=z.object({approve:z.boolean(),reason:z.string().trim().min(1).max(800)});
+// Authenticated write rate limit (phase 7): login/OTP/bot already had
+// limits, ordinary writes had none, so a stolen session or a runaway
+// client could hammer every mutation. One atomic upsert per
+// actor/bucket/hour on the pool, before the write transaction, so
+// failed writes count too. Limits are far above human use; punch
+// sync (offline queue draining) gets the widest bucket. A metering
+// failure never blocks work (the table ships in migration 048).
+const WRITE_LIMITS:Record<string,number>={"notifications/send":20,"employees/bulk":60,"attendance/events":1200};
+async function assertWriteRate(db:DB,actor:string,path:string){
+  const bucket=WRITE_LIMITS[path]!=null?path:path.split("/")[0];
+  const limit=WRITE_LIMITS[path]??300;
+  try{
+    const row=await one(db,`INSERT INTO write_rate_limits(actor,bucket,window_start,n)
+      VALUES($1,$2,date_trunc('hour',now()),1)
+      ON CONFLICT (actor,bucket,window_start)
+      DO UPDATE SET n=write_rate_limits.n+1 RETURNING n`,[actor,bucket]);
+    requireThat(Number(row?.n??0)<=limit,429,"rate_limited");
+  }catch(error){
+    if(error instanceof Problem)throw error;
+    console.error("[write-rate]",error instanceof Error?error.message:"failed");
+  }
+}
+// A reviewer never reviews their own request. The owner is exempt:
+// he is the sole approver in this company, and blocking him would
+// deadlock approvals he created for employees. Non-owner admins
+// cannot approve their own leave/correction/complaint/adjustment.
+const assertNotSelfReview=(a:Auth,requester:unknown)=>
+  requireThat(a.role==="owner"||String(requester)!==a.id,403,"self_review_forbidden");
 const idCheck=(s:string|undefined)=>z.uuid().parse(s);
 const listing=(u:URL)=>{const page=z.coerce.number().int().min(1).max(100000).parse(u.searchParams.get("page")??1);return (page-1)*80;};
 async function profile(db: DB, a: Auth, req: Request) {
@@ -116,6 +145,12 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       android_store_url: process.env.ANDROID_STORE_URL ?? "https://play.google.com/store/apps/details?id=com.beyondtrack.attendance",
       ios_store_url: process.env.IOS_STORE_URL ?? "https://apps.apple.com/app/id0000000000",
     });
+  }
+  if(route==="openapi" && get) {
+    // The full API specification is admin-only; the public
+    // /openapi.json is a stub pointing here.
+    admin(a);
+    return ok(openapiSpec);
   }
   if(route==="me" && get) {
     return ok(await profile(db,a,req));
@@ -215,8 +250,17 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     const {bytes,mime:detected}=await attachmentBytes(file.attachment_data,file.attachment_type);
     return ok({...file,attachment_type:detected,attachment_data:`data:${detected};base64,${bytes.toString("base64")}`});
   }
-  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(MAX_ATTACHMENT_DATA_CHARS).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<=MAX_ATTACHMENT_DATA_CHARS,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,prepared.attachment!==undefined?prepared.attachment:await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
-  if(section==="leaves"&&action==="review"&&post){requireScope(a,"reviews");const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await assertOpen(db,leave.start_day,leave.end_day);
+  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(MAX_ATTACHMENT_DATA_CHARS).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");
+    // Bounded leave: at most 180 days, starting at most a year out,
+    // and never overlapping an approved or still-pending request
+    // (duplicates used to pile up and double-count at approval).
+    const leaveDays=(Date.parse(v.end_day)-Date.parse(v.start_day))/86400000+1;
+    requireThat(leaveDays<=180,422,"leave_too_long");
+    requireThat(Date.parse(v.start_day)-Date.parse(riyadhDay())<=366*86400000,422,"invalid_fields");
+    await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[a.id]);
+    requireThat(!await one(db,"SELECT id FROM leave_requests WHERE user_id=$1 AND status IN ('approved','review') AND start_day<=$3 AND end_day>=$2",[a.id,v.start_day,v.end_day]),409,"overlap");
+    await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<=MAX_ATTACHMENT_DATA_CHARS,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,prepared.attachment!==undefined?prepared.attachment:await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
+  if(section==="leaves"&&action==="review"&&post){requireScope(a,"reviews");const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");assertNotSelfReview(a,leave.user_id);await assertOpen(db,leave.start_day,leave.end_day);
     if(v.approve){
       await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[leave.user_id]);
       requireThat(!await one(db,"SELECT id FROM leave_requests WHERE user_id=$1 AND status='approved' AND start_day<=$3 AND end_day>=$2",[leave.user_id,leave.start_day,leave.end_day]),409,"overlap");
@@ -241,7 +285,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
   if(section==="complaints"&&action==="review"&&post){
     requireScope(a,"reviews");const v=z.object({resolve:z.boolean(),response:z.string().trim().min(1).max(1000)}).parse(body);
     const complaint=await one(db,"SELECT user_id,status FROM complaints WHERE id=$1 FOR UPDATE",[idCheck(id)]);
-    requireThat(complaint,404,"not_found");requireThat(complaint.status==="review",409,"already_reviewed");
+    requireThat(complaint,404,"not_found");requireThat(complaint.status==="review",409,"already_reviewed");assertNotSelfReview(a,complaint.user_id);
     await db.query("UPDATE complaints SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.resolve?"resolved":"rejected",v.response,a.id]);
     try{await sendUserNotification(db,String(complaint.user_id),{destination:"complaints",title:v.resolve?"تمت معالجة الشكوى":"تم إغلاق الشكوى",body:v.response});}catch(error){console.error("[complaint-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"complaint_reviewed",id,v);return ok();
@@ -348,7 +392,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
           ?employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions
           :list+",allow_multiple_devices";
       return ok((await db.query(`SELECT ${fields}
-        FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
+        FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
         AND (NOT $5::boolean OR account_ready=false) AND (NOT $7::boolean OR attendance_enabled)
         ORDER BY name,id LIMIT 80 OFFSET $6`,[likePattern(search),type,active,role,withoutLogin,listing(url),url.searchParams.get("tracked")==="true"])).rows);
@@ -437,7 +481,16 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       WHERE ${all?"e.status='review'":"u.id=$1"} ORDER BY e.received_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
   if(route==="corrections" && post) {
-    const c=correctionInput.parse(body);await assertOpen(db,c.work_day); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)requireScope(a,"reviews");
+    const c=correctionInput.parse(body);
+    // Corrections repair the past: no future work day, no future
+    // punch times (5-minute clock skew), and a check-out at most
+    // 24 hours after check-in instead of spanning days.
+    requireThat(c.work_day<=riyadhDay(),422,"invalid_time");
+    for(const t of [c.requested_in,c.requested_out])
+      if(t)requireThat(+new Date(t)<=Date.now()+5*60000,422,"invalid_time");
+    if(c.requested_in&&c.requested_out)
+      requireThat(+new Date(c.requested_out)-+new Date(c.requested_in)<=24*3600000,422,"invalid_time");
+    await assertOpen(db,c.work_day); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)requireScope(a,"reviews");
     const row=await one(db,"INSERT INTO corrections(user_id,work_day,requested_in,requested_out,reason) VALUES($1,$2,$3,$4,$5) RETURNING id,status",[target,c.work_day,c.requested_in??null,c.requested_out??null,c.reason]);
     try{await sendAdminNotification(db,{destination:"corrections",title:"طلب تصحيح جديد",body:`يوجد طلب تصحيح حضور ليوم ${c.work_day} بانتظار المراجعة.`});}
     catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
@@ -498,8 +551,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       }
       const saved=await one(db,"INSERT INTO adjustments(user_id,record_id,kind,amount,reason,status,actor) VALUES($1,$2,$3,$4,$5,'review',$6) RETURNING id",[rec.user_id,j.record_id,j.kind,j.amount,j.reason,a.id]);
       await audit(db,a.id,"adjustment_requested",saved.id,j);return ok(saved);}
-    if(action==="review"&&post){const r=review.parse(body);const j=await one(db,"SELECT j.kind,j.status,r.work_day::text,pol.late_enabled,pol.overtime,pol.warnings,pol.deductions FROM adjustments j JOIN attendance r ON r.id=j.record_id JOIN policies pol ON pol.id=r.policy_id WHERE j.id=$1 AND NOT j.superseded FOR UPDATE OF j",[idCheck(id)]);
-      requireThat(j?.status==="review",409,"already_reviewed");requireThat(!r.approve || (j.kind==="overtime"?j.overtime!=="record":j.late_enabled && (j.kind==="warning"?j.warnings:j.deductions)),409,"policy_disabled");
+    if(action==="review"&&post){const r=review.parse(body);const j=await one(db,"SELECT j.kind,j.status,j.actor,r.work_day::text,pol.late_enabled,pol.overtime,pol.warnings,pol.deductions FROM adjustments j JOIN attendance r ON r.id=j.record_id JOIN policies pol ON pol.id=r.policy_id WHERE j.id=$1 AND NOT j.superseded FOR UPDATE OF j",[idCheck(id)]);
+      requireThat(j?.status==="review",409,"already_reviewed");assertNotSelfReview(a,j.actor);requireThat(!r.approve || (j.kind==="overtime"?j.overtime!=="record":j.late_enabled && (j.kind==="warning"?j.warnings:j.deductions)),409,"policy_disabled");
       await assertOpen(db,j.work_day);await db.query("UPDATE adjustments SET status=$2,reviewer=$3 WHERE id=$1",[id,r.approve?"approved":"rejected",a.id]);await audit(db,a.id,"adjustment_reviewed",id,r);return ok();}
   }
   if(route==="audit" && get){requireScope(a,"audit");return ok((await db.query("SELECT a.id,a.action,a.subject,a.detail,a.created_at,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE ($1='' OR a.subject=$1 OR a.actor::text=$1) ORDER BY a.id DESC LIMIT 80 OFFSET $2",[url.searchParams.get("employee")??"",listing(url)])).rows);}
@@ -637,9 +690,14 @@ export async function dispatch(req:Request,parts:string[]) {
         // route also runs on the pool; it opens its own short insert
         // transaction and delivers FCM after it commits.
         let response:Response;
-        if(read||path==="notifications/send"){
+        if(read){
           response=await data(pool,await authenticate(pool,req,false),req,parts,body);
+        }else if(path==="notifications/send"){
+          const actor=await authenticate(pool,req,false);
+          await assertWriteRate(pool,actor.id,path);
+          response=await data(pool,actor,req,parts,body);
         }else{
+          await assertWriteRate(pool,(await authenticate(pool,req,false)).id,path);
           // Cloudinary upload first, transaction second.
           const prepared=hasUpload(parts,body)
             ? await prepareUploads(parts,body,await authenticate(pool,req,false)) : {};

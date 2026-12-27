@@ -43,6 +43,8 @@ bool _paramsEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
 ///
 /// [semanticLabel] is required so VoiceOver always has a name for the
 /// control; the native view is the single accessibility stop.
+// Gesture note: switch/button platform views use a tap recognizer,
+// not eager, so a scroll drag starting on them scrolls the list.
 class GlassSwitch extends StatefulWidget {
   const GlassSwitch({
     super.key,
@@ -176,7 +178,7 @@ class _GlassSwitchState extends State<GlassSwitch> {
             creationParams: params,
             creationParamsCodec: const StandardMessageCodec(),
             gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-              Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+              Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
             },
             onPlatformViewCreated: (id) {
               _channel = MethodChannel('NativeGlassSwitch_$id');
@@ -376,7 +378,7 @@ class _GlassButtonState extends State<GlassButton> {
       creationParams: params,
       creationParamsCodec: const StandardMessageCodec(),
       gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+        Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
       },
       onPlatformViewCreated: (id) {
         _channel = MethodChannel('NativeGlassButton_$id');

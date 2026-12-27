@@ -61,13 +61,25 @@ import UIKit
     installAudioObservers()
 
     urlChannel.setMethodCallHandler { call, result in
-      if call.method == "open",
-         let args = call.arguments as? [String: Any],
-         let raw = args["url"] as? String,
-         let url = URL(string: raw) {
-        UIApplication.shared.open(url)
+      guard call.method == "open" else {
+        result(FlutterMethodNotImplemented)
+        return
       }
-      result(nil)
+      // Only https links to the known store hosts may leave the app;
+      // anything else is refused loudly, not silently "opened".
+      let allowedHosts: Set<String> = ["apps.apple.com", "itunes.apple.com", "play.google.com"]
+      guard let args = call.arguments as? [String: Any],
+            let raw = args["url"] as? String,
+            let url = URL(string: raw),
+            url.scheme == "https",
+            let host = url.host?.lowercased(),
+            allowedHosts.contains(host) else {
+        result(FlutterError(code: "url_not_allowed", message: "URL not allowed", details: nil))
+        return
+      }
+      UIApplication.shared.open(url) { opened in
+        result(opened)
+      }
     }
     channel.setMethodCallHandler { call, result in
       guard call.method == "available" else {

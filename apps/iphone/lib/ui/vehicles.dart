@@ -70,6 +70,9 @@ Color _softColor(BuildContext c, String? s) {
 }
 
 bool _vAr = true;
+// Single writer called from MaterialApp's builder on every frame
+// with the session locale; build methods no longer assign it.
+void setVehiclesArabic(bool arabic) => _vAr = arabic;
 String _t(String ar, String en) => _vAr ? ar : en;
 String _num(Object? v) {
   if (v is! num) return '${v ?? '—'}';
@@ -195,7 +198,6 @@ class _VehiclesState extends State<Vehicles> {
   final Set<String> expandedCards = {};
   @override
   Widget build(BuildContext context) {
-    _vAr = Localizations.localeOf(context).languageCode == 'ar';
     return FutureBuilder<dynamic>(
     future: list,
     builder: (c, s) {
@@ -624,7 +626,6 @@ class _VehicleDetailState extends State<VehicleDetail> {
   int tab = 0;
   @override
   Widget build(BuildContext c) {
-    _vAr = Localizations.localeOf(c).languageCode == 'ar';
     final admin = widget.session.admin;
     final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
     final soft = dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xfff2f4f7);
@@ -892,7 +893,7 @@ class _VehicleFormState extends State<VehicleForm> {
   }
 
   @override
-  Widget build(BuildContext c) { _vAr = Localizations.localeOf(c).languageCode == 'ar'; return Form(
+  Widget build(BuildContext c) { return Form(
     key: formKey,
     child: ListView(
       shrinkWrap: true,
@@ -1038,7 +1039,7 @@ class _VehiclePeopleState extends State<VehiclePeople> {
   }
 
   @override
-  Widget build(BuildContext c) { _vAr = Localizations.localeOf(c).languageCode == 'ar'; return Column(
+  Widget build(BuildContext c) { return Column(
     children: [
       TextField(
         decoration: InputDecoration(labelText: _t('بحث بالاسم', 'Search by name')),
