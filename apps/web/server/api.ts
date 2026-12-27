@@ -478,11 +478,36 @@ export async function dispatch(req:Request,parts:string[]) {
       await ensureNotificationSchema();
       const auth=await (await store()).transaction(async db=>authenticate(db,req,true));
       admin(auth);
-      const execute=async(method:string,operationPath:string,query:Record<string,string>,operationBody:Record<string,unknown>)=>{
+      const execute=async(method:string,operationPath:string,query:Record<string,string>,operationBody:Record<string,unknown>,idempotencyKey?:string)=>{
         const url=new URL(`/api/v1/${operationPath}`,req.url);
         for(const [key,value] of Object.entries(query))url.searchParams.set(key,value);
         const synthetic=new Request(url,{method,headers:req.headers});
-        return (await store()).transaction(async db=>data(db,await authenticate(db,synthetic,method!=="GET"),synthetic,operationPath.split("/"),operationBody));
+        return (await store()).transaction(async db=>{
+          const actor=await authenticate(db,synthetic,method!=="GET");
+          // Bot write idempotency, applied for real: the claim row and
+          // the write commit in ONE transaction. A retry with the same
+          // per-operation key returns the stored response and never
+          // repeats the write (no duplicate employee/notification).
+          if(idempotencyKey&&method!=="GET"){
+            await db.query("SELECT pg_advisory_xact_lock(hashtext($1))",
+              [actor.id+":"+idempotencyKey]);
+            const prior=await one(db,
+              "SELECT status,response FROM beyond_bot_op_idempotency WHERE actor=$1 AND key=$2",
+              [actor.id,idempotencyKey]);
+            if(prior)return json(prior.response,Number(prior.status)||200);
+            const response=await data(db,actor,synthetic,operationPath.split("/"),operationBody);
+            const text=await response.clone().text();
+            let parsed:unknown=null;
+            try{parsed=text?JSON.parse(text):null;}catch{parsed=null;}
+            if(response.ok&&parsed&&typeof parsed==="object"){
+              await db.query(
+                "INSERT INTO beyond_bot_op_idempotency(actor,key,status,response) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT (actor,key) DO NOTHING",
+                [actor.id,idempotencyKey,response.status,JSON.stringify(parsed)]);
+            }
+            return new Response(text,{status:response.status,headers:response.headers});
+          }
+          return data(db,actor,synthetic,operationPath.split("/"),operationBody);
+        });
       };
       return json(await beyondBot(auth,body,execute));
     }

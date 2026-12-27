@@ -10,6 +10,10 @@ export type BotExecute = (
   path: string,
   query: Record<string, string>,
   body: Record<string, unknown>,
+  // Per-operation idempotency key (confirm path only): the API executor
+  // deduplicates the write atomically in the same transaction, so a
+  // crash/retry after a partial success never repeats the operation.
+  idempotencyKey?: string,
 ) => Promise<Response>;
 
 type Operation = {
@@ -18,6 +22,7 @@ type Operation = {
   query: Record<string, string>;
   body: Record<string, unknown>;
   summary: string;
+  idempotency_key?: string;
 };
 
 const inputSchema = z.object({
@@ -43,6 +48,12 @@ const inputSchema = z.object({
   // session and transcript turns to persist. Args are untrusted model
   // output and are validated again before any use.
   tool_name: z.string().transform(value => value.trim().slice(0, 60)).optional(),
+  // Actual speech transcription forwarded by the app for Live tool calls.
+  // This (never the model's tool_args.question) is what may open a
+  // sensitive field in Live: a prompt injection inside a company record
+  // can make the model write any question, but it cannot change what
+  // the admin actually said.
+  live_user_text: z.string().transform(value => value.trim().slice(0, 1000)).optional(),
   tool_args: z.record(z.string(), z.unknown()).optional(),
   turns: z.array(z.object({ role: z.enum(["user", "model"]), text: z.string().transform(value => value.trim().slice(0, 3000)) })).transform(value => value.slice(0, 50)).optional(),
   first_audio_ms: z.number().transform(value => Math.max(0, Math.min(120_000, Math.round(value)))).optional(),
@@ -100,6 +111,9 @@ type ConversationState = {
 };
 type BotContext = {
   actor: string; question: string; conversationId?: string;
+  // Live only: the admin's actual transcribed words. Sensitive-field
+  // gates read this in Live, never the model-written question.
+  live?: boolean; sensitiveQuestion?: string;
   permissions: BotPermissions;
   evidence: Array<Record<string, unknown>>;
   sensitiveAudited: Set<string>;
@@ -108,7 +122,13 @@ type BotContext = {
 };
 const botContext = new AsyncLocalStorage<BotContext>();
 const ctx = (): BotContext | undefined => botContext.getStore();
-const DEFAULT_PERMISSIONS: BotPermissions = { can_use: true, can_write: true, can_danger: true, can_live: true, can_sensitive: true };
+// Locked by default (phase-1 audit): an admin with no permission row may
+// only read through the bot. Write, danger, Live and sensitive fields
+// need an explicit beyond_bot_permissions row granting them. The owner
+// (primary administrator, already protected everywhere else) keeps full
+// access so the bot can never lock its owner out with no UI to re-grant.
+const DEFAULT_PERMISSIONS: BotPermissions = { can_use: true, can_write: false, can_danger: false, can_live: false, can_sensitive: false };
+const OWNER_PERMISSIONS: BotPermissions = { can_use: true, can_write: true, can_danger: true, can_live: true, can_sensitive: true };
 // No request context (or an unreadable permission gate) means NO
 // permissions, never the admin defaults: write/danger/sensitive checks
 // fail closed instead of inheriting full access by accident.
@@ -183,19 +203,66 @@ const SENSITIVE_GROUPS: Record<string, { keys: string[]; re: RegExp }> = {
     re: /(ميلاد|اتولد|عمر|سن|birth|age|marital|حالة اجتماعية)/i },
   salary: { keys: ["amount"],
     re: /(راتب|رواتب|مرتب|مسير|salary|salaries|payroll)/i },
-  contact: { keys: ["personal_email"],
-    re: /(بريد شخصي|ايميل شخصي|personal email)/i },
+  contact: { keys: ["phone", "email", "personal_email"],
+    re: /(رقم|تليفون|جوال|هاتف|ايميل|إيميل|بريد|phone|email)/i },
   contract: { keys: ["contract_reference"],
     re: /(مرجع العقد|رقم العقد|contract reference)/i },
 };
 const ALL_SENSITIVE_KEYS = new Set(Object.values(SENSITIVE_GROUPS).flatMap(group => group.keys));
-function allowedSensitiveKeys(question: string): Set<string> {
+// The text that may open a sensitive field: in chat it is the admin's
+// own typed message; in Live it is ONLY the actual speech transcription
+// the app forwarded (live_user_text), never the model-written
+// tool_args.question. An empty trusted text in Live opens nothing.
+function sensitiveAskText(): string {
+  const context = ctx();
+  if (!context) return "";
+  return context.live ? (context.sensitiveQuestion ?? "") : context.question;
+}
+function allowedSensitiveKeys(_question?: string): Set<string> {
   const allowed = new Set<string>();
   if (!ctx()?.permissions.can_sensitive) return allowed;
+  const question = sensitiveAskText();
+  if (!question) return allowed;
   for (const group of Object.values(SENSITIVE_GROUPS)) {
     if (group.re.test(question)) for (const key of group.keys) allowed.add(key);
   }
   return allowed;
+}
+// Deterministic-path gate: can_sensitive is mandatory, and in Live the
+// admin's actual words must also name the sensitive thing (the model
+// question alone never suffices). In chat the typed message is the ask.
+function sensitivePathAllowed(askRe: RegExp): boolean {
+  const context = ctx();
+  if (!context?.permissions.can_sensitive) return false;
+  if (!context.live) return true;
+  return askRe.test(context.sensitiveQuestion ?? "");
+}
+function sensitiveDeniedReply(locale: string): { reply: string } {
+  return { reply: locale === "ar"
+    ? "البيانات دي حساسة، وما عندكش صلاحية عرضها من بيوند بوت."
+    : "That is sensitive data, and you do not have permission to view it through Beyond Bot." };
+}
+// Masking for confirmation cards, stored actions and conversation
+// payloads: bank/identity/passport/phone/email/birth/address values are
+// shown as ••••last4, never in full, wherever they are displayed or kept.
+const MASKED_DETAIL_KEYS = new Set([
+  "national_id", "bank_account", "passport_number", "insurance_document_no",
+  "phone", "email", "personal_email", "birth_date",
+  "address", "address_street", "address_postal_code", "ip",
+]);
+export function scrubSensitiveText(text: string): string {
+  return String(text ?? "")
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g,
+      value => "••••@" + value.split("@")[1])
+    .replace(/\+?\d[\d\s-]{7,}\d/g, value => {
+      const digits = value.replace(/\D/g, "");
+      return digits.length >= 9 ? "••••" + digits.slice(-4) : value;
+    });
+}
+function maskDetailValue(key: string, value: unknown, locale: string): string {
+  if (value == null || value === "") return "—";
+  if (MASKED_DETAIL_KEYS.has(key)) return mask(value);
+  return displayValue(value, locale, key);
 }
 function noteSensitiveRead(keys: string[]): void {
   const context = ctx();
@@ -1732,7 +1799,11 @@ function validateOperation(raw: Record<string, unknown>): Operation {
   }
   return {
     method, path, query, body,
-    summary: String(raw.summary ?? "").slice(0, 300) || `${method} ${path}`,
+    // Summaries are model-written and get stored/shown: a phone, email
+    // or bank number inside one is masked before it is kept anywhere.
+    summary: scrubSensitiveText(String(raw.summary ?? "").slice(0, 300)) || `${method} ${path}`,
+    ...(typeof raw.idempotency_key === "string" && raw.idempotency_key
+      ? { idempotency_key: raw.idempotency_key.slice(0, 160) } : {}),
   };
 }
 
@@ -2352,7 +2423,7 @@ async function executeJson(execute: BotExecute, op: Operation): Promise<{
   // once, into an ordinary not-ok result every caller already handles.
   let response: Response;
   try {
-    response = await execute(op.method, op.path, op.query, op.body);
+    response = await execute(op.method, op.path, op.query, op.body, op.idempotency_key);
   } catch (error) {
     const status = error instanceof Problem ? error.status : 503;
     const code = error instanceof Problem ? error.code : "service_unavailable";
@@ -2998,9 +3069,19 @@ async function fetchGroupFollowUp(
   execute: BotExecute, message: string,
   history: Array<{ role: string; text: string }>, locale: string,
 ): Promise<{ reply: string } | null> {
-  const attributes = detectGroupAttributes(message);
+  const detectedAttributes = detectGroupAttributes(message);
+  if (!detectedAttributes.length) return null;
+  // Group phones/emails are sensitive: can_sensitive is mandatory (and
+  // in Live the admin's actual words must ask for them). Other asked
+  // attributes still answer; the sensitive part is refused out loud,
+  // never silently dropped and never handed to the model instead.
+  const contactAllowed = sensitivePathAllowed(
+    /(أرقام|ارقام|تليفون|جوال|هاتف|ايميل|إيميل|بريد|phone|email)/i);
+  const attributes = contactAllowed ? detectedAttributes
+    : detectedAttributes.filter(item => item !== "phone" && item !== "email");
+  const contactDenied = attributes.length !== detectedAttributes.length;
+  if (!attributes.length) return sensitiveDeniedReply(locale);
   const attribute = attributes[0];
-  if (!attribute) return null;
   const specialAttributes = attributes.filter(item =>
     item === "checkin" || item === "checkout" || item === "shift");
   const fieldAttributes = attributes.filter(item => !(specialAttributes as GroupAttribute[]).includes(item));
@@ -3164,7 +3245,8 @@ async function fetchGroupFollowUp(
     }
   }
   }
-  if (!fieldAttributes.length) return { reply: specialReplies.join("\n\n") };
+  if (!fieldAttributes.length) return { reply: specialReplies.join("\n\n")
+    + (contactDenied ? "\n" + sensitiveDeniedReply(locale).reply : "") };
   // Hire/left dates live on planning, late/net today on the attendance
   // report; every other attribute is a field on the employee row. A
   // compound follow-up («أرقامهم وجنسياتهم») renders every attribute
@@ -3239,7 +3321,8 @@ async function fetchGroupFollowUp(
     return `${index + 1}. ${name} — ${values.join("، ")}`;
   });
   const fieldReply = `${header}\n${lines.join("\n")}`;
-  return { reply: specialReplies.length ? `${specialReplies.join("\n\n")}\n\n${fieldReply}` : fieldReply };
+  const deniedNote = contactDenied ? "\n" + sensitiveDeniedReply(locale).reply : "";
+  return { reply: (specialReplies.length ? `${specialReplies.join("\n\n")}\n\n${fieldReply}` : fieldReply) + deniedNote };
 }
 
 // Projects list/count/details deterministically: «كام مشروع متوقف» is a
@@ -3383,6 +3466,13 @@ async function fetchSalariesAnswer(
 ): Promise<{ reply: string } | null> {
   if (!/(راتب|رواتب|مرتب|مرتبات|مسير|salary|salaries|payroll)/i.test(message)) return null;
   if (/(تقرير|report)/i.test(message)) return null;
+  // Salaries are sensitive in every deterministic shape (one employee,
+  // total, highest, full list): no can_sensitive, no amounts — and the
+  // refusal is final here so the model path cannot leak them either.
+  if (!sensitivePathAllowed(/(راتب|رواتب|مرتب|مرتبات|مسير|salary|salaries|payroll)/i)) {
+    return sensitiveDeniedReply(locale);
+  }
+  noteSensitiveRead(["amount"]);
   const ar = locale === "ar";
   const rows: Record<string, unknown>[] = [];
   for (let page = 1; page <= 20; page++) {
@@ -3597,6 +3687,11 @@ async function fetchEmployeeField(
   ];
   const hit = fields.find(([re]) => re.test(message));
   if (!hit) return null;
+  if (["phone", "email", "birth_date"].includes(hit[1])
+      && !sensitivePathAllowed(hit[0])) {
+    return sensitiveDeniedReply(locale);
+  }
+  if (["phone", "email", "birth_date"].includes(hit[1])) noteSensitiveRead([hit[1]]);
   const rest = message
     .replace(/(ايه|إيه|ما هو|كام|قد ايه|قد إيه|بتاع|بتاعة|للموظف|لموظف|الموظف|موظف)/gi, " ")
     .replace(hit[0], " ");
@@ -4051,6 +4146,12 @@ async function fetchEmployeeQuick(
     return `${ar ? labelAr : labelEn}: ${shown}`;
   };
   if (wantsCard && !asked.length) {
+    // The card carries phone/email only with can_sensitive (in Live the
+    // admin's actual words must ask for the data/contact); without it
+    // the card still answers, minus the contact lines.
+    const contactAllowed = sensitivePathAllowed(
+      /(بيانات|معلومات|ملف|كارت|رقم|تليفون|جوال|هاتف|ايميل|إيميل|بريد|phone|email|data|details|card)/i);
+    if (contactAllowed) noteSensitiveRead(["phone", "email"]);
     const card: Array<[string, string, string]> = [
       ["الاسم", "Name", "name"], ["الرقم الوظيفي", "Employee number", "employee_no"],
       ["رقم الجوال", "Phone", "phone"], ["البريد", "Email", "email"],
@@ -4063,6 +4164,7 @@ async function fetchEmployeeQuick(
       ["انتهاء التأمين", "Insurance expiry", "insurance_expiry"],
     ];
     return { reply: card
+      .filter(([, , key]) => contactAllowed || (key !== "phone" && key !== "email"))
       .filter(([, , key]) => row[key] != null && String(row[key]).trim() !== "")
       .map(([labelAr, labelEn, key]) => line(labelAr, labelEn, key, row[key]))
       .join("\n") };
@@ -4070,7 +4172,12 @@ async function fetchEmployeeQuick(
   const lines: string[] = [];
   for (const item of asked) {
     if (ALL_SENSITIVE_KEYS.has(item.key)
-        && !allowedSensitiveKeys(message).has(item.key)) continue;
+        && !allowedSensitiveKeys().has(item.key)) {
+      // Refused out loud, in place, so a compound question still gets
+      // its other answers and the sensitive part is never silent.
+      lines.push(sensitiveDeniedReply(locale).reply);
+      continue;
+    }
     if (ALL_SENSITIVE_KEYS.has(item.key)) noteSensitiveRead([item.key]);
     let value: unknown = row[item.key];
     if (item.key === "hired_on" && (value == null || value === "")) {
@@ -4326,7 +4433,7 @@ function displayValue(value: unknown, locale = "ar", key = ""): string {
   if (typeof value === "object") {
     const parts = Object.entries(value as Record<string, unknown>)
       .filter(([entryKey]) => !FORBIDDEN_KEYS.has(entryKey))
-      .map(([entryKey, item]) => `${fieldLabel(entryKey, locale)}: ${SENSITIVE_KEYS.has(entryKey) ? mask(item) : displayValue(item, locale, entryKey)}`);
+      .map(([entryKey, item]) => `${fieldLabel(entryKey, locale)}: ${MASKED_DETAIL_KEYS.has(entryKey) ? mask(item) : displayValue(item, locale, entryKey)}`);
     return parts.join(ar ? "؛ " : "; ") || "—";
   }
   const text = String(value);
@@ -4429,7 +4536,7 @@ async function stateFingerprint(execute: BotExecute, ops: Operation[]): Promise<
   return createHash("sha256").update(stableStringify(states)).digest("hex");
 }
 
-async function resolveNames(execute: BotExecute, ids: string[]): Promise<string[]> {
+async function resolveNames(execute: BotExecute, ids: string[], locale = "ar"): Promise<string[]> {
   const names: string[] = [];
   for (const id of ids) {
     let name = "";
@@ -4437,7 +4544,8 @@ async function resolveNames(execute: BotExecute, ids: string[]): Promise<string[
       const found = await executeJson(execute, { method: "GET", path: `employees/${id}`, query: {}, body: {}, summary: "" });
       if (found.ok) name = String((found.data as any)?.name ?? "");
     } catch { /* fall through */ }
-    names.push(name || id);
+    // Never show a bare UUID as a target name on the card.
+    names.push(name || (locale === "ar" ? "موظف محدد" : "Selected employee"));
   }
   return names;
 }
@@ -4465,12 +4573,12 @@ async function proposalDetails(execute: BotExecute, ops: Operation[], locale = "
       continue;
     }
     for (const [key, value] of entries) {
-      let after = SENSITIVE_KEYS.has(key) ? mask(value) : displayValue(value, locale, key);
+      let after = maskDetailValue(key, value, locale);
       let names: string[] | undefined;
       let count: number | undefined;
       if (Array.isArray(value) && value.length
           && value.every(item => typeof item === "string" && isUuid(item))) {
-        names = await resolveNames(execute, value as string[]);
+        names = await resolveNames(execute, value as string[], locale);
         count = names.length;
         after = locale === "ar" ? `${count} عنصر محدد` : `${count} selected`;
       } else if (typeof value === "string" && isUuid(value)
@@ -4482,7 +4590,7 @@ async function proposalDetails(execute: BotExecute, ops: Operation[], locale = "
             if (found?.name) { after = String(found.name); names = [after]; count = 1; }
           } catch { /* keep generic */ }
         } else {
-          names = await resolveNames(execute, [value]);
+          names = await resolveNames(execute, [value], locale);
           count = 1;
           after = names[0] as string;
         }
@@ -4491,7 +4599,7 @@ async function proposalDetails(execute: BotExecute, ops: Operation[], locale = "
         op_index: opIndex,
         label: fieldLabel(key, locale),
         before: current && key in current
-          ? (SENSITIVE_KEYS.has(key) ? mask(current[key]) : displayValue(current[key], locale, key))
+          ? maskDetailValue(key, current[key], locale)
           : "—",
         after,
         ...(names ? { names, count } : {}),
@@ -4501,7 +4609,13 @@ async function proposalDetails(execute: BotExecute, ops: Operation[], locale = "
   return details;
 }
 
-function dangerReasons(ops: Operation[], locale: string): string[] {
+const DANGER_EMPLOYEE_FIELDS = [
+  "phone", "email", "personal_email", "bank_account", "national_id",
+  "passport_number", "birth_date", "address_street", "address_country",
+  "address_city", "address_state", "address_postal_code",
+  "insurance_document_no", "contract_reference",
+];
+export function dangerReasons(ops: Operation[], locale: string): string[] {
   const ar = locale === "ar";
   const reasons: string[] = [];
   for (const op of ops) {
@@ -4518,8 +4632,55 @@ function dangerReasons(ops: Operation[], locale: string): string[] {
     if (op.path === "planning" && String(op.body.action ?? "") === "remove_holiday") {
       reasons.push(ar ? "حذف إجازة رسمية" : "Remove holiday");
     }
+    // Employee-account danger (phase-1 audit): creating/promoting an
+    // admin, any role change, disabling an account, and changing
+    // phone/bank/identity/contact fields are all danger operations.
+    const employeeWrite = op.path === "employees"
+      || new RegExp(`^employees/${UUID}$`).test(op.path);
+    if (employeeWrite && String(op.body.role ?? "") === "admin") {
+      reasons.push(ar ? "إنشاء/ترقية أدمن" : "Create/promote admin");
+    } else if (employeeWrite && "role" in op.body) {
+      reasons.push(ar ? "تغيير دور حساب" : "Account role change");
+    }
+    // Changing an EXISTING account's sensitive fields / disabling it is
+    // danger; creating a new employee with a phone is ordinary work.
+    const employeeEdit = op.method === "PATCH"
+      && new RegExp(`^employees/${UUID}$`).test(op.path);
+    if (employeeEdit && op.body.active === false) {
+      reasons.push(ar ? "تعطيل حساب" : "Disable account");
+    }
+    if (employeeEdit && DANGER_EMPLOYEE_FIELDS.some(field => field in op.body)) {
+      reasons.push(ar ? "تغيير بيانات حساسة (هاتف/بنك/هوية)" : "Sensitive data change (phone/bank/identity)");
+    }
+    // Approving a correction/leave/adjustment changes attendance or pay
+    // records: danger. (Rejecting stays an ordinary confirmed write.)
+    if (new RegExp(`^corrections/${UUID}/review$`).test(op.path) && op.body.approve === true) {
+      reasons.push(ar ? "اعتماد تصحيح حضور" : "Approve attendance correction");
+    }
+    if (new RegExp(`^leaves/${UUID}/review$`).test(op.path) && op.body.approve === true) {
+      reasons.push(ar ? "اعتماد إجازة" : "Approve leave");
+    }
+    if (new RegExp(`^adjustments/${UUID}/review$`).test(op.path) && op.body.approve === true) {
+      reasons.push(ar ? "اعتماد خصم/إضافي/إنذار" : "Approve adjustment");
+    }
   }
   return [...new Set(reasons)];
+}
+// Once an action is finished its stored operations no longer need the
+// real sensitive values: mask them in place so a finished/cancelled
+// action row never keeps a full bank/identity/phone value around.
+function scrubStoredOps(ops: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return ops.map(op => {
+    const body = op.body && typeof op.body === "object"
+      ? { ...(op.body as Record<string, unknown>) } : {};
+    for (const key of Object.keys(body)) {
+      if (MASKED_DETAIL_KEYS.has(key) && body[key] != null && body[key] !== "") {
+        body[key] = mask(body[key]);
+      }
+    }
+    return { ...op, body,
+      summary: scrubSensitiveText(String(op.summary ?? "")) };
+  });
 }
 function isDanger(ops: Operation[]): boolean {
   return dangerReasons(ops, "en").length > 0;
@@ -4555,7 +4716,7 @@ async function createProposal(a: Auth, execute: BotExecute, ops: Operation[], lo
         reply: locale === "ar" ? "العملية دي اتجهزت قبل كده، راجع الكارت." : "This operation was already prepared; review the card.",
         confirmation: existing.status === "pending"
           ? { id: existing.id, title: existing.title ?? existing.summary, details: existing.details ?? [],
-              danger: !!existing.danger, danger_reasons: dangerReasons(ops, locale),
+              danger: !!existing.danger || danger, danger_reasons: dangerReasons(ops, locale),
               expires_at: existing.expires_at }
           : null,
         pdf: null,
@@ -4620,39 +4781,55 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
   if (claimed.done) {
     return { reply: locale === "ar" ? "العملية دي اتنفذت قبل كده." : "This operation was already executed.", confirmation: null, pdf: null, result: claimed.result };
   }
+  const pending = claimed as Extract<Claimed, { done: false }>;
+  const safeSummary = scrubSensitiveText(pending.summary);
   const failClaim = async (result: Record<string, unknown>, reply: string, status = "failed") => {
     await db.transaction(async tx => {
-      await tx.query("UPDATE beyond_bot_actions SET status=$2,result=$3::jsonb WHERE id=$1",
-        [id, status, JSON.stringify(result)]);
-      await audit(tx, a.id, "beyond_bot_failed", id, { summary: claimed.summary, error: result.error });
+      await tx.query(
+        "UPDATE beyond_bot_actions SET status=$2,result=$3::jsonb,operations=$4::jsonb,summary=$5 WHERE id=$1",
+        [id, status, JSON.stringify(result),
+         JSON.stringify(scrubStoredOps(pending.operations as Array<Record<string, unknown>>)),
+         safeSummary]);
+      await audit(tx, a.id, "beyond_bot_failed", id, { summary: safeSummary, error: result.error });
     }).catch(() => undefined);
     return { reply, confirmation: null, pdf: null, result };
   };
-  // Stronger confirmation for dangerous writes when the operator enables
-  // it (app must send danger_ack/confirm_text); permission always applies.
+  // Danger is recomputed at confirm time (a card prepared before a
+  // classification change cannot slip through), permission always
+  // applies, and re-authentication is ON by default: the admin must
+  // type «تأكيد»/confirm in the app's second step. danger_ack alone is
+  // not enough. BEYOND_BOT_DANGER_REAUTH=0 is the operator escape hatch.
+  // Ordinary (non-danger) writes keep the single-tap confirmation.
   const permissions = ctx()?.permissions ?? NO_PERMISSIONS;
-  if (claimed.danger && !permissions.can_danger) {
-    return failClaim({ ok: false, error: { code: "beyond_bot_forbidden" }, partial: false, executed: [], not_executed: claimed.operations.map(op => op.summary) },
+  const ops = pending.operations.map((raw, index) => {
+    const op = validateOperation(raw as unknown as Record<string, unknown>);
+    // The per-operation idempotency key actually reaches the API
+    // executor now (it used to be stored and dropped).
+    op.idempotency_key = raw.idempotency_key ?? `${id}:${index}`;
+    return op;
+  });
+  const danger = pending.danger || isDanger(ops);
+  if (danger && !permissions.can_danger) {
+    return failClaim({ ok: false, error: { code: "beyond_bot_forbidden" }, partial: false, executed: [], not_executed: ops.map(op => op.summary) },
       locale === "ar" ? "ما عندكش صلاحية تنفيذ عملية خطرة من البوت." : "You do not have permission for dangerous bot operations.");
   }
-  if (claimed.danger && process.env.BEYOND_BOT_DANGER_REAUTH === "1"
-      && !reauth.danger_ack && !/^(تأكيد|confirm)$/i.test((reauth.confirm_text ?? "").trim())) {
+  if (danger && process.env.BEYOND_BOT_DANGER_REAUTH !== "0"
+      && !/^(تأكيد|confirm)$/i.test((reauth.confirm_text ?? "").trim())) {
     // Put it back to pending: the card stays valid for a proper confirm.
     await db.query("UPDATE beyond_bot_actions SET status='pending' WHERE id=$1 AND status='executing'", [id]).catch(() => undefined);
     throw new Problem(403, "beyond_bot_reauth_required");
   }
   // Refuse if the underlying state changed since the card was prepared.
-  const ops = claimed.operations.map(raw => validateOperation(raw as unknown as Record<string, unknown>));
   // can_write is re-checked at confirm time, not only when the card was
   // prepared: a permission revoked in between must stop the execution.
   if (!permissions.can_write) {
     return failClaim({ ok: false, error: { code: "beyond_bot_forbidden" }, partial: false, executed: [], not_executed: ops.map(op => op.summary) },
       locale === "ar" ? "ما عندكش صلاحية تنفيذ عمليات كتابة من البوت، فما نفذتش حاجة." : "You do not have permission for bot write operations, so nothing was executed.");
   }
-  if (claimed.fingerprint) {
+  if (pending.fingerprint) {
     const nowFingerprint = await stateFingerprint(execute, ops);
-    const alreadyStarted = claimed.progress.some(item => item.status === "done");
-    if (!alreadyStarted && nowFingerprint !== claimed.fingerprint) {
+    const alreadyStarted = pending.progress.some(item => item.status === "done");
+    if (!alreadyStarted && nowFingerprint !== pending.fingerprint) {
       return failClaim(
         { ok: false, error: { code: "beyond_bot_stale_state" }, partial: false,
           executed: [], not_executed: ops.map(op => op.summary) },
@@ -4662,7 +4839,7 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
         "cancelled");
     }
   }
-  const progress: Array<Record<string, unknown>> = [...claimed.progress];
+  const progress: Array<Record<string, unknown>> = [...pending.progress];
   const results: unknown[] = [];
   const executed: string[] = [];
   let failedIndex = -1;
@@ -4678,14 +4855,14 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
         failedIndex = index;
         failedCode = String((result.data as any)?.error ?? "service_unavailable");
         progress.push({ index, status: "failed", error: failedCode,
-          idempotency_key: claimed.operations[index]?.idempotency_key ?? `${id}:${index}` });
+          idempotency_key: pending.operations[index]?.idempotency_key ?? `${id}:${index}` });
         break;
       }
       const safeResult = sanitize(result.data);
       results.push(safeResult);
       executed.push(op.summary);
       progress.push({ index, status: "done", result: safeResult,
-        idempotency_key: claimed.operations[index]?.idempotency_key ?? `${id}:${index}` });
+        idempotency_key: pending.operations[index]?.idempotency_key ?? `${id}:${index}` });
       // Persist progress after EACH operation: a crash/resume skips these.
       await db.query("UPDATE beyond_bot_actions SET progress=$2::jsonb WHERE id=$1",
         [id, JSON.stringify(progress)]).catch(() => undefined);
@@ -4693,30 +4870,36 @@ async function confirmProposal(a: Auth, execute: BotExecute, id: string, locale:
       failedIndex = index;
       failedCode = error instanceof Problem ? error.code : "service_unavailable";
       progress.push({ index, status: "failed", error: failedCode,
-        idempotency_key: claimed.operations[index]?.idempotency_key ?? `${id}:${index}` });
+        idempotency_key: pending.operations[index]?.idempotency_key ?? `${id}:${index}` });
       break;
     }
   }
   if (failedIndex < 0) {
     const result = { ok: true, partial: false, executed, results };
     await db.transaction(async tx => {
-      await tx.query("UPDATE beyond_bot_actions SET status='done',result=$2::jsonb,progress=$3::jsonb WHERE id=$1",
-        [id, JSON.stringify(result), JSON.stringify(progress)]);
+      await tx.query(
+        "UPDATE beyond_bot_actions SET status='done',result=$2::jsonb,progress=$3::jsonb,operations=$4::jsonb,summary=$5 WHERE id=$1",
+        [id, JSON.stringify(result), JSON.stringify(progress),
+         JSON.stringify(scrubStoredOps(pending.operations as Array<Record<string, unknown>>)),
+         safeSummary]);
       await audit(tx, a.id, "beyond_bot_executed", id,
-        { summary: claimed.summary, operations: ops.map(op => ({ method: op.method, path: op.path })) });
+        { summary: safeSummary, operations: ops.map(op => ({ method: op.method, path: op.path })) });
     });
-    return { reply: locale === "ar" ? `تمام، نفذت: ${claimed.summary}` : `Done: ${claimed.summary}`,
+    return { reply: locale === "ar" ? `تمام، نفذت: ${safeSummary}` : `Done: ${safeSummary}`,
       confirmation: null, pdf: null, result };
   }
   const notExecuted = ops.slice(failedIndex + 1).map(op => op.summary);
   const result = { ok: false, partial: executed.length > 0, executed,
-    failed: ops[failedIndex]?.summary ?? claimed.summary, not_executed: notExecuted,
+    failed: ops[failedIndex]?.summary ?? safeSummary, not_executed: notExecuted,
     error: { code: failedCode }, results };
   await db.transaction(async tx => {
-    await tx.query("UPDATE beyond_bot_actions SET status='failed',result=$2::jsonb,progress=$3::jsonb WHERE id=$1",
-      [id, JSON.stringify(result), JSON.stringify(progress)]);
+    await tx.query(
+      "UPDATE beyond_bot_actions SET status='failed',result=$2::jsonb,progress=$3::jsonb,operations=$4::jsonb,summary=$5 WHERE id=$1",
+      [id, JSON.stringify(result), JSON.stringify(progress),
+       JSON.stringify(scrubStoredOps(pending.operations as Array<Record<string, unknown>>)),
+       safeSummary]);
     await audit(tx, a.id, "beyond_bot_failed", id,
-      { summary: claimed.summary, executed, failed: result.failed, not_executed: notExecuted, error: failedCode });
+      { summary: safeSummary, executed, failed: result.failed, not_executed: notExecuted, error: failedCode });
   }).catch(() => undefined);
   const ar = locale === "ar";
   const reply = [
@@ -5129,6 +5312,9 @@ async function pruneOldConversations(db: any, a: Auth): Promise<void> {
         `DELETE FROM beyond_bot_actions WHERE actor=$1 AND status<>'pending'
            AND created_at<now()-interval '30 days'`,
         [a.id]);
+      await tx.query(
+        "DELETE FROM beyond_bot_op_idempotency WHERE actor=$1 AND created_at<now()-interval '30 days'",
+        [a.id]);
       // Bot/reset audit rows exist for rate limits and troubleshooting;
       // the company's general audit trail is untouched. 180 days is ample.
       await tx.query(
@@ -5139,6 +5325,23 @@ async function pruneOldConversations(db: any, a: Auth): Promise<void> {
   } catch (error) {
     console.error("[beyond-bot] retention prune failed", error instanceof Error ? error.name : "Error");
   }
+}
+
+// Confirmation payloads stored in the conversation carry masked
+// sensitive values only (details are already masked at proposal time;
+// this also scrubs title/summary text and any legacy shape).
+function maskConfirmation(confirmation: any): any {
+  if (!confirmation || typeof confirmation !== "object") return confirmation;
+  const out: Record<string, unknown> = { ...confirmation };
+  if (typeof out.title === "string") out.title = scrubSensitiveText(out.title);
+  if (Array.isArray(out.details)) {
+    out.details = out.details.map((detail: any) => detail && typeof detail === "object"
+      ? { ...detail,
+          before: typeof detail.before === "string" ? scrubSensitiveText(detail.before) : detail.before,
+          after: typeof detail.after === "string" ? scrubSensitiveText(detail.after) : detail.after }
+      : detail);
+  }
+  return out;
 }
 
 async function saveBotMessage(db: any, conversationId: string, role: "user" | "model", data: any, voiceSeconds: number | null = null, quote = "") {
@@ -5158,7 +5361,7 @@ async function saveBotMessage(db: any, conversationId: string, role: "user" | "m
       [id, conversationId, role, String(data?.text ?? data?.reply ?? "").slice(0, 100_000),
        role === "model" && evidence.length ? JSON.stringify(evidence).slice(0, 4000) : "",
        "[]",
-       data?.confirmation ? JSON.stringify(data.confirmation) : null,
+       data?.confirmation ? JSON.stringify(maskConfirmation(data.confirmation)) : null,
        data?.pdf ? JSON.stringify(data.pdf) : null,
        JSON.stringify(data?.options ?? []), voiceSeconds, quote.slice(0, 1000), seq],
     );
@@ -5257,13 +5460,16 @@ async function recordQuotaFailure(db: any, a: Auth, kind: string): Promise<void>
   try { await audit(db, a.id, "beyond_bot_quota", a.id, { kind }); } catch { /* never mask the quota error */ }
 }
 
-// Kill switch (env or DB) + separate bot permission. No permission row =
-// current admins keep working; a row can narrow/revoke. Multi-company
-// isolation is NOT possible yet: the schema has no company/tenant column.
+// Kill switch (env or DB) + separate bot permission. Locked by default:
+// an admin with no permission row is read-only through the bot (no
+// write/danger/Live/sensitive); a row grants or revokes explicitly.
+// The owner keeps full access. Multi-company isolation is NOT possible
+// yet: the schema has no company/tenant column.
 async function botGate(db: any, a: Auth, kind: string): Promise<BotPermissions> {
   const envDisabled = process.env.BEYOND_BOT_DISABLED === "1"
     || process.env.BEYOND_BOT_ENABLED === "0";
-  let permissions = { ...DEFAULT_PERMISSIONS };
+  let permissions = a.role === "owner"
+    ? { ...OWNER_PERMISSIONS } : { ...DEFAULT_PERMISSIONS };
   let dbDisabled = false;
   try {
     const setting = await one(db,
@@ -5272,7 +5478,7 @@ async function botGate(db: any, a: Auth, kind: string): Promise<BotPermissions> 
     const row = await one(db,
       "SELECT can_use,can_write,can_danger,can_live,can_sensitive FROM beyond_bot_permissions WHERE actor=$1",
       [a.id]);
-    if (row) permissions = {
+    if (row && a.role !== "owner") permissions = {
       can_use: row.can_use === true, can_write: row.can_write === true,
       can_danger: row.can_danger === true, can_live: row.can_live === true,
       can_sensitive: row.can_sensitive === true,
@@ -5280,8 +5486,6 @@ async function botGate(db: any, a: Auth, kind: string): Promise<BotPermissions> 
   } catch {
     // Fail closed: if the gate itself cannot be read we cannot prove the
     // actor is allowed, so nothing beyond read-only history kinds runs.
-    // (A readable gate with no permission row still means the documented
-    // admin defaults above.)
     permissions = { ...NO_PERMISSIONS };
     dbDisabled = true;
   }
@@ -5534,6 +5738,9 @@ export async function beyondBot(a: Auth, body: unknown, execute: BotExecute): Pr
     actor: a.id,
     question: input.message ?? input.text ?? "",
     conversationId: input.conversation_id,
+    live: input.kind === "live_tool",
+    sensitiveQuestion: input.kind === "live_tool"
+      ? (input.live_user_text ?? "") : undefined,
     permissions,
     evidence: [],
     sensitiveAudited: new Set(),
@@ -5729,6 +5936,9 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       const db = await store();
       await assertRateLimit(db, a, "live_tool", 120);
       await audit(db, a.id, "beyond_bot_live_tool", a.id, { tool: input.tool_name }).catch(() => undefined);
+      // The model-written question may route deterministic paths, but it
+      // must never open a sensitive field: ctx.sensitiveQuestion holds
+      // only the admin's actual transcribed words (live_user_text).
       const question = String((input.tool_args as any)?.question ?? "");
       if (question && ctx()) (ctx() as BotContext).question = question.slice(0, 500);
     }
@@ -5769,7 +5979,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       return { tool_result: counts ? { ...counts, vehicles, complaints, ...breakdowns } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
     }
     if (input.tool_name === "list_company_names") {
-      const question = String((input.tool_args as any)?.question ?? "").slice(0, 500);
+      const question = (input.live_user_text?.trim()
+        || String((input.tool_args as any)?.question ?? "")).slice(0, 500);
       const db = await store();
       const answer = await deterministicAnswer(db, execute, question, [], locale);
       return { tool_result: answer ? { reply: answer.reply } : { unavailable: true }, confirmation: null, audio: null, transcript: null };
@@ -5783,7 +5994,8 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
       // exact pipeline the text tool loop uses. Writes stay on
       // propose_operation with the on-screen confirmation.
       const args: any = input.tool_args ?? {};
-      const question = String(args.question ?? "").slice(0, 500);
+      const question = (input.live_user_text?.trim()
+        || String(args.question ?? "")).slice(0, 500);
       let op: Operation;
       try {
         op = validateOperation(args);
@@ -5902,8 +6114,16 @@ async function beyondBotInner(a: Auth, input: ReturnType<typeof parseBotInput>, 
     requireThat(input.confirmation_id, 503, "beyond_bot_unavailable");
     const db = await store();
     await db.transaction(async tx => {
-      const row = await one(tx, "UPDATE beyond_bot_actions SET status='cancelled' WHERE id=$1 AND actor=$2 AND status='pending' RETURNING id", [input.confirmation_id, a.id]);
-      requireThat(row, 409, "beyond_bot_already_handled");
+      const existing = await one(tx,
+        "SELECT operations,summary FROM beyond_bot_actions WHERE id=$1 AND actor=$2 AND status='pending' FOR UPDATE",
+        [input.confirmation_id, a.id]);
+      requireThat(existing, 409, "beyond_bot_already_handled");
+      await tx.query(
+        "UPDATE beyond_bot_actions SET status='cancelled',operations=$3::jsonb,summary=$4 WHERE id=$1 AND actor=$2",
+        [input.confirmation_id, a.id,
+         JSON.stringify(scrubStoredOps(
+           Array.isArray(existing.operations) ? existing.operations : [])),
+         scrubSensitiveText(String(existing.summary ?? ""))]);
       await audit(tx, a.id, "beyond_bot_cancelled", input.confirmation_id);
     });
     const result = { reply: locale === "ar" ? "تمام، لغيت العملية ومفيش حاجة اتنفذت." : "Cancelled. Nothing was executed.", confirmation: null, pdf: null };

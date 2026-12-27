@@ -177,6 +177,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   final List<Map<String, String>> _liveTurns = [];
   String _livePendingUser = '';
   String _livePendingBot = '';
+  // Last completed user utterance (actual speech transcription). Sent
+  // with Live tool calls as live_user_text so the server's sensitive
+  // gate reads what he actually said, never the model's question.
+  String _liveLastUserText = '';
   Json? _liveConfirmation;
   bool _liveConfirming = false;
   DateTime? _liveSpeechEndedAt;
@@ -242,7 +246,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // to a plain localized unavailable/connection message.
   String _botIssue(Object error) {
     if (error is Failure && failures.containsKey(error.code)) {
-      return _botIssue(error);
+      // Localized known-code message. (This used to call itself here,
+      // recursing until stack overflow on ANY known error.)
+      return failures[error.code]![_ar ? 1 : 0];
     }
     if (error is TimeoutException) {
       return _s('الاتصال أخد وقت أطول من اللازم، جرّب تاني',
@@ -953,14 +959,139 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     }
   }
 
+  // Danger re-authentication: a second, deliberate step. He types
+  // «تأكيد» (or confirm) in a bottom sheet showing why the operation
+  // is dangerous; only then is the confirm sent, with the typed text.
+  // Ordinary operations never see this sheet.
+  Future<String?> _dangerReauth(Json? confirmation) async {
+    final reasons = confirmation?['danger_reasons'] is List
+        ? (confirmation!['danger_reasons'] as List)
+            .map((reason) => reason.toString())
+            .join(_ar ? '، ' : ', ')
+        : '';
+    final controller = TextEditingController();
+    try {
+      return await showModalBottomSheet<String>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            final scheme = Theme.of(sheetContext).colorScheme;
+            final typed = controller.text.trim();
+            final ok = typed == 'تأكيد' || typed.toLowerCase() == 'confirm';
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                  20,
+                  4,
+                  20,
+                  MediaQuery.viewInsetsOf(sheetContext).bottom + 20),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(children: [
+                      Icon(Icons.warning_amber_rounded,
+                          size: 20, color: scheme.error),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                            _s('عملية حساسة — تأكيد إضافي',
+                                'Sensitive operation — extra confirmation'),
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: scheme.error)),
+                      ),
+                    ]),
+                    if (reasons.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text(reasons,
+                          style:
+                              TextStyle(fontSize: 13, color: scheme.error)),
+                    ],
+                    const SizedBox(height: 10),
+                    Text(
+                        _s('اكتب «تأكيد» عشان أنفذ العملية دي.',
+                            'Type "confirm" to execute this operation.'),
+                        style: const TextStyle(fontSize: 14)),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: controller,
+                      autofocus: true,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          fontSize: 16, fontWeight: FontWeight.w600),
+                      decoration: InputDecoration(
+                        filled: false,
+                        hintText: _s('تأكيد', 'confirm'),
+                        border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                      ),
+                      onChanged: (_) => setSheetState(() {}),
+                      onSubmitted: (value) {
+                        final text = value.trim();
+                        if (text == 'تأكيد' ||
+                            text.toLowerCase() == 'confirm') {
+                          Navigator.pop(sheetContext, text);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: ok
+                              ? () => Navigator.pop(sheetContext, typed)
+                              : null,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: scheme.error,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            minimumSize: const Size(0, 50),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16)),
+                          ),
+                          child: Text(t(context, 'Confirm execution'),
+                              textAlign: TextAlign.center),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(sheetContext),
+                          style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 50)),
+                          child: Text(t(context, 'Cancel'),
+                              textAlign: TextAlign.center),
+                        ),
+                      ),
+                    ]),
+                  ]),
+            );
+          },
+        ),
+      );
+    } finally {
+      controller.dispose();
+    }
+  }
+
   Future<void> _confirm(_BotMessage message, bool confirm) async {
     final id = message.confirmation?['id']?.toString();
     if (id == null || _loading) return;
+    String? confirmText;
+    if (confirm && message.confirmation?['danger'] == true) {
+      confirmText = await _dangerReauth(message.confirmation);
+      if (confirmText == null || !mounted) return;
+    }
     setState(() => _loading = true);
     try {
       final data = await _call({
         'kind': confirm ? 'confirm' : 'cancel',
         'confirmation_id': id,
+        if (confirmText != null) 'danger_ack': true,
+        if (confirmText != null) 'confirm_text': confirmText,
         if (_conversationId != null) 'conversation_id': _conversationId,
       });
       if (!mounted) return;
@@ -1807,6 +1938,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       _liveResumeAttempts = 0;
       if (_livePendingUser.trim().isNotEmpty) {
         _liveTurns.add({'role': 'user', 'text': _livePendingUser.trim()});
+        _liveLastUserText = _livePendingUser.trim();
         _liveSpeechEndedAt = DateTime.now();
         _liveAwaitingFirstAudio = true;
       }
@@ -1841,10 +1973,28 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           : <String, dynamic>{};
       Map<String, dynamic> result;
       try {
+        // Sensitive asks need his actual words on the server. The
+        // transcription frame can land a beat after the tool call, so
+        // wait briefly for it only when the model question looks
+        // sensitive; ordinary tool calls never pay this delay.
+        final modelQuestion = args['question']?.toString() ?? '';
+        if (_livePendingUser.trim().isEmpty &&
+            RegExp(r'راتب|رواتب|مرتب|هوية|اقامة|إقامة|جواز|بنك|ايبان|ميلاد|رقم|تليفون|جوال|هاتف|ايميل|إيميل|بريد|عنوان|salary|phone|email|bank|iban|passport|birth|address',
+                    caseSensitive: false)
+                .hasMatch(modelQuestion)) {
+          for (var i = 0; i < 14 && _livePendingUser.trim().isEmpty; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            if (!_liveCurrent(gen)) break;
+          }
+        }
+        final userText = _livePendingUser.trim().isNotEmpty
+            ? _livePendingUser.trim()
+            : _liveLastUserText;
         final data = await _call({
           'kind': 'live_tool',
           'tool_name': name,
           'tool_args': args,
+          if (userText.isNotEmpty) 'live_user_text': userText,
           if (_conversationId != null) 'conversation_id': _conversationId,
         });
         result = data['tool_result'] is Map
@@ -1873,11 +2023,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   Future<void> _confirmLive(bool approve) async {
     final confirmation = _liveConfirmation;
     if (confirmation == null || _liveConfirming) return;
+    String? confirmText;
+    if (approve && confirmation['danger'] == true) {
+      confirmText = await _dangerReauth(confirmation);
+      if (confirmText == null || !mounted) return;
+    }
     setState(() => _liveConfirming = true);
     try {
       await _call({
         'kind': approve ? 'confirm' : 'cancel',
         'confirmation_id': confirmation['id'],
+        if (confirmText != null) 'danger_ack': true,
+        if (confirmText != null) 'confirm_text': confirmText,
         if (_conversationId != null) 'conversation_id': _conversationId,
       });
       if (mounted && identical(_liveConfirmation, confirmation)) {
@@ -2282,21 +2439,20 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _silenceTimer?.cancel();
     _dictationTimer?.cancel();
     final recordStopGen = ++_recordGen;
-    await _teardownLive(save: true, generation: gen);
-    await _channel
-        .invokeMethod('cancelRecording', {'generation': recordStopGen})
-        .catchError((_) => null);
-    await _channel.invokeMethod('stopAudio').catchError((_) => null);
-    if (!mounted) return;
-    // A new voice session may have started while teardown saved:
-    // never close it from this stale continuation.
-    if (_liveOwned) return;
-    setState(() {
-      _voiceMode = false;
-      _recording = false;
-      _dictating = false;
-      _speaking = false;
-    });
+    // Close the screen NOW, in this frame. Teardown used to be awaited
+    // first — socket close, native stop, and the live_transcript
+    // network save — so the page sat open for seconds after tapping
+    // close (the reported slowness). Saving continues in the
+    // background; _teardownLive already snapshots its turns and the
+    // generation token keeps a newer session safe from this stop.
+    if (mounted) {
+      setState(() {
+        _voiceMode = false;
+        _recording = false;
+        _dictating = false;
+        _speaking = false;
+      });
+    }
     _levelNotifier.value = 0;
     _heardNotifier.value = '';
     if (keyboard) {
@@ -2305,6 +2461,11 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         if (mounted && !_voiceMode) _inputFocus.requestFocus();
       });
     }
+    unawaited(_teardownLive(save: true, generation: gen));
+    unawaited(_channel
+        .invokeMethod('cancelRecording', {'generation': recordStopGen})
+        .catchError((_) => null));
+    unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
   }
 
   Widget _logo(double size) {
@@ -3560,6 +3721,15 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
                 color: scheme.error)),
+        if (confirmation['danger_reasons'] is List &&
+            (confirmation['danger_reasons'] as List).isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(
+              (confirmation['danger_reasons'] as List)
+                  .map((reason) => reason.toString())
+                  .join(_ar ? '، ' : ', '),
+              style: TextStyle(fontSize: 12.5, color: scheme.error)),
+        ],
       ],
       if (details.isNotEmpty) ...[
         const SizedBox(height: 12),
@@ -3587,7 +3757,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         if (raw is Map)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
               Expanded(
                   flex: 2,
                   child: Text(raw['label']?.toString() ?? '',
@@ -3604,12 +3779,36 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                           ? Icons.arrow_back_rounded
                           : Icons.arrow_forward_rounded,
                       size: 16)),
-              Expanded(
-                  flex: 3,
-                  child: Text(raw['after']?.toString() ?? '—',
-                      style: const TextStyle(
-                          fontSize: 13, fontWeight: FontWeight.w600))),
-            ]),
+                        Expanded(
+                            flex: 3,
+                            child: Text(raw['after']?.toString() ?? '—',
+                                style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600))),
+                      ]),
+                  // Bulk targets by name and count, never just
+                  // «N selected»: he must see exactly who is affected
+                  // before confirming (phase-1 audit).
+                  if (raw['names'] is List &&
+                      (raw['names'] as List).isNotEmpty &&
+                      !((raw['count'] ?? (raw['names'] as List).length) == 1 &&
+                          (raw['label'] == 'الهدف' ||
+                              raw['label'] == 'Target'))) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                        _s('الأهداف (${raw['count'] ?? (raw['names'] as List).length}):',
+                            'Targets (${raw['count'] ?? (raw['names'] as List).length}):'),
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: _mutedFor(context))),
+                    for (var i = 0;
+                        i < (raw['names'] as List).length;
+                        i++)
+                      Text('${i + 1}. ${(raw['names'] as List)[i]}',
+                          style: const TextStyle(fontSize: 13, height: 1.5)),
+                  ],
+                ]),
           ),
     ]);
   }
@@ -4106,9 +4305,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               onPressed: () => _closeVoice(keyboard: false),
               icon: const Icon(Icons.close_rounded),
               style: IconButton.styleFrom(
+                // A circle, not a rounded square (Mohamed, urgent).
+                fixedSize: const Size(44, 44),
                 minimumSize: const Size(44, 44),
+                padding: EdgeInsets.zero,
                 side: BorderSide(color: scheme.outlineVariant),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                shape: const CircleBorder(),
               ),
             ),
             Expanded(child: Text(t(context, 'Voice conversation'),

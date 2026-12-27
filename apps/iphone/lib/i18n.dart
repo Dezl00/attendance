@@ -524,6 +524,9 @@ const failures = <String, List<String>>{
   'beyond_bot_already_handled': ['This operation was already handled.', 'العملية دي اتعامل معاها قبل كده'],
   'beyond_bot_forbidden_operation': ['Beyond Bot cannot do that in this system.', 'بيوند بوت ما يقدرش يعمل العملية دي في النظام'],
   'beyond_bot_forbidden_field': ['Beyond Bot cannot handle that sensitive field.', 'بيوند بوت ما يقدرش يتعامل مع الحقل الحساس ده'],
+  'beyond_bot_forbidden': ['You do not have this Beyond Bot permission.', 'ما عندكش صلاحية بيوند بوت دي'],
+  'beyond_bot_reauth_required': ['This sensitive operation needs the extra confirmation. Review the card and confirm again.', 'العملية الحساسة دي محتاجة التأكيد الإضافي، راجع الكارت وأكد تاني'],
+  'beyond_bot_disabled': ['Beyond Bot is turned off right now.', 'بيوند بوت متوقف دلوقتي'],
   'quick_expired': ['Sign in with your password to enable quick sign-in again.', 'سجّل الدخول بكلمة المرور لتفعيل الدخول السريع مجددًا.'],
   'device_auth': [
     'Device verification did not finish. Use your password or check your screen lock settings.',
