@@ -4,7 +4,7 @@ import {assertOpen,planFor} from "./work-rules";
 import { vehicleApi } from "./vehicles";
 import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments";
 import { z } from "zod";
-import { digest, audit, one, Problem, requireThat, store, type DB } from "./db";
+import { digest, audit, likePattern, one, Problem, requireThat, store, type DB } from "./db";
 import { secret, admin, authenticate, changePassword, hasScope, login, loginSchema, passwordInput, protectTarget, requireScope, safeFields, employeeFields, SESSION_TTL_DAYS, sessionTtlSeconds, type Auth } from "./identity";
 import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
@@ -65,10 +65,41 @@ async function history(db: DB, a: Auth, url: URL) {
 }
 
 async function projects(db: DB, all: boolean) {
-  return (await db.query("SELECT * FROM projects WHERE deleted_at IS NULL "+(all?"":"AND active")+" ORDER BY name,id")).rows;
+  return (await db.query("SELECT * FROM projects WHERE deleted_at IS NULL "+(all?"":"AND active")+" ORDER BY name,id LIMIT 500")).rows;
 }
 
-async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Response> {
+export interface PreparedUploads { attachment?: string|null; contract?: string|null; files?: (string|null)[] }
+// Uploads are third-party calls, so they happen BEFORE the write
+// transaction opens. Asset ids are content-addressed, so an upload
+// whose write later rolls back is a harmless orphan and a retry
+// reuses the same asset instead of duplicating it.
+export async function prepareUploads(parts:string[],body:any,actor:Auth):Promise<PreparedUploads> {
+  const owner=actor.id;
+  const route=parts.join("/");
+  const up=async(data:unknown,mime:unknown,group:string)=>
+    typeof data==="string"&&data.length<=4_600_000&&typeof mime==="string"
+      &&["application/pdf","image/jpeg","image/png","image/webp"].includes(mime)
+      &&data.startsWith(`data:${mime};base64,`)
+      ? storeAttachment(data,mime,group,owner) : undefined;
+  // Coarse authorization first: an actor who cannot use the route
+  // must not be able to park orphan uploads in Cloudinary. The
+  // transaction still runs every exact check.
+  if(route==="leaves")return actor.role==="employee"?{attachment:await up(body?.attachment_data,body?.attachment_type,"leaves")}:{};
+  if(route==="complaints")return {attachment:await up(body?.attachment_data,body?.attachment_type,"complaints")};
+  if(route==="vehicles"||(parts[0]==="vehicles"&&parts[2]==="edit"))
+    return hasScope(actor,"vehicles")?{contract:await up(body?.contract?.data,body?.contract?.mime,"vehicles/contracts")}:{};
+  if(parts[0]==="vehicles"&&parts[2]==="events"&&Array.isArray(body?.files))
+    return {files:await Promise.all(body.files.slice(0,4).map((f:any)=>up(f?.data,f?.mime,"vehicles/"+String(body?.kind??"event"))))};
+  return {};
+}
+const hasUpload=(parts:string[],body:any)=>{
+  const route=parts.join("/");
+  return (route==="leaves"||route==="complaints")&&typeof body?.attachment_data==="string"
+    || (route==="vehicles"||(parts[0]==="vehicles"&&parts[2]==="edit"))&&typeof body?.contract?.data==="string"
+    || parts[0]==="vehicles"&&parts[2]==="events"&&Array.isArray(body?.files)&&body.files.length>0;
+};
+
+async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:PreparedUploads={}):Promise<Response> {
   const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH",del=req.method==="DELETE";
   const ok=(v:unknown={ok:true})=>json(v);
   if(route==="app/version" && get) {
@@ -96,7 +127,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     if(!mobile)sessionCookie(res,req,"ba-session",token,sessionTtlSeconds);return res;
   }
   requireThat(!a.change_required,403,"change_password");
-  if(section==="vehicles")return vehicleApi(db,a,req,parts,body);
+  if(section==="vehicles")return vehicleApi(db,a,req,parts,body,prepared);
   if(route==="session/overview" && get) {
     const historyUrl = new URL(req.url);
     historyUrl.search = "";
@@ -131,7 +162,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok(await contractOverview(db,{query:(url.searchParams.get("q")??"").slice(0,140),profession:(url.searchParams.get("profession")??"").slice(0,200),status,offset:(page-1)*80}));
   }
   if(route==="notifications/audience" && get){
-    requireScope(a,"notifications");return ok((await db.query("SELECT u.id,u.name,u.employee_no,u.phone,u.job_title,u.nationality,EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1) AS attended FROM users u WHERE u.role='employee' AND u.active AND u.deleted_at IS NULL ORDER BY u.name,u.id",[riyadhDay()])).rows);
+    requireScope(a,"notifications");return ok((await db.query("SELECT u.id,u.name,u.employee_no,u.phone,u.job_title,u.nationality,EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1) AS attended FROM users u WHERE u.role='employee' AND u.active AND u.deleted_at IS NULL ORDER BY u.name,u.id LIMIT 2000",[riyadhDay()])).rows);
   }
   if(route==="notifications/sent" && get){
     requireScope(a,"notifications");
@@ -169,7 +200,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const bytes=await attachmentBytes(file.attachment_data,file.attachment_type);
     return ok({...file,attachment_data:`data:${file.attachment_type};base64,${bytes.toString("base64")}`});
   }
-  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
+  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,prepared.attachment!==undefined?prepared.attachment:await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
   if(section==="leaves"&&action==="review"&&post){requireScope(a,"reviews");const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await assertOpen(db,leave.start_day,leave.end_day);
     if(v.approve){
       await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[leave.user_id]);
@@ -188,7 +219,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     requireThat((!v.attachment_data&&!v.attachment_name&&!v.attachment_type)||!!v.attachment_data&&!!v.attachment_name&&!!v.attachment_type,422,"invalid_fields");
     requireThat(!v.attachment_data||v.attachment_data.startsWith(`data:${v.attachment_type};base64,`),422,"invalid_fields");
     const row=await one(db,"INSERT INTO complaints(user_id,subject,message,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
-      [a.id,v.subject,v.message,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"complaints",a.id)]);
+      [a.id,v.subject,v.message,v.attachment_name??null,v.attachment_type??null,prepared.attachment!==undefined?prepared.attachment:await storeAttachment(v.attachment_data,v.attachment_type,"complaints",a.id)]);
     try{await sendAdminNotification(db,{destination:"complaints",title:"شكوى جديدة",body:v.subject});}catch(error){console.error("[complaint-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"complaint_requested",row.id,{subject:v.subject});return ok(row);
   }
@@ -294,7 +325,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
         AND (NOT $5::boolean OR account_ready=false) AND (NOT $7::boolean OR attendance_enabled)
-        ORDER BY name,id LIMIT 80 OFFSET $6`,["%"+search+"%",type,active,role,withoutLogin,listing(url),url.searchParams.get("tracked")==="true"])).rows);
+        ORDER BY name,id LIMIT 80 OFFSET $6`,[likePattern(search),type,active,role,withoutLogin,listing(url),url.searchParams.get("tracked")==="true"])).rows);
     }
     if(id && !action && del){
       const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id && (target.role==="employee"||a.role==="owner"),403,"forbidden");
@@ -396,8 +427,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="planning"&&get&&url.searchParams.get("view")==="filters"){
     requireScope(a,"planning");
     return ok({
-      sites:(await db.query("SELECT p.id,p.name FROM projects p WHERE EXISTS(SELECT 1 FROM site_rules WHERE project_id=p.id) ORDER BY p.name")).rows,
-      employees:(await db.query("SELECT id,name,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name")).rows
+      sites:(await db.query("SELECT p.id,p.name FROM projects p WHERE EXISTS(SELECT 1 FROM site_rules WHERE project_id=p.id) ORDER BY p.name LIMIT 500")).rows,
+      employees:(await db.query("SELECT id,name,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name LIMIT 2000")).rows
     });
   }
   if(route==="planning"&&(get||post))return ok(await planning(db,a,get?undefined:body));
@@ -494,12 +525,17 @@ export async function dispatch(req:Request,parts:string[]) {
     // pending migration has not created yet.
     await ensureNotificationSchema();
     if(req.method==="POST" && path==="beyond-bot"){
-      const auth=await (await store()).transaction(async db=>authenticate(db,req,true));
+      const auth=await authenticate(await store(),req,false);
       admin(auth);
       const execute=async(method:string,operationPath:string,query:Record<string,string>,operationBody:Record<string,unknown>,idempotencyKey?:string)=>{
         const url=new URL(`/api/v1/${operationPath}`,req.url);
         for(const [key,value] of Object.entries(query))url.searchParams.set(key,value);
         const synthetic=new Request(url,{method,headers:req.headers});
+        if(method==="GET"){
+          const pool=await store();
+          return data(pool,await authenticate(pool,synthetic,false),synthetic,operationPath.split("/"),operationBody);
+        }
+        const prepared=await prepareUploads(operationPath.split("/"),operationBody,auth);
         return (await store()).transaction(async db=>{
           const actor=await authenticate(db,synthetic,method!=="GET");
           // Bot write idempotency, applied for real: the claim row and
@@ -513,7 +549,7 @@ export async function dispatch(req:Request,parts:string[]) {
               "SELECT status,response FROM beyond_bot_op_idempotency WHERE actor=$1 AND key=$2",
               [actor.id,idempotencyKey]);
             if(prior)return json(prior.response,Number(prior.status)||200);
-            const response=await data(db,actor,synthetic,operationPath.split("/"),operationBody);
+            const response=await data(db,actor,synthetic,operationPath.split("/"),operationBody,prepared);
             const text=await response.clone().text();
             let parsed:unknown=null;
             try{parsed=text?JSON.parse(text):null;}catch{parsed=null;}
@@ -524,7 +560,7 @@ export async function dispatch(req:Request,parts:string[]) {
             }
             return new Response(text,{status:response.status,headers:response.headers});
           }
-          return data(db,actor,synthetic,operationPath.split("/"),operationBody);
+          return data(db,actor,synthetic,operationPath.split("/"),operationBody,prepared);
         });
       };
       return json(await beyondBot(auth,body,execute));
@@ -552,7 +588,21 @@ export async function dispatch(req:Request,parts:string[]) {
     }
     for(let attempt=0;;attempt++){
       try{
-        const response=await (await store()).transaction(async db=>data(db,await authenticate(db,req,!read),req,parts,body));
+        const pool=await store();
+        // Reads never open a transaction or take the user row lock:
+        // a slow report or attachment download cannot starve the
+        // pool or block the same user's writes. The announcement
+        // route also runs on the pool; it opens its own short insert
+        // transaction and delivers FCM after it commits.
+        let response:Response;
+        if(read||path==="notifications/send"){
+          response=await data(pool,await authenticate(pool,req,false),req,parts,body);
+        }else{
+          // Cloudinary upload first, transaction second.
+          const prepared=hasUpload(parts,body)
+            ? await prepareUploads(parts,body,await authenticate(pool,req,false)) : {};
+          response=await pool.transaction(async db=>data(db,await authenticate(db,req,true),req,parts,body,prepared));
+        }
         if(response.ok&&path!=="auth/logout"&&!req.headers.has("authorization")){
           const token=req.headers.get("cookie")?.split(";").map(value=>value.trim()).find(value=>value.startsWith("ba-session="))?.slice("ba-session=".length);
           const installation=req.headers.get("cookie")?.split(";").map(value=>value.trim()).find(value=>value.startsWith("ba-device="))?.slice("ba-device=".length);

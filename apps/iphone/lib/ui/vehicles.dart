@@ -186,6 +186,12 @@ class _VehiclesState extends State<Vehicles> {
   }
 
   void reload() => setState(() => list = load());
+  @override
+  void dispose() {
+    searchTimer?.cancel();
+    searchController.dispose();
+    super.dispose();
+  }
   final Set<String> expandedCards = {};
   @override
   Widget build(BuildContext context) {
@@ -751,6 +757,11 @@ class _VehicleFormState extends State<VehicleForm> {
     assigneeLabel = widget.car?['assignee_name'] ?? assigneeLabel;
   }
 
+  @override
+  void dispose() {
+    for (final controller in _dateControllers.values) controller.dispose();
+    super.dispose();
+  }
   Widget field(
     String key,
     String title, {

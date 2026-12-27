@@ -8,20 +8,39 @@ class LocalStore {
   static Future<LocalStore> open({DatabaseFactory? factory, String? path}) async {
     final engine = factory ?? databaseFactory;
     final file = path ?? '${await engine.getDatabasesPath()}/beyond_attendance.db';
-    final db = await engine.openDatabase(file, options: OpenDatabaseOptions(version: 1, onCreate: (db, _) async {
-      await db.execute('CREATE TABLE cache (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(owner,key))');
+    final db = await engine.openDatabase(file, options: OpenDatabaseOptions(version: 2, onCreate: (db, _) async {
+      await db.execute('CREATE TABLE cache (owner TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, saved_at INTEGER, PRIMARY KEY(owner,key))');
       await db.execute('CREATE TABLE queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, owner TEXT NOT NULL, payload TEXT, status TEXT NOT NULL, result TEXT)');
       await db.execute('CREATE INDEX owner_queue ON queue(owner,status,seq)');
+    }, onUpgrade: (db, from, _) async {
+      if (from < 2) {
+        await db.execute('ALTER TABLE cache ADD COLUMN saved_at INTEGER');
+        await db.update('cache', {'saved_at': DateTime.now().millisecondsSinceEpoch});
+      }
     }));
     return LocalStore(db);
   }
 
+  // Disk cache bounds: 7-day TTL and at most 200 responses per owner.
+  static const _ttlMs = 7 * 24 * 60 * 60 * 1000;
+  static const _maxRowsPerOwner = 200;
   Future<void> save(String owner, String key, dynamic value) async {
-    await db.insert('cache', {'owner':owner,'key':key,'value':jsonEncode(value)}, conflictAlgorithm: ConflictAlgorithm.replace);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await db.insert('cache', {'owner':owner,'key':key,'value':jsonEncode(value),'saved_at':now}, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.delete('cache', where:'owner=? AND saved_at<?', whereArgs:[owner, now - _ttlMs]);
+    await db.rawDelete('DELETE FROM cache WHERE owner=? AND key NOT IN '
+        '(SELECT key FROM cache WHERE owner=? ORDER BY saved_at DESC LIMIT ?)',
+        [owner, owner, _maxRowsPerOwner]);
   }
   Future<dynamic> read(String owner, String key) async {
     final rows = await db.query('cache', where:'owner=? AND key=?', whereArgs:[owner,key], limit:1);
-    return rows.isEmpty ? null : jsonDecode(rows.first['value'] as String);
+    if (rows.isEmpty) return null;
+    final savedAt = rows.first['saved_at'] as int?;
+    if (savedAt != null && DateTime.now().millisecondsSinceEpoch - savedAt > _ttlMs) {
+      await db.delete('cache', where:'owner=? AND key=?', whereArgs:[owner,key]);
+      return null;
+    }
+    return jsonDecode(rows.first['value'] as String);
   }
   Future<void> enqueue(String owner, Json event) async {
     await db.insert('queue', {'id':event['id'], 'owner':owner, 'payload':jsonEncode(event),'status':'pending'});

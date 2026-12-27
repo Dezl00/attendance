@@ -632,6 +632,7 @@ Future<void> openNotification(
                   if (row['image_url'] != null)
                     Image.network(
                       row['image_url'],
+                      cacheWidth: 1200,
                       errorBuilder: (_, __, ___) => const SizedBox.shrink(),
                     ),
                 ],
@@ -965,35 +966,41 @@ class _NotificationListState extends State<NotificationList> {
           ),
         ],
       ),
-      body: Pane(
+      body: Pane.builder(
         emptyTitle: session.inbox.page > 0 && session.inbox.rows.isEmpty
             ? t(context, 'No notifications')
             : null,
         onRefresh: () => session.inbox.load(force: true),
-        children: [
-          if (session.inbox.error != null)
-            Hint(session.inbox.error!, retry: session.inbox.load),
-          for (final row in session.inbox.rows)
-            _NoticeTile(
-              row,
-              open: () => openNotification(context, session, row),
-              remove: () async {
-                try {
-                  await session.inbox.change(
-                    id: row['id'] as String,
-                    delete: true,
-                  );
-                } catch (e) {
-                  if (context.mounted) notify(context, issue(context, e));
-                }
-              },
-            ),
-          if (session.inbox.hasMore)
-            TextButton(
+        itemCount: (session.inbox.error != null ? 1 : 0) +
+            session.inbox.rows.length +
+            (session.inbox.hasMore ? 1 : 0),
+        itemBuilder: (context, index) {
+          if (session.inbox.error != null) {
+            if (index == 0) return Hint(session.inbox.error!, retry: session.inbox.load);
+            index--;
+          }
+          if (index >= session.inbox.rows.length) {
+            return TextButton(
               onPressed: () => session.inbox.load(more: true),
               child: Text(t(context, 'Load more')),
-            ),
-        ],
+            );
+          }
+          final row = session.inbox.rows[index];
+          return _NoticeTile(
+            row,
+            open: () => openNotification(context, session, row),
+            remove: () async {
+              try {
+                await session.inbox.change(
+                  id: row['id'] as String,
+                  delete: true,
+                );
+              } catch (e) {
+                if (context.mounted) notify(context, issue(context, e));
+              }
+            },
+          );
+        },
       ),
     ),
   );

@@ -12,7 +12,20 @@ import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
 import 'common.dart';
 
+// Bounded attachment cache: at most 8 files / 32 MB, scoped to the
+// signed-in account and cleared when the account changes, so one
+// user's documents never surface in another user's session.
 final _attachmentCache = <String, Uint8List>{};
+String? _attachmentOwner;
+void _cacheAttachment(String key, Uint8List bytes) {
+  _attachmentCache.remove(key);
+  _attachmentCache[key] = bytes;
+  var total = _attachmentCache.values.fold<int>(0, (sum, b) => sum + b.length);
+  while (_attachmentCache.length > 8 || total > 32 * 1024 * 1024) {
+    final oldest = _attachmentCache.keys.first;
+    total -= _attachmentCache.remove(oldest)!.length;
+  }
+}
 
 Future<void> openAppAttachment(
   BuildContext context,
@@ -22,7 +35,10 @@ Future<void> openAppAttachment(
   bool save = false,
 }) async {
   try {
-    final cached = _attachmentCache[path];
+    if (_attachmentOwner != api.cacheOwner) { _attachmentCache.clear(); _attachmentOwner = api.cacheOwner; }
+    final cacheKey = '${api.cacheOwner}:$path';
+    final cached = _attachmentCache.remove(cacheKey);
+    if (cached != null) _attachmentCache[cacheKey] = cached;
     if (cached != null) {
       if (save) {
         await FilePicker.saveFile(fileName: name, bytes: cached);
@@ -56,7 +72,7 @@ Future<void> openAppAttachment(
       final data = result['data'] as String;
       bytes = base64Decode(data.substring(data.indexOf(',') + 1));
     }
-    _attachmentCache[path] = bytes;
+    _cacheAttachment(cacheKey, bytes);
     if (!context.mounted) return;
     if (save) {
       await FilePicker.saveFile(fileName: name, bytes: bytes);

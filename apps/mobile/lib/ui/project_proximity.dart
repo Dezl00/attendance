@@ -16,7 +16,7 @@ class _ProximityState extends State<ProjectProximity> {
   Position? fix;
   Json? nearest(Position? position) {
     if(position==null)return null;
-    final sites=widget.session.projects.where((p)=>p['active']!=false).where((p)=>Geolocator.distanceBetween(position.latitude,position.longitude,(p['latitude'] as num).toDouble(),(p['longitude'] as num).toDouble())<=(p['radius'] as num)).toList()
+    final sites=widget.session.projects.where((p)=>p['active']!=false && p['latitude'] is num && p['longitude'] is num && p['radius'] is num).where((p)=>Geolocator.distanceBetween(position.latitude,position.longitude,(p['latitude'] as num).toDouble(),(p['longitude'] as num).toDouble())<=(p['radius'] as num)).toList()
       ..sort((a,b)=>Geolocator.distanceBetween(position.latitude,position.longitude,(a['latitude'] as num).toDouble(),(a['longitude'] as num).toDouble()).compareTo(Geolocator.distanceBetween(position.latitude,position.longitude,(b['latitude'] as num).toDouble(),(b['longitude'] as num).toDouble())));
     return sites.firstOrNull;
   }
@@ -279,7 +279,7 @@ class _ZoneMapState extends State<ZoneMap>{
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
             left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
-            child:Image.network('https://tile.openstreetmap.org/$zoom/${x%count}/$y.png',fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
+            child:Image.network('https://tile.openstreetmap.org/$zoom/${x%count}/$y.png',cacheWidth:256,fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
               headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
               errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           ),

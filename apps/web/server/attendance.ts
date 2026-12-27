@@ -1,7 +1,7 @@
 import { assertOpen,hours,lateness,planFor } from "./work-rules";
 export {hours,lateness};
 import { z } from "zod";
-import { audit, digest, one, requireThat, type DB } from "./db";
+import { audit, digest, one, requireThat, store, type DB } from "./db";
 import { requireScope, type Auth } from "./identity";
 import { riyadhDay } from "../lib/schedule";
 import { placeName } from "./geocode";
@@ -82,10 +82,19 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   }
   if(!reason) reason=await recordProblem(db,a.id,e.kind,at,nearest?.id??null,p);
   const status=reason?"rejected":"approved";
-  const place=nearest?null:await placeName(e.latitude,e.longitude);
   await db.query(`INSERT INTO events(id,user_id,device_id,session_id,kind,offline,client_at,received_at,latitude,longitude,accuracy,project_id,distance,policy_id,status,reason,evidence_hash,place_name)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
-    [e.id,a.id,a.device,a.session,e.kind,e.offline,e.client_at,now,e.latitude,e.longitude,e.accuracy,nearest?.id ?? null,nearest?.meters ?? null,p.id,status,reason,hash,place]);
+    [e.id,a.id,a.device,a.session,e.kind,e.offline,e.client_at,now,e.latitude,e.longitude,e.accuracy,nearest?.id ?? null,nearest?.meters ?? null,p.id,status,reason,hash,null]);
+  if(!nearest){
+    // Reverse geocoding is a third-party call: it runs after commit
+    // and only fills the display name, so it never holds the
+    // transaction or delays the punch result.
+    const fillPlace=async()=>{
+      const name=await placeName(e.latitude,e.longitude).catch(()=>null);
+      if(name)await (await store()).query("UPDATE events SET place_name=$2 WHERE id=$1 AND place_name IS NULL",[e.id,name]);
+    };
+    if(db.defer)db.defer(fillPlace);else await fillPlace();
+  }
   if(status==="approved") await applyEvent(db,a.id,e.id,e.kind,at,nearest?.id??null,p);
   await audit(db,a.id,"attendance_"+status,e.id,{reason});
   return {id:e.id,status,reason,project_id:nearest?.id ?? null,distance:nearest?.meters ?? null};

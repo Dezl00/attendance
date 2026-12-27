@@ -1,6 +1,6 @@
 import { createSign } from "node:crypto";
 import { z } from "zod";
-import { audit, migrate, one, Problem, type DB } from "./db";
+import { audit, migrate, one, Problem, store, type DB } from "./db";
 import { contractDate, contractDayDifference, contractExpiryWindow } from "./contracts";
 import { riyadhDay } from "../lib/schedule";
 
@@ -53,7 +53,7 @@ async function send(target:PushTarget,message:PushMessage) {
   if(/UNREGISTERED|registration-token-not-registered|InvalidRegistration/i.test(detail))return false;
   throw new Error("Firebase send failed: "+response.status);
 }
-async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
+async function sendToTargets(targets:PushTarget[],message:PushMessage) {
   const people=new Set<string>();
   let sent=0,removed=0,failed=0;
   for(let i=0;i<targets.length;i+=10){
@@ -61,7 +61,7 @@ async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
     for(let j=0;j<results.length;j++){
       const result=results[j];
       if(result.status==="fulfilled"&&result.value){sent++;const id=targets[i+j].recipient;if(id)people.add(id);}
-      else if(result.status==="fulfilled"){removed++;await db.query("DELETE FROM push_tokens WHERE token=$1",[targets[i+j].token]);}
+      else if(result.status==="fulfilled"){removed++;await (await store()).query("DELETE FROM push_tokens WHERE token=$1",[targets[i+j].token]);}
       else {failed++;console.error("[push-send]",result.reason instanceof Error?result.reason.message:"send_failed");}
     }
   }
@@ -70,7 +70,13 @@ async function sendToTargets(db:DB,targets:PushTarget[],message:PushMessage) {
 export async function sendUserNotification(db:DB,userId:string,input:PushMessage) {
   const row=(await db.query("INSERT INTO notifications(title,body,image_url,created_by,recipient_id,destination) VALUES($1,$2,$3,NULL,$4,$5) RETURNING id",[input.title,input.body,input.imageUrl||null,userId,input.destination??null])).rows[0];
   const targets=(await db.query("SELECT token,platform FROM push_tokens WHERE user_id=$1",[userId])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"]}));
-  if(targets.length)await sendToTargets(db,targets,{...input,recipient:userId,notificationId:String(row.id)});
+  if(targets.length){
+    // The inbox row commits (or rolls back) with the caller's write;
+    // the FCM call itself runs only after commit, never while a
+    // pooled connection and row locks are held.
+    const deliver=async()=>{await sendToTargets(targets,{...input,recipient:userId,notificationId:String(row.id)});};
+    if(db.defer)db.defer(deliver);else await deliver();
+  }
   return row.id;
 }
 export async function sendAdminNotification(db:DB,input:PushMessage) {
@@ -119,20 +125,36 @@ export async function removePushToken(db:DB,userId:string,token:string) {
 }
 export async function sendAnnouncement(db:DB,actor:string,input:PushMessage,recipientIds?:string[],audience:"all"|"selected"=recipientIds?"selected":"all") {
   serviceAccount();
-  const recipients=(await db.query("SELECT id FROM users WHERE active AND ($1::uuid[] IS NULL OR id=ANY($1::uuid[]))",[recipientIds??null])).rows;
-  if(!recipients.length)throw new Problem(422,"no_recipients");
-  const targets=(await db.query("SELECT pt.user_id,pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"],recipient:String(r.user_id)}));
-  const campaign=await one(db,`INSERT INTO notification_announcements(created_by,title,body,image_url,audience,recipient_count,device_count)
-    VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[actor,input.title,input.body,input.imageUrl||null,audience,recipients.length,targets.length]);
-  const inserted=await db.query(`INSERT INTO notifications(title,body,image_url,created_by,recipient_id,campaign_id)
-    SELECT $1,$2,$3,$4,recipient,$6 FROM unnest($5::uuid[]) AS r(recipient)
-    RETURNING id,recipient_id`,[input.title,input.body,input.imageUrl||null,actor,recipients.map(r=>r.id),campaign.id]);
-  const entries=new Map(inserted.rows.map(row=>[String(row.recipient_id),String(row.id)]));
-  const campaignTargets=targets.map(target=>({...target,notificationId:entries.get(String(target.recipient))}));
-  const result=await sendToTargets(db,campaignTargets,input);
-  await db.query("UPDATE notification_announcements SET sent_devices=$2,failed_devices=$3,removed_devices=$4,accepted_people=$5 WHERE id=$1",[campaign.id,result.sent,result.failed,result.removed,result.people]);
-  await audit(db,actor,"notification_sent",campaign.id,{...result,recipient_count:recipients.length,device_count:targets.length,audience});
-  return {id:campaign.id,recipients:result.sent,failed:result.failed,removed:result.removed,recipientCount:recipients.length,deviceCount:targets.length};
+  const prepare=async(tx:DB)=>{
+    const recipients=(await tx.query("SELECT id FROM users WHERE active AND ($1::uuid[] IS NULL OR id=ANY($1::uuid[]))",[recipientIds??null])).rows;
+    if(!recipients.length)throw new Problem(422,"no_recipients");
+    const targets=(await tx.query("SELECT pt.user_id,pt.token,pt.platform FROM push_tokens pt JOIN users u ON u.id=pt.user_id WHERE u.active AND ($1::uuid[] IS NULL OR u.id=ANY($1::uuid[])) ORDER BY pt.user_id",[recipientIds??null])).rows.map(r=>({token:String(r.token),platform:r.platform as PushTarget["platform"],recipient:String(r.user_id)}));
+    const campaign=await one(tx,`INSERT INTO notification_announcements(created_by,title,body,image_url,audience,recipient_count,device_count)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,[actor,input.title,input.body,input.imageUrl||null,audience,recipients.length,targets.length]);
+    const inserted=await tx.query(`INSERT INTO notifications(title,body,image_url,created_by,recipient_id,campaign_id)
+      SELECT $1,$2,$3,$4,recipient,$6 FROM unnest($5::uuid[]) AS r(recipient)
+      RETURNING id,recipient_id`,[input.title,input.body,input.imageUrl||null,actor,recipients.map(r=>r.id),campaign.id]);
+    const entries=new Map(inserted.rows.map(row=>[String(row.recipient_id),String(row.id)]));
+    return {campaign,recipients,targets:targets.map(target=>({...target,notificationId:entries.get(String(target.recipient))}))};
+  };
+  const deliver=async(prepared:Awaited<ReturnType<typeof prepare>>)=>{
+    const pool=await store();
+    const result=await sendToTargets(prepared.targets,input);
+    await pool.query("UPDATE notification_announcements SET sent_devices=$2,failed_devices=$3,removed_devices=$4,accepted_people=$5 WHERE id=$1",[prepared.campaign.id,result.sent,result.failed,result.removed,result.people]);
+    await audit(pool,actor,"notification_sent",prepared.campaign.id,{...result,recipient_count:prepared.recipients.length,device_count:prepared.targets.length,audience});
+    return {id:prepared.campaign.id,recipients:result.sent,failed:result.failed,removed:result.removed,recipientCount:prepared.recipients.length,deviceCount:prepared.targets.length};
+  };
+  if(db.defer){
+    // Inside a caller's transaction (Beyond Bot idempotency): rows
+    // commit with the write, FCM delivery and stats run after commit.
+    const prepared=await prepare(db);
+    db.defer(async()=>{await deliver(prepared);});
+    return {id:prepared.campaign.id,queued:true,recipients:prepared.recipients.length,failed:0,removed:0,recipientCount:prepared.recipients.length,deviceCount:prepared.targets.length};
+  }
+  // Direct route: short insert transaction, then FCM with no
+  // connection or lock held, then the stats update.
+  const prepared=await (await store()).transaction(prepare);
+  return deliver(prepared);
 }
 export async function sendAttendanceReminders(db:DB,kind:"in"|"out",now=new Date()) {
   const riyadh=new Date(now.getTime()+3*60*60*1000),day=riyadh.toISOString().slice(0,10);

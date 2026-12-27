@@ -42,6 +42,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void>? _syncTask;
   Future<void>? _refreshTask;
   bool _capturing = false;
+  bool _foreground = true;
 
   String? get owner => user?['id'] as String?;
   bool get admin => user != null && user!['role'] != 'employee';
@@ -144,7 +145,12 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       final initialLinks=await Connectivity().checkConnectivity();
       api.hasNetworkLink=initialLinks.any((link)=>link!=ConnectivityResult.none);
       if(!_hasLink)online=false;
-      _retry = Timer.periodic(const Duration(seconds:45), (_) => unawaited(resume()));
+      api.onStaleChanged = notifyListeners;
+      // Poll every 2 minutes and only in the foreground; returning
+      // to the app or regaining connectivity refreshes immediately.
+      _retry = Timer.periodic(const Duration(minutes:2), (_) {
+        if (_foreground) unawaited(resume());
+      });
     } catch (e) { error = e; }
     ready = true;
     notifyListeners();
@@ -190,7 +196,12 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     await _acceptLogin(data,offerQuickLogin);
   }
   Future<void> _acceptLogin(Json data,bool offerQuickLogin) async {
+    final previousOwner=owner;
     api.token=data['token'];api.installation=data['installation'];user=data['user'];
+    if(previousOwner!=null && previousOwner!=owner){
+      api.clearResponseCache();
+      await local.clearCache(previousOwner);
+    }
     _applyPreferences();
     await _persist();
     await _loadLocal();
@@ -305,7 +316,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       await Future.wait([local.save(id,'today',today),local.save(id,'projects',projects),local.save(id,'history',history),_persist()]);
       online = _hasLink; error = null; revision++;
       if(online && owner==id){
-        unawaited(inbox.load(force:true));
+        unawaited(inbox.load());
         _warming ??= _warmServices(id).whenComplete(()=>_warming=null);
       }
     } catch (e) { if(owner!=id)return; error = e; if (e is Failure && e.code == 'offline') online = false; }
@@ -314,7 +325,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _warmServices(String account) async {
     Future<void> pages(String path) async {
       try {
-        for(var page=1;owner==account && online && _hasLink;page++){
+        for(var page=1;page<=5 && owner==account && online && _hasLink;page++){
           final query={if(admin && path!='attendance/history')'all':'1','page':'$page'};
           final cached=api.cached(path,query:query);
           final data=cached!=null && api.isFresh(path,query:query,age:const Duration(minutes:5))
@@ -331,7 +342,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     if(owner!=account || !_hasLink || !online)return;
     final filters=_monthlyReport;
     try{
-      for(int page=1;owner==account && _hasLink && online;page++){
+      for(int page=1;page<=3 && owner==account && _hasLink && online;page++){
         final query={...filters,'page':'$page'};
         final report=api.isFresh('reports',query:query,age:const Duration(minutes:10))
             ? api.cached('reports',query:query) : await api.refresh('reports',query:query);
@@ -396,7 +407,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     final id = owner!;
     final position = await locate();
     if (owner != id) throw const Failure('login_required');
-    if(project!=null && Geolocator.distanceBetween(position.latitude,position.longitude,(project['latitude'] as num).toDouble(),(project['longitude'] as num).toDouble())>(project['radius'] as num))throw const Failure('outside_project');
+    final projectLat=project?['latitude'] as num?,projectLng=project?['longitude'] as num?,projectRadius=project?['radius'] as num?;
+    if(projectLat!=null && projectLng!=null && projectRadius!=null && Geolocator.distanceBetween(position.latitude,position.longitude,projectLat.toDouble(),projectLng.toDouble())>projectRadius)throw const Failure('outside_project');
     final backlog = (await local.pending(id)).isNotEmpty;
     final offline = !online || backlog;
     if (offline) {
@@ -404,7 +416,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       final mobileAttendance=user?['mobile_attendance']==true;
       if (limit == null || (projects.isEmpty&&!mobileAttendance)) throw const Failure('missing_field_cache');
       if (position.accuracy <= 0 || position.accuracy > limit) throw const Failure('poor_accuracy');
-      if (!mobileAttendance && !projects.any((p) => p['active'] != false && Geolocator.distanceBetween(position.latitude, position.longitude,
+      if (!mobileAttendance && !projects.any((p) => p['active'] != false && p['latitude'] is num && p['longitude'] is num && p['radius'] is num && Geolocator.distanceBetween(position.latitude, position.longitude,
           (p['latitude'] as num).toDouble(), (p['longitude'] as num).toDouble()) <= (p['radius'] as num))) {
         throw const Failure('outside_project');
       }
@@ -434,7 +446,10 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) { if (state == AppLifecycleState.resumed) unawaited(resume()); }
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) unawaited(resume());
+  }
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this); _retry?.cancel(); _connection?.cancel();

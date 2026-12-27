@@ -94,6 +94,7 @@ class _AnnouncementCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             child: Image.network(
               row['image_url'],
+              cacheWidth: 1200,
               height: 140,
               width: double.infinity,
               fit: BoxFit.cover,

@@ -84,4 +84,27 @@ void main(){
     expect(next['value'],greaterThan(first['value'] as int));
     api.transport.close(force:true);
   });
+
+  test('phase3: memory cache is bounded and disk data is flagged stale',()async{
+    final api=CachedApi()..cacheOwner='alice';
+    for(var i=0;i<130;i++)await api.json('items/$i');
+    expect(api.cached('items/0'),isNull);
+    expect(api.cached('items/129'),isNotNull);
+    api.transport.close(force:true);
+
+    final disk=<String,dynamic>{};
+    final restored=CachedApi()..cacheOwner='alice';
+    restored.readCache=(owner,key)async=>disk['$owner:$key'];
+    restored.writeCache=(owner,key,value)async{disk['$owner:$key']=value;};
+    await restored.json('salaries');
+    restored.clearResponseCache();
+    restored.offline=true;
+    expect((await restored.json('salaries'))['owner'],'alice');
+    expect(restored.staleSince,isNotNull);
+    await Future<void>.delayed(const Duration(milliseconds:50));
+    restored.offline=false;
+    await restored.refresh('salaries');
+    expect(restored.staleSince,isNull);
+    restored.transport.close(force:true);
+  });
 }

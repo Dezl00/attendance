@@ -15,9 +15,9 @@ const change=z.discriminatedUnion("action",[
 export async function planning(db:DB,a:Auth,body?:unknown){
   requireScope(a,"planning");
   if(body===undefined)return {
-    holidays:(await db.query("SELECT h.id,h.starts::text,h.ends::text,h.title,p.name project FROM work_holidays h LEFT JOIN projects p ON p.id=h.project_id ORDER BY starts DESC")).rows,
-    sites:(await db.query("SELECT p.id,p.name,s.days_off,s.break_rules FROM projects p JOIN LATERAL (SELECT * FROM site_rules WHERE project_id=p.id ORDER BY since DESC LIMIT 1) s ON true ORDER BY p.name")).rows,
-    employees:(await db.query("SELECT id,name,hired_on::text,left_on::text,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name")).rows
+    holidays:(await db.query("SELECT h.id,h.starts::text,h.ends::text,h.title,p.name project FROM work_holidays h LEFT JOIN projects p ON p.id=h.project_id ORDER BY starts DESC LIMIT 200")).rows,
+    sites:(await db.query("SELECT p.id,p.name,s.days_off,s.break_rules FROM projects p JOIN LATERAL (SELECT * FROM site_rules WHERE project_id=p.id ORDER BY since DESC LIMIT 1) s ON true ORDER BY p.name LIMIT 500")).rows,
+    employees:(await db.query("SELECT id,name,hired_on::text,left_on::text,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name LIMIT 2000")).rows
   };
   const v=change.parse(body);
   if("starts" in v){
@@ -49,7 +49,7 @@ export async function planning(db:DB,a:Auth,body?:unknown){
 
 export async function savedReports(db:DB,a:Auth,body?:unknown){
   requireScope(a,"reports");
-  if(body===undefined)return (await db.query("SELECT id,name,parameters FROM saved_reports WHERE actor=$1 ORDER BY name",[a.id])).rows;
+  if(body===undefined)return (await db.query("SELECT id,name,parameters FROM saved_reports WHERE actor=$1 ORDER BY name LIMIT 200",[a.id])).rows;
   const v=z.union([z.object({remove:id}),z.object({name:z.string().trim().min(1).max(80),parameters:z.record(z.string().max(40),z.string().max(4000))})]).parse(body);
   if("remove" in v)await db.query("DELETE FROM saved_reports WHERE actor=$1 AND id=$2",[a.id,v.remove]);
   else await db.query("INSERT INTO saved_reports(actor,name,parameters) VALUES($1,$2,$3) ON CONFLICT(actor,name) DO UPDATE SET parameters=excluded.parameters",[a.id,v.name,JSON.stringify(v.parameters)]);

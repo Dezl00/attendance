@@ -20,6 +20,10 @@ import 'ui/leave_notifications.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Bound the decoded-image cache (map tiles, announcement images)
+  // instead of Flutter's 100 MB default.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 200;
   runApp(const Startup());
 }
 
@@ -243,7 +247,7 @@ class AttendanceApp extends StatelessWidget {
             children: [
               child!,
               _ForceUpdateGate(session: session),
-              if (!session.online)
+              if (!session.online || session.api.staleSince != null)
                 Positioned(
                   top: 8,
                   left: 16,
@@ -262,14 +266,14 @@ class AttendanceApp extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(
-                                  Icons.wifi_off_rounded,
+                                Icon(
+                                  session.online ? Icons.history_rounded : Icons.wifi_off_rounded,
                                   size: 17,
                                   color: Color(0xffad3030),
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  t(context, 'Offline'),
+                                  t(context, session.online ? 'Showing saved data' : 'Offline'),
                                   style: const TextStyle(
                                     color: Color(0xffad3030),
                                     fontSize: 12,
@@ -509,14 +513,15 @@ class _AppShellState extends State<AppShell> {
             Icons.description_outlined,
             Icons.person_outline,
           ];
+    final isShellRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final pages = <Widget>[
       if (s.admin) ...[
-        Home(session: s),
+        Home(session: s, active: selected == 0 && isShellRouteCurrent),
         Admin(session: s),
         Directory(session: s),
         AdminMore(session: s),
       ],
-      if (!s.admin) Home(session: s),
+      if (!s.admin) Home(session: s, active: selected == 0 && isShellRouteCurrent),
       if (!s.admin) History(session: s),
       if (!s.admin) Reports(session: s),
       Account(session: s),

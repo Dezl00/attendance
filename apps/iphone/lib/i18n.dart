@@ -155,6 +155,7 @@ const arabic = <String, String>{
   'Net minutes': 'صافي الدقائق',
   'Refresh': 'تحديث',
   'Retry': 'إعادة المحاولة',
+  'Showing saved data': 'تظهر بيانات محفوظة',
   'Offline': 'دون اتصال',
   'Queue and synchronization': 'قائمة الانتظار والمزامنة',
   'Waiting for synchronization': 'بانتظار المزامنة',

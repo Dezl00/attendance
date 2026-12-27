@@ -35,10 +35,41 @@ class Api {
   final _pending=<String,Future<dynamic>>{};
   final _dirty=<String>{};
   int _cacheGeneration=0;
+  // Bounded cache: at most 120 responses in memory (least recently
+  // used evicted first), nothing older than 7 days is ever served,
+  // and data older than 15 minutes is flagged so the UI can say it
+  // is showing saved data instead of presenting it as live.
+  static const _maxCacheEntries=120;
+  static const _maxCacheAge=Duration(days:7);
+  static const _staleNoticeAge=Duration(minutes:15);
+  DateTime? staleSince;
+  String? _staleKey;
+  VoidCallback? onStaleChanged;
+  void _setStale(DateTime? value,[String? key]){
+    if(value==null&&key!=null&&_staleKey!=key)return;
+    if(staleSince==value&&_staleKey==key)return;
+    staleSince=value;
+    _staleKey=value==null?null:key;
+    onStaleChanged?.call();
+  }
+  void _storeMemory(String key,dynamic value){
+    _memory.remove(key);
+    _memory[key]=value;
+    while(_memory.length>_maxCacheEntries){
+      final oldest=_memory.keys.first;
+      _memory.remove(oldest); _cachedAt.remove(oldest); _dirty.remove(oldest);
+    }
+  }
+  dynamic _touchMemory(String key){
+    final value=_memory.remove(key);
+    if(value!=null)_memory[key]=value;
+    return value;
+  }
 
   void clearResponseCache(){
     _cacheGeneration++;
     _memory.clear(); _cachedAt.clear(); _pending.clear(); _dirty.clear();
+    _setStale(null);
   }
 
   void _invalidate(String owner,String path) {
@@ -72,13 +103,18 @@ class Api {
     final generation=_cacheGeneration;
     try{
       final saved=await readCache?.call(owner,key);
-      if(saved!=null&&cacheOwner==owner&&generation==_cacheGeneration)_memory.putIfAbsent(memoryKey,()=>saved);
+      if(saved!=null&&cacheOwner==owner&&generation==_cacheGeneration&&!_memory.containsKey(memoryKey)){
+        _storeMemory(memoryKey,saved);
+        // Restored from disk: age unknown, treat as stale until the
+        // background refresh replaces it.
+        _cachedAt.putIfAbsent(memoryKey,()=>DateTime.now().subtract(_staleNoticeAge));
+      }
     }catch(_){}
   }
 
   dynamic cached(String path,{Map<String,String>? query}){
     final owner=cacheOwner;
-    return owner==null?null:_memory['$owner:response:${endpoint(path,query)}'];
+    return owner==null?null:_touchMemory('$owner:response:${endpoint(path,query)}');
   }
 
   Uri endpoint(String path, Map<String, String>? query) {
@@ -132,7 +168,7 @@ class Api {
         _invalidate(owner,path);
         if(path=='policy' && method=='PATCH' && result is Json){
           final key='response:${endpoint(path,null)}',memoryKey='$owner:$key';
-          _memory[memoryKey]=result;
+          _storeMemory(memoryKey,result);
           _cachedAt[memoryKey]=DateTime.now();
           _dirty.remove(memoryKey);
           try{await writeCache?.call(owner,key,result);}catch(_){}
@@ -142,14 +178,23 @@ class Api {
     }
     final key='response:${endpoint(path,query)}',memoryKey='$owner:$key';
     Future<dynamic> fetch()=>_fetch(owner,key,memoryKey,path,query);
-    dynamic saved=_memory[memoryKey];
-    if(saved==null){try{saved=await readCache?.call(owner,key);}catch(_){} }
+    dynamic saved=_touchMemory(memoryKey);
+    if(saved==null){
+      try{saved=await readCache?.call(owner,key);}catch(_){}
+      if(saved!=null)_cachedAt.putIfAbsent(memoryKey,()=>DateTime.now().subtract(_staleNoticeAge));
+    }
+    final savedAt=_cachedAt[memoryKey];
+    if(saved!=null&&savedAt!=null&&DateTime.now().difference(savedAt)>_maxCacheAge){
+      // Past the hard TTL: never serve it, even offline.
+      saved=null; _memory.remove(memoryKey); _cachedAt.remove(memoryKey);
+    }
     if(cacheOwner!=owner)throw const Failure('login_required');
     if(_dirty.contains(memoryKey)){
       try{return await fetch();}on Failure catch(e){if(e.code!='offline'||saved==null)rethrow;return saved;}
     }
     if(saved!=null){
-      _memory[memoryKey]=saved;
+      _storeMemory(memoryKey,saved);
+      if(savedAt!=null&&DateTime.now().difference(savedAt)>=_staleNoticeAge)_setStale(savedAt,memoryKey);
       if(!isFresh(path,query:query)){
         unawaited(fetch().catchError((Object _)=>saved));
       }
@@ -201,7 +246,8 @@ class Api {
       final value=await (load == null ? uncachedJson(path,query:query) : load());
       if(cacheOwner!=owner || generation!=_cacheGeneration)throw const Failure('login_required');
       if(identical(_pending[memoryKey],task)){
-        _memory[memoryKey]=value; _cachedAt[memoryKey]=DateTime.now(); _dirty.remove(memoryKey);
+        _storeMemory(memoryKey,value); _cachedAt[memoryKey]=DateTime.now(); _dirty.remove(memoryKey);
+        _setStale(null,memoryKey);
         try{await writeCache?.call(owner,key,value);}catch(_){}
       }
       return value;

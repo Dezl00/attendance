@@ -27,8 +27,13 @@ export function reportFilter(params:URLSearchParams){
   const monthly=["monthly","matrix"].includes(f.type);
   const to=f.month?monthEnd(f.month+"-01"):f.to??(monthly?monthEnd(f.from??riyadhDay()):riyadhDay());
   const from=f.month?f.month+"-01":f.from??(f.type==="weekly"?iso(addDays(dateOf(to),-6)):monthly?to.slice(0,7)+"-01":to);
-  requireThat(from<=to&&+dateOf(to)- +dateOf(from)<=366*86400000,422,"invalid_range");
-  if(f.type==="matrix"||f.layout==="bundle")requireThat(+dateOf(to)- +dateOf(from)<=30*86400000,422,"matrix_month");
+  const spanDays=(+dateOf(to)- +dateOf(from))/86400000;
+  requireThat(from<=to&&spanDays<=366,422,"invalid_range");
+  // File exports render every row in memory: cap their span tighter
+  // than the paged JSON view. A single-employee export stays allowed
+  // for a full year.
+  if(f.format!=="json"&&f.employee.length!==1)requireThat(spanDays<=186,422,"narrow_range");
+  if(f.type==="matrix"||f.layout==="bundle")requireThat(spanDays<=30,422,"matrix_month");
   return {...f,from,to};
 }
 export type ReportFilter=ReturnType<typeof reportFilter>;
@@ -137,7 +142,6 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
   if(!hasScope(a,"reports"))requireThat(!f.employee.length||f.employee.every(id=>id===a.id),403,"forbidden");
   const locale=f.locale??a.locale,label=(key:string)=>reportLabel(key,locale);
   const people=hasScope(a,"reports")?f.employee:[a.id];
-  await db.query("LOCK TABLE payroll_periods IN SHARE MODE");
   const facts=await dailyFacts(db,f.from,f.to,people);
   const special=["corrections","anomalies"].includes(f.type);
   let base=facts;
@@ -147,13 +151,16 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
     const entries=await db.query(`SELECT s.user_id,u.name,u.active,u.employee_type,u.department,u.nationality,u.job_title,${day}::text AS day,s.status,s.reason,
       ${corr?"s.response,s.before_in,s.before_out,s.requested_in,s.requested_out,s.after_in,s.after_out":"s.kind,s.project_id event_site,p.name project,p.region event_region,s.offline"}
       FROM ${corr?"corrections s":"events s LEFT JOIN projects p ON p.id=s.project_id"} JOIN users u ON u.id=s.user_id
-      WHERE ${day} BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR s.user_id=ANY($3)) ${corr?"":"AND s.status IN ('review','rejected')"} ORDER BY s.id LIMIT 50001`,[f.from,f.to,people.length?people:null]);
-    requireThat(entries.rows.length<=50000,422,"narrow_range");
+      WHERE ${day} BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR s.user_id=ANY($3)) ${corr?"":"AND s.status IN ('review','rejected')"} ORDER BY s.id LIMIT 20001`,[f.from,f.to,people.length?people:null]);
+    requireThat(entries.rows.length<=20000,422,"narrow_range");
     const index=new Map(facts.map(r=>[r.day+r.user_id,r]));
     base=entries.rows.map(r=>({...index.get(r.day+r.user_id),...r}));
   }
   const filtered=base.filter(r=>matches(r,f)).sort((a,b)=>b.day.localeCompare(a.day)||a.name.localeCompare(b.name)||a.user_id.localeCompare(b.user_id));
   const rows=filtered.filter(r=>restrict(r,f.type)),stats=totals(rows);
+  // A file renders every row in memory; the paged JSON view may be
+  // wider, an export may not.
+  if(f.format!=="json")requireThat(rows.length<=20000,422,"narrow_range");
   const fmt=new Intl.DateTimeFormat(locale==="ar"?"ar-EG-u-nu-latn":"en-US",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h12"});
   function cell(row:Fact,k:string):string|number|null{
     const v=k==="approved_ot"?row.approved_ot??row.approved:k==="rejected_ot"?row.rejected_ot??row.rejected:row[k];

@@ -5,31 +5,75 @@ const dashboardBlue = Color(0xff0759ea), dashboardBorder = Color(0xffd5dff1);
 enum _HomeState { beforeCheckIn, working, completed, outsideZone }
 
 class Home extends StatefulWidget {
-  const Home({super.key, required this.session});
+  const Home({super.key, required this.session, this.active = true});
   final Session session;
+  // False while another tab (or a pushed route) covers Home: the
+  // clock ticker and GPS relocation stop instead of running unseen.
+  final bool active;
   @override
   State<Home> createState() => _HomeStateState();
 }
 
-class _HomeStateState extends State<Home> {
+class _HomeStateState extends State<Home> with WidgetsBindingObserver {
   Position? _fix;
   bool _locating = true;
   bool _busy = false;
   Timer? _ticker;
   Timer? _relocate;
+  bool _foreground = true;
+  bool get _visible => widget.active && _foreground;
 
   @override
   void initState() {
     super.initState();
-    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
+    WidgetsBinding.instance.addObserver(this);
+    _syncTimers();
+    if (_visible) _locate();
+  }
+
+  @override
+  void didUpdateWidget(Home oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) {
+      _syncTimers();
+      if (_visible && (_fix == null ||
+          DateTime.now().difference(_fix!.timestamp) > const Duration(seconds: 60))) {
+        _locate();
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (foreground == _foreground) return;
+    _foreground = foreground;
+    _syncTimers();
+    if (_visible) _locate();
+  }
+
+  void _syncTimers() {
+    _ticker?.cancel();
+    _relocate?.cancel();
+    _ticker = null;
+    _relocate = null;
+    if (!_visible) return;
+    // The clock and duration show minutes, so tick on the minute
+    // boundary instead of rebuilding every second.
+    final now = DateTime.now();
+    _ticker = Timer(Duration(seconds: 61 - now.second), () {
+      if (!mounted) return;
+      setState(() {});
+      _ticker = Timer.periodic(const Duration(minutes: 1), (_) {
+        if (mounted) setState(() {});
+      });
     });
-    _relocate = Timer.periodic(const Duration(seconds: 60), (_) => _locate());
-    _locate();
+    _relocate = Timer.periodic(const Duration(minutes: 2), (_) => _locate());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _relocate?.cancel();
     super.dispose();
@@ -150,11 +194,15 @@ class _HomeStateState extends State<Home> {
     double? distance;
     if (_fix != null) {
       for (final candidate in sites) {
+        // A project without coordinates must never crash Home.
+        final lat = candidate['latitude'] as num?;
+        final lng = candidate['longitude'] as num?;
+        if (lat == null || lng == null) continue;
         final d = Geolocator.distanceBetween(
           _fix!.latitude,
           _fix!.longitude,
-          (candidate['latitude'] as num).toDouble(),
-          (candidate['longitude'] as num).toDouble(),
+          lat.toDouble(),
+          lng.toDouble(),
         );
         if (distance == null || d < distance) {
           distance = d;

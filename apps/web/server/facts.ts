@@ -38,19 +38,29 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[])
     d.day>=coalesce(u.hired_on,(u.created_at AT TIME ZONE 'Asia/Riyadh')::date) AND (u.left_on IS NULL OR d.day<=u.left_on)
     AND (SELECT eligible FROM employee_eligibility v WHERE v.user_id=u.id AND v.since<=d.day ORDER BY since DESC LIMIT 1)))
     AND u.role='employee'
-  LIMIT 100001`,values);
+  LIMIT 60001`,values);
   const snapshots=await db.query(`SELECT payload FROM payroll_facts f JOIN payroll_periods p ON p.id=f.period_id
-    WHERE p.state='closed' AND f.work_day BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR f.user_id=ANY($3)) LIMIT 100001`,values);
-  requireThat(rows.rows.length+snapshots.rows.length<=100000,422,"narrow_range");
-  let geocoded=0;
+    WHERE p.state='closed' AND f.work_day BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR f.user_id=ANY($3)) LIMIT 60001`,values);
+  requireThat(rows.rows.length+snapshots.rows.length<=60000,422,"narrow_range");
+  // Place names for out-of-zone punches are resolved in parallel
+  // (bounded) and only for this response: a report GET never writes.
+  // New events persist their place name at check-in time instead.
+  const missing:{row:Fact;side:"in"|"out";lat:number;lng:number}[]=[];
   for(const r of rows.rows){
     for(const side of ["in","out"] as const){
       const id=r[side+"_event_id"],lat=r[side+"_lat"],lng=r[side+"_lng"];
-      if(geocoded>=10||!id||r[side+"_place"]||r[side==="in"?"pin":"pout"]||lat==null||lng==null)continue;
-      geocoded++;
-      const name=await placeName(Number(lat),Number(lng));
-      if(name){await db.query("UPDATE events SET place_name=$2 WHERE id=$1",[id,name]);r[side+"_place"]=name;if(!r[side+"_project"])r[side+"_project"]=name;}
+      if(missing.length>=10||!id||r[side+"_place"]||r[side==="in"?"pin":"pout"]||lat==null||lng==null)continue;
+      missing.push({row:r,side,lat:Number(lat),lng:Number(lng)});
     }
+    if(missing.length>=10)break;
+  }
+  // Small batches: parallel enough to not serialize the report,
+  // gentle enough for the public Nominatim endpoint.
+  for(let i=0;i<missing.length;i+=3){
+    await Promise.all(missing.slice(i,i+3).map(async item=>{
+      const name=await placeName(item.lat,item.lng).catch(()=>null);
+      if(name){item.row[item.side+"_place"]=name;if(!item.row[item.side+"_project"])item.row[item.side+"_project"]=name;}
+    }));
   }
   const now=Date.now();
   const facts=rows.rows.map(r=>{

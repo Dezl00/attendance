@@ -93,7 +93,9 @@ class _HistoryState extends State<History> {
   @override Widget build(BuildContext context) {
     final rows=[...widget.session.history,...extra];
     final shown=calendar?rows.where((r)=>r['work_day']==dayKey(selected)):rows;
-    return Pane(emptyTitle:shown.isEmpty?t(context,'No attendance on this day'):null,onRefresh:()async{await widget.session.refresh();setState((){extra.clear();page=1;more=true;});},children:[
+    final shownList=shown.toList();
+    final showMore=more&&widget.session.history.length==80;
+    final prefix=<Widget>[
       if(calendar)...[
         Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[
           IconButton(onPressed:()=>setState(()=>selected=DateTime(selected.year,selected.month-1,1)),icon:const Icon(Icons.chevron_left)),
@@ -114,9 +116,16 @@ class _HistoryState extends State<History> {
         })),
       ],
       const SizedBox(height:16),
-      for(final row in shown)card(row),
-      if(more&&widget.session.history.length==80)TextButton(onPressed:fetching?null:loadMore,child:Text(t(context,'Load more'))),
-    ]);
+    ];
+    return Pane.builder(emptyTitle:shownList.isEmpty?t(context,'No attendance on this day'):null,
+      onRefresh:()async{await widget.session.refresh();setState((){extra.clear();page=1;more=true;});},
+      itemCount:prefix.length+shownList.length+(showMore?1:0),
+      itemBuilder:(context,index){
+        if(index<prefix.length)return prefix[index];
+        final rowIndex=index-prefix.length;
+        if(rowIndex>=shownList.length)return TextButton(onPressed:fetching?null:loadMore,child:Text(t(context,'Load more')));
+        return card(shownList[rowIndex]);
+      });
   }
 }
 class Corrections extends StatefulWidget implements OwnPageHeader {

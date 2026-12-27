@@ -274,9 +274,9 @@ Future<Set<T>?> showFilterSheet<T>(BuildContext context,{required String title,r
         const SizedBox(height:14),
         Row(children:[Expanded(child:Text(t(c,title),style:theme.textTheme.titleMedium)),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close_rounded))]),
         const SizedBox(height:6),
-        Expanded(child:ListView(children:[
-          for(final option in options)
-            Padding(padding:const EdgeInsets.only(bottom:4),child:Material(
+        Expanded(child:ListView.builder(itemCount:options.length,itemBuilder:(c,index){
+          final option=options[index];
+          return Padding(padding:const EdgeInsets.only(bottom:4),child:Material(
               color:temp.contains(option.$1)?theme.colorScheme.surfaceContainerHighest:Colors.transparent,
               borderRadius:BorderRadius.circular(12),
               child:InkWell(borderRadius:BorderRadius.circular(12),onTap:()=>setSheet((){
@@ -289,8 +289,8 @@ Future<Set<T>?> showFilterSheet<T>(BuildContext context,{required String title,r
                 Expanded(child:Text(option.$2,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:14))),
                 const SizedBox(width:12),
               ]))),
-            )),
-        ])),
+            ));
+        })),
         const SizedBox(height:10),
         Row(children:[
           Expanded(child:FilledButton.tonal(onPressed:()=>setSheet(()=>temp={}),style:FilledButton.styleFrom(elevation:0,minimumSize:const Size(0,48),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),child:Text(t(c,'Reset')))),
@@ -422,24 +422,38 @@ class HeaderAddButton extends StatelessWidget {
 }
 
 class Pane extends StatelessWidget {
-  const Pane({super.key, required this.children, this.onRefresh,this.emptyTitle,this.padding});
+  const Pane({super.key, required this.children, this.onRefresh,this.emptyTitle,this.padding})
+      : itemCount=null, itemBuilder=null;
+  // Lazy variant for long lists: rows build only as they scroll
+  // into view instead of the whole list up front.
+  const Pane.builder({super.key, required this.itemCount, required this.itemBuilder,
+      this.onRefresh,this.emptyTitle,this.padding}) : children=const [];
   final EdgeInsets? padding;
   final String? emptyTitle;
   final List<Widget> children;
+  final int? itemCount;
+  final Widget Function(BuildContext,int)? itemBuilder;
   final Future<void> Function()? onRefresh;
   @override Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final count = itemCount ?? children.length;
+    Widget item(BuildContext context,int index,double maxWidth) => Center(
+      child:ConstrainedBox(constraints:BoxConstraints(maxWidth:maxWidth),
+        child:SizedBox(width:double.infinity,
+          child:itemBuilder?.call(context,index) ?? children[index])));
     if(emptyTitle!=null){
       return CustomScrollView(primary:false,physics:const ClampingScrollPhysics(),slivers:[
-        SliverToBoxAdapter(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
-          child:Padding(padding:padding??const EdgeInsets.fromLTRB(20,16,20,0),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))))),
+        SliverPadding(padding:padding??const EdgeInsets.fromLTRB(20,16,20,0),
+          sliver:SliverList.builder(itemCount:count,
+            itemBuilder:(context,index)=>item(context,index,1000))),
         SliverFillRemaining(hasScrollBody:false,child:Padding(padding:EdgeInsets.only(bottom:bottomInset),
           child:Align(alignment:const Alignment(0,-.32),child:EmptyState(title:emptyTitle!,height:null)))),
       ]);
     }
-    final scroll = ListView(primary:false,padding:(padding??const EdgeInsets.fromLTRB(20,20,20,20))+EdgeInsets.only(bottom:bottomInset),physics:const AlwaysScrollableScrollPhysics(),children:[
-      Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:960),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))),
-    ]);
+    final scroll = ListView.builder(primary:false,
+      padding:(padding??const EdgeInsets.fromLTRB(20,20,20,20))+EdgeInsets.only(bottom:bottomInset),
+      physics:const AlwaysScrollableScrollPhysics(),
+      itemCount:count,itemBuilder:(context,index)=>item(context,index,960));
     return onRefresh == null ? scroll : RefreshIndicator(onRefresh:onRefresh!,child:scroll);
   }
 }
@@ -656,11 +670,8 @@ class _RemoteListState extends State<RemoteList> {
           )
         : (rows ?? <Json>[]);
     final shown=widget.matches==null?byStatus:byStatus.where(widget.matches!);
-    return Pane(
-      padding:widget.listPadding,
-      emptyTitle:rows!=null && shown.isEmpty?t(context,widget.emptyTitle):null,
-      onRefresh: () => load(force:true),
-      children: [
+    final shownList=shown.toList();
+    final prefix=<Widget>[
         ...widget.header,
         if (rows == null && loading && widget.loadingPlaceholder != null)
           widget.loadingPlaceholder!,
@@ -710,16 +721,34 @@ class _RemoteListState extends State<RemoteList> {
             ),
           ),
         if (error != null) Hint(error!, retry: load),
-        if(widget.responsiveCards)
-          ResponsiveCards(children:[for(final row in shown) widget.builder(context,row,()=>load(force:true))])
-        else
-          for (final row in shown) widget.builder(context, row, () => load(force:true)),
-        if (widget.paginate && !widget.loadAllPages && more && rows != null)
-          TextButton(
+    ];
+    // Rows build lazily through Pane.builder; responsive cards are
+    // chunked two per item so the two-column wrap still applies.
+    final rowItems=widget.responsiveCards ? (shownList.length+1)~/2 : shownList.length;
+    final showMore=widget.paginate && !widget.loadAllPages && more && rows != null;
+    return Pane.builder(
+      padding:widget.listPadding,
+      emptyTitle:rows!=null && shownList.isEmpty?t(context,widget.emptyTitle):null,
+      onRefresh: () => load(force:true),
+      itemCount:prefix.length+rowItems+(showMore?1:0),
+      itemBuilder:(context,index){
+        if(index<prefix.length)return prefix[index];
+        final rowIndex=index-prefix.length;
+        if(rowIndex>=rowItems){
+          return TextButton(
             onPressed: loading ? null : () => load(append: true),
             child: Text(t(context, 'Load more')),
-          ),
-      ],
+          );
+        }
+        if(widget.responsiveCards){
+          final first=rowIndex*2;
+          return ResponsiveCards(children:[
+            for(var i=first;i<first+2 && i<shownList.length;i++)
+              widget.builder(context,shownList[i],()=>load(force:true)),
+          ]);
+        }
+        return widget.builder(context,shownList[rowIndex],()=>load(force:true));
+      },
     );
   }
 }

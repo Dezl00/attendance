@@ -1,6 +1,6 @@
 import { dailyVehicleAlerts } from "../../../../server/vehicles";
 import { timingSafeEqual } from "node:crypto";
-import { store } from "../../../../server/db";
+import { pruneEphemeral, store } from "../../../../server/db";
 import { ensureNotificationSchema, sendAttendanceReminders } from "../../../../server/notifications";
 import { attendanceRemindersOpen } from "../../../../lib/schedule";
 
@@ -24,7 +24,7 @@ export async function POST(request:Request) {
     if(input.kind!=="vehicles"&&!remindersOpen&&!vehicleHour)return Response.json({skipped:"outside_reminder_hours",windows:"05:30-06:00,08:30-09:30,14:30-15:30,16:30-17:30 Asia/Riyadh"});
     await ensureNotificationSchema();
     const db=await store();
-    if(input.kind==="vehicles"||vehicleHour)await db.transaction(tx=>dailyVehicleAlerts(tx));
+    if(input.kind==="vehicles"||vehicleHour){await dailyVehicleAlerts(db);await pruneEphemeral(db);}
     if(input.kind==="vehicles")return Response.json({vehicles:true});
     if(!remindersOpen)return Response.json({skipped:"outside_reminder_hours",vehicles:true,windows:"05:30-06:00,08:30-09:30,14:30-15:30,16:30-17:30 Asia/Riyadh"});
     let result,failed=0;
