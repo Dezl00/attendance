@@ -1109,6 +1109,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         setState(() {
           _speaking = false;
           _playingIndex = null;
+          if (_voiceMode && _voiceState == 'speaking') {
+            _voiceState = 'listening';
+          }
         });
       }
     }
@@ -4255,16 +4258,28 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             Tooltip(
               message: t(context, 'Type instead of voice'),
-              child: SizedBox(width: 58, height: 58, child: FilledButton.tonal(
+              child: SizedBox(width: 58, height: 58, child: OutlinedButton(
               onPressed: () => _closeVoice(keyboard: true),
-              style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
-              child: const Icon(Icons.keyboard_outlined),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                foregroundColor: _refText(context),
+                side: BorderSide(color: scheme.outlineVariant, width: 1.2),
+                padding: EdgeInsets.zero, shape: const CircleBorder(),
+              ),
+              child: const Icon(Icons.keyboard_alt_outlined, size: 26),
             ))),
             const SizedBox(width: 28),
+            // The center button's shape IS the state: filled stop while
+            // speaking (tap returns to listening at once), thin outline
+            // with wave bars while listening, spinner while connecting
+            // or thinking, refresh outline on error. It used to be a
+            // constant stop icon, so stopping worked but looked dead.
             Tooltip(
-              message: _speaking
+              message: _voiceState == 'speaking'
                   ? t(context, 'Stop speaking')
-                  : t(context, 'Stop and send'),
+                  : _voiceState == 'error'
+                      ? t(context, 'Retry')
+                      : t(context, 'End voice conversation'),
               child: SizedBox(width: 80, height: 80, child: FilledButton(
               onPressed: _voiceState == 'error'
                   ? () => unawaited(_startLive(retry: true, manual: true))
@@ -4272,20 +4287,65 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                       ? _stopLiveSpeaking
                       : () => _closeVoice(keyboard: false),
               style: FilledButton.styleFrom(
-                backgroundColor: _blue, foregroundColor: Colors.white,
+                backgroundColor: _voiceState == 'speaking'
+                    ? _blue
+                    : Colors.transparent,
+                foregroundColor: _voiceState == 'speaking'
+                    ? Colors.white
+                    : _blue,
+                side: BorderSide(
+                  color: _voiceState == 'speaking'
+                      ? Colors.transparent
+                      : _voiceState == 'error'
+                          ? scheme.error
+                          : _muted
+                              ? _mutedFor(context)
+                              : _blue,
+                  width: 1.5,
+                ),
                 padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0,
               ),
-              child: const Icon(Icons.stop_rounded, size: 30),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 160),
+                child: KeyedSubtree(
+                  key: ValueKey('$_voiceState-$_muted'),
+                  child: _voiceState == 'speaking'
+                      ? const Icon(Icons.stop_rounded, size: 30)
+                      : _voiceState == 'error'
+                          ? Icon(Icons.refresh_rounded,
+                              size: 30, color: scheme.error)
+                          : _voiceState == 'connecting' ||
+                                  _voiceState == 'thinking'
+                              ? const SizedBox(
+                                  width: 26,
+                                  height: 26,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.5, color: _blue))
+                              : _waveBars(
+                                  color: _muted
+                                      ? _mutedFor(context)
+                                      : _blue,
+                                  scale: 1.4),
+                ),
+              ),
             ))),
             const SizedBox(width: 28),
             Tooltip(
               message: _muted
                   ? t(context, 'Unmute microphone')
                   : t(context, 'Mute microphone'),
-              child: SizedBox(width: 58, height: 58, child: FilledButton.tonal(
+              child: SizedBox(width: 58, height: 58, child: OutlinedButton(
               onPressed: _toggleMute,
-              style: FilledButton.styleFrom(padding: EdgeInsets.zero, shape: const CircleBorder(), elevation: 0),
-              child: Icon(_muted ? Icons.mic_off_outlined : Icons.mic_none_rounded),
+              style: OutlinedButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                foregroundColor: _refText(context),
+                side: BorderSide(
+                    color: _muted ? scheme.error : scheme.outlineVariant,
+                    width: 1.2),
+                padding: EdgeInsets.zero, shape: const CircleBorder(),
+              ),
+              child: _MicIcon(
+                  size: 26, color: _refText(context), muted: _muted),
             ))),
           ]),
         ]),
@@ -4395,19 +4455,21 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 /// under it, then a stem and base. Color follows light/dark via the
 /// caller (reference muted tone).
 class _MicIcon extends StatelessWidget {
-  const _MicIcon({required this.size, required this.color});
+  const _MicIcon({required this.size, required this.color, this.muted = false});
   final double size;
   final Color color;
+  final bool muted;
   @override
   Widget build(BuildContext context) => CustomPaint(
         size: Size.square(size),
-        painter: _MicPainter(color),
+        painter: _MicPainter(color, muted: muted),
       );
 }
 
 class _MicPainter extends CustomPainter {
-  const _MicPainter(this.color);
+  const _MicPainter(this.color, {this.muted = false});
   final Color color;
+  final bool muted;
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
@@ -4438,10 +4500,14 @@ class _MicPainter extends CustomPainter {
         Offset(w * 0.5, h * 0.71), Offset(w * 0.5, h * 0.84), paint);
     canvas.drawLine(
         Offset(w * 0.32, h * 0.90), Offset(w * 0.68, h * 0.90), paint);
+    if (muted) {
+      canvas.drawLine(
+          Offset(w * 0.18, h * 0.82), Offset(w * 0.82, h * 0.18), paint);
+    }
   }
 
   @override
-  bool shouldRepaint(_MicPainter old) => old.color != color;
+  bool shouldRepaint(_MicPainter old) => old.color != color || old.muted != muted;
 }
 
 /// Soft gray shimmer for skeleton cards, same language as the reports

@@ -367,6 +367,7 @@ const arabic = <String, String>{
   'Stop and convert to text': 'إيقاف وتحويل لنص',
   'Stop and send': 'إيقاف وإرسال',
   'Stop speaking': 'إيقاف الكلام',
+  'End voice conversation': 'إنهاء المحادثة الصوتية',
   'The microphone is not ready right now, try again': 'المايك مش جاهز دلوقتي، جرّب تاني',
   'These settings apply to new replies and to listening to any older reply in the current voice.': 'الإعدادات دي بتتطبق على الردود الجديدة، وعلى سماع أي رد قديم بالصوت واللهجة الحاليين.',
   'Thinking...': 'بيفكر...',
