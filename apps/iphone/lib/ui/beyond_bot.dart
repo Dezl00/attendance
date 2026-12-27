@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -531,7 +532,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _onScroll() {
     if (!_scroll.hasClients) return;
     final position = _scroll.position;
-    final show = position.maxScrollExtent - position.pixels > 240;
+    // The chat list is reversed: pixels 0 is the latest message at
+    // the bottom, so the scroll-down button appears once he has
+    // scrolled up (away from the bottom) by more than 240px.
+    final show = position.pixels > 240;
     if (show != _showScrollDown && mounted) {
       setState(() => _showScrollDown = show);
     }
@@ -540,7 +544,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   void _toBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
+        // Reversed list: the bottom (latest message) is offset 0.
+        _scroll.animateTo(0,
             duration: const Duration(milliseconds: 260), curve: Curves.easeOut);
       }
     });
@@ -2646,6 +2651,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     _stashCurrentConversation();
     final generation = ++_openGeneration;
     final previousId = _conversationId;
+    final previousPixels =
+        _scroll.hasClients ? _scroll.position.pixels : 0.0;
     final previousMessages = List.of(_messages);
     final previousHasMore = _hasMoreOlder;
     final previousTotal = _totalMessages;
@@ -2663,7 +2670,13 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         ..clear()
         ..addAll(cached ?? const []);
     });
-    if (cached != null) _toBottom();
+    // Latest message from the first frame, never a jump to the top
+    // followed by a descent: the reversed list opens at offset 0
+    // (the bottom). Only a still-attached previous chat scrolled up
+    // needs an instant snap, before the new rows paint.
+    if (_scroll.hasClients && _scroll.position.pixels != 0) {
+      _scroll.jumpTo(0);
+    }
     try {
       final data = await _call(
           {'kind': 'conversation', 'conversation_id': id, 'limit': 50});
@@ -2679,7 +2692,10 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               (row) => _fromStored(Map<String, dynamic>.from(row))));
       });
       _stashCurrentConversation();
-      _toBottom();
+      // No scroll call here: with the reversed list the fresh rows
+      // land under the same offset, so a reader already at the
+      // bottom stays pinned to the latest message and a reader who
+      // scrolled up in the cached copy is not yanked back down.
     } catch (error) {
       if (!mounted || generation != _openGeneration) return;
       if (cached == null) {
@@ -2693,6 +2709,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ..clear()
             ..addAll(previousMessages);
         });
+        if (_scroll.hasClients && previousPixels != 0) {
+          _scroll.jumpTo(previousPixels);
+        }
       } else {
         setState(() => _openingConversation = false);
       }
@@ -2719,10 +2738,15 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       label: _s('جاري تحميل الرسائل', 'Loading messages'),
       child: _SkeletonShimmer(
         builder: (t) => ListView(
+          // Reversed like the real chat, so the skeleton already
+          // sits at the bottom and the real rows replace it in
+          // place instead of the view jumping. The pattern is
+          // walked backwards to keep the same visual order.
+          reverse: true,
           physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+          padding: const EdgeInsets.fromLTRB(38, 12, 38, 18),
           children: [
-            for (final (mine, widthFactor, lines) in pattern)
+            for (final (mine, widthFactor, lines) in pattern.reversed)
               Align(
                 alignment: mine
                     ? AlignmentDirectional.centerStart
@@ -2776,9 +2800,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     final firstId = _messages.isEmpty ? null : _messages.first.id;
     if (id == null || firstId == null || _loadingOlder || !_hasMoreOlder) return;
     setState(() => _loadingOlder = true);
-    final beforeExtent =
-        _scroll.hasClients ? _scroll.position.maxScrollExtent : 0.0;
-    final beforePixels = _scroll.hasClients ? _scroll.position.pixels : 0.0;
     try {
       final data = await _call({
         'kind': 'conversation',
@@ -2797,13 +2818,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             rows.whereType<Map>().map(
                 (row) => _fromStored(Map<String, dynamic>.from(row))));
       });
-      // Keep the reader where they were: shift by the added height.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          final delta = _scroll.position.maxScrollExtent - beforeExtent;
-          _scroll.jumpTo(beforePixels + delta);
-        }
-      });
+      // No position compensation: older rows are appended at the
+      // far end of the reversed list, so the reader's offset from
+      // the bottom — and what is on screen — does not move.
     } catch (error) {
       if (mounted) notify(context, _botIssue(error));
     } finally {
@@ -3427,59 +3444,12 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Widget _welcome() {
     final suggestions = _frozenSuggestions ?? _localSuggestions();
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    // Reference chip cycle: blue filled, gray filled, outline.
-    (Color, Color, Color) chipStyle(int i) => switch (i % 3) {
-          0 => (_refBlue, Colors.white, _refBlue),
-          1 => (
-              dark ? const Color(0xff232833) : const Color(0xffeff0f2),
-              dark ? Colors.white : const Color(0xff3f4757),
-              dark ? const Color(0xff232833) : const Color(0xffeff0f2)
-            ),
-          _ => (
-              Colors.transparent,
-              dark ? Colors.white : const Color(0xff3f4757),
-              dark ? const Color(0xff3a4152) : const Color(0xffc9d0dd)
-            ),
-        };
-    Widget chip(String label, int i, VoidCallback onTap) {
-      final (bg, fg, border) = chipStyle(i);
-      // Opaque gesture area taller than the visual chip: every tab
-      // responds, including near its edges while the row moves.
-      return Semantics(
-        button: true,
-        label: label,
-        onTap: _loading ? null : onTap,
-        child: ExcludeSemantics(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: _loading ? null : onTap,
-            child: SizedBox(
-              height: 44,
-              child: Center(
-                child: Container(
-                  constraints: const BoxConstraints(
-                      minHeight: 40, maxWidth: 280),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    border: Border.all(color: border),
-                    borderRadius: BorderRadius.circular(22),
-                  ),
-                  child: Text(label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: fg)),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    Widget chip(String label, int i, VoidCallback onTap) =>
+        BeyondBotSuggestionChip(
+          label: label,
+          styleIndex: i,
+          onTap: _loading ? null : onTap,
+        );
 
     // Chip specs, not built widgets: each marquee copy builds its own
     // fresh chip instances. Reusing the same widget instances in both
@@ -3536,21 +3506,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             // Balanced gap under the title (Mohamed: rows were stuck
             // to the title). Rows still touch both screen edges.
             const SizedBox(height: 18),
+            // Full-bleed rows: the page body carries no horizontal
+            // padding any more (header/composer pad themselves), so
+            // the rows reach both screen edges with no OverflowBox.
+            // The old OverflowBox rejected hit tests outside the
+            // padded column, killing taps on chips at the edges.
             SizedBox(
+              width: MediaQuery.sizeOf(context).width,
               height: 96,
-              child: OverflowBox(
-                maxWidth: MediaQuery.sizeOf(context).width,
-                maxHeight: 96,
-                child: SizedBox(
-                  width: MediaQuery.sizeOf(context).width,
-                  height: 96,
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    _MarqueeRow(chips: rowA, seconds: 24),
-                    const SizedBox(height: 8),
-                    _MarqueeRow(chips: rowB, seconds: 28, reverse: true),
-                  ]),
-                ),
-              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                BeyondBotMarqueeRow(chips: rowA, seconds: 24),
+                const SizedBox(height: 8),
+                BeyondBotMarqueeRow(chips: rowB, seconds: 28, reverse: true),
+              ]),
             ),
           ]),
         ),
@@ -3914,12 +3882,27 @@ class _BeyondBotPageState extends State<BeyondBotPage>
 
   Widget _chat() {
     final olderHeader = _hasMoreOlder ? 1 : 0;
+    // Reversed (chat standard): index 0 is the bottom of the screen,
+    // so the list opens on the latest message in the very first
+    // frame. The old forward list painted the top first and then
+    // animated down — the jump Mohamed saw on every entry.
+    // Horizontal padding is 38 = the old 18 page padding (the body
+    // is full-bleed now so the suggestion rows reach both edges)
+    // + the old 20 list padding; vertical 12/18 is the old 18/12
+    // swapped, because reverse flips which end is visual top.
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+      reverse: true,
+      padding: const EdgeInsets.fromLTRB(38, 12, 38, 18),
       itemCount: olderHeader + _messages.length + (_loading ? 1 : 0),
       itemBuilder: (context, index) {
-        if (olderHeader == 1 && index == 0) {
+        final mapped = beyondBotChatIndex(
+          index: index,
+          messageCount: _messages.length,
+          loading: _loading,
+          hasOlder: _hasMoreOlder,
+        );
+        if (mapped == beyondBotChatOlderHeader) {
           final remaining = _totalMessages - _messages.length;
           return Padding(
             padding: const EdgeInsets.only(bottom: 14),
@@ -3943,8 +3926,8 @@ class _BeyondBotPageState extends State<BeyondBotPage>
             ),
           );
         }
-        final messageIndex = index - olderHeader;
-        if (messageIndex == _messages.length) {
+        final messageIndex = mapped;
+        if (messageIndex == beyondBotChatTyping) {
           return Align(
             alignment: _ar ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
             child: const Padding(
@@ -4370,9 +4353,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       resizeToAvoidBottomInset: true,
       body: SafeArea(
         bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
-          child: Column(children: [
+        // No horizontal page padding: the suggestion rows are
+        // full-bleed and must stay tappable at both screen edges
+        // (an ancestor box rejects taps outside its bounds, so the
+        // old padded column + OverflowBox killed edge taps). The
+        // header block and composer pad themselves by the same 18,
+        // and the chat/skeleton lists carry 38 = 18 + their old 20,
+        // so nothing on screen moves.
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
             // The header is always visible, including while typing with
             // the keyboard open (Mohamed). Typing hides only the last
             // conversation, the welcome title and the moving tabs, and
@@ -4387,7 +4380,9 @@ class _BeyondBotPageState extends State<BeyondBotPage>
               _lastConversationSlot(),
               if (_messages.isEmpty) const SizedBox(height: 16),
             ],
-            Expanded(
+                ]),
+          ),
+          Expanded(
               child: Stack(children: [
                 Positioned.fill(
                     child: _openingConversation && _messages.isEmpty
@@ -4437,12 +4432,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                   ),
               ]),
             ),
-            // Composer lives in the body (not bottomNavigationBar, which
-            // the keyboard covered inside the shell): with
-            // resizeToAvoidBottomInset it always sits above the keyboard.
-            _composer(),
-          ]),
-        ),
+          // Composer lives in the body (not bottomNavigationBar, which
+          // the keyboard covered inside the shell): with
+          // resizeToAvoidBottomInset it always sits above the keyboard.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            child: _composer(),
+          ),
+        ]),
       ),
           ),
     );
@@ -4581,20 +4578,173 @@ Widget _shimmerBlock(BuildContext context, double t,
   );
 }
 
+/// Index mapping for the reversed chat list. Index 0 is the bottom
+/// of the screen: the typing bubble first (when loading), then the
+/// messages newest-to-oldest, then the load-older header at the
+/// visual top. Returns [beyondBotChatTyping], [beyondBotChatOlderHeader],
+/// or the message index in chronological order.
+const int beyondBotChatTyping = -1;
+const int beyondBotChatOlderHeader = -2;
+
+int beyondBotChatIndex({
+  required int index,
+  required int messageCount,
+  required bool loading,
+  required bool hasOlder,
+}) {
+  final typing = loading ? 1 : 0;
+  if (loading && index == 0) return beyondBotChatTyping;
+  final fromNewest = index - typing;
+  if (fromNewest >= messageCount) return beyondBotChatOlderHeader;
+  return messageCount - 1 - fromNewest;
+}
+
+/// One moving suggestion tab. Width shrink-wraps the label exactly
+/// (text + 18px padding each side): the old chip put
+/// `alignment: Alignment.center` on its container, which expanded
+/// every tab to the 280px max width regardless of its text.
+class BeyondBotSuggestionChip extends StatelessWidget {
+  const BeyondBotSuggestionChip({
+    super.key,
+    required this.label,
+    required this.styleIndex,
+    required this.onTap,
+  });
+  final String label;
+  final int styleIndex;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Reference chip cycle: blue filled, gray filled, outline.
+    final (bg, fg, border) = switch (styleIndex % 3) {
+      0 => (_refBlue, Colors.white, _refBlue),
+      1 => (
+          dark ? const Color(0xff232833) : const Color(0xffeff0f2),
+          dark ? Colors.white : const Color(0xff3f4757),
+          dark ? const Color(0xff232833) : const Color(0xffeff0f2)
+        ),
+      _ => (
+          Colors.transparent,
+          dark ? Colors.white : const Color(0xff3f4757),
+          dark ? const Color(0xff3a4152) : const Color(0xffc9d0dd)
+        ),
+    };
+    // Opaque gesture area taller than the visual chip: every tab
+    // responds, including near its edges while the row moves.
+    return Semantics(
+      button: true,
+      label: label,
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              widthFactor: 1,
+              child: Container(
+                constraints:
+                    const BoxConstraints(minHeight: 40, maxWidth: 280),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+                decoration: BoxDecoration(
+                  color: bg,
+                  border: Border.all(color: border),
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: fg)),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Lays its child out at intrinsic width (unbounded), sizes itself
+/// to the incoming constraints, and — unlike OverflowBox — hit-tests
+/// the child even where the child extends past its own bounds. The
+/// ancestor ClipRect is what limits taps to the visible row.
+class _MarqueeViewport extends SingleChildRenderObjectWidget {
+  const _MarqueeViewport({required super.child});
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderMarqueeViewport();
+}
+
+class _RenderMarqueeViewport extends RenderProxyBox {
+  double get _childDy =>
+      child == null ? 0 : (size.height - child!.size.height) / 2;
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.constrain(Size.zero);
+      return;
+    }
+    child.layout(
+      BoxConstraints(maxWidth: double.infinity, maxHeight: constraints.maxHeight),
+      parentUsesSize: true,
+    );
+    size = constraints.constrain(Size(
+      constraints.hasBoundedWidth ? constraints.maxWidth : child.size.width,
+      child.size.height,
+    ));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child != null) context.paintChild(child, offset + Offset(0, _childDy));
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.translate(0.0, _childDy);
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    // Vertical bounds still apply; horizontal bounds must not: the
+    // translated row is wider than this viewport, and rejecting
+    // x outside [0, width] is exactly what killed chip taps.
+    if (position.dy < 0 || position.dy > size.height) return false;
+    if (hitTestChildren(result, position: position - Offset(0, _childDy))) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result,
+          {required Offset position}) =>
+      child?.hitTest(result, position: position) ?? false;
+}
+
 /// Reference suggestion marquee: chips slide continuously (24s / 28s
 /// reverse), duplicated once for a seamless loop, frozen under
-/// reduced motion. Full-bleed: extends past the 18px page padding.
-class _MarqueeRow extends StatefulWidget {
-  const _MarqueeRow(
+/// reduced motion. Full-bleed to both screen edges.
+class BeyondBotMarqueeRow extends StatefulWidget {
+  const BeyondBotMarqueeRow(
       {required this.chips, required this.seconds, this.reverse = false});
   final List<Widget Function()> chips;
   final int seconds;
   final bool reverse;
   @override
-  State<_MarqueeRow> createState() => _MarqueeRowState();
+  State<BeyondBotMarqueeRow> createState() => _BeyondBotMarqueeRowState();
 }
 
-class _MarqueeRowState extends State<_MarqueeRow>
+class _BeyondBotMarqueeRowState extends State<BeyondBotMarqueeRow>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
       vsync: this, duration: Duration(seconds: widget.seconds))
@@ -4639,15 +4789,22 @@ class _MarqueeRowState extends State<_MarqueeRow>
             ],
           ],
         );
-    // Simple guaranteed mechanism (build 66 rows never appeared): the
-    // doubled row is laid out at its true intrinsic width inside an
-    // OverflowBox with infinite max width, then shifted with a plain
-    // Transform and clipped to the row. The previous Stack/Positioned
-    // version constrained the row to (viewport - dx), so it was
-    // measured squeezed and slid out of the clip area, leaving the
-    // welcome blank under the title. Here dx stays within
-    // [-halfWidth, 0], the second copy always covers the viewport,
-    // and before the first measure dx is 0 so chips show immediately.
+    // The doubled row is laid out at its true intrinsic width
+    // inside _MarqueeViewport, then shifted with a plain Transform
+    // and clipped to the row. dx stays within [-halfWidth, 0], the
+    // second copy always covers the viewport, and before the first
+    // measure dx is 0 so chips show immediately.
+    //
+    // Why not OverflowBox (the real cause of dead tabs): a plain
+    // RenderBox rejects hit tests whose position falls outside its
+    // own bounds. The OverflowBox was only viewport-wide while the
+    // translated row is twice the content width, so once |dx| grew,
+    // the visible chip's local x sat beyond the OverflowBox width
+    // and its tap was discarded before reaching the chip — most
+    // tabs, most of the cycle, only moved. _MarqueeViewport lays
+    // the row out unbounded and hit-tests its child regardless of
+    // its own width; the ClipRect above still limits taps to the
+    // visible row on screen.
     // Pause while a finger is down: a chip sliding under the finger
     // between down and up cancelled some taps.
     return Listener(
@@ -4670,10 +4827,7 @@ class _MarqueeRowState extends State<_MarqueeRow>
                 : (widget.reverse ? -(1 - t) : -t) * _halfWidth;
             return Transform.translate(
               offset: Offset(dx, 0),
-              child: OverflowBox(
-                alignment: Alignment.centerLeft,
-                maxWidth: double.infinity,
-                maxHeight: 40,
+              child: _MarqueeViewport(
                 child: Directionality(
                   textDirection: TextDirection.ltr,
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
