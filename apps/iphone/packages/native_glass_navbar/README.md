@@ -18,6 +18,9 @@ Oh yeah, it also doesn't have any 3rd party dependencies!
 - **Tab Badges**: Show and update native badges on individual tabs.
 - **SF Symbols**: Use any [SF Symbol](https://developer.apple.com/sf-symbols/) for icons.
 - **Fallback Support**: Optionally define a fallback widget for Android or older iOS versions.
+- **Glass controls**: `GlassSwitch` (native `UISwitch`), `GlassButton`
+  (native glass `UIButton`, floating layer only), and `GlassSurface`
+  (`UIGlassEffect`), with classic system styles before iOS 26.
 
 ## Installation
 
@@ -30,7 +33,7 @@ dependencies:
 
 ## Requirements
 
-- Build iOS apps with Xcode 27 or later.
+- Build iOS apps with Xcode 26 or later (iOS 26 SDK for Liquid Glass).
 - The example uses Flutter 3.47.4, pinned with FVM, and Swift Package Manager.
 
 ## Usage

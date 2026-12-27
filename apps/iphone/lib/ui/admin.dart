@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'dart:async';
@@ -1119,29 +1120,25 @@ class _ManagementCardState extends State<_ManagementCard> {
       const Divider(height: 24),
       Row(
         children: [
-          Semantics(
-            label: t(c, 'Login access'),
-            child: Switch(
-              value: pendingActive ?? (widget.row['active'] == true),
-              onChanged:
-                  busy || changingActive ||
-                      widget.protected ||
-                      widget.row['account_ready'] != true
-                  ? null
-                  : (v) => change(active: v),
-            ),
+          GlassSwitch(
+            value: pendingActive ?? (widget.row['active'] == true),
+            semanticLabel: t(c, 'Login access'),
+            onChanged:
+                busy || changingActive ||
+                    widget.protected ||
+                    widget.row['account_ready'] != true
+                ? null
+                : (v) => change(active: v),
           ),
           if (widget.trackAttendance)
-            Semantics(
-              label: t(c, 'Attendance tracking'),
-              child: Switch(
-                value:
-                    pendingAttendance ??
-                    (widget.row['attendance_enabled'] != false),
-                onChanged: busy || changingAttendance || widget.protected
-                    ? null
-                    : (v) => change(attendanceEnabled: v),
-              ),
+            GlassSwitch(
+              value:
+                  pendingAttendance ??
+                  (widget.row['attendance_enabled'] != false),
+              semanticLabel: t(c, 'Attendance tracking'),
+              onChanged: busy || changingAttendance || widget.protected
+                  ? null
+                  : (v) => change(attendanceEnabled: v),
             ),
           const Spacer(),
           IconButton(
@@ -1187,10 +1184,10 @@ class _ManagementCardState extends State<_ManagementCard> {
         ]),
       ])),
       const SizedBox(width:8),
-      SizedBox(width:44,height:44,child:Center(child:Switch.adaptive(value:pendingActive??(widget.row['active']==true),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v),activeTrackColor:const Color(0xff0759ea),materialTapTargetSize:MaterialTapTargetSize.shrinkWrap))),
+      GlassSwitch(value:pendingActive??(widget.row['active']==true),semanticLabel:t(c,'Login access'),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v)),
       SizedBox(width:54,height:44,child:Center(child:Material(color:soft,borderRadius:BorderRadius.circular(99),child:InkWell(borderRadius:BorderRadius.circular(99),onTap:widget.editable?widget.edit:null,child:SizedBox(width:54,height:30,child:Center(child:Text(t(c,'Edit'),maxLines:1,style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:widget.editable?(dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467)):theme.disabledColor)))))))),
       PopupMenuButton<String>(tooltip:t(c,'More'),padding:EdgeInsets.zero,elevation:0,color:theme.colorScheme.surface,surfaceTintColor:Colors.transparent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)),icon:SizedBox(width:26,height:44,child:Icon(Icons.more_vert,size:17,color:dark?theme.colorScheme.onSurface:const Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
-        if(widget.trackAttendance) PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),Switch(value:attendance,onChanged:null)])),
+        if(widget.trackAttendance) PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),GlassSwitch(value:attendance,semanticLabel:t(c,'Attendance tracking'),onChanged:null)])),
         PopupMenuItem(value:'delete',enabled:!widget.protected,child:Row(children:[const Icon(Icons.delete_outline,size:19),const SizedBox(width:8),Text(t(c,'Delete'))])),
       ]),
     ]));
@@ -1512,10 +1509,9 @@ class _PersonEditorState extends State<PersonEditor> {
                     ? null
                     : (x) => setState(() => role = x!),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
+              GlassSwitchTile(
                 value: active,
-                title: Text(t(c, 'Active')),
+                title: t(c, 'Active'),
                 onChanged:
                     widget.person != null &&
                         (widget.person!['id'] == widget.session.owner ||
@@ -1882,10 +1878,9 @@ class _ProjectEditorState extends State<ProjectEditor> {
                 textDirection: TextDirection.ltr,
               ),
               field(c, description, 'Description', required: false, lines: 3),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
+              GlassSwitchTile(
                 value: active,
-                title: Text(t(c, 'Active')),
+                title: t(c, 'Active'),
                 onChanged: (x) => setState(() => active = x),
               ),
             ],
@@ -2049,10 +2044,9 @@ class _PolicyEditorState extends State<PolicyEditor> {
                   ('warnings', 'Warnings'),
                   ('deductions', 'Deductions'),
                 ])
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
+                  GlassSwitchTile(
                     value: p[item.$1] as bool,
-                    title: Text(t(c, item.$2)),
+                    title: t(c, item.$2),
                     onChanged: (x) => setState(() => p[item.$1] = x),
                   ),
                 TextFormField(

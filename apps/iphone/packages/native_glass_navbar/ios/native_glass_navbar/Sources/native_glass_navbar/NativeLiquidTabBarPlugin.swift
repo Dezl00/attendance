@@ -9,6 +9,7 @@ public class NativeLiquidTabBarPlugin: NSObject, FlutterPlugin {
 
     let factory = NativeTabBarFactory(messenger: registrar.messenger())
     registrar.register(factory, withId: "NativeTabBar")
+    registerGlassControls(with: registrar)
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'interactive_page_route.dart';
 import 'package:flutter/cupertino.dart' show CupertinoPageRoute, CupertinoPicker, FixedExtentScrollController;
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import '../data/api.dart';
 import '../i18n.dart';
 import 'service_icon.dart';
@@ -11,6 +12,35 @@ String latinDigits(String value)=>String.fromCharCodes(value.runes.map((rune){
   if(rune>=0x06f0&&rune<=0x06f9)return rune-0x06f0+0x30;
   return rune;
 }));
+
+/// A full-width row with a native glass switch; tapping the row
+/// toggles it, like the SwitchListTile it replaces.
+class GlassSwitchTile extends StatelessWidget {
+  const GlassSwitchTile({
+    super.key,
+    required this.title,
+    required this.value,
+    required this.onChanged,
+  });
+  final String title;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onChanged == null ? null : () => onChanged!(!value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
+          child: Row(children: [
+            Expanded(child: Text(title)),
+            GlassSwitch(
+              value: value,
+              onChanged: onChanged,
+              semanticLabel: title,
+            ),
+          ]),
+        ),
+      );
+}
 
 const _monthsAr = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const _monthsEn = ['January','February','March','April','May','June','July','August','September','October','November','December'];

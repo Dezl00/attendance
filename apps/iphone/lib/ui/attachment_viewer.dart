@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart'
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
@@ -131,9 +132,18 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
           children: [
             Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: IconButton(
-                onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: SizedBox(
+                  width: 44,
+                  height: 44,
+                  child: GlassButton(
+                    symbol: 'xmark',
+                    semanticLabel: ar ? 'إغلاق' : 'Close',
+                    foregroundColor: Colors.white,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ),
               ),
             ),
             Expanded(
@@ -147,37 +157,35 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
               child: Row(
                 children: [
                   Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () => FilePicker.saveFile(
-                          fileName: _fileName, bytes: widget.bytes),
-                      icon: const Icon(Icons.download_rounded, size: 20),
-                      label: Text(ar ? 'حفظ' : 'Save'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xff0759ea),
+                    child: SizedBox(
+                      height: 50,
+                      child: GlassButton(
+                        symbol: 'arrow.down.to.line',
+                        title: ar ? 'حفظ' : 'Save',
+                        semanticLabel: ar ? 'حفظ' : 'Save',
+                        style: GlassButtonStyle.prominent,
+                        tintColor: const Color(0xff0759ea),
                         foregroundColor: Colors.white,
-                        minimumSize: const Size.fromHeight(50),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999)),
+                        onPressed: () => FilePicker.saveFile(
+                            fileName: _fileName, bytes: widget.bytes),
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () => SharePlus.instance.share(ShareParams(
-                        files: [
-                          XFile.fromData(widget.bytes, mimeType: _mime)
-                        ],
-                        fileNameOverrides: [_fileName],
-                      )),
-                      icon: const Icon(Icons.ios_share_rounded, size: 20),
-                      label: Text(ar ? 'مشاركة' : 'Share'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xfff0f2f5),
-                        foregroundColor: const Color(0xff344054),
-                        minimumSize: const Size.fromHeight(50),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999)),
+                    child: SizedBox(
+                      height: 50,
+                      child: GlassButton(
+                        symbol: 'square.and.arrow.up',
+                        title: ar ? 'مشاركة' : 'Share',
+                        semanticLabel: ar ? 'مشاركة' : 'Share',
+                        foregroundColor: Colors.white,
+                        onPressed: () => SharePlus.instance.share(ShareParams(
+                          files: [
+                            XFile.fromData(widget.bytes, mimeType: _mime)
+                          ],
+                          fileNameOverrides: [_fileName],
+                        )),
                       ),
                     ),
                   ),

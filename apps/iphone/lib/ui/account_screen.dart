@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/session.dart';
 import '../i18n.dart';
@@ -305,21 +306,14 @@ class AccountScreen extends StatelessWidget {
                       Positioned(
                         top: 22,
                         left: 22,
-                        child: IconButton(
-                          onPressed: () => _settings(context),
-                          tooltip: t(context, 'Account settings'),
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size(44, 44),
-                            side: BorderSide(
-                              color: Colors.white.withValues(alpha: .35),
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                          ),
-                          icon: const Icon(
-                            Icons.settings_outlined,
-                            color: Colors.white,
+                        child: SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: GlassButton(
+                            symbol: 'gearshape',
+                            semanticLabel: t(context, 'Account settings'),
+                            foregroundColor: Colors.white,
+                            onPressed: () => _settings(context),
                           ),
                         ),
                       ),
@@ -495,8 +489,9 @@ class AccountScreen extends StatelessWidget {
                     icon: Icons.fingerprint,
                     title: 'Quick sign-in',
                     subtitle: 'Use device security to sign in',
-                    trailing: Switch(
+                    trailing: GlassSwitch(
                       value: session.quickEnabled,
+                      semanticLabel: t(context, 'Quick sign-in'),
                       onChanged: session.quickAvailable || session.quickEnabled
                           ? (v) => _quick(context, v)
                           : null,

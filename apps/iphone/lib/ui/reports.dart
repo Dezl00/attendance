@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:share_plus/share_plus.dart';
 import '../data/api.dart';
@@ -829,7 +830,14 @@ class _PdfPreviewState extends State<_PdfPreview> {
     return Scaffold(
       appBar: AppBar(
         elevation: 0,
-        leading: IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        leading: Padding(
+          padding: const EdgeInsets.all(6),
+          child: GlassButton(
+            symbol: 'xmark',
+            semanticLabel: ar ? 'إغلاق' : 'Close',
+            onPressed: () => Navigator.pop(context),
+          ),
+        ),
         title: Text(ar ? 'معاينة الطباعة' : 'Print preview'),
       ),
       body: PdfViewPinch(controller: controller),
@@ -837,23 +845,30 @@ class _PdfPreviewState extends State<_PdfPreview> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
           child: Row(children: [
-            Expanded(child: FilledButton(
-              onPressed: () => FilePicker.saveFile(fileName: widget.name, bytes: widget.bytes),
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xff0759ea), foregroundColor: Colors.white,
-                  elevation: 0, minimumSize: const Size(0, 52),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
-              child: Text(ar ? 'حفظ' : 'Save'),
+            Expanded(child: SizedBox(
+              height: 52,
+              child: GlassButton(
+                symbol: 'arrow.down.to.line',
+                title: ar ? 'حفظ' : 'Save',
+                semanticLabel: ar ? 'حفظ' : 'Save',
+                style: GlassButtonStyle.prominent,
+                tintColor: const Color(0xff0759ea),
+                foregroundColor: Colors.white,
+                onPressed: () => FilePicker.saveFile(fileName: widget.name, bytes: widget.bytes),
+              ),
             )),
             const SizedBox(width: 10),
-            Expanded(child: FilledButton.tonal(
-              onPressed: () => SharePlus.instance.share(ShareParams(
-                files: [XFile.fromData(widget.bytes, mimeType: 'application/pdf')],
-                fileNameOverrides: [widget.name],
-              )),
-              style: FilledButton.styleFrom(elevation: 0, backgroundColor: Theme.of(context).brightness == Brightness.dark ? Theme.of(context).colorScheme.surfaceContainerHighest : const Color(0xfff0f2f5),
-                  foregroundColor: Theme.of(context).brightness == Brightness.dark ? Theme.of(context).colorScheme.onSurface : const Color(0xff344054), minimumSize: const Size(0, 52),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
-              child: Text(ar ? 'مشاركة' : 'Share'),
+            Expanded(child: SizedBox(
+              height: 52,
+              child: GlassButton(
+                symbol: 'square.and.arrow.up',
+                title: ar ? 'مشاركة' : 'Share',
+                semanticLabel: ar ? 'مشاركة' : 'Share',
+                onPressed: () => SharePlus.instance.share(ShareParams(
+                  files: [XFile.fromData(widget.bytes, mimeType: 'application/pdf')],
+                  fileNameOverrides: [widget.name],
+                )),
+              ),
             )),
           ]),
         ),

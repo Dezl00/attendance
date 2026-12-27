@@ -39,7 +39,7 @@ workflows:
       app_store_connect: Codemagic
     environment:
       flutter: stable
-      xcode: latest
+      xcode: 26.2
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.beyondtrack.attendance

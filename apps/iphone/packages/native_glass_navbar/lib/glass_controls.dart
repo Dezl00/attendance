@@ -1,0 +1,410 @@
+/// Native iOS Liquid Glass controls backed by UIKit platform views.
+///
+/// On iOS 26 the system draws the glass itself: [GlassSwitch] hosts a
+/// `UISwitch`, [GlassButton] hosts a `UIButton` with a glass
+/// configuration, and [GlassSurface] hosts a `UIGlassEffect` view.
+/// Before iOS 26 the same UIKit controls render in their classic system
+/// style. Nothing here is drawn by Flutter, so there is no imitation
+/// glass to distort.
+library glass_controls;
+
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// The one switch tint used everywhere in the app.
+const Color glassSwitchTint = Color(0xff218552);
+
+Map<String, dynamic> _baseParams(BuildContext context) {
+  final media = MediaQuery.of(context);
+  return <String, dynamic>{
+    'isDark': Theme.of(context).brightness == Brightness.dark,
+    'isRTL': Directionality.of(context) == TextDirection.rtl,
+    'reduceMotion': media.disableAnimations,
+    'reduceTransparency': media.highContrast,
+  };
+}
+
+bool _paramsEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
+  if (a.length != b.length) return false;
+  for (final entry in a.entries) {
+    if (b[entry.key] != entry.value) return false;
+  }
+  return true;
+}
+
+/// A native `UISwitch`.
+///
+/// [semanticLabel] is required so VoiceOver always has a name for the
+/// control; the native view is the single accessibility stop.
+class GlassSwitch extends StatefulWidget {
+  const GlassSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+    required this.semanticLabel,
+    this.tintColor = glassSwitchTint,
+  });
+
+  final bool value;
+
+  /// Null disables the switch, matching Flutter's [Switch].
+  final ValueChanged<bool>? onChanged;
+
+  final String semanticLabel;
+  final Color tintColor;
+
+  @override
+  State<GlassSwitch> createState() => _GlassSwitchState();
+}
+
+class _GlassSwitchState extends State<GlassSwitch> {
+  MethodChannel? _channel;
+  Map<String, dynamic>? _lastSent;
+
+  Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
+        ..._baseParams(context),
+        'value': widget.value,
+        'enabled': widget.onChanged != null,
+        'tintColor': widget.tintColor.toARGB32(),
+        'semanticLabel': widget.semanticLabel,
+      };
+
+  void _sendUpdate() {
+    final channel = _channel;
+    if (channel == null || !mounted) return;
+    final params = _params(context);
+    if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
+    _lastSent = params;
+    channel.invokeMethod('update', params);
+  }
+
+  @override
+  void didUpdateWidget(GlassSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sendUpdate();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sendUpdate();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      // Tests and non-iOS previews only; on iOS the switch is always
+      // the native UISwitch, classic before iOS 26 and glass after.
+      return Semantics(
+        label: widget.semanticLabel,
+        child: SizedBox(
+          width: 56,
+          height: 44,
+          child: CupertinoSwitch(
+            value: widget.value,
+            onChanged: widget.onChanged,
+            activeTrackColor: widget.tintColor,
+          ),
+        ),
+      );
+    }
+    final params = _params(context);
+    // The native switch keeps its intrinsic size; the platform view only
+    // reserves a 56x44 touch target around it. It is never scaled.
+    return SizedBox(
+      width: 56,
+      height: 44,
+      child: UiKitView(
+        viewType: 'NativeGlassSwitch',
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+        },
+        onPlatformViewCreated: (id) {
+          _channel = MethodChannel('NativeGlassSwitch_$id');
+          _lastSent = params;
+          _channel!.setMethodCallHandler((call) async {
+            if (call.method == 'changed') {
+              final value = call.arguments['value'] as bool;
+              // The native side already shows the new value; record it
+              // as sent so the rebuild does not echo it back.
+              _lastSent = <String, dynamic>{...?_lastSent, 'value': value};
+              widget.onChanged?.call(value);
+            }
+          });
+        },
+      ),
+    );
+  }
+}
+
+/// How a [GlassButton] is filled.
+enum GlassButtonStyle {
+  /// Translucent native glass (iOS 26) / tinted capsule before it.
+  glass,
+
+  /// Prominent native glass (iOS 26) / filled capsule before it.
+  prominent,
+
+  /// No fill of its own; for buttons sitting on a [GlassSurface].
+  plain,
+}
+
+/// A native `UIButton` with a glass configuration, for the floating
+/// layer only. Content and form buttons stay flat Flutter buttons.
+///
+/// Give it an SF Symbol name in [symbol] and/or a [title]. The parent
+/// sizes it; keep at least a 44x44 touch target.
+class GlassButton extends StatefulWidget {
+  const GlassButton({
+    super.key,
+    required this.onPressed,
+    required this.semanticLabel,
+    this.symbol,
+    this.title,
+    this.style = GlassButtonStyle.glass,
+    this.tintColor,
+    this.foregroundColor,
+    this.symbolSize = 20,
+  }) : assert(symbol != null || title != null);
+
+  final VoidCallback? onPressed;
+  final String semanticLabel;
+  final String? symbol;
+  final String? title;
+  final GlassButtonStyle style;
+  final Color? tintColor;
+  final Color? foregroundColor;
+  final double symbolSize;
+
+  @override
+  State<GlassButton> createState() => _GlassButtonState();
+}
+
+class _GlassButtonState extends State<GlassButton> {
+  MethodChannel? _channel;
+  Map<String, dynamic>? _lastSent;
+
+  Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
+        ..._baseParams(context),
+        'enabled': widget.onPressed != null,
+        'semanticLabel': widget.semanticLabel,
+        'symbol': widget.symbol ?? '',
+        'title': widget.title ?? '',
+        'style': widget.style.name,
+        'tintColor': widget.tintColor?.toARGB32(),
+        'foregroundColor': widget.foregroundColor?.toARGB32(),
+        'symbolSize': widget.symbolSize,
+      };
+
+  void _sendUpdate() {
+    final channel = _channel;
+    if (channel == null || !mounted) return;
+    final params = _params(context);
+    if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
+    _lastSent = params;
+    channel.invokeMethod('update', params);
+  }
+
+  @override
+  void didUpdateWidget(GlassButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sendUpdate();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sendUpdate();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      const icons = <String, IconData>{
+        'xmark': Icons.close,
+        'gearshape': Icons.settings_outlined,
+        'arrow.down': Icons.arrow_downward,
+        'arrow.down.to.line': Icons.download_outlined,
+        'square.and.arrow.up': Icons.ios_share_outlined,
+        'slider.horizontal.3': Icons.tune,
+        'clock.arrow.circlepath': Icons.history,
+        'chevron.left': Icons.chevron_left,
+        'chevron.right': Icons.chevron_right,
+      };
+      final child = Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (widget.symbol != null)
+            Icon(icons[widget.symbol] ?? Icons.circle_outlined,
+                size: widget.symbolSize),
+          if (widget.symbol != null && widget.title != null)
+            const SizedBox(width: 6),
+          if (widget.title != null) Text(widget.title!),
+        ],
+      );
+      return Semantics(
+        button: true,
+        label: widget.semanticLabel,
+        child: switch (widget.style) {
+          GlassButtonStyle.prominent => FilledButton(
+              onPressed: widget.onPressed,
+              style: FilledButton.styleFrom(
+                backgroundColor: widget.tintColor,
+                foregroundColor: widget.foregroundColor,
+                padding: EdgeInsets.zero,
+                shape: const StadiumBorder(),
+              ),
+              child: child,
+            ),
+          GlassButtonStyle.plain => TextButton(
+              onPressed: widget.onPressed,
+              style: TextButton.styleFrom(
+                foregroundColor: widget.foregroundColor,
+                padding: EdgeInsets.zero,
+                shape: const StadiumBorder(),
+              ),
+              child: child,
+            ),
+          GlassButtonStyle.glass => FilledButton.tonal(
+              onPressed: widget.onPressed,
+              style: FilledButton.styleFrom(
+                foregroundColor: widget.foregroundColor,
+                padding: EdgeInsets.zero,
+                shape: const StadiumBorder(),
+              ),
+              child: child,
+            ),
+        },
+      );
+    }
+    final params = _params(context);
+    return UiKitView(
+      viewType: 'NativeGlassButton',
+      creationParams: params,
+      creationParamsCodec: const StandardMessageCodec(),
+      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+        Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+      },
+      onPlatformViewCreated: (id) {
+        _channel = MethodChannel('NativeGlassButton_$id');
+        _lastSent = params;
+        _channel!.setMethodCallHandler((call) async {
+          if (call.method == 'pressed') widget.onPressed?.call();
+        });
+      },
+    );
+  }
+}
+
+/// A native glass surface behind [child], for floating groups.
+///
+/// The glass is a `UIGlassEffect` view on iOS 26 and a system material
+/// blur before it; with Reduce Transparency it becomes a solid system
+/// background. The surface itself never takes touches.
+class GlassSurface extends StatefulWidget {
+  const GlassSurface({
+    super.key,
+    required this.child,
+    this.cornerRadius = 22,
+    this.tintColor,
+  });
+
+  final Widget child;
+  final double cornerRadius;
+  final Color? tintColor;
+
+  @override
+  State<GlassSurface> createState() => _GlassSurfaceState();
+}
+
+class _GlassSurfaceState extends State<GlassSurface> {
+  MethodChannel? _channel;
+  Map<String, dynamic>? _lastSent;
+
+  Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
+        ..._baseParams(context),
+        'cornerRadius': widget.cornerRadius,
+        'tintColor': widget.tintColor?.toARGB32(),
+      };
+
+  void _sendUpdate() {
+    final channel = _channel;
+    if (channel == null || !mounted) return;
+    final params = _params(context);
+    if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
+    _lastSent = params;
+    channel.invokeMethod('update', params);
+  }
+
+  @override
+  void didUpdateWidget(GlassSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _sendUpdate();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sendUpdate();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return Container(
+        decoration: BoxDecoration(
+          color: widget.tintColor ??
+              Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(widget.cornerRadius),
+        ),
+        child: widget.child,
+      );
+    }
+    final params = _params(context);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: UiKitView(
+              viewType: 'NativeGlassSurface',
+              creationParams: params,
+              creationParamsCodec: const StandardMessageCodec(),
+              onPlatformViewCreated: (id) {
+                _channel = MethodChannel('NativeGlassSurface_$id');
+                _lastSent = params;
+              },
+            ),
+          ),
+        ),
+        widget.child,
+      ],
+    );
+  }
+}

@@ -1,6 +1,7 @@
 /// A Flutter plugin that provides a native liquid glass navigation bar for iOS.
 library native_glass_navbar;
 
+export 'glass_controls.dart';
 export 'liquid_glass_helper.dart';
 
 import 'dart:developer' as developer;
@@ -101,6 +102,9 @@ class NativeGlassNavBar extends StatefulWidget {
 class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
   MethodChannel? _channel;
   late Future<bool> _supportLiquidGlassFuture;
+  // The support answer never changes during a run; caching it keeps a
+  // rebuilt bar from flashing the fallback while the check repeats.
+  static bool? _cachedSupport;
   _NativeGlassNavBarParams? _lastSentParams;
 
   void _updateNativeView() {
@@ -123,7 +127,8 @@ class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
       return false;
     }
 
-    return await LiquidGlassHelper.isLiquidGlassSupported();
+    return _cachedSupport ??=
+        await LiquidGlassHelper.isLiquidGlassSupported();
   }
 
   _NativeGlassNavBarParams _createParams() {
@@ -179,7 +184,11 @@ class _NativeGlassNavBarState extends State<NativeGlassNavBar> {
       future: _supportLiquidGlassFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return widget.fallback ?? const SizedBox.shrink();
+          // Reserve the native bar's exact height while checking, so
+          // the fallback never flashes and nothing jumps.
+          return SizedBox(
+            height: 49.0 + MediaQuery.of(context).padding.bottom,
+          );
         }
 
         if (snapshot.data != true) {

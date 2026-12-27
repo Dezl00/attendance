@@ -5,6 +5,7 @@ import 'package:beyond_attendance/main.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:beyond_attendance/ui/theme_reveal.dart';
 import 'package:beyond_attendance/ui/common.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:beyond_attendance/ui/admin.dart';
 import 'package:beyond_attendance/ui/reports.dart';
 import 'package:beyond_attendance/ui/leave_notifications.dart';
@@ -218,14 +219,14 @@ void main(){
     await tester.pumpAndSettle();
     await tester.tap(find.text('QA Employee'));await tester.pumpAndSettle();
     expect(find.text('Pixel 9'),findsNWidgets(2));
-    await tester.tap(find.byType(SwitchListTile));await tester.pumpAndSettle();
+    await tester.tap(find.byType(GlassSwitch));await tester.pumpAndSettle();
     expect(api.allowDevices,isTrue);
     expect(tester.takeException(),isNull);
   });
   testWidgets('employee card opens full editor with header actions on a narrow phone',(tester)async{
     session.user={'id':'admin','role':'admin','name':'Manager'};
     await arabicPhone(tester,AdminLayout(enabled:true,child:Directory(session:session)));
-    expect(find.byType(Switch),findsOneWidget);
+    expect(find.byType(GlassSwitch),findsOneWidget);
     expect(find.textContaining('QA-01'),findsNothing);
     await tester.tap(find.byTooltip('تعديل'));await tester.pumpAndSettle();
     expect(find.byType(TextFormField),findsWidgets);

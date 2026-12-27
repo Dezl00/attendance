@@ -122,8 +122,6 @@ struct TabBarConfig: Equatable {
 }
 
 class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegate {
-	private static let actionTabIdentifier = "native_glass_navbar.action"
-
 	private let channel: FlutterMethodChannel
 	private var config: TabBarConfig
 	private var currentAppearanceIsDark: Bool
@@ -206,11 +204,6 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 	}
 
 	private func updateTabItemsInPlace(from oldConfig: TabBarConfig) {
-		if #available(iOS 27.0, *) {
-			updateModernTabsInPlace(from: oldConfig)
-			return
-		}
-
 		guard let vcs = self.viewControllers else { return }
 
 		for i in 0..<config.standardItemCount {
@@ -243,39 +236,6 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		}
 	}
 
-	@available(iOS 27.0, *)
-	private func updateModernTabsInPlace(from oldConfig: TabBarConfig) {
-		performBatchUpdates {
-			for i in 0..<config.standardItemCount {
-				guard let tab = tab(forIdentifier: tabIdentifier(at: i)) else { continue }
-				let newLabel = label(at: i, in: config)
-				let newSymbol = symbol(at: i, in: config)
-
-				if newLabel != label(at: i, in: oldConfig) {
-					tab.title = newLabel
-				}
-
-				if newSymbol != symbol(at: i, in: oldConfig) {
-					tab.image = resolveSymbol(newSymbol)
-				}
-
-				if config.tabs[i].selectedSymbol != oldConfig.tabs[i].selectedSymbol {
-					tab.selectedImage = resolveSymbol(config.tabs[i].selectedSymbol)
-				}
-
-				if config.tabs[i].badgeValue != oldConfig.tabs[i].badgeValue {
-					tab.badgeValue = config.tabs[i].badgeValue
-				}
-			}
-
-			if oldConfig.actionButtonSymbol != config.actionButtonSymbol,
-				let actionTab = tab(forIdentifier: Self.actionTabIdentifier)
-			{
-				actionTab.image = resolveSymbol(config.actionButtonSymbol)
-			}
-		}
-	}
-
 	private func label(at index: Int, in config: TabBarConfig) -> String {
 		return config.tabs[index].label
 	}
@@ -284,16 +244,8 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		return config.tabs[index].symbol
 	}
 
-	private func tabIdentifier(at index: Int) -> String {
-		return "native_glass_navbar.tab.\(index)"
-	}
 
 	private func performFullRebuild() {
-		if #available(iOS 27.0, *) {
-			performModernFullRebuild()
-			return
-		}
-
 		var controllers: [UIViewController] = []
 		let count = config.standardItemCount
 
@@ -329,45 +281,6 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		updateSelectionAndColors()
 	}
 
-	@available(iOS 27.0, *)
-	private func performModernFullRebuild() {
-		var newTabs: [UITab] = []
-
-		for i in 0..<config.standardItemCount {
-			let tab = UITab(
-				title: label(at: i, in: config),
-				image: resolveSymbol(symbol(at: i, in: config)),
-				identifier: tabIdentifier(at: i)
-			) { _ in
-				let viewController = UIViewController()
-				viewController.view.backgroundColor = .clear
-				return viewController
-			}
-			tab.selectedImage = resolveSymbol(config.tabs[i].selectedSymbol)
-			tab.badgeValue = config.tabs[i].badgeValue
-			tab.userInfo = i
-			newTabs.append(tab)
-		}
-
-		if config.hasActionButton {
-			let actionTab = UITab(
-				title: "",
-				image: resolveSymbol(config.actionButtonSymbol),
-				identifier: Self.actionTabIdentifier
-			) { _ in
-				let viewController = UIViewController()
-				viewController.view.backgroundColor = .clear
-				return viewController
-			}
-			actionTab.preferredPlacement = .pinned
-			newTabs.append(actionTab)
-		}
-
-		setTabs(newTabs, animated: false)
-		prominentTabIdentifier = config.hasActionButton ? Self.actionTabIdentifier : nil
-		updateSelectionAndColors()
-	}
-
 	private func updateSelectionAndColors() {
 		let needsAppearanceUpdate =
 			currentTintColorARGB != config.tintColorARGB
@@ -382,17 +295,6 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		}
 		updateLayoutDirection()
 
-		if #available(iOS 27.0, *) {
-			guard config.selectedIndex >= 0,
-				config.selectedIndex < config.standardItemCount,
-				let requestedTab = tab(forIdentifier: tabIdentifier(at: config.selectedIndex))
-			else { return }
-
-			if selectedTab?.identifier != requestedTab.identifier {
-				selectedTab = requestedTab
-			}
-			return
-		}
 
 		if self.selectedIndex != config.selectedIndex {
 			if let vcs = self.viewControllers,
@@ -442,26 +344,5 @@ class LiquidGlassTabBarController: UITabBarController, UITabBarControllerDelegat
 		}
 	}
 
-	@available(iOS 18.0, *)
-	func tabBarController(
-		_ tabBarController: UITabBarController,
-		shouldSelectTab tab: UITab
-	) -> Bool {
-		if tab.identifier == Self.actionTabIdentifier {
-			channel.invokeMethod("actionButtonPressed", arguments: nil)
-			return false
-		}
-		return true
-	}
 
-	@available(iOS 18.0, *)
-	func tabBarController(
-		_ tabBarController: UITabBarController,
-		didSelectTab selectedTab: UITab,
-		previousTab: UITab?
-	) {
-		guard let index = selectedTab.userInfo as? Int else { return }
-		config.selectedIndex = index
-		channel.invokeMethod("valueChanged", arguments: ["index": index])
-	}
 }

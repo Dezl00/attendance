@@ -2,6 +2,7 @@ import '../i18n.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../data/api.dart';
@@ -697,7 +698,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
     if (!widget.ownHeader) return body;
     return Scaffold(
       appBar: pageHeader(c, admin ? '${car['make']} ${car['model']}' : _t('سيارتي','My vehicle'), actions: [
-        if (admin) IconButton(tooltip: _t('إعدادات السيارة','Vehicle settings'), icon: const Icon(Icons.settings_outlined), onPressed: () => form('settings')),
+        if (admin) Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 44, height: 44, child: GlassButton(symbol: 'gearshape', semanticLabel: _t('إعدادات السيارة','Vehicle settings'), foregroundColor: Colors.white, onPressed: () => form('settings')))),
       ]),
       body: SafeArea(child: body),
     );

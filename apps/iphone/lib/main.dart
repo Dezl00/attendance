@@ -1,6 +1,5 @@
 import 'ui/vehicles.dart';
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -584,14 +583,17 @@ class _AppShellState extends State<AppShell> {
       'Reports': (Icons.description_outlined, Icons.description),
       'Vehicles': (Icons.directions_car_outlined, Icons.directions_car),
     };
-    final fallbackBar = SafeArea(
-      top: false,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(40),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+    // Same height as the native bar (49 + safe area) on a native
+    // system-material surface; no Flutter-drawn blur.
+    final fallbackBar = SizedBox(
+      height: 49 + MediaQuery.paddingOf(context).bottom,
+      child: GlassSurface(
+        cornerRadius: 40,
+        child: SafeArea(
+          top: false,
           child: NavigationBar(
-            backgroundColor: Theme.of(context).colorScheme.surface.withValues(alpha: 0.35),
+            height: 49,
+            backgroundColor: Colors.transparent,
             surfaceTintColor: Colors.transparent,
             elevation: 0,
             selectedIndex: selected,

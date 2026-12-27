@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfx/pdfx.dart';
@@ -2314,24 +2315,19 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   }
 
   Widget _header({required bool chat}) {
-    Widget roundBtn(IconData icon, String tip, VoidCallback? onTap) =>
+    Widget roundBtn(String symbol, String tip, VoidCallback? onTap) =>
         SizedBox(
           width: 44,
           height: 44,
-          child: IconButton(
-            tooltip: tip,
+          child: GlassButton(
+            symbol: symbol,
+            semanticLabel: tip,
             onPressed: onTap,
-            icon: Icon(icon, size: 20, color: _refText(context)),
-            style: IconButton.styleFrom(
-              minimumSize: const Size(44, 44),
-              padding: EdgeInsets.zero,
-              side: BorderSide(color: _refBorder(context)),
-              shape: const CircleBorder(),
-            ),
+            foregroundColor: _refText(context),
           ),
         );
     return Row(children: [
-      roundBtn(_ar ? Icons.chevron_right : Icons.chevron_left,
+      roundBtn(_ar ? 'chevron.right' : 'chevron.left',
           t(context, 'Back'), () => Navigator.pop(context)),
       const SizedBox(width: 10),
       Image.asset('assets/brand/mark.png',
@@ -2365,34 +2361,29 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           ),
         ),
       ])),
-      Container(
-        decoration: BoxDecoration(
-          border: Border.all(color: _refBorder(context)),
-          borderRadius: BorderRadius.circular(22),
-        ),
+      GlassSurface(
+        cornerRadius: 22,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           SizedBox(
             width: 44,
             height: 44,
-            child: IconButton(
-              tooltip: t(context, 'Assistant settings'),
+            child: GlassButton(
+              symbol: 'slider.horizontal.3',
+              semanticLabel: t(context, 'Assistant settings'),
+              style: GlassButtonStyle.plain,
+              foregroundColor: _refSub(context),
               onPressed: _loading ? null : _openBotSettings,
-              icon: Icon(Icons.tune_rounded,
-                  size: 20, color: _refSub(context)),
-              style: IconButton.styleFrom(
-                  minimumSize: const Size(44, 44), padding: EdgeInsets.zero),
             ),
           ),
           SizedBox(
             width: 44,
             height: 44,
-            child: IconButton(
-              tooltip: t(context, 'Conversation history'),
+            child: GlassButton(
+              symbol: 'clock.arrow.circlepath',
+              semanticLabel: t(context, 'Conversation history'),
+              style: GlassButtonStyle.plain,
+              foregroundColor: _refSub(context),
               onPressed: _loading ? null : _openHistory,
-              icon: Icon(Icons.history_rounded,
-                  size: 20, color: _refSub(context)),
-              style: IconButton.styleFrom(
-                  minimumSize: const Size(44, 44), padding: EdgeInsets.zero),
             ),
           ),
         ]),
@@ -4366,21 +4357,14 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                             child: SizedBox(
                               width: 44,
                               height: 44,
-                              child: Tooltip(
-                                message: t(context, 'Scroll to latest'),
-                                child: FilledButton(
-                                  onPressed: _toBottom,
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: _refBlue,
-                                    foregroundColor: Colors.white,
-                                    elevation: 0,
-                                    padding: EdgeInsets.zero,
-                                    shape: const CircleBorder(),
-                                  ),
-                                  child: const Icon(
-                                      Icons.arrow_downward_rounded,
-                                      size: 22),
-                                ),
+                              child: GlassButton(
+                                symbol: 'arrow.down',
+                                symbolSize: 18,
+                                semanticLabel: t(context, 'Scroll to latest'),
+                                style: GlassButtonStyle.prominent,
+                                tintColor: _refBlue,
+                                foregroundColor: Colors.white,
+                                onPressed: _toBottom,
                               ),
                             ),
                           ),
@@ -4927,11 +4911,17 @@ class _BotPdfPreviewState extends State<_BotPdfPreview> {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(
         elevation: 0,
-        leading: IconButton(tooltip: t(context, 'Close'), icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)),
+        leading: Padding(
+          padding: const EdgeInsets.all(6),
+          child: GlassButton(
+            symbol: 'xmark',
+            semanticLabel: t(context, 'Close'),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ),
         title: Text(t(context, 'Print preview')),
       ),
       body: PdfViewPinch(controller: _controller),
@@ -4939,30 +4929,30 @@ class _BotPdfPreviewState extends State<_BotPdfPreview> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
           child: Row(children: [
-            Expanded(child: FilledButton(
-              onPressed: () => FilePicker.saveFile(fileName: widget.name, bytes: widget.bytes),
-              style: FilledButton.styleFrom(
-                backgroundColor: _blue, foregroundColor: Colors.white, elevation: 0,
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+            Expanded(child: SizedBox(
+              height: 52,
+              child: GlassButton(
+                symbol: 'arrow.down.to.line',
+                title: t(context, 'Save'),
+                semanticLabel: t(context, 'Save'),
+                style: GlassButtonStyle.prominent,
+                tintColor: _blue,
+                foregroundColor: Colors.white,
+                onPressed: () => FilePicker.saveFile(fileName: widget.name, bytes: widget.bytes),
               ),
-              child: Text(t(context, 'Save')),
             )),
             const SizedBox(width: 10),
-            Expanded(child: FilledButton.tonal(
-              onPressed: () => SharePlus.instance.share(ShareParams(
-                files: [XFile.fromData(widget.bytes, mimeType: 'application/pdf')],
-                fileNameOverrides: [widget.name],
-              )),
-              style: FilledButton.styleFrom(
-                elevation: 0,
-                backgroundColor: dark
-                    ? Theme.of(context).colorScheme.surfaceContainerHighest
-                    : const Color(0xfff0f2f5),
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+            Expanded(child: SizedBox(
+              height: 52,
+              child: GlassButton(
+                symbol: 'square.and.arrow.up',
+                title: t(context, 'Share'),
+                semanticLabel: t(context, 'Share'),
+                onPressed: () => SharePlus.instance.share(ShareParams(
+                  files: [XFile.fromData(widget.bytes, mimeType: 'application/pdf')],
+                  fileNameOverrides: [widget.name],
+                )),
               ),
-              child: Text(t(context, 'Share')),
             )),
           ]),
         ),

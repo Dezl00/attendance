@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
@@ -471,14 +472,13 @@ class _DevicesState extends State<Devices> {
                               'Allow using the account on more than one device',
                             ),
                             subtitleLines: 2,
-                            trailing: Semantics(
-                              label: t(context, 'Allow multiple devices'),
-                              child: Switch(
-                                value: data!['allow_multiple_devices'] == true,
-                                onChanged: changing
-                                    ? null
-                                    : (v) => change('devices', allow: v),
-                              ),
+                            trailing: GlassSwitch(
+                              value: data!['allow_multiple_devices'] == true,
+                              semanticLabel:
+                                  t(context, 'Allow multiple devices'),
+                              onChanged: changing
+                                  ? null
+                                  : (v) => change('devices', allow: v),
                             ),
                           ),
                         ),
