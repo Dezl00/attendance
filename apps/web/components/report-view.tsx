@@ -60,7 +60,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
     const id=setTimeout(()=>{set(old=>clean({...old,query:search}));setPage(1);},300);
     return ()=>clearTimeout(id);
   },[search,f.query]);
-  useEffect(()=>{if(live){const id=setInterval(()=>{if(!document.hidden)q.reload();},30000);return ()=>clearInterval(id);}},[live,q.reload]);
+  useEffect(()=>{if(live){const id=setInterval(()=>{if(!document.hidden)q.reload();},120000);return ()=>clearInterval(id);}},[live,q.reload]);
   const pick=(k:string,values:string[],name=label(k))=><Pick key={k} name={name} value={f[k]} all items={values.map(v=>[v,v==="true"?label("yes"):v==="false"?label("no"):label(v)])} change={v=>update({[k]:v})}/>;
   const date=(k:string,name:string)=><Field label={name}><input type="date" dir="ltr" value={k==="from"?from:to} onChange={e=>e.target.value&&update({from,to,period:"custom",[k]:e.target.value})}/></Field>;
   const kinds=["monthly","weekly","daily","attendance","matrix","absence","late","early","hours","overtime","project","region","employee_type","leaves","missing_checkout","anomalies","corrections","late_history","employee"];
