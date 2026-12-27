@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { admin,isAdmin,type Auth } from "./identity";
+import { hasScope,requireScope,type Auth } from "./identity";
 import { one,requireThat,type DB } from "./db";
 import { addDays,dateOf,iso,riyadhDay } from "../lib/schedule";
 import { monthEnd } from "../lib/periods";
@@ -133,10 +133,10 @@ function build(rows:Fact[],kind:string,f:ReportFilter,label:(key:string)=>string
   return {keys,list};
 }
 export async function reporting(db:DB,a:Auth,f:ReportFilter){
-  if(["late_history","anomalies"].includes(f.type)||f.format==="xlsx")admin(a);
-  if(!isAdmin(a))requireThat(!f.employee.length||f.employee.every(id=>id===a.id),403,"forbidden");
+  if(["late_history","anomalies"].includes(f.type)||f.format==="xlsx")requireScope(a,"reports");
+  if(!hasScope(a,"reports"))requireThat(!f.employee.length||f.employee.every(id=>id===a.id),403,"forbidden");
   const locale=f.locale??a.locale,label=(key:string)=>reportLabel(key,locale);
-  const people=isAdmin(a)?f.employee:[a.id];
+  const people=hasScope(a,"reports")?f.employee:[a.id];
   await db.query("LOCK TABLE payroll_periods IN SHARE MODE");
   const facts=await dailyFacts(db,f.from,f.to,people);
   const special=["corrections","anomalies"].includes(f.type);

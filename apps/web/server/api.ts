@@ -5,7 +5,7 @@ import { vehicleApi } from "./vehicles";
 import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments";
 import { z } from "zod";
 import { digest, audit, one, Problem, requireThat, store, type DB } from "./db";
-import { secret, admin, authenticate, changePassword, isAdmin, login, loginSchema, passwordInput, protectTarget, safeFields, employeeFields, type Auth } from "./identity";
+import { secret, admin, authenticate, changePassword, hasScope, login, loginSchema, passwordInput, protectTarget, requireScope, safeFields, employeeFields, SESSION_TTL_DAYS, sessionTtlSeconds, type Auth } from "./identity";
 import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
@@ -32,7 +32,9 @@ async function profile(db: DB, a: Auth, req: Request) {
     if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
       await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
   }
-  return one(db,"SELECT "+safeFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1 AND archived_at IS NULL) AS has_vehicles FROM users WHERE id=$1",[a.id]);
+  const row=await one(db,"SELECT "+safeFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1 AND archived_at IS NULL) AS has_vehicles FROM users WHERE id=$1",[a.id]);
+  if(row)row.admin_permissions=a.permissions??[];
+  return row;
 }
 
 async function today(db: DB, a: Auth) {
@@ -51,7 +53,7 @@ async function today(db: DB, a: Auth) {
 
 async function history(db: DB, a: Auth, url: URL) {
   const target=url.searchParams.get("employee")??a.id;
-  if(target!==a.id)admin(a);
+  if(target!==a.id)requireScope(a,"reports");
   const result=await db.query(`SELECT r.id,r.work_day::text,r.in_at,r.out_at,r.net_minutes,r.actual_minutes,r.overtime_minutes,r.corrected,
     CASE WHEN (SELECT late_enabled FROM policies WHERE id=r.policy_id) THEN r.late_minutes ELSE NULL END late_minutes,
     pi.name in_project,po.name out_project FROM attendance r LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project
@@ -91,7 +93,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const v=z.object({old:z.string().max(128),password:passwordInput}).parse(body);
     const token=await changePassword(db,a,v.old,v.password);
     const mobile=req.headers.has("authorization"),res=ok(mobile?{token}:{ok:true});
-    if(!mobile)sessionCookie(res,req,"ba-session",token,persistentSessionAge);return res;
+    if(!mobile)sessionCookie(res,req,"ba-session",token,sessionTtlSeconds);return res;
   }
   requireThat(!a.change_required,403,"change_password");
   if(section==="vehicles")return vehicleApi(db,a,req,parts,body);
@@ -122,17 +124,17 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
   if(route==="dashboard" && get)return ok(await dashboard(db,a,url.searchParams.get("view")==="overview"));
   if(route==="contracts" && get){
-    admin(a);
+    requireScope(a,"people");
     const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")??1);
     const status=url.searchParams.get("status")??"";
     requireThat(!status||["active","soon","expired","pending","missing"].includes(status),422,"invalid_fields");
     return ok(await contractOverview(db,{query:(url.searchParams.get("q")??"").slice(0,140),profession:(url.searchParams.get("profession")??"").slice(0,200),status,offset:(page-1)*80}));
   }
   if(route==="notifications/audience" && get){
-    admin(a);return ok((await db.query("SELECT u.id,u.name,u.employee_no,u.phone,u.job_title,u.nationality,EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1) AS attended FROM users u WHERE u.role='employee' AND u.active AND u.deleted_at IS NULL ORDER BY u.name,u.id",[riyadhDay()])).rows);
+    requireScope(a,"notifications");return ok((await db.query("SELECT u.id,u.name,u.employee_no,u.phone,u.job_title,u.nationality,EXISTS(SELECT 1 FROM attendance r WHERE r.user_id=u.id AND r.work_day=$1) AS attended FROM users u WHERE u.role='employee' AND u.active AND u.deleted_at IS NULL ORDER BY u.name,u.id",[riyadhDay()])).rows);
   }
   if(route==="notifications/sent" && get){
-    admin(a);
+    requireScope(a,"notifications");
     return ok((await db.query(`SELECT id,title,body,image_url,audience,recipient_count,accepted_people,device_count,sent_devices,failed_devices,removed_devices,legacy,created_at
       FROM notification_announcements WHERE created_by IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 80 OFFSET $1`,[listing(url)])).rows);
   }
@@ -153,14 +155,14 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok();
   }
   if(route==="leave-rules"&&get)return ok(await one(db,"SELECT ordinary_enabled,sick_enabled,sick_proof FROM policies ORDER BY id DESC LIMIT 1"));
-  if(route==="leaves" && get){const all=isAdmin(a)&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
+  if(route==="leaves" && get){const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
   if((section==="leaves" || section==="complaints") && id && get && (!action || action==="file")){
-    if(section==="leaves"&&!action)admin(a);
+    if(section==="leaves"&&!action)requireScope(a,"reviews");
     const table=section==="leaves"?"leave_requests":"complaints";
     const fields=section==="leaves"
       ? "l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.status,l.response,l.created_at,l.reviewed_at"
       : "l.id,l.user_id,u.name,l.subject,l.message,l.status,l.response,l.created_at,l.reviewed_at";
-    const file=await one(db,`SELECT ${fields},l.attachment_name,l.attachment_type,l.attachment_data FROM ${table} l JOIN users u ON u.id=l.user_id WHERE l.id=$1 AND (l.user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
+    const file=await one(db,`SELECT ${fields},l.attachment_name,l.attachment_type,l.attachment_data FROM ${table} l JOIN users u ON u.id=l.user_id WHERE l.id=$1 AND (l.user_id=$2 OR $3)`,[idCheck(id),a.id,hasScope(a,"reviews")]);
     requireThat(file,404,"not_found");
     if(!file.attachment_data && !action)return ok(file);
     if(action)return serveAttachment(file.attachment_data,file.attachment_type,file.attachment_name,req);
@@ -168,14 +170,14 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok({...file,attachment_data:`data:${file.attachment_type};base64,${bytes.toString("base64")}`});
   }
   if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
-  if(section==="leaves"&&action==="review"&&post){admin(a);const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await assertOpen(db,leave.start_day,leave.end_day);
+  if(section==="leaves"&&action==="review"&&post){requireScope(a,"reviews");const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await assertOpen(db,leave.start_day,leave.end_day);
     if(v.approve){
       await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[leave.user_id]);
       requireThat(!await one(db,"SELECT id FROM leave_requests WHERE user_id=$1 AND status='approved' AND start_day<=$3 AND end_day>=$2",[leave.user_id,leave.start_day,leave.end_day]),409,"overlap");
     }
     await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{destination:"leaves",title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
   if(route==="complaints"&&get){
-    const all=isAdmin(a)&&url.searchParams.get("all")==="1";
+    const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.attachment_name,c.attachment_type,c.status,c.response,c.created_at,c.reviewed_at
       FROM complaints c JOIN users u ON u.id=c.user_id ${all?"":"WHERE c.user_id=$1"}
       ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
@@ -191,7 +193,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     await audit(db,a.id,"complaint_requested",row.id,{subject:v.subject});return ok(row);
   }
   if(section==="complaints"&&action==="review"&&post){
-    admin(a);const v=z.object({resolve:z.boolean(),response:z.string().trim().min(1).max(1000)}).parse(body);
+    requireScope(a,"reviews");const v=z.object({resolve:z.boolean(),response:z.string().trim().min(1).max(1000)}).parse(body);
     const complaint=await one(db,"SELECT user_id,status FROM complaints WHERE id=$1 FOR UPDATE",[idCheck(id)]);
     requireThat(complaint,404,"not_found");requireThat(complaint.status==="review",409,"already_reviewed");
     await db.query("UPDATE complaints SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.resolve?"resolved":"rejected",v.response,a.id]);
@@ -199,7 +201,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     await audit(db,a.id,"complaint_reviewed",id,v);return ok();
   }
   if(route==="salaries"&&get){
-    const all=isAdmin(a)&&url.searchParams.get("all")==="1",employee=all?url.searchParams.get("employee"):null;
+    const all=hasScope(a,"salaries")&&url.searchParams.get("all")==="1",employee=all?url.searchParams.get("employee"):null;
     const conditions=all?(employee?"WHERE s.user_id=$1":""):"WHERE s.user_id=$1";
     const values=all?(employee?[idCheck(employee),listing(url)]:[listing(url)]):[a.id,listing(url)];
     const offset=all&&!employee?"$1":"$2";
@@ -208,7 +210,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       ORDER BY s.period DESC,s.created_at DESC LIMIT 80 OFFSET ${offset}`,values)).rows);
   }
   if(route==="salaries"&&post){
-    admin(a);const v=z.object({user_id:z.uuid(),period:z.union([z.iso.date(),z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)]),amount:z.string().regex(/^\d{1,10}(\.\d{1,2})?$/),note:z.string().trim().max(500).default("")}).parse(body);
+    requireScope(a,"salaries");const v=z.object({user_id:z.uuid(),period:z.union([z.iso.date(),z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)]),amount:z.string().regex(/^\d{1,10}(\.\d{1,2})?$/),note:z.string().trim().max(500).default("")}).parse(body);
     requireThat(await one(db,"SELECT id FROM users WHERE id=$1 AND role='employee'",[v.user_id]),404,"not_found");
     const p=await currentPolicy(db),selected=v.period.length===7?(()=>{const [year,month]=v.period.split("-").map(Number);return new Date(Date.UTC(year,month-1,Math.min(p.payroll_day,new Date(Date.UTC(year,month,0)).getUTCDate()))).toISOString().slice(0,10);})():v.period;
     const [starts,ends]=periodRange("cycle",selected,p.payroll_day,p.week_start);
@@ -228,7 +230,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     const v=z.object({token:pushIdentifier}).parse(body);await removePushToken(db,a.id,v.token);return ok();
   }
   if(route==="notifications/send"&&post){
-    admin(a);
+    requireScope(a,"notifications");
     const v=z.object({audience:z.enum(["all","selected"]).optional(),recipientIds:z.array(z.uuid()).min(1).max(500).optional(),title:z.string().trim().min(1).max(120),body:z.string().trim().min(1).max(1000),imageUrl:z.union([z.url().max(2048),z.literal("")]).optional().refine(value=>!value||value.startsWith("https://"))}).parse(body);
     const audience=v.audience??(v.recipientIds?"selected":"all");
     requireThat(audience==="all"?!v.recipientIds:!!v.recipientIds,422,"invalid_fields");
@@ -236,18 +238,18 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   }
   if(section==="projects" && !action) {
     if(get && !id) {
-      const all=isAdmin(a) && url.searchParams.get("all")==="1";
+      const all=hasScope(a,"projects") && url.searchParams.get("all")==="1";
       return ok(await projects(db,all));
     }
     if(get && id){
-      const project=await one(db,"SELECT * FROM projects WHERE id=$1 AND deleted_at IS NULL AND (active OR $2)",[idCheck(id),isAdmin(a)]);
+      const project=await one(db,"SELECT * FROM projects WHERE id=$1 AND deleted_at IS NULL AND (active OR $2)",[idCheck(id),hasScope(a,"projects")]);
       requireThat(project,404,"not_found");return ok(project);
     }
-    if(id && del){admin(a);const removed=await one(db,"UPDATE projects SET deleted_at=now(),active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",[idCheck(id)]);requireThat(removed,404,"not_found");await audit(db,a.id,"project_deleted",id);return ok();}
+    if(id && del){requireScope(a,"projects");const removed=await one(db,"UPDATE projects SET deleted_at=now(),active=false WHERE id=$1 AND deleted_at IS NULL RETURNING id",[idCheck(id)]);requireThat(removed,404,"not_found");await audit(db,a.id,"project_deleted",id);return ok();}
     if((post&&!id)||(patch&&id)) return ok(await saveProject(db,a,body,id?idCheck(id):undefined));
   }
   if(section==="employees") {
-    admin(a);
+    requireScope(a,"people");
     if(route==="employees/bulk" && post) {
       const input=z.object({action:z.enum(["disable","enable","revoke","delete","alternate_device"]),ids:z.array(z.uuid()).min(1).max(2000)}).parse(body);
       const unique=[...new Set(input.ids)];
@@ -255,8 +257,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
         const targets=(await tx.query<{id:string;role:string}>(`SELECT id,role FROM users WHERE id=ANY($1::uuid[]) AND deleted_at IS NULL FOR UPDATE`,[unique])).rows;
         requireThat(targets.length===unique.length,404,"not_found");
         const protectedAction=["delete","disable","alternate_device"].includes(input.action);
-        const protectedCount=protectedAction?targets.filter(row=>row.role==="owner"||row.id===a.id).length:0;
-        const ids=targets.filter(row=>!(protectedAction&&(row.role==="owner"||row.id===a.id))).map(row=>row.id);
+        const isProtected=(row:{id:string;role:string})=>row.role==="owner"&&row.id!==a.id
+          ||(row.role==="admin"&&a.role!=="owner")
+          ||(protectedAction&&row.id===a.id);
+        const protectedCount=targets.filter(isProtected).length;
+        const ids=targets.filter(row=>!isProtected(row)).map(row=>row.id);
         requireThat(ids.length>0,403,"owner_protected");
         if(input.action==="disable")await tx.query("UPDATE users SET active=false WHERE id=ANY($1::uuid[])",[ids]);
         if(input.action==="enable")await tx.query("UPDATE users SET active=true WHERE id=ANY($1::uuid[]) AND account_ready",[ids]);
@@ -281,10 +286,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       const view=url.searchParams.get("view");
       const sessions="(SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions";
-      const list="id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title";
+      const list="id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions";
       // Keep the original full response for mobile and existing API clients.
       const fields=view==="options"?"id,name,role":view==="list"?list:
-        view==="devices"?list+","+sessions:employeeFields+",allow_multiple_devices,"+sessions;
+        view==="devices"?list+","+sessions:employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions;
       return ok((await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
@@ -292,7 +297,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
         ORDER BY name,id LIMIT 80 OFFSET $6`,["%"+search+"%",type,active,role,withoutLogin,listing(url),url.searchParams.get("tracked")==="true"])).rows);
     }
     if(id && !action && del){
-      const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id,403,"forbidden");
+      const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id && (target.role==="employee"||a.role==="owner"),403,"forbidden");
       await db.query("UPDATE users SET deleted_at=now(),active=false WHERE id=$1",[id]);
       await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
       await db.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL WHERE user_id=$1 AND unbound_at IS NULL",[id]);
@@ -325,7 +330,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       const file=await one(db,"SELECT contract_file_name file_name,contract_file_type file_type,contract_file_data file_data FROM users WHERE id=$1 AND deleted_at IS NULL",[id]);
       requireThat(file?.file_data,404,"not_found");return ok(file);
     }
-    if(id && !action && get){const u=await one(db,"SELECT "+employeeFields+",allow_multiple_devices FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
+    if(id && !action && get){const u=await one(db,"SELECT "+employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
     if(action==="devices" && get)return ok(await devices(db,a,idCheck(id)));
     if(["revoke","unbind"].includes(action) && post) {
       await protectTarget(db,a,idCheck(id));
@@ -355,30 +360,30 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(section==="events" && id && !action && get) {
     const event=await one(db,`SELECT e.id,e.user_id,u.name,e.kind,e.status,e.reason,e.client_at,e.received_at,e.offline,e.accuracy,p.name project,e.distance,e.review_note
       FROM events e JOIN users u ON u.id=e.user_id LEFT JOIN projects p ON p.id=e.project_id
-      WHERE e.id=$1 AND (e.user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
+      WHERE e.id=$1 AND (e.user_id=$2 OR $3)`,[idCheck(id),a.id,hasScope(a,"reviews")]);
     requireThat(event,404,"not_found");return ok(event);
   }
   if(route==="events" && get) {
-    const all=url.searchParams.get("review")==="1";if(all)admin(a);
+    const all=url.searchParams.get("review")==="1";if(all)requireScope(a,"reviews");
     return ok((await db.query(`SELECT e.id,u.name,e.kind,e.status,e.reason,e.client_at,e.received_at,e.offline,e.accuracy,p.name project,e.distance,
       e.review_note FROM events e JOIN users u ON u.id=e.user_id LEFT JOIN projects p ON p.id=e.project_id
       WHERE ${all?"e.status='review'":"u.id=$1"} ORDER BY e.received_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
   if(route==="corrections" && post) {
-    const c=correctionInput.parse(body);await assertOpen(db,c.work_day); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)admin(a);
+    const c=correctionInput.parse(body);await assertOpen(db,c.work_day); const target=body.user_id?idCheck(body.user_id):a.id;if(target!==a.id)requireScope(a,"reviews");
     const row=await one(db,"INSERT INTO corrections(user_id,work_day,requested_in,requested_out,reason) VALUES($1,$2,$3,$4,$5) RETURNING id,status",[target,c.work_day,c.requested_in??null,c.requested_out??null,c.reason]);
     try{await sendAdminNotification(db,{destination:"corrections",title:"طلب تصحيح جديد",body:`يوجد طلب تصحيح حضور ليوم ${c.work_day} بانتظار المراجعة.`});}
     catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"correction_requested",row.id);return ok(row);
   }
   if(route==="corrections" && get) {
-    const all=isAdmin(a)&&url.searchParams.get("all")==="1";
+    const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.work_day::text,c.requested_in,c.requested_out,c.reason,c.status,c.response FROM corrections c
       JOIN users u ON u.id=c.user_id ${all?"":"WHERE u.id=$1"} ORDER BY c.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);
   }
   if(section==="corrections" && id && !action && get){
     const row=await one(db,`SELECT c.id,c.user_id,u.name,c.work_day::text,c.requested_in,c.requested_out,c.reason,c.status,c.response,c.created_at
-      FROM corrections c JOIN users u ON u.id=c.user_id WHERE c.id=$1 AND (c.user_id=$2 OR $3)`,[idCheck(id),a.id,isAdmin(a)]);
+      FROM corrections c JOIN users u ON u.id=c.user_id WHERE c.id=$1 AND (c.user_id=$2 OR $3)`,[idCheck(id),a.id,hasScope(a,"reviews")]);
     requireThat(row,404,"not_found");return ok(row);
   }
   if(section==="corrections" && action==="review" && post){
@@ -389,7 +394,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
     return ok();
   }
   if(route==="planning"&&get&&url.searchParams.get("view")==="filters"){
-    admin(a);
+    requireScope(a,"planning");
     return ok({
       sites:(await db.query("SELECT p.id,p.name FROM projects p WHERE EXISTS(SELECT 1 FROM site_rules WHERE project_id=p.id) ORDER BY p.name")).rows,
       employees:(await db.query("SELECT id,name,department,job_title,nationality FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name")).rows
@@ -399,14 +404,14 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(route==="payroll"&&(get||post))return ok(await payroll(db,a,Object.fromEntries(url.searchParams),get?undefined:body));
   if(route==="saved-reports"&&(get||post))return ok(await savedReports(db,a,get?undefined:body));
   if(route==="policy") {
-    admin(a);if(get)return ok(await currentPolicy(db));
+    requireScope(a,"policy");if(get)return ok(await currentPolicy(db));
     if(patch){await db.query("LOCK TABLE policies IN EXCLUSIVE MODE");
       const previous=await currentPolicy(db),p=policy.parse({...previous,...body,reason:body.reason}),keys=Object.keys(p),row=await one(db,"INSERT INTO policies("+keys.join(",")+",actor) VALUES("+keys.map((_,i)=>"$"+(i+1)).join(",")+",$"+(keys.length+1)+") RETURNING *",[...Object.values(p),a.id]);
       await audit(db,a.id,"policy_changed",String(row.id),{previous,current:row});return ok(row);}
   }
-  if(route==="policy/history" && get){admin(a);return ok((await db.query("SELECT * FROM policies ORDER BY id DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);}
+  if(route==="policy/history" && get){requireScope(a,"policy");return ok((await db.query("SELECT * FROM policies ORDER BY id DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);}
   if(route==="exceptions") {
-    admin(a);
+    requireScope(a,"policy");
     if(get)return ok((await db.query("SELECT x.*,u.name FROM exceptions x JOIN users u ON u.id=x.user_id ORDER BY work_day DESC LIMIT 80 OFFSET $1",[listing(url)])).rows);
     if(post){const x=exceptionInput.parse(body);await assertOpen(db,x.work_day);
       await db.query("INSERT INTO exceptions(user_id,work_day,kind,reason,actor) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,work_day) DO UPDATE SET kind=excluded.kind,reason=excluded.reason,actor=excluded.actor",[x.user_id,x.work_day,x.kind,x.reason,a.id]);await audit(db,a.id,"exception_set",x.user_id,x);return ok();}
@@ -414,8 +419,8 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
   if(section==="adjustments") {
     const p=await currentPolicy(db);
     if(!id && get)return ok((await db.query(`SELECT j.*,u.name FROM adjustments j JOIN users u ON u.id=j.user_id WHERE NOT j.superseded AND
-      ($1::boolean OR j.user_id=$2) ORDER BY j.created_at DESC LIMIT 80 OFFSET $3`,[isAdmin(a),a.id,listing(url)])).rows);
-    admin(a);
+      ($1::boolean OR j.user_id=$2) ORDER BY j.created_at DESC LIMIT 80 OFFSET $3`,[hasScope(a,"reviews"),a.id,listing(url)])).rows);
+    requireScope(a,"reviews");
     if(!id && post){const j=adjustmentInput.parse(body);requireThat(j.kind==="overtime"?p.overtime!=="record":p.late_enabled && (j.kind==="warning"?p.warnings:p.deductions),409,"policy_disabled");
       const rec=await one(db,"SELECT user_id,work_day::text FROM attendance WHERE id=$1",[j.record_id]);requireThat(rec,404,"not_found");
       await assertOpen(db,rec.work_day);
@@ -430,7 +435,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any):Promise<Re
       requireThat(j?.status==="review",409,"already_reviewed");requireThat(!r.approve || (j.kind==="overtime"?j.overtime!=="record":j.late_enabled && (j.kind==="warning"?j.warnings:j.deductions)),409,"policy_disabled");
       await assertOpen(db,j.work_day);await db.query("UPDATE adjustments SET status=$2,reviewer=$3 WHERE id=$1",[id,r.approve?"approved":"rejected",a.id]);await audit(db,a.id,"adjustment_reviewed",id,r);return ok();}
   }
-  if(route==="audit" && get){admin(a);return ok((await db.query("SELECT a.id,a.action,a.subject,a.detail,a.created_at,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE ($1='' OR a.subject=$1 OR a.actor::text=$1) ORDER BY a.id DESC LIMIT 80 OFFSET $2",[url.searchParams.get("employee")??"",listing(url)])).rows);}
+  if(route==="audit" && get){requireScope(a,"audit");return ok((await db.query("SELECT a.id,a.action,a.subject,a.detail,a.created_at,u.name FROM audit a LEFT JOIN users u ON u.id=a.actor WHERE ($1='' OR a.subject=$1 OR a.actor::text=$1) ORDER BY a.id DESC LIMIT 80 OFFSET $2",[url.searchParams.get("employee")??"",listing(url)])).rows);}
   if(route==="reports" && get) {
     const f=reportFilter(url.searchParams),doc=await reporting(db,a,f);
     if(f.format==="json")return ok(doc);
@@ -474,8 +479,21 @@ export async function dispatch(req:Request,parts:string[]) {
       const {runBackup}=await import("./backup");
       return json(await runBackup(req));
     }
+    // Public: the force-update gate must answer before login too, or a
+    // logged-out old build could never be told to update.
+    if(req.method==="GET" && path==="app/version"){
+      return json({
+        min_android_build: Number(process.env.MIN_ANDROID_BUILD ?? 45) || 0,
+        min_ios_build: Number(process.env.MIN_IOS_BUILD ?? 0) || 0,
+        android_store_url: process.env.ANDROID_STORE_URL ?? "https://play.google.com/store/apps/details?id=com.beyondtrack.attendance",
+        ios_store_url: process.env.IOS_STORE_URL ?? "https://apps.apple.com/app/id0000000000",
+      });
+    }
+    // Migrations run before every other route (cached after the first
+    // call in a process), so authenticate never queries a table a
+    // pending migration has not created yet.
+    await ensureNotificationSchema();
     if(req.method==="POST" && path==="beyond-bot"){
-      await ensureNotificationSchema();
       const auth=await (await store()).transaction(async db=>authenticate(db,req,true));
       admin(auth);
       const execute=async(method:string,operationPath:string,query:Record<string,string>,operationBody:Record<string,unknown>,idempotencyKey?:string)=>{
@@ -511,21 +529,18 @@ export async function dispatch(req:Request,parts:string[]) {
       };
       return json(await beyondBot(auth,body,execute));
     }
-    if(["policy","planning","payroll","saved-reports","attendance","exceptions","reports","adjustments","leave-rules","vehicles","auth","employees","projects","dashboard","contracts"].includes(parts[0])||path==="session/overview"||path==="me"||path==="me/devices"||path==="me/profile"||path==="push/token"||parts[0]==="notifications"||["leaves","complaints","salaries","corrections"].includes(parts[0]))await ensureNotificationSchema();
-    if(path==="auth/quick" || path==="me/quick-login" || (parts[0]==="employees" && ["revoke","unbind"].includes(parts[2])))await ensureNotificationSchema();
     if(req.method==="POST" && path==="auth/quick"){
       const {credential}=z.object({credential:z.string().length(43)}).parse(body);
       return await (await store()).transaction(async db=>{
         const row=await one(db,"SELECT u.id,u.role,u.allow_multiple_devices,d.id AS device FROM users u JOIN devices d ON d.user_id=u.id WHERE u.active AND d.unbound_at IS NULL AND d.quick_hash=$1 AND d.key_hash=$2 AND md5(u.password_hash)=d.quick_password_version FOR UPDATE OF u,d",[digest(credential),digest(req.headers.get("x-installation")??"")]);
         requireThat(row,401,"invalid_login"); const token=secret();
         await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND (device_id=$2 OR $3::boolean) AND revoked_at IS NULL",[row.id,row.device,row.role==="employee"&&!row.allow_multiple_devices]);
-        await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '100 years')",[row.id,row.device,digest(token)]);
+        await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval)",[row.id,row.device,digest(token),String(SESSION_TTL_DAYS)]);
         await audit(db,row.id,"login",row.device);
         return json({token,installation:req.headers.get("x-installation"),user:await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[row.id])});
       });
     }
     if(req.method==="POST" && path.startsWith("auth/password-reset/")){
-      await ensureNotificationSchema();
       if(path==="auth/password-reset/request")return json(await requestPasswordReset(req,resetRequestSchema.parse(body)));
       if(path==="auth/password-reset/verify")return json(await verifyPasswordReset(req,resetVerifySchema.parse(body)));
       if(path==="auth/password-reset/confirm")return json(await confirmPasswordReset(req,resetConfirmSchema.parse(body)));
@@ -533,7 +548,7 @@ export async function dispatch(req:Request,parts:string[]) {
     }
     if(req.method==="POST" && (path==="auth/login" || path==="auth/mobile")) {
       const mobile=path==="auth/mobile",l=await login(req,loginSchema.parse(body),mobile);
-      const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,persistentSessionAge);sessionCookie(res,req,"ba-device",l.installation,persistentSessionAge);}return res;
+      const res=json(mobile?l:{user:l.user});if(!mobile){sessionCookie(res,req,"ba-session",l.token,sessionTtlSeconds);sessionCookie(res,req,"ba-device",l.installation,persistentSessionAge);}return res;
     }
     for(let attempt=0;;attempt++){
       try{
@@ -541,7 +556,7 @@ export async function dispatch(req:Request,parts:string[]) {
         if(response.ok&&path!=="auth/logout"&&!req.headers.has("authorization")){
           const token=req.headers.get("cookie")?.split(";").map(value=>value.trim()).find(value=>value.startsWith("ba-session="))?.slice("ba-session=".length);
           const installation=req.headers.get("cookie")?.split(";").map(value=>value.trim()).find(value=>value.startsWith("ba-device="))?.slice("ba-device=".length);
-          if(token)sessionCookie(response,req,"ba-session",token,persistentSessionAge);
+          if(token)sessionCookie(response,req,"ba-session",token,sessionTtlSeconds);
           if(installation)sessionCookie(response,req,"ba-device",installation,persistentSessionAge);
         }
         return response;

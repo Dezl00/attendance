@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, digest, one, Problem, requireThat, store } from "./db";
-import { hashPassword, passwordInput, phoneDigitVariants, phoneInput, secret, storedPhoneDigits } from "./identity";
+import { clientIp, hashPassword, passwordInput, phoneDigitVariants, phoneInput, secret, storedPhoneDigits } from "./identity";
 
 // Forgot-password by SMS OTP (Tawked Verify). Public routes, iPhone first.
 // The Tawked application key lives only in the TAWKED_API_KEY env var.
@@ -34,27 +34,30 @@ export const resetConfirmSchema = z.object({
 const STORED_DIGITS = storedPhoneDigits();
 const USER_STORED_DIGITS = storedPhoneDigits("u.phone");
 
-// On Vercel the platform sets x-vercel-forwarded-for/x-real-ip itself, so
-// they are trustworthy there without any env opt-in. The old code required
-// TRUST_PROXY=1, which was never set, so ip was always "" and the per-IP
-// limit below never ran at all. TRUST_PROXY=0 still disables it explicitly
-// for a self-hosted deployment behind an untrusted proxy.
-const ipOf = (r: Request) => {
-  if (process.env.TRUST_PROXY === "0") return "";
-  const raw = r.headers.get("x-vercel-forwarded-for")
-    ?? r.headers.get("x-real-ip")
-    ?? r.headers.get("x-forwarded-for")?.split(",")[0]
-    ?? "";
-  const ip = raw.trim().slice(0, 70);
-  return /^[0-9a-fA-F.:]+$/.test(ip) ? ip : "";
-};
+// Client IP comes from identity.clientIp: platform headers on Vercel,
+// forwarded headers only behind a trusted proxy (TRUST_PROXY=1).
+const ipOf = clientIp;
 
-async function rateLimit(key: string, max: number, windowMinutes = 15) {
+async function consumeLimit(key: string, windowMinutes: number) {
   const db = await store();
-  const limit = await one(db, `INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
+  await db.query(`INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
     attempts=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN 1 ELSE login_limits.attempts+1 END,
-    since=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN now() ELSE login_limits.since END RETURNING attempts`, [key, String(windowMinutes)]);
-  requireThat(limit.attempts <= max, 429, "rate_limited");
+    since=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN now() ELSE login_limits.since END`, [key, String(windowMinutes)]);
+}
+// Peek every limit before consuming any: when an IP or global cap is
+// already exhausted, the victim account's own send quota must not be
+// burned by a request that never sends a code.
+async function assertRateLimits(limits: [string, number, number][]) {
+  const db = await store();
+  for (const [key, max, windowMinutes] of limits) {
+    const row = await one(db, `SELECT attempts FROM login_limits
+      WHERE key=$1 AND since>now()-($2||' minutes')::interval`, [key, String(windowMinutes)]);
+    requireThat(!row || row.attempts < max, 429, "rate_limited");
+  }
+  for (const [key, , windowMinutes] of limits) await consumeLimit(key, windowMinutes);
+}
+async function rateLimit(key: string, max: number, windowMinutes = 15) {
+  await assertRateLimits([[key, max, windowMinutes]]);
 }
 
 // Stable idempotency key per phone per minute: a network retry inside the
@@ -101,10 +104,13 @@ async function tawked(path: string, body: Record<string, unknown>, idempotencyPh
 
 async function findUser(phone: string) {
   const db = await store();
+  // Duplicate spellings of one number: the exact canonical row wins,
+  // then the oldest account, deterministically (never an arbitrary row).
   return one(db,
     `SELECT id FROM users WHERE ${STORED_DIGITS}=ANY($1::text[])
-       AND deleted_at IS NULL AND account_ready AND active`,
-    [phoneDigitVariants(phone)]);
+       AND deleted_at IS NULL AND account_ready AND active
+     ORDER BY (phone=$2) DESC, created_at, id LIMIT 1`,
+    [phoneDigitVariants(phone), phone]);
 }
 
 async function latestReset(phone: string) {
@@ -115,8 +121,8 @@ async function latestReset(phone: string) {
      WHERE ${USER_STORED_DIGITS}=ANY($1::text[])
        AND u.deleted_at IS NULL AND u.account_ready AND u.active
        AND r.used_at IS NULL AND r.expires_at>now()
-     ORDER BY r.created_at DESC LIMIT 1`,
-    [phoneDigitVariants(phone)]);
+     ORDER BY (u.phone=$2) DESC, r.created_at DESC, r.id LIMIT 1`,
+    [phoneDigitVariants(phone), phone]);
 }
 
 // Opportunistic cleanup on use (no cron): finished/expired reset rows and
@@ -177,8 +183,8 @@ async function recentlyUsedReset(phone: string) {
      JOIN users u ON u.id=r.user_id
      WHERE ${USER_STORED_DIGITS}=ANY($1::text[])
        AND r.used_at IS NOT NULL AND r.used_at>now()-interval '5 minutes'
-     ORDER BY r.used_at DESC LIMIT 1`,
-    [phoneDigitVariants(phone)]);
+     ORDER BY (u.phone=$2) DESC, r.used_at DESC, r.id LIMIT 1`,
+    [phoneDigitVariants(phone), phone]);
 }
 
 async function checkCodeWithTawked(verificationId: string, code: string) {
@@ -199,24 +205,38 @@ async function checkCodeWithTawked(verificationId: string, code: string) {
 export async function requestPasswordReset(req: Request, input: z.infer<typeof resetRequestSchema>) {
   await pruneResetTables();
   const ip = ipOf(req);
+  // The owner explicitly kept the honest "user not found" answer, so
+  // enumeration is bounded instead: lookups per IP (and a global cap
+  // when no trustworthy IP exists) are limited before the lookup,
+  // whether the number turns out registered or not.
+  if (ip) {
+    await assertRateLimits([
+      ["reset-lookup-hour:ip:" + digest(ip), 30, 60],
+      ["reset-lookup-day:ip:" + digest(ip), 100, 24 * 60],
+    ]);
+  } else {
+    await rateLimit("reset-lookup-day:global", 1000, 24 * 60);
+  }
   const user = await findUser(input.phone);
   requireThat(user, 404, "user_not_found");
-  // Strict send limits. The old cap was only 3 per 15 minutes with no
-  // daily ceiling and a per-IP cap that never ran (see ipOf), so anyone
-  // who knew a registered number could text it 3 codes every quarter
-  // hour all day: 20+ codes in a day without the owner asking once.
-  // Now: one send per minute per account (the app resend cooldown is
-  // already 60s), 3 per hour and 5 per day per account, 10 per hour and
-  // 20 per day per IP, and a global daily ceiling against SMS bombing
-  // many numbers. Keyed by account id, not phone spelling.
-  await rateLimit("reset-send-cooldown:user:" + user.id, 1, 1);
-  await rateLimit("reset-send-hour:user:" + user.id, 3, 60);
-  await rateLimit("reset-send-day:user:" + user.id, 5, 24 * 60);
-  if (ip) {
-    await rateLimit("reset-send-hour:ip:" + digest(ip), 10, 60);
-    await rateLimit("reset-send-day:ip:" + digest(ip), 20, 24 * 60);
-  }
-  await rateLimit("reset-send-day:global", 200, 24 * 60);
+  // Strict send limits, keyed by account id, not phone spelling.
+  // Per-source caps are stricter than per-account caps so one attacker
+  // cannot exhaust the victim's whole daily quota: a single IP can
+  // trigger at most 2 codes/hour and 3/day to one account, while the
+  // account ceiling (6/hour, 10/day) bounds distributed bombing and
+  // still leaves the owner room to request a code from their own IP.
+  await assertRateLimits([
+    ...(ip ? [
+      ["reset-send-hour:ip:" + digest(ip), 10, 60] as [string, number, number],
+      ["reset-send-day:ip:" + digest(ip), 20, 24 * 60] as [string, number, number],
+      ["reset-send-hour:user-ip:" + user.id + ":" + digest(ip), 2, 60] as [string, number, number],
+      ["reset-send-day:user-ip:" + user.id + ":" + digest(ip), 3, 24 * 60] as [string, number, number],
+    ] : []),
+    ["reset-send-day:global", 200, 24 * 60],
+    ["reset-send-cooldown:user:" + user.id, 1, 1],
+    ["reset-send-hour:user:" + user.id, 6, 60],
+    ["reset-send-day:user:" + user.id, 10, 24 * 60],
+  ]);
   const started = await tawked("/verify/start",
     { to: input.phone, lang: input.locale === "en" ? "en" : "ar" }, input.phone);
   const verificationId = typeof started?.id === "string" ? started.id : null;
@@ -242,8 +262,13 @@ export async function verifyPasswordReset(req: Request, input: z.infer<typeof re
     if (await recentlyUsedReset(input.phone)) throw new Problem(409, "password_already_changed");
     throw new Problem(422, "invalid_code");
   }
-  await rateLimit("reset-check:phone:" + digest(input.phone), 10);
-  if (ip) await rateLimit("reset-check:ip:" + digest(ip), 40);
+  await assertRateLimits([
+    ...(ip ? [
+      ["reset-check:phone-ip:" + digest(input.phone + "|" + ip), 5, 15] as [string, number, number],
+      ["reset-check:ip:" + digest(ip), 40, 15] as [string, number, number],
+    ] : []),
+    ["reset-check:phone:" + digest(input.phone), 20, 15],
+  ]);
   const claim = secret();
   requireThat(await claimResetForCheck(reset.id, claim), 409, "code_check_in_progress");
   try {
@@ -281,8 +306,8 @@ export async function confirmPasswordReset(req: Request, input: z.infer<typeof r
          AND u.deleted_at IS NULL AND u.account_ready AND u.active
          AND r.used_at IS NULL AND r.verified_at IS NOT NULL
          AND r.reset_token_hash=$2 AND r.token_expires_at>now()
-       ORDER BY r.created_at DESC LIMIT 1`,
-      [phoneDigitVariants(input.phone), digest(input.reset_token)]);
+       ORDER BY (u.phone=$3) DESC, r.created_at DESC, r.id LIMIT 1`,
+      [phoneDigitVariants(input.phone), digest(input.reset_token), input.phone]);
     if (!reset) {
       const used = await one(db,
         `SELECT id FROM password_resets
@@ -298,8 +323,13 @@ export async function confirmPasswordReset(req: Request, input: z.infer<typeof r
       if (await recentlyUsedReset(input.phone)) throw new Problem(409, "password_already_changed");
       throw new Problem(422, "invalid_code");
     }
-    await rateLimit("reset-check:phone:" + digest(input.phone), 10);
-    if (ip) await rateLimit("reset-check:ip:" + digest(ip), 40);
+    await assertRateLimits([
+      ...(ip ? [
+        ["reset-check:phone-ip:" + digest(input.phone + "|" + ip), 5, 15] as [string, number, number],
+        ["reset-check:ip:" + digest(ip), 40, 15] as [string, number, number],
+      ] : []),
+      ["reset-check:phone:" + digest(input.phone), 20, 15],
+    ]);
     // Same claim-before-check as verify: the twin request gets
     // code_check_in_progress, never invalid_code after a real change.
     const claimToken = secret();

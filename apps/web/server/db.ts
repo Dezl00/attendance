@@ -51,7 +51,12 @@ export async function migrate() {
         await settlePendingOfflineEvents(tx);
       }
       // Split only at statement boundaries, preserving the PL/pgSQL function body.
-      for (const statement of sql.match(/(?:\$\$[\s\S]*?\$\$|[^;$]|\$(?!\$))+;/g) ?? []) await tx.query(statement);
+      // Full-line comments are stripped first: a semicolon inside a comment
+      // (migration 045) otherwise splits into an invalid statement and the
+      // whole migration transaction rolls back. The checksum above still
+      // covers the original file, so applied migrations are unaffected.
+      const executable = sql.split("\n").filter(line => !/^\s*--/.test(line)).join("\n");
+      for (const statement of executable.match(/(?:\$\$[\s\S]*?\$\$|[^;$]|\$(?!\$))+;/g) ?? []) await tx.query(statement);
       await tx.query("INSERT INTO schema_migrations VALUES($1,$2)",[version,checksum]);
     }
   });

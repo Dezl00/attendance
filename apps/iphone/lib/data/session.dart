@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 import 'api.dart';
+import 'app_version.dart';
 import 'device_model.dart';
 import 'local_store.dart';
 import 'inbox.dart';
@@ -45,6 +46,17 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
 
   String? get owner => user?['id'] as String?;
   bool get admin => user != null && user!['role'] != 'employee';
+  // Granular admin scopes from the server. The owner holds all of them.
+  // A cached profile from before scopes existed has no key yet and is
+  // treated as full until the next refresh replaces it.
+  bool hasScope(String scope) {
+    if (user == null) return false;
+    if (user!['role'] == 'owner') return true;
+    if (user!['role'] != 'admin') return false;
+    final granted = user!['admin_permissions'];
+    if (granted is! List) return true;
+    return granted.contains(scope);
+  }
   bool get mustChange => user?['change_required'] == true;
   String get _key => 'beyond:${api.origin}';
   final _quickVault = const FlutterSecureStorage(
@@ -185,7 +197,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':'1.0.2+14',
+      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':appVersion,
     }) as Json;
     await _acceptLogin(data,offerQuickLogin);
   }

@@ -91,9 +91,9 @@ test("one database serves native and browser workflows with audited decisions",a
   const lanRequest=new Request("http://192.168.100.10/api/v1/projects",{method:"POST",headers:{"content-type":"application/json",origin:"http://192.168.100.10",...browser},body:JSON.stringify({name:"LAN",region:"R",code:"LAN",latitude:25,longitude:45})});
   assert.equal((await dispatch(lanRequest,["projects"])).status,200);
   const alice=await expect(request("employees","POST",{employee_no:"E-01",name:"مريم",employee_type:"engineer",phone:"966590000002",password,department:"الاتصالات",job_title:"مهندسة",nationality:"مصرية",contract_reference:"C-1"},browser));
-  assert.equal(alice.change_required,false);assert.ok(!("employee_no" in alice));
+  assert.equal(alice.change_required,false);assert.ok(("employee_no" in alice));
   const adminEmployees=await expect(request("employees","GET",undefined,browser));
-  assert.ok(!("employee_no" in adminEmployees[0]));
+  assert.ok(("employee_no" in adminEmployees[0]));
   await t.test("web projections preserve API defaults and omit unused personal data",async()=>{
     const get=(path:string)=>expect(request(path,"GET",undefined,browser));
     const list=await get("employees?role=employee&view=list");
@@ -114,7 +114,7 @@ test("one database serves native and browser workflows with audited decisions",a
   const waitingId=randomUUID();
   await db.query("INSERT INTO users(id,employee_no,name,phone,employee_type,role,active,account_ready,password_hash,change_required) VALUES($1,'00000009','No Phone',NULL,'worker','employee',false,false,$2,false)",[waitingId,await hashPassword(randomBytes(24).toString("hex"))]);
   const waiting=await expect(request(`employees/${waitingId}`,"GET",undefined,browser));
-  assert.equal(waiting.account_ready,false);assert.equal(waiting.phone,null);assert.ok(!("employee_no" in waiting));
+  assert.equal(waiting.account_ready,false);assert.equal(waiting.phone,null);assert.ok(("employee_no" in waiting));
   await expect(request(`employees/${waitingId}`,"PATCH",{active:true},browser),422);
   const provisioned=await expect(request(`employees/${waitingId}`,"PATCH",{phone:"0590000009"},browser));
   assert.equal(provisioned.account_ready,true);assert.equal(provisioned.active,true);assert.equal(provisioned.change_required,false);
@@ -144,7 +144,7 @@ test("one database serves native and browser workflows with audited decisions",a
   const updated=await expect(request(`employees/${alice.id}`,"PATCH",{email:"employee@example.com",department:"الإنشاءات"},browser));
   assert.equal(updated.phone,staffPhone);assert.equal(updated.email,"employee@example.com");assert.equal(updated.department,"الإنشاءات");assert.equal(updated.nationality,"مصرية");
   const employeeProfile=await expect(request("me","GET",undefined,mobile));
-  assert.equal(employeeProfile.job_title,"مهندسة");assert.equal(employeeProfile.national_id,null);assert.ok(!("employee_no" in employeeProfile));assert.ok(!("contract_file_name" in employeeProfile));
+  assert.equal(employeeProfile.job_title,"مهندسة");assert.equal(employeeProfile.national_id,null);assert.ok(("employee_no" in employeeProfile));assert.ok(!("contract_file_name" in employeeProfile));
   const contract={file_name:"contract.pdf",file_type:"application/pdf",file_data:"data:application/pdf;base64,JVBERi0xLjQ="};
   await expect(request(`employees/${alice.id}/contract`,"POST",contract,mobile),403);
   await expect(request(`employees/${alice.id}/contract`,"POST",contract,browser));

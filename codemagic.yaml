@@ -48,8 +48,19 @@ workflows:
         script: xcode-project use-profiles
       - name: Install packages
         script: flutter pub get
+      - name: Verify build number is unified
+        script: |
+          set -eu
+          pubspec_build=$(sed -n 's/^version: [^+]*+\([0-9]*\).*/\1/p' pubspec.yaml)
+          code_build=$(sed -n 's/^const appBuild = \([0-9]*\);.*/\1/p' lib/data/app_version.dart)
+          test -n "$pubspec_build" && test "$pubspec_build" = "$code_build" || {
+            echo "pubspec build ($pubspec_build) != app_version.dart appBuild ($code_build). Bump both together."
+            exit 1
+          }
       - name: Build signed IPA
-        script: flutter build ipa --release --build-number="$BUILD_NUMBER" --export-options-plist="$HOME/export_options.plist"
+        # No --build-number override: the IPA carries the pubspec build,
+        # which is the same number the app reports and the gate compares.
+        script: flutter build ipa --release --export-options-plist="$HOME/export_options.plist"
       - name: Verify push registration in the signed iPhone app
         script: |
           set -eu

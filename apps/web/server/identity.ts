@@ -54,11 +54,27 @@ async function matches(pass: string, encoded: string) {
   return timingSafeEqual((await derive(pass,salt,64)) as Buffer, Buffer.from(hash,"hex"));
 }
 
-export interface Auth { id:string; device:string; session:string; role:"employee"|"admin"|"owner"; change_required:boolean; locale:"ar"|"en" }
+export interface Auth { id:string; device:string; session:string; role:"employee"|"admin"|"owner"; change_required:boolean; locale:"ar"|"en"; permissions?:string[] }
 export const isAdmin = (a: Auth) => a.role !== "employee";
 export function admin(a: Auth) { requireThat(isAdmin(a),403,"forbidden"); }
+// Granular admin scopes (migration 046). The owner always holds every
+// scope in code and needs no admin_permissions row, so the owner can
+// never be locked out. An admin holds only the scopes the owner granted;
+// no row means no admin scopes. Employees hold none.
+export const ADMIN_SCOPES = ["dashboard","people","reviews","salaries","projects","vehicles","reports","planning","policy","notifications","audit"] as const;
+export type AdminScope = typeof ADMIN_SCOPES[number];
+export const hasScope = (a: Auth, scope: AdminScope) =>
+  a.role === "owner" || (a.role === "admin" && (a.permissions ?? []).includes(scope));
+export function requireScope(a: Auth, scope: AdminScope) { requireThat(hasScope(a,scope),403,"forbidden"); }
+export function ownerOnly(a: Auth) { requireThat(a.role === "owner",403,"forbidden"); }
+// Sessions live 30 days and slide: an active session is extended back
+// to 30 days once less than half its life remains, so active users are
+// never kicked out while a stolen or forgotten token dies within
+// 30 days of its last use.
+export const SESSION_TTL_DAYS = 30;
+export const sessionTtlSeconds = SESSION_TTL_DAYS * 24 * 60 * 60;
 export async function protectTarget(db: DB, a: Auth, id: string) {
-  admin(a);
+  requireScope(a,"people");
   const u = await one(db,"SELECT id,role,account_ready,mobile_attendance FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE",[id]);
   requireThat(u,404,"not_found");
   requireThat(u.role !== "owner" || a.id === id,403,"owner_protected");
@@ -66,40 +82,89 @@ export async function protectTarget(db: DB, a: Auth, id: string) {
 }
 const cookie = (r: Request, name: string) => r.headers.get("cookie")?.split(";").map(s=>s.trim()).find(s=>s.startsWith(name+"="))?.slice(name.length+1);
 export const deviceKey = (r: Request, mobile: boolean) => mobile ? r.headers.get("x-installation") : cookie(r,"ba-device");
-const ipOf = (r: Request) => process.env.TRUST_PROXY === "1" ? (r.headers.get("x-real-ip") ?? r.headers.get("x-forwarded-for")?.split(",")[0] ?? "").trim().slice(0,70) : "";
+// One client-IP rule for login and password reset. On Vercel the
+// platform itself sets x-vercel-forwarded-for / x-real-ip and strips
+// client-supplied copies, so they are trusted when VERCEL is present
+// with no env opt-in (the old TRUST_PROXY=1 requirement was never set,
+// so the login per-IP limit never ran). Behind any other proxy the
+// forwarded headers are trusted only with TRUST_PROXY=1, meaning that
+// proxy overwrites them. TRUST_PROXY=0 disables IP limits explicitly.
+export function clientIp(r: Request): string {
+  if (process.env.TRUST_PROXY === "0") return "";
+  const onVercel = Boolean(process.env.VERCEL);
+  if (!onVercel && process.env.TRUST_PROXY !== "1") return "";
+  const raw = (onVercel ? r.headers.get("x-vercel-forwarded-for") : null)
+    ?? r.headers.get("x-real-ip")
+    ?? r.headers.get("x-forwarded-for")?.split(",")[0]
+    ?? "";
+  const ip = raw.trim().slice(0,70);
+  return /^[0-9a-fA-F.:]+$/.test(ip) ? ip : "";
+}
+const ipOf = clientIp;
 export async function authenticate(tx: DB, req: Request, write = false): Promise<Auth & {expires_at:Date}> {
   const mobile = req.headers.has("authorization");
   const token = mobile ? req.headers.get("authorization")?.match(/^Bearer ([\w-]{43})$/)?.[1] : cookie(req,"ba-session");
   const key = deviceKey(req,mobile);
   requireThat(token && key && key.length===43,401,"login_required");
   const row = await one(tx,`SELECT u.id,u.role,u.change_required,u.locale,d.id AS device,s.id AS session,s.expires_at,
-    (d.last_seen IS NULL OR d.last_seen < now()-interval '5 minutes') AS touch_device
+    ap.scopes AS permissions,
+    (d.last_seen IS NULL OR d.last_seen < now()-interval '5 minutes') AS touch_device,
+    (s.expires_at < now()+interval '15 days') AS renew_session
     FROM users u JOIN sessions s ON s.user_id=u.id JOIN devices d ON d.id=s.device_id
+    LEFT JOIN admin_permissions ap ON ap.user_id=u.id
     WHERE s.token_hash=$1 AND d.key_hash=$2 AND d.unbound_at IS NULL AND s.revoked_at IS NULL
+    AND s.expires_at > now()
     AND u.active ${write ? "FOR UPDATE OF u,s,d" : ""}`,[digest(token),digest(key)]);
   requireThat(row,401,"login_required");
-  const {touch_device, ...auth} = row;
+  const {touch_device, renew_session, ...auth} = row;
   if (touch_device) await tx.query("UPDATE devices SET last_seen=now() WHERE id=$1 AND (last_seen IS NULL OR last_seen < now()-interval '5 minutes')",[row.device]);
+  // Sliding renewal: extend an active session back to the full TTL.
+  // The conditional update makes concurrent requests harmless.
+  if (renew_session) {
+    const renewed = await one(tx,`UPDATE sessions SET expires_at=now()+($2||' days')::interval
+      WHERE id=$1 AND revoked_at IS NULL AND expires_at>now()
+        AND expires_at<now()+interval '15 days' RETURNING expires_at`,
+      [row.session,String(SESSION_TTL_DAYS)]);
+    if (renewed) auth.expires_at = renewed.expires_at;
+  }
+  auth.permissions = auth.role === "owner" ? [...ADMIN_SCOPES]
+    : auth.role === "admin" ? (auth.permissions ?? []).filter((s:string) => (ADMIN_SCOPES as readonly string[]).includes(s))
+    : [];
   return auth as Auth & {expires_at:Date};
 }
 export const loginSchema = z.object({phone:phoneInput,password:z.string().min(1).max(128),label:z.string().trim().max(120).optional(),version:z.string().max(40).optional()});
 export async function login(req: Request, input: z.infer<typeof loginSchema>, mobile: boolean) {
   const db = await store();
   const ip = ipOf(req);
-  const rateKeys = ["phone:"+digest(input.phone), ...(ip ? ["ip:"+digest(ip)] : [])];
-  for (const key of rateKeys) {
-    const limit = await one(db,`INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
-      attempts=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN 1 ELSE login_limits.attempts+1 END,
-      since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END RETURNING attempts`,[key]);
-    requireThat(limit.attempts <= (key.startsWith("ip:") ? 120 : 12),429,"rate_limited");
+  // Failure-only limits, checked before the password but consumed only
+  // on failure. The strict cap is per phone+IP (12/15min) so an attacker
+  // cannot lock the real owner out from another address; the looser
+  // per-phone cap (60/15min) still bounds a distributed guessing run,
+  // and per-IP (120/15min) bounds one source spraying many numbers.
+  const limits: [string,number][] = [
+    ...(ip ? [["login:phone-ip:"+digest(input.phone+"|"+ip),12] as [string,number],
+              ["login:ip:"+digest(ip),120] as [string,number]] : []),
+    ["login:phone:"+digest(input.phone),60],
+  ];
+  for (const [key,max] of limits) {
+    const row = await one(db,`SELECT attempts FROM login_limits
+      WHERE key=$1 AND since>now()-interval '15 minutes'`,[key]);
+    requireThat(!row || row.attempts < max,429,"rate_limited");
   }
+  const recordFailure = async () => {
+    for (const [key] of limits) {
+      await db.query(`INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
+        attempts=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN 1 ELSE login_limits.attempts+1 END,
+        since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END`,[key]);
+    }
+  };
   // Match the stored number on digits only, so a stored spelling with
   // spaces (or 05.../00966...) still signs in with the canonical number.
   // Exact canonical rows sort first; if duplicate spellings exist, the
   // password decides which account it is.
   const candidates = (await db.query(
     `SELECT id,password_hash,active FROM users WHERE deleted_at IS NULL AND account_ready
-     AND ${storedPhoneDigits()} = ANY($1) ORDER BY (phone=$2) DESC LIMIT 5`,
+     AND ${storedPhoneDigits()} = ANY($1) ORDER BY (phone=$2) DESC, created_at, id LIMIT 5`,
     [phoneDigitVariants(input.phone),input.phone])).rows;
   let user: Record<string, any> | undefined = candidates[0];
   for (const candidate of candidates) {
@@ -109,6 +174,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
   }
   if (!candidates.length) await matches(input.password,dummy);
   if (!user) {
+    await recordFailure();
     await audit(db,null,"login_failed",candidates[0]?.id,{ip}); throw new Problem(401,"invalid_login");
   }
   const result = await db.transaction(async tx => {
@@ -128,12 +194,16 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
     const token = secret();
     await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL"+
       (multipleDevices ? " AND device_id=$2" : ""),multipleDevices ? [u.id,d.id] : [u.id]);
-    await tx.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '100 years')",[u.id,d.id,digest(token)]);
+    await tx.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval)",[u.id,d.id,digest(token),String(SESSION_TTL_DAYS)]);
     await tx.query("UPDATE devices SET last_seen=now(),ip=$2 WHERE id=$1",[d.id,ip]);
     await tx.query("UPDATE users SET last_login=now() WHERE id=$1",[u.id]);
-    await tx.query("DELETE FROM login_limits WHERE key=$1",[rateKeys[0]]);
+    await tx.query("DELETE FROM login_limits WHERE key=ANY($1)",[limits.filter(([k])=>!k.startsWith("login:ip:")).map(([k])=>k)]);
     await audit(tx,u.id,"login",d.id);
-    return {token,installation:key,user:await one(tx,"SELECT "+safeFields+" FROM users WHERE id=$1",[u.id])};
+    const profile=await one(tx,"SELECT "+safeFields+" FROM users WHERE id=$1",[u.id]);
+    profile.admin_permissions = u.role==="owner" ? [...ADMIN_SCOPES]
+      : u.role==="admin" ? ((await one(tx,"SELECT scopes FROM admin_permissions WHERE user_id=$1",[u.id]))?.scopes ?? [])
+        .filter((x:string)=>(ADMIN_SCOPES as readonly string[]).includes(x)) : [];
+    return {token,installation:key,user:profile};
   });
   requireThat(result,403,"device_blocked");
   return result;
@@ -144,7 +214,7 @@ export async function changePassword(db:DB, a:Auth, old:string, password:string)
   const token=secret();
   await db.query("UPDATE users SET password_hash=$2,change_required=false WHERE id=$1",[a.id,await hashPassword(password)]);
   await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND id<>$2 AND revoked_at IS NULL",[a.id,a.session]);
-  await db.query("UPDATE sessions SET token_hash=$2 WHERE id=$1",[a.session,digest(token)]);
+  await db.query("UPDATE sessions SET token_hash=$2,expires_at=now()+($3||' days')::interval WHERE id=$1",[a.session,digest(token),String(SESSION_TTL_DAYS)]);
   await audit(db,a.id,"password_changed",a.id);
   return token;
 }

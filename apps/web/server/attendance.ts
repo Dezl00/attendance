@@ -2,7 +2,7 @@ import { assertOpen,hours,lateness,planFor } from "./work-rules";
 export {hours,lateness};
 import { z } from "zod";
 import { audit, digest, one, requireThat, type DB } from "./db";
-import { admin, type Auth } from "./identity";
+import { requireScope, type Auth } from "./identity";
 import { riyadhDay } from "../lib/schedule";
 import { placeName } from "./geocode";
 
@@ -109,7 +109,7 @@ export const correctionInput=z.object({work_day:dayInput,requested_in:z.iso.date
   requested_out:z.iso.datetime({offset:true}).nullable().optional(),reason:z.string().trim().min(1).max(800)})
   .refine(v=>!!(v.requested_in || v.requested_out));
 export async function reviewCorrection(db:DB,a:Auth,id:string,approve:boolean,note:string) {
-  admin(a);
+  requireScope(a,"reviews");
   const c=await one(db,"SELECT *,work_day::text AS day FROM corrections WHERE id=$1 FOR UPDATE",[id]);
   requireThat(c?.status==="review",409,"already_reviewed");
   await assertOpen(db,c.day);

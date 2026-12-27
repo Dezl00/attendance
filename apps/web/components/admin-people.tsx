@@ -9,14 +9,23 @@ import { useWorkspace } from "./workspace";
 import { useSession,useViewState } from "./session";
 import { ActionForm,AdminPage,AuditList,Choices,Field,Grid,Pager,QueryState,types,useDebounced,useLabels,formatStamp } from "./admin-ui";
 
+const adminScopes:[string,string,string][]=[
+  ["dashboard","لوحة المعلومات","Dashboard"],["people","الموظفون والعقود","Employees and contracts"],
+  ["reviews","مراجعة الطلبات","Request reviews"],["salaries","الرواتب","Salaries"],
+  ["projects","المشاريع","Projects"],["vehicles","السيارات","Vehicles"],
+  ["reports","التقارير","Reports"],["planning","التخطيط","Planning"],
+  ["policy","السياسات والاستثناءات","Policies and exceptions"],["notifications","إرسال الإشعارات","Sending notifications"],
+  ["audit","سجل التدقيق","Audit log"]];
 function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row;onSaved:(row:Row)=>void;onCancel:()=>void;administrator?:boolean}) {
-  const t=useLabels(),ar=useWorkspace().locale==="ar";
+  const t=useLabels(),ar=useWorkspace().locale==="ar",{user}=useSession();
+  const isOwner=user.role==="owner";
   const [values,setValues]=useState<Row>(person?{...person}:
-    {name:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true,mobile_attendance:false});
+    {name:"",phone:"",employee_type:"worker",role:administrator?"admin":"employee",active:true,mobile_attendance:false,admin_permissions:adminScopes.map(([scope])=>scope)});
   const [password,setPassword]=useState("");
   const set=(key:string,value:unknown)=>setValues(old=>({...old,[key]:value}));
   return <section className="admin-card"><h2>{t(person?"edit_employee":administrator?"add_admin":"add_employee")}</h2><ActionForm
     onSave={async()=>{const payload:Row={name:values.name,employee_type:values.employee_type,...Object.fromEntries(hrFields.map(key=>[key,values[key]??""]))};if(values.role==="employee")payload.mobile_attendance=values.mobile_attendance===true;if(!person||(values.phone && values.phone!==person.phone))payload.phone=values.phone;if(!person?.role||person.role!=="owner")Object.assign(payload,{role:values.role,active:values.active});if(password)payload.password=password;
+      if(isOwner&&values.role==="admin")payload.admin_permissions=Array.isArray(values.admin_permissions)?values.admin_permissions:adminScopes.map(([scope])=>scope);
       onSaved(await api("employees"+(person?"/"+person.id:""),person?"PATCH":"POST",payload));}}
     after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
     <fieldset><legend>{ar?"البيانات الأساسية":"Basic information"}</legend><div className="admin-fields">
@@ -36,6 +45,9 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
       {values.role==="employee"&&<div><label className="admin-checkbox"><input type="checkbox" checked={values.mobile_attendance===true} onChange={e=>set("mobile_attendance",e.target.checked)}/>{t("mobile_attendance")}</label><small>{t("mobile_attendance_hint")}</small></div>}
       {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} disabled={!!person&&!person.account_ready} onChange={v=>set("role",v)}/></Field>
         <label className="admin-checkbox"><input type="checkbox" checked={values.active} disabled={!!person&&!person.account_ready} onChange={e=>set("active",e.target.checked)}/>{t("active")}</label></>}
+      {isOwner&&values.role==="admin"&&person?.role!=="owner"&&<div><small>{ar?"صلاحيات الأدمن — ما لم يُفعَّل لا يستطيع تنفيذه":"Admin permissions — anything off is blocked for them"}</small>
+        {adminScopes.map(([scope,arLabel,enLabel])=>{const granted=(Array.isArray(values.admin_permissions)?values.admin_permissions:adminScopes.map(([x])=>x)).includes(scope);
+          return <label key={scope} className="admin-checkbox"><input type="checkbox" checked={granted} onChange={e=>{const current=Array.isArray(values.admin_permissions)?values.admin_permissions:adminScopes.map(([x])=>x);set("admin_permissions",e.target.checked?[...current,scope]:current.filter((x:string)=>x!==scope));}}/>{ar?arLabel:enLabel}</label>;})}</div>}
       {(person||administrator)&&<Field label={t(person?"reset_password":"password")}><input type="password" autoComplete="new-password" value={password} minLength={10} maxLength={128} required={!person&&administrator} onChange={e=>setPassword(e.target.value)}/><small>{t(person?"no_change":"password_min")}</small></Field>}
     </div></fieldset>
   </ActionForm></section>;

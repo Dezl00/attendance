@@ -6,6 +6,8 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'brand_splash.dart';
 import 'data/api.dart';
+import 'data/app_version.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'data/local_store.dart';
 import 'data/session.dart';
 import 'data/push_notifications.dart';
@@ -305,27 +307,86 @@ class _ForceUpdateGate extends StatefulWidget {
   State<_ForceUpdateGate> createState() => _ForceUpdateGateState();
 }
 
-class _ForceUpdateGateState extends State<_ForceUpdateGate> {
-  static const _build = 15;
+class _ForceUpdateGateState extends State<_ForceUpdateGate>
+    with WidgetsBindingObserver {
+  // The last minimum the server told us is remembered on device, so a
+  // known forced update still blocks offline. A failed check never
+  // fails open for good: it retries every minute and on every resume
+  // until the server answers, then rechecks every 6 hours.
+  static const _cacheKey = 'beyond:min-ios-build';
+  final _storage = const FlutterSecureStorage();
+  bool _blocked = false;
   String? storeUrl;
+  Timer? _retry;
+  DateTime? _lastCheck;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _restore();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _restore() async {
+    try {
+      final cached = await _storage.read(key: _cacheKey);
+      if (cached != null) {
+        final parts = cached.split('|');
+        _apply(int.tryParse(parts.first) ?? 0,
+            parts.length > 1 ? parts.sublist(1).join('|') : '');
+      }
+    } catch (_) {}
     _check();
   }
 
+  void _apply(int min, String url) {
+    if (!mounted) return;
+    final validUrl = url.startsWith('https://') ? url : null;
+    setState(() {
+      _blocked = min > appBuild;
+      storeUrl = validUrl;
+    });
+  }
+
   Future<void> _check() async {
+    final now = DateTime.now();
+    if (_lastCheck != null && now.difference(_lastCheck!).inSeconds < 30) {
+      return;
+    }
+    _lastCheck = now;
+    _retry?.cancel();
     try {
-      final data = await widget.session.api.uncachedJson('app/version') as Json;
+      final data =
+          await widget.session.api.uncachedJson('app/version') as Json;
       final min = (data['min_ios_build'] as num?)?.toInt() ?? 0;
-      if (min > _build && mounted)
-        setState(() => storeUrl = '${data['ios_store_url'] ?? ''}');
-    } catch (_) {}
+      final url = '${data['ios_store_url'] ?? ''}';
+      _apply(min, url);
+      try {
+        await _storage.write(key: _cacheKey, value: '$min|$url');
+      } catch (_) {}
+      _retry = Timer(const Duration(hours: 6), _check);
+    } catch (_) {
+      // Offline or server error: keep the last known answer (blocked
+      // stays blocked) and keep retrying instead of opening forever.
+      _retry = Timer(const Duration(minutes: 1), _check);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (storeUrl == null) return const SizedBox.shrink();
+    if (!_blocked) return const SizedBox.shrink();
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Positioned.fill(
       child: PopScope(
@@ -352,20 +413,22 @@ class _ForceUpdateGateState extends State<_ForceUpdateGate> {
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 16, height: 1.6),
                   ),
-                  const SizedBox(height: 36),
-                  FilledButton(
-                    onPressed: () => const MethodChannel('beyond/open_url')
-                        .invokeMethod('open', {'url': storeUrl}),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.black,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      minimumSize: const Size(0, 58),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                  if (storeUrl != null) ...[
+                    const SizedBox(height: 36),
+                    FilledButton(
+                      onPressed: () => const MethodChannel('beyond/open_url')
+                          .invokeMethod('open', {'url': storeUrl}),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(0, 58),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      ),
+                      child: Text(ar ? 'تنزيل من App Store' : 'Download from App Store',
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
                     ),
-                    child: Text(ar ? 'تنزيل من App Store' : 'Download from App Store',
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                  ),
+                  ],
                 ],
               ),
             ),

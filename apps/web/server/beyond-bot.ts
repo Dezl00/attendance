@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 import { audit, one, Problem, requireThat, store } from "./db";
-import { admin, type Auth } from "./identity";
+import { admin, hasScope, type Auth } from "./identity";
 import { addDays, dateOf, iso, riyadhDay } from "../lib/schedule";
 
 export type BotExecute = (
@@ -5493,6 +5493,12 @@ async function botGate(db: any, a: Auth, kind: string): Promise<BotPermissions> 
     "save_settings", "cancel", "pin_conversation", "delete_conversation"];
   if ((envDisabled || dbDisabled) && !readOnlyKinds.includes(kind)) {
     throw new Problem(503, "beyond_bot_disabled");
+  }
+  // Partial admin scopes apply to the bot too: its deterministic reads
+  // reach employee/company data directly, so an admin the owner kept
+  // away from people data must not read it back through the bot.
+  if (a.role === "admin" && !hasScope(a, "people") && !readOnlyKinds.includes(kind)) {
+    throw new Problem(403, "beyond_bot_forbidden");
   }
   if (!permissions.can_use && !readOnlyKinds.includes(kind)) {
     throw new Problem(403, "beyond_bot_forbidden");

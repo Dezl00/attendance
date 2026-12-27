@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { admin, isAdmin, type Auth } from "./identity";
+import { hasScope, requireScope, type Auth } from "./identity";
 import { one, requireThat, type DB } from "./db";
 import { sendUserNotification } from "./notifications";
 import { serveAttachment, storeAttachment } from "./attachments";
@@ -38,9 +38,9 @@ export async function dailyVehicleAlerts(db:DB){
   }
 }
 export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:unknown){
-  const [,id,action,child]=parts,method=req.method, url=new URL(req.url),manager=isAdmin(a);
+  const [,id,action,child]=parts,method=req.method, url=new URL(req.url),manager=hasScope(a,"vehicles");
   const ok=(v:unknown)=>Response.json(v,{headers:{"Cache-Control":"private, no-store"}});
-  if(id==="people" && method==="GET"){admin(a);return ok((await db.query("SELECT id,name FROM users WHERE active AND deleted_at IS NULL AND name ILIKE $1 ORDER BY name,id LIMIT 50",["%"+(url.searchParams.get("q")||"").slice(0,100)+"%"])).rows);}
+  if(id==="people" && method==="GET"){requireScope(a,"vehicles");return ok((await db.query("SELECT id,name FROM users WHERE active AND deleted_at IS NULL AND name ILIKE $1 ORDER BY name,id LIMIT 50",["%"+(url.searchParams.get("q")||"").slice(0,100)+"%"])).rows);}
   if(!id && method==="GET"){
     const state=z.enum(["all","ok","near","late","unknown"]).parse(url.searchParams.get("state")||"all");
     const insurance=z.enum(["all","expired","near","valid"]).parse(url.searchParams.get("insurance")||"all");
@@ -55,7 +55,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     return ok({rows:rows.rows.slice(0,30),more:rows.rows.length>30,counts:Object.fromEntries(counts.rows.map(r=>[r.state,r.n])),archived_count:archivedCount.rows[0].n});
   }
   if(!id && method==="POST"){
-    admin(a); const v=vehicleInput.parse(body);await eligible(db,v.assignee);
+    requireScope(a,"vehicles"); const v=vehicleInput.parse(body);await eligible(db,v.assignee);
     requireThat(v.oil_km==null||v.km>=v.oil_km,422,"invalid_mileage");
     const contract=v.contract?await storeAttachment(v.contract.data,v.contract.mime,"vehicles/contracts",a.id):null;
     const car=await one(db,"INSERT INTO vehicles(make,model,plate,vin,insurer,insurance_end,oil_interval,oil_km,km,assignee,reading_due,contract,contract_type,contract_name,oil_notice,insurance_notice) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date+7,$12,$13,$14,$15,$16) RETURNING id,plate,assignee,insurance_end::text,km,oil_km,oil_interval,oil_notice,insurance_notice",[v.make,v.model,v.plate.toUpperCase(),v.vin.toUpperCase(),v.insurer,v.insurance_end,v.oil_interval,v.oil_km,v.km,v.assignee,riyadhDay(),contract,v.contract?.mime,v.contract?.name,v.oil_notice,v.insurance_notice]);
@@ -67,14 +67,14 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   requireThat(car,404,"not_found");
   if(!action && method==="GET")return ok(await one(db,"SELECT id,make,model,plate,vin,assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,insurer,insurance_end::text,oil_interval,oil_notice,insurance_notice,oil_km,km,reading_due::text,state,contract_name,archived_at::text FROM vehicle_status WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL))",[id,manager,a.id]));
   if(action==="edit" && method==="POST"){
-    admin(a);const v=z.object({make:label,model:label,plate:label,vin:label,contract:upload.optional()}).parse(body);
+    requireScope(a,"vehicles");const v=z.object({make:label,model:label,plate:label,vin:label,contract:upload.optional()}).parse(body);
     const contract=v.contract?await storeAttachment(v.contract.data,v.contract.mime,"vehicles/contracts",a.id):null;
     await db.query("UPDATE vehicles SET make=$2,model=$3,plate=$4,vin=$5,contract=COALESCE($6,contract),contract_type=COALESCE($7,contract_type),contract_name=COALESCE($8,contract_name) WHERE id=$1",[id,v.make,v.model,v.plate.toUpperCase(),v.vin.toUpperCase(),contract,v.contract?.mime??null,v.contract?.name??null]);
     await db.query("INSERT INTO vehicle_events(id,vehicle,actor,kind,details,status) VALUES($1,$2,$3,'edit',$4,'done')",[randomUUID(),id,a.id,JSON.stringify({from:{make:car.make,model:car.model,plate:car.plate,vin:car.vin},to:{make:v.make,model:v.model,plate:v.plate.toUpperCase(),vin:v.vin.toUpperCase()},contract_replaced:!!v.contract})]);
     return ok({ok:true});
   }
   if(action==="archive" && method==="POST"){
-    admin(a);const {archived}=z.object({archived:z.boolean()}).parse(body);
+    requireScope(a,"vehicles");const {archived}=z.object({archived:z.boolean()}).parse(body);
     if(archived!==!!car.archived_at){
       await db.query("UPDATE vehicles SET archived_at=CASE WHEN $2 THEN now() ELSE NULL END WHERE id=$1",[id,archived]);
       await db.query("INSERT INTO vehicle_events(id,vehicle,actor,kind,details,status) VALUES($1,$2,$3,$4,$5,'done')",[randomUUID(),id,a.id,archived?"archive":"restore",JSON.stringify({assignee:car.assignee})]);
@@ -83,7 +83,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     return ok({ok:true,archived});
   }
   if(action==="delete" && method==="POST"){
-    admin(a);const {confirm_plate}=z.object({confirm_plate:label}).parse(body);
+    requireScope(a,"vehicles");const {confirm_plate}=z.object({confirm_plate:label}).parse(body);
     requireThat(confirm_plate.toUpperCase()===String(car.plate).toUpperCase(),422,"plate_confirmation_mismatch");
     await db.query("DELETE FROM vehicle_alerts WHERE vehicle=$1",[id]);
     await db.query("DELETE FROM vehicle_files WHERE event IN (SELECT id FROM vehicle_events WHERE vehicle=$1)",[id]);
@@ -93,13 +93,13 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   }
   requireThat(!car.archived_at||action==="events"&&method==="GET"||action==="files"||action==="contract",422,"vehicle_archived");
   if(action==="settings" && method==="POST"){
-    admin(a);const v=vehicleInput.pick({insurer:true,insurance_end:true,oil_interval:true,oil_notice:true,insurance_notice:true}).parse(body);
+    requireScope(a,"vehicles");const v=vehicleInput.pick({insurer:true,insurance_end:true,oil_interval:true,oil_notice:true,insurance_notice:true}).parse(body);
     await db.query("UPDATE vehicles SET insurer=$2,insurance_end=$3,oil_interval=$4,oil_notice=$5,insurance_notice=$6 WHERE id=$1",[id,v.insurer,v.insurance_end,v.oil_interval,v.oil_notice,v.insurance_notice]);
     await db.query("INSERT INTO vehicle_events(id,vehicle,actor,kind,details,status) VALUES($1,$2,$3,'settings',$4,'done')",[randomUUID(),id,a.id,JSON.stringify({from:{insurer:car.insurer,insurance_end:car.insurance_end,oil_interval:car.oil_interval,oil_notice:car.oil_notice,insurance_notice:car.insurance_notice},to:v})]);
     await statusAlerts(db,{...car,...v});return ok({ok:true});
   }
   if(action==="assignment" && method==="POST"){
-    admin(a);const {assignee}=z.object({assignee:z.uuid().nullable()}).parse(body);await eligible(db,assignee);
+    requireScope(a,"vehicles");const {assignee}=z.object({assignee:z.uuid().nullable()}).parse(body);await eligible(db,assignee);
     if(car.assignee!==assignee){
       const event=randomUUID();
       await db.query("UPDATE vehicles SET assignee=$2,reading_due=$3::date+7 WHERE id=$1",[id,assignee,riyadhDay()]);
@@ -110,7 +110,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     return ok({ok:true});
   }
   if(action==="mileage" && method==="POST"){
-    admin(a);const v=z.object({km:mileage,oil_km:mileage.nullable().optional()}).parse(body);
+    requireScope(a,"vehicles");const v=z.object({km:mileage,oil_km:mileage.nullable().optional()}).parse(body);
     const oilKm=v.oil_km===undefined?car.oil_km:v.oil_km;
     requireThat(oilKm==null||v.km>=oilKm,422,"invalid_mileage");
     await db.query("UPDATE vehicles SET km=$2,oil_km=$3,reading_due=$4::date+7 WHERE id=$1",[id,v.km,oilKm,riyadhDay()]);
@@ -118,7 +118,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     await statusAlerts(db,{...car,km:v.km,oil_km:oilKm});return ok({ok:true});
   }
   if(action==="contract" && method==="GET"){
-    admin(a);const file=await one(db,"SELECT contract,contract_type,contract_name FROM vehicles WHERE id=$1",[id]);
+    requireScope(a,"vehicles");const file=await one(db,"SELECT contract,contract_type,contract_name FROM vehicles WHERE id=$1",[id]);
     return serveAttachment(file.contract,file.contract_type,file.contract_name,req);
   }
   if(action==="events" && method==="GET"){
@@ -138,7 +138,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     return serveAttachment(file.asset,file.mime,file.name,req);
   }
   if(action==="review" && method==="POST"){
-    admin(a);const {event,response}=z.object({event:z.uuid(),response:label}).parse(body);
+    requireScope(a,"vehicles");const {event,response}=z.object({event:z.uuid(),response:label}).parse(body);
     const row=await one(db,"UPDATE vehicle_events SET status='done',response=$3,reviewed_by=$4,reviewed_at=now() WHERE id=$1 AND vehicle=$2 AND status='open' RETURNING actor",[event,id,response,a.id]);requireThat(row,409,"already_reviewed");
     await alert(db,car,"تم الرد على طلب السيارة","review",event,row.actor);return ok({ok:true});
   }

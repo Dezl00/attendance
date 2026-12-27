@@ -1,5 +1,5 @@
 import {z} from "zod";
-import {admin,type Auth} from "./identity";
+import {requireScope,type Auth} from "./identity";
 import {audit,one,requireThat,type DB} from "./db";
 import {assertOpen,breakFields,daysOff,validBreak} from "./work-rules";
 import {dailyFacts} from "./facts";
@@ -13,7 +13,7 @@ const change=z.discriminatedUnion("action",[
   z.object({action:z.literal("remove_holiday"),id})
 ]);
 export async function planning(db:DB,a:Auth,body?:unknown){
-  admin(a);
+  requireScope(a,"planning");
   if(body===undefined)return {
     holidays:(await db.query("SELECT h.id,h.starts::text,h.ends::text,h.title,p.name project FROM work_holidays h LEFT JOIN projects p ON p.id=h.project_id ORDER BY starts DESC")).rows,
     sites:(await db.query("SELECT p.id,p.name,s.days_off,s.break_rules FROM projects p JOIN LATERAL (SELECT * FROM site_rules WHERE project_id=p.id ORDER BY since DESC LIMIT 1) s ON true ORDER BY p.name")).rows,
@@ -48,6 +48,7 @@ export async function planning(db:DB,a:Auth,body?:unknown){
 }
 
 export async function savedReports(db:DB,a:Auth,body?:unknown){
+  requireScope(a,"reports");
   if(body===undefined)return (await db.query("SELECT id,name,parameters FROM saved_reports WHERE actor=$1 ORDER BY name",[a.id])).rows;
   const v=z.union([z.object({remove:id}),z.object({name:z.string().trim().min(1).max(80),parameters:z.record(z.string().max(40),z.string().max(4000))})]).parse(body);
   if("remove" in v)await db.query("DELETE FROM saved_reports WHERE actor=$1 AND id=$2",[a.id,v.remove]);
@@ -57,7 +58,7 @@ export async function savedReports(db:DB,a:Auth,body?:unknown){
 
 const period=z.object({starts:day,ends:day});
 export async function payroll(db:DB,a:Auth,params:unknown,body?:unknown){
-  admin(a);
+  requireScope(a,"salaries");
   const {starts,ends}=period.parse(body??params);
   requireThat(ends>=starts&&+dateOf(ends)- +dateOf(starts)<=30*86400000,422,"matrix_month");
   if(body)await db.query("LOCK TABLE payroll_periods IN EXCLUSIVE MODE");

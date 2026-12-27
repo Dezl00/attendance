@@ -2,7 +2,7 @@ import {dailyFacts} from "./facts";
 import { workFields, validBreak } from "./work-rules";
 import { z } from "zod";
 import { audit, one, requireThat, type DB } from "./db";
-import { admin, hashPassword, isAdmin, safeFields, employeeFields, passwordInput, phoneInput, phonePassword, protectTarget, type Auth } from "./identity";
+import { ADMIN_SCOPES, hashPassword, hasScope, ownerOnly, requireScope, safeFields, employeeFields, passwordInput, phoneInput, phonePassword, protectTarget, type Auth } from "./identity";
 import { dayInput } from "./attendance";
 import { riyadhDay } from "../lib/schedule";
 
@@ -25,28 +25,40 @@ export const policy=z.object({...workFields,late_enabled:z.boolean(),grace_enabl
   overtime:z.enum(["record","automatic","approval"]),warnings:z.boolean(),deductions:z.boolean(),reason:label}).refine(validBreak);
 export const exceptionInput=z.object({user_id:z.uuid(),work_day:dayInput,kind:z.enum(["friday_work","leave"]),reason:label});
 export const adjustmentInput=z.object({record_id:z.uuid(),kind:z.enum(["deduction","warning","overtime"]),amount:z.number().min(0).max(10000000),reason:label});
+export const adminPermissionsInput=z.array(z.enum(ADMIN_SCOPES)).max(ADMIN_SCOPES.length);
 export const prefs=z.object({locale:z.enum(["ar","en"]),theme:z.enum(["system","dark","light"])});
 export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
-  admin(a);
+  requireScope(a,"people");
   if(!id) {
-    const p=person.extend({password:passwordInput.optional()}).parse(body);
+    const p=person.extend({password:passwordInput.optional(),admin_permissions:adminPermissionsInput.optional()}).parse(body);
+    // Only the owner creates administrators or decides their scopes, so a
+    // partial admin can never mint a fuller admin (privilege escalation).
+    if(p.role==="admin")ownerOnly(a);
     requireThat(p.role==="employee"||!!p.password,422,"invalid_fields");
     requireThat(p.role==="employee"||!p.mobile_attendance,422,"invalid_fields");
-    const fields=Object.keys(p).filter(k=>!['password','name','role','active','phone','employee_type'].includes(k));
+    const fields=Object.keys(p).filter(k=>!['password','admin_permissions','name','role','active','phone','employee_type'].includes(k));
     const values=fields.map(k=>{const value=p[k as keyof typeof p];return value===""?null:value;});
     const employeeNo=await one(db,"SELECT lpad(nextval('internal_employee_number_seq')::text,8,'0') AS value");
     const extraFields=fields.length?`,${fields.join(',')}`:"",extraValues=fields.length?`,${fields.map((_,i)=>`$${i+8}`).join(',')}`:"";
     const initialPassword=p.password??phonePassword(p.phone);
     const row=await one(db,`INSERT INTO users(name,employee_no,phone,employee_type,role,active,account_ready,password_hash,change_required${extraFields})
       VALUES($1,$2,$3,$4,$5,$6,true,$7,false${extraValues}) RETURNING ${safeFields}`,[p.name,employeeNo.value,p.phone,p.employee_type,p.role,p.active,await hashPassword(initialPassword),...values]);
-    await audit(db,a.id,"user_created",row.id,{role:p.role});return row;
+    if(p.role==="admin")await db.query("INSERT INTO admin_permissions(user_id,scopes) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET scopes=excluded.scopes,updated_at=now()",
+      [row.id,[...new Set(p.admin_permissions??ADMIN_SCOPES)]]);
+    await audit(db,a.id,"user_created",row.id,{role:p.role});return {...row,admin_permissions:p.role==="admin"?[...new Set(p.admin_permissions??ADMIN_SCOPES)]:[]};
   }
   const target=await protectTarget(db,a,id);
-  const p=person.partial().extend({role:z.enum(["employee","admin"]).optional(),active:z.boolean().optional(),password:passwordInput.optional()}).strict().parse(body);
+  const p=person.partial().extend({role:z.enum(["employee","admin"]).optional(),active:z.boolean().optional(),password:passwordInput.optional(),admin_permissions:adminPermissionsInput.optional()}).strict().parse(body);
+  // A partial admin manages employees only: touching another admin, any
+  // role change, scope change, or an admin password reset is owner-only.
+  if(target.role!=="employee"&&a.id!==id)ownerOnly(a);
+  if(p.role&&p.role!==target.role)ownerOnly(a);
+  if(p.admin_permissions!==undefined)ownerOnly(a);
+  if(p.password&&target.role!=="employee"&&a.id!==id)ownerOnly(a);
   requireThat((p.role??target.role)==="employee"||p.mobile_attendance!==true,422,"invalid_fields");
   requireThat(!(target.role==="owner" && (p.role || p.active===false)),403,"owner_protected");
   requireThat(target.account_ready || !p.role || p.role==="employee",403,"phone_required");
-  const changes:Record<string,unknown>=Object.fromEntries(Object.entries(p).filter(([key])=>key!=="password").map(([key,value])=>[key,value===""?null:value]));
+  const changes:Record<string,unknown>=Object.fromEntries(Object.entries(p).filter(([key])=>key!=="password"&&key!=="admin_permissions").map(([key,value])=>[key,value===""?null:value]));
   if(p.role==="admin")changes.mobile_attendance=false;
   if(p.phone) requireThat(target.role==="employee",403,"phone_immutable");
   if(p.phone && !target.account_ready){
@@ -54,13 +66,22 @@ export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   }else if(p.active===true&&!target.account_ready)requireThat(false,422,"phone_required");
   if(p.password&&!target.account_ready&&!p.phone)requireThat(false,422,"phone_required");
   if(p.password) {changes.password_hash=await hashPassword(p.password);changes.change_required=false;}
-  requireThat(Object.keys(changes).length,422,"invalid_fields");
-  await db.query("UPDATE users SET "+Object.keys(changes).map((k,i)=>k+"=$"+(i+2)).join(",")+" WHERE id=$1",[id,...Object.values(changes)]);
+  requireThat(Object.keys(changes).length||p.admin_permissions!==undefined,422,"invalid_fields");
+  if(Object.keys(changes).length)await db.query("UPDATE users SET "+Object.keys(changes).map((k,i)=>k+"=$"+(i+2)).join(",")+" WHERE id=$1",[id,...Object.values(changes)]);
   if(p.password || p.active===false || (p.role && p.role!==target.role)) await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
-  await audit(db,a.id,"user_updated",id,{fields:Object.keys(p)});return one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[id]);
+  const finalRole=p.role??target.role;
+  if(finalRole==="admin"&&(p.admin_permissions!==undefined||target.role!=="admin"))
+    await db.query("INSERT INTO admin_permissions(user_id,scopes) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET scopes=excluded.scopes,updated_at=now()",
+      [id,[...new Set(p.admin_permissions??ADMIN_SCOPES)]]);
+  if(finalRole!=="admin")await db.query("DELETE FROM admin_permissions WHERE user_id=$1",[id]);
+  await audit(db,a.id,"user_updated",id,{fields:Object.keys(p)});
+  const row=await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[id]);
+  row.admin_permissions=finalRole==="owner"?[...ADMIN_SCOPES]:finalRole==="admin"
+    ?((await one(db,"SELECT scopes FROM admin_permissions WHERE user_id=$1",[id]))?.scopes??[]):[];
+  return row;
 }
 export async function saveProject(db:DB,a:Auth,body:unknown,id?:string) {
-  admin(a);const p=id?projectUpdate.parse(body):project.parse(body),keys=Object.keys(p),vals=Object.values(p);
+  requireScope(a,"projects");const p=id?projectUpdate.parse(body):project.parse(body),keys=Object.keys(p),vals=Object.values(p);
   requireThat(keys.length,422,"invalid_fields");
   if(id && (p.start_time || p.end_time)) {
     const current=await one(db,"SELECT start_time::text,end_time::text FROM projects WHERE id=$1 AND deleted_at IS NULL",[id]);
@@ -72,14 +93,14 @@ export async function saveProject(db:DB,a:Auth,body:unknown,id?:string) {
   requireThat(row,404,"not_found");await audit(db,a.id,id?"project_updated":"project_created",row.id,p);return row;
 }
 export async function devices(db:DB,a:Auth,user:string) {
-  requireThat(user===a.id || isAdmin(a),403,"forbidden");
+  requireThat(user===a.id || hasScope(a,"people"),403,"forbidden");
   const account=await one(db,"SELECT role,allow_multiple_devices FROM users WHERE id=$1 AND deleted_at IS NULL",[user]);
   requireThat(account,404,"not_found");
   return {role:account.role,allow_multiple_devices:account.role!=="employee" || account.allow_multiple_devices,devices:(await db.query("SELECT id,label,platform,version,linked_at,unbound_at,last_seen,ip FROM devices WHERE user_id=$1 ORDER BY linked_at DESC",[user])).rows,
     sessions:(await db.query("SELECT id,device_id,created_at,revoked_at,(revoked_at IS NULL) AS active FROM sessions WHERE user_id=$1 ORDER BY created_at DESC",[user])).rows};
 }
 export async function dashboard(db:DB,a:Auth,overview=false) {
-  admin(a); const today=riyadhDay();
+  requireScope(a,"dashboard"); const today=riyadhDay();
   const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled) employees,
     (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active) active,
     count(*)::int checked_in,count(out_at)::int completed,count(*) FILTER(WHERE out_at IS NULL)::int open,
