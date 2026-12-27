@@ -1806,6 +1806,12 @@ ButtonStyle resetButtonStyle(BuildContext context,
 
 /// One shared soft action button for approve/reject and attachment
 /// view/download: same font (13), same height (44) everywhere.
+///
+/// The text style names the theme font family explicitly: a bare
+/// `TextStyle(fontSize: 13)` in `styleFrom` replaces the button's
+/// default label style wholesale, dropping the IBM Plex family (and
+/// weight) the theme carries, so these buttons rendered in the
+/// system font while the rest of the app did not (build 72).
 class SoftActionButton extends StatelessWidget {
   const SoftActionButton({
     super.key,
@@ -1843,7 +1849,13 @@ class SoftActionButton extends StatelessWidget {
           padding: EdgeInsets.zero,
           shape:
               RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          textStyle: const TextStyle(fontSize: 13),
+          textStyle: TextStyle(
+            fontFamily:
+                Theme.of(context).textTheme.labelLarge?.fontFamily ??
+                Theme.of(context).textTheme.bodyMedium?.fontFamily,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
         ),
         onPressed: onPressed,
         child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),

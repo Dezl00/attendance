@@ -212,6 +212,16 @@ class GlassSwitch extends StatefulWidget {
   final String semanticLabel;
   final Color tintColor;
 
+  /// Reserved box for the switch, native and Flutter twin alike.
+  ///
+  /// The iOS 26 Liquid Glass `UISwitch` is intrinsically wider than
+  /// the classic 51pt switch, so reserving only 51 (build 72) let
+  /// `clipsToBounds`/`ClipRect` cut its rounded end into a straight
+  /// square edge. 68x48 is the Beyond Track reservation: the native
+  /// switch sits centered at its intrinsic size with margin on both
+  /// sides, in RTL and LTR, and is never scaled.
+  static const Size reservedSize = Size(68, 48);
+
   @override
   State<GlassSwitch> createState() => _GlassSwitchState();
 }
@@ -303,8 +313,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
             onTap: disabled ? null : () => widget.onChanged!(!widget.value),
             child: ExcludeSemantics(
               child: SizedBox(
-                width: 51,
-                height: 44,
+                width: GlassSwitch.reservedSize.width,
+                height: GlassSwitch.reservedSize.height,
                 child: CupertinoSwitch(
                   value: widget.value,
                   onChanged: widget.onChanged,
@@ -317,15 +327,16 @@ class _GlassSwitchState extends State<GlassSwitch> {
       );
     }
     final params = _params(context);
-    // The native switch keeps its intrinsic size (51x31); the platform
-    // view only reserves a 51x44 touch target around it. Never scaled.
+    // The native switch keeps its intrinsic size; the platform view
+    // reserves the full 68x48 box around it (see [reservedSize]) so
+    // the wider iOS 26 switch is never clipped. Never scaled.
     return IgnorePointer(
       ignoring: disabled,
       child: ExcludeSemantics(
         excluding: disabled,
         child: SizedBox(
-          width: 51,
-          height: 44,
+          width: GlassSwitch.reservedSize.width,
+          height: GlassSwitch.reservedSize.height,
           child: ClipRect(
             child: UiKitView(
               viewType: 'NativeGlassSwitch',
