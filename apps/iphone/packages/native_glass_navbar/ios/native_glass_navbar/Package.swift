@@ -6,7 +6,10 @@ import PackageDescription
 let package = Package(
     name: "native_glass_navbar",
     platforms: [
-        .iOS("13.0")
+        // The app's deployment target is iOS 15.0 and the glass
+        // controls use UIButton.Configuration (iOS 15+); declaring
+        // 13.0 here made Swift reject those APIs at compile time.
+        .iOS("15.0")
     ],
     products: [
         .library(name: "native-glass-navbar", targets: ["native_glass_navbar"])

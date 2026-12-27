@@ -15,7 +15,9 @@ A Flutter plugin that brings the native iOS Liquid Glass style navigation bar to
   s.source           = { :path => '.' }
   s.source_files = 'native_glass_navbar/Sources/native_glass_navbar/**/*.swift'
   s.dependency 'Flutter'
-  s.platform = :ios, '13.0'
+  # Matches the app target (iOS 15.0); the controls use
+  # UIButton.Configuration, which requires iOS 15+.
+  s.platform = :ios, '15.0'
 
   # Flutter.framework does not contain a i386 slice.
   s.pod_target_xcconfig = { 'DEFINES_MODULE' => 'YES', 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386' }
