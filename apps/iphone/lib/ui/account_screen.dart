@@ -169,7 +169,7 @@ class AccountScreen extends StatelessWidget {
         color: dark ? const Color(0xff203651) : _softBlue,
         borderRadius: BorderRadius.circular(14),
       ),
-      child: Icon(icon, size: 24, color: _blue),
+      child: Icon(icon, size: 24, color: dark ? const Color(0xff7fb2ff) : _blue),
     );
     Widget card(List<Widget> rows) => Container(
       decoration: BoxDecoration(
@@ -264,7 +264,7 @@ class AccountScreen extends StatelessWidget {
               SizedBox(
                 width: 34,
                 height: 34,
-                child: CustomPaint(painter: _ShortcutPainter(shape)),
+                child: CustomPaint(painter: _ShortcutPainter(shape, dark: dark)),
               ),
               const SizedBox(height: 8),
               Text(
@@ -299,9 +299,9 @@ class AccountScreen extends StatelessWidget {
                   ),
                   child: Stack(
                     children: [
-                      Positioned(
+                      PositionedDirectional(
                         top: 22,
-                        left: 22,
+                        end: 22,
                         child: SizedBox(
                           width: 44,
                           height: 44,
@@ -309,6 +309,7 @@ class AccountScreen extends StatelessWidget {
                             symbol: 'gearshape',
                             semanticLabel: t(context, 'Account settings'),
                             foregroundColor: Colors.white,
+                            forceDark: true,
                             onPressed: () => _settings(context),
                           ),
                         ),
@@ -463,7 +464,7 @@ class AccountScreen extends StatelessWidget {
                           ),
                           child: Text(
                             Localizations.localeOf(context).languageCode == 'ar' ? 'تجريبي' : 'Beta',
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xff0759ea)),
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? const Color(0xff7fb2ff) : const Color(0xff0759ea)),
                           ),
                         ),
                       ]),
@@ -519,7 +520,7 @@ class AccountScreen extends StatelessWidget {
                   row(
                     icon: Icons.lock_outline,
                     title: 'Change password',
-                    trailing: Icon(Icons.chevron_left, color: ink),
+                    trailing: Icon(Directionality.of(context) == TextDirection.rtl ? Icons.chevron_left : Icons.chevron_right, color: ink),
                     onTap: () => _open(
                       context,
                       'Change password',
@@ -615,12 +616,13 @@ class _QuickSignInSwitchState extends State<_QuickSignInSwitch> {
 }
 
 class _ShortcutPainter extends CustomPainter {
-  const _ShortcutPainter(this.shape);
+  const _ShortcutPainter(this.shape, {this.dark = false});
   final int shape;
+  final bool dark;
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()
-      ..color = _blue
+      ..color = dark ? const Color(0xff7fb2ff) : _blue
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.8
       ..strokeCap = StrokeCap.round
@@ -671,7 +673,7 @@ class _ShortcutPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _ShortcutPainter old) => old.shape != shape;
+  bool shouldRepaint(covariant _ShortcutPainter old) => old.shape != shape || old.dark != dark;
 }
 
 class _AppearanceToggle extends StatelessWidget {

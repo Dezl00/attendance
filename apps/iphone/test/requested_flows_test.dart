@@ -245,6 +245,11 @@ void main(){
       expect(find.byType(ShiftCard),findsNothing);
       expect(find.text('Account'),findsOneWidget);expect(find.text('Administration'),findsWidgets);
       expect(find.text('Attendance trend'),findsOneWidget);
+      expect(find.text('Quick actions'),findsNothing);
+      expect(find.text('Today at a glance'),findsNothing);
+      expect(find.text('Corrections'),findsOneWidget);
+      expect(tester.getTopLeft(find.text('Reports')).dy,
+          tester.getTopLeft(find.text('Corrections')).dy);
       expect(find.byWidgetPredicate((w)=>w is ServiceIcon && w.symbol==ServiceSymbol.more),findsOneWidget);
       expect(tester.takeException(),isNull);
     });

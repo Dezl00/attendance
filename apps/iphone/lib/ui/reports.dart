@@ -628,19 +628,21 @@ class _ReportsState extends State<Reports> {
     final key = keys != null && i < keys.length ? '${keys[i]}' : '';
     final text = latinDigits(value?.toString() ?? '—');
     if (key != 'status') return Text(text);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    // Brighter text variants in dark mode for readable contrast.
     final colors = switch (text) {
-      'حاضر' || 'Present' => (const Color(0xffe4f3ec), const Color(0xff196c47)),
-      'متأخر' || 'Late' => (const Color(0xfffbf0dc), const Color(0xff985400)),
-      'غائب' || 'Absent' => (const Color(0xfffbe7e6), const Color(0xffab302e)),
-      'عطلة' || 'Off' || 'إجازة' || 'Leave' => (const Color(0xffe3ecfd), const Color(0xff0759ea)),
-      _ => (const Color(0xffeef1f4), const Color(0xff5b6672)),
+      'حاضر' || 'Present' => (const Color(0xffe4f3ec), dark ? const Color(0xff32d583) : const Color(0xff196c47)),
+      'متأخر' || 'Late' => (const Color(0xfffbf0dc), dark ? const Color(0xfffdb022) : const Color(0xff985400)),
+      'غائب' || 'Absent' => (const Color(0xfffbe7e6), dark ? const Color(0xfff97066) : const Color(0xffab302e)),
+      'عطلة' || 'Off' || 'إجازة' || 'Leave' => (const Color(0xffe3ecfd), dark ? const Color(0xff84adff) : const Color(0xff0759ea)),
+      _ => (const Color(0xffeef1f4), dark ? const Color(0xffd0d5dd) : const Color(0xff5b6672)),
     };
     return Container(
       width: 58,
       height: 24,
       alignment: Alignment.center,
       padding: const EdgeInsets.symmetric(vertical: 3),
-      decoration: BoxDecoration(color: Theme.of(context).brightness == Brightness.dark ? colors.$2.withValues(alpha: .22) : colors.$1, borderRadius: BorderRadius.circular(999)),
+      decoration: BoxDecoration(color: dark ? colors.$2.withValues(alpha: .22) : colors.$1, borderRadius: BorderRadius.circular(999)),
       child: Text(text, maxLines: 1, style: TextStyle(color: colors.$2, fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }
@@ -736,7 +738,9 @@ class _EmployeeMultiSheetState extends State<_EmployeeMultiSheet> {
                                   : Icons.check_box_outline_blank,
                               size: 20,
                               color: checked
-                                  ? const Color(0xff0759ea)
+                                  ? (theme.brightness == Brightness.dark
+                                      ? const Color(0xff84adff)
+                                      : const Color(0xff0759ea))
                                   : theme.colorScheme.onSurfaceVariant),
                           const SizedBox(width: 10),
                           Expanded(

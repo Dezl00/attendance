@@ -17,10 +17,10 @@ import 'package:flutter/services.dart';
 /// The one switch tint used everywhere in the app.
 const Color glassSwitchTint = Color(0xff218552);
 
-Map<String, dynamic> _baseParams(BuildContext context) {
+Map<String, dynamic> _baseParams(BuildContext context, {bool forceDark = false}) {
   final media = MediaQuery.of(context);
   return <String, dynamic>{
-    'isDark': Theme.of(context).brightness == Brightness.dark,
+    'isDark': forceDark || Theme.of(context).brightness == Brightness.dark,
     'isRTL': Directionality.of(context) == TextDirection.rtl,
     'reduceMotion': media.disableAnimations,
     // Flutter does not expose iOS Reduce Transparency. Send only the
@@ -226,6 +226,7 @@ class GlassButton extends StatefulWidget {
     this.tintColor,
     this.foregroundColor,
     this.symbolSize = 20,
+    this.forceDark = false,
   }) : assert(symbol != null || title != null);
 
   final VoidCallback? onPressed;
@@ -237,6 +238,11 @@ class GlassButton extends StatefulWidget {
   final Color? foregroundColor;
   final double symbolSize;
 
+  /// Render with the dark system appearance regardless of app theme,
+  /// for buttons sitting on a fixed dark/colored background (black
+  /// attachment viewer, blue header) where light glass would wash out.
+  final bool forceDark;
+
   @override
   State<GlassButton> createState() => _GlassButtonState();
 }
@@ -247,7 +253,7 @@ class _GlassButtonState extends State<GlassButton> {
   Map<String, dynamic>? _pendingParams;
 
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
-        ..._baseParams(context),
+        ..._baseParams(context, forceDark: widget.forceDark),
         'enabled': widget.onPressed != null,
         'semanticLabel': widget.semanticLabel,
         'symbol': widget.symbol ?? '',

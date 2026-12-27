@@ -631,6 +631,37 @@ class _AppShellState extends State<AppShell> {
                   context,
                   titles[selected],
                   actions: [
+                    if (s.admin && titles[selected] == 'Administration')
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 16),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth:
+                                  MediaQuery.sizeOf(context).width * 0.52,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                latinDigits(
+                                  MaterialLocalizations.of(
+                                    context,
+                                  ).formatFullDate(riyadh()),
+                                ),
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize:
+                                      MediaQuery.sizeOf(context).width < 340
+                                      ? 12
+                                      : 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
                       HeaderAddButton(
                         label: 'Request correction',

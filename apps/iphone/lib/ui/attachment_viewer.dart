@@ -141,6 +141,7 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
                     symbol: 'xmark',
                     semanticLabel: ar ? 'إغلاق' : 'Close',
                     foregroundColor: Colors.white,
+                    forceDark: true,
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ),
@@ -166,6 +167,7 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
                         style: GlassButtonStyle.prominent,
                         tintColor: const Color(0xff0759ea),
                         foregroundColor: Colors.white,
+                        forceDark: true,
                         onPressed: () => FilePicker.saveFile(
                             fileName: _fileName, bytes: widget.bytes),
                       ),
@@ -180,6 +182,7 @@ class _AttachmentViewerState extends State<AttachmentViewer> {
                         title: ar ? 'مشاركة' : 'Share',
                         semanticLabel: ar ? 'مشاركة' : 'Share',
                         foregroundColor: Colors.white,
+                        forceDark: true,
                         onPressed: () => SharePlus.instance.share(ShareParams(
                           files: [
                             XFile.fromData(widget.bytes, mimeType: _mime)

@@ -205,6 +205,7 @@ class _DevicesState extends State<Devices> {
     final border = dark ? theme.dividerColor : const Color(0xffeaecf0);
     final muted = theme.colorScheme.onSurfaceVariant;
     final blue = dark ? theme.colorScheme.primary : const Color(0xff2759e0);
+    final arabic = Localizations.localeOf(context).languageCode == 'ar';
 
     String model(Json session) {
       final label =
@@ -354,7 +355,7 @@ class _DevicesState extends State<Devices> {
         );
 
     Widget infoBox(String label, dynamic value) {
-      final parts = stamp(value).split(RegExp(r'\s{2,}'));
+      final parts = stamp(value, arabic: arabic).split(RegExp(r'\s{2,}'));
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -562,11 +563,11 @@ class _DevicesState extends State<Devices> {
                                       const SizedBox(height: 10),
                                       detailRow(
                                         'Date linked',
-                                        stamp(inactiveDevices[i]['linked_at']),
+                                        stamp(inactiveDevices[i]['linked_at'], arabic: arabic),
                                       ),
                                       detailRow(
                                         'Last activity',
-                                        stamp(inactiveDevices[i]['last_seen']),
+                                        stamp(inactiveDevices[i]['last_seen'], arabic: arabic),
                                       ),
                                     ],
                                   ),
@@ -589,14 +590,14 @@ class _DevicesState extends State<Devices> {
                               headingRow(
                                 icon: Icons.verified_user_outlined,
                                 title: t(context, 'Last login'),
-                                subtitle: stamp(sessions[i]['created_at']),
+                                subtitle: stamp(sessions[i]['created_at'], arabic: arabic),
                                 trailing:
                                     statusPill(sessions[i]['active'] == true),
                               ),
                               const SizedBox(height: 10),
                               detailRow(
                                 'Expires',
-                                stamp(sessions[i]['expires_at']),
+                                stamp(sessions[i]['expires_at'], arabic: arabic),
                               ),
                               detailRow('Phone model', model(sessions[i])),
                             ],

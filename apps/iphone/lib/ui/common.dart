@@ -284,7 +284,7 @@ Future<Set<T>?> showFilterSheet<T>(BuildContext context,{required String title,r
                 else temp={option.$1};
               }),child:SizedBox(height:48,child:Row(children:[
                 const SizedBox(width:12),
-                Icon(multiple?(temp.contains(option.$1)?Icons.check_box:Icons.check_box_outline_blank):(temp.contains(option.$1)?Icons.radio_button_checked:Icons.radio_button_unchecked),size:20,color:temp.contains(option.$1)?const Color(0xff0759ea):theme.colorScheme.onSurfaceVariant),
+                Icon(multiple?(temp.contains(option.$1)?Icons.check_box:Icons.check_box_outline_blank):(temp.contains(option.$1)?Icons.radio_button_checked:Icons.radio_button_unchecked),size:20,color:temp.contains(option.$1)?(theme.brightness==Brightness.dark?const Color(0xff84adff):const Color(0xff0759ea)):theme.colorScheme.onSurfaceVariant),
                 const SizedBox(width:10),
                 Expanded(child:Text(option.$2,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:14))),
                 const SizedBox(width:12),
@@ -530,13 +530,13 @@ Widget detail(BuildContext context,String label,dynamic value) => Padding(paddin
   Expanded(child:Text(t(context,label),style:TextStyle(color:Theme.of(context).colorScheme.onSurfaceVariant))),
   const SizedBox(width:14),Flexible(child:Text(value?.toString() ?? '—',textAlign:TextAlign.end)),
 ]));
-String stamp(dynamic value) {
+String stamp(dynamic value, {bool arabic = true}) {
   if(value==null)return '—';
   final date=DateTime.tryParse(value.toString());
   if(date==null)return latinDigits(value.toString());
   final d=riyadh(date);
   final hour=d.hour%12==0?12:d.hour%12;
-  final period=d.hour<12?'ص':'م';
+  final period=arabic?(d.hour<12?'ص':'م'):(d.hour<12?'AM':'PM');
   return latinDigits('${dayKey(d)}  $hour:${d.minute.toString().padLeft(2,'0')} $period');
 }
 class Status extends StatelessWidget {

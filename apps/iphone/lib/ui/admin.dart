@@ -27,48 +27,72 @@ class Admin extends StatelessWidget {
   Widget build(BuildContext context) => Pane(
     onRefresh: session.refresh,
     children: [
+      _AdminActions(session: session),
+      const SizedBox(height: 18),
       _Dashboard(session: session),
-      Text(
-        t(context, 'Quick actions'),
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      const SizedBox(height: 12),
-      Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          FilledButton.icon(
-            onPressed: () => showPage(
-              context,
-              'Leave requests',
-              LeaveReviewsPage(session: session),
-            ),
-            icon: const Icon(Icons.event_note_outlined),
-            label: Text(t(context, 'Leave requests')),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                showPage(context, 'Employees', Directory(session: session)),
-            icon: const Icon(Icons.people_outline),
-            label: Text(t(context, 'Employees')),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                showPage(context, 'Projects', Projects(session: session)),
-            icon: const Icon(Icons.apartment_outlined),
-            label: Text(t(context, 'Projects')),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                showPage(context, 'Reports', Reports(session: session)),
-            icon: const Icon(Icons.bar_chart_rounded),
-            label: Text(t(context, 'Reports')),
-          ),
-        ],
-      ),
-      const SizedBox(height: 20),
     ],
   );
+}
+
+/// Top action row on the Administration page: one flexible row of soft
+/// light-gray buttons without icons, per the approved design.
+class _AdminActions extends StatelessWidget {
+  const _AdminActions({required this.session});
+  final Session session;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final actions = <(String, Widget)>[
+      ('Reports', Reports(session: session)),
+      ('Employees', Directory(session: session)),
+      ('Projects', Projects(session: session)),
+      ('Corrections', Corrections(session: session, all: true)),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final fontSize = constraints.maxWidth < 340 ? 12.0 : 13.0;
+        return Row(
+          children: [
+            for (var i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: Material(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () =>
+                        showPage(context, actions[i].$1, actions[i].$2),
+                    child: SizedBox(
+                      height: 48,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Center(
+                          child: Text(
+                            t(context, actions[i].$1),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: fontSize,
+                              fontWeight: FontWeight.w600,
+                              color: dark
+                                  ? theme.colorScheme.onSurface
+                                  : const Color(0xff344054),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
 }
 
 class AdminMore extends StatelessWidget implements OwnPageHeader {
@@ -225,31 +249,9 @@ class _DashboardState extends State<_Dashboard> {
       (sum, row) => sum + ((row['count'] as num?)?.toInt() ?? 0),
     );
     final ar = Localizations.localeOf(c).languageCode == 'ar';
-    final date = riyadh();
-    final dateText = latinDigits(
-      MaterialLocalizations.of(c).formatFullDate(date),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 18),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  dateText,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(c).colorScheme.onSurface,
-                  ),
-                ),
-              ),
-              Text(t(c, 'Today at a glance'), style: TextStyle(fontSize: 13, color: Theme.of(c).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
         _AdminHero(active: active, present: present, rate: rate),
         const SizedBox(height: 18),
         _AdminSection(
@@ -589,7 +591,9 @@ class _TrendPainter extends CustomPainter {
       old.rows != rows ||
       old.selected != selected ||
       old.maxValue != maxValue ||
-      old.progress != progress;
+      old.progress != progress ||
+      old.gridColor != gridColor ||
+      old.areaColor != areaColor;
 }
 
 class _StatusSection extends StatefulWidget {
@@ -634,6 +638,7 @@ class _StatusSectionState extends State<_StatusSection> {
                         counts: counts,
                         colors: colors,
                         selected: selected,
+                        trackColor: theme.dividerColor,
                       ),
                     ),
                     Column(
@@ -758,10 +763,12 @@ class _DonutPainter extends CustomPainter {
     required this.counts,
     required this.colors,
     required this.selected,
+    required this.trackColor,
   });
   final List<int> counts;
   final List<Color> colors;
   final int selected;
+  final Color trackColor;
   @override
   void paint(Canvas canvas, Size size) {
     final total = counts.fold<int>(0, (a, b) => a + b);
@@ -776,7 +783,7 @@ class _DonutPainter extends CustomPainter {
         -math.pi / 2,
         math.pi * 2,
         false,
-        p..color = _dashLine,
+        p..color = trackColor,
       );
       return;
     }
@@ -799,7 +806,9 @@ class _DonutPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DonutPainter old) =>
-      old.selected != selected || old.counts != counts;
+      old.selected != selected ||
+      old.counts != counts ||
+      old.trackColor != trackColor;
 }
 
 class _ProjectDistributionRow extends StatefulWidget {
@@ -1234,7 +1243,7 @@ class _DirectoryState extends State<Directory> {
         label: t(c,title),
         active: chosen.isNotEmpty,
         count: chosen.length,
-        semanticLabel: chosen.isEmpty ? t(c,title) : '${t(c,title)}: ${chosen.map((o) => o.$2).join('، ')}',
+        semanticLabel: chosen.isEmpty ? t(c,title) : '${t(c,title)}: ${chosen.map((o) => o.$2).join(Localizations.localeOf(c).languageCode == 'ar' ? '، ' : ', ')}',
         onTap: () async {
           final picked = await showFilterSheet<String>(c, title: title, options: options, selected: selected, multiple: true);
           if (picked != null && mounted) setState(() {
@@ -1268,7 +1277,7 @@ class _DirectoryState extends State<Directory> {
           const SizedBox(width: 8),
           filter('Job title', jobFilter, [for (final v in ['worker','supervisor','engineer','administrative']) (v,t(c,v))]),
           const SizedBox(width: 8),
-          filter('Login account', loginFilter, [('has',t(c,'Has login account')),('without',t(c,'No login'))]),
+          filter('Login', loginFilter, [('has',t(c,'Has login account')),('without',t(c,'No login'))]),
         ])),
         Expanded(child: RemoteList(
           key: ValueKey(revision),

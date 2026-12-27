@@ -47,6 +47,18 @@ Color _color(String? s) => switch (s) {
   _ => Colors.grey,
 };
 
+/// Status text/dot color: brighter variants in dark mode, where the
+/// light-mode colors fall below readable contrast on dark soft fills.
+Color _colorFor(BuildContext c, String? s) {
+  if (Theme.of(c).brightness != Brightness.dark) return _color(s);
+  return switch (s) {
+    'ok' => const Color(0xff32d583),
+    'near' => const Color(0xfffdb022),
+    'late' => const Color(0xfff97066),
+    _ => const Color(0xff98a2b3),
+  };
+}
+
 Color _softColor(BuildContext c, String? s) {
   final dark = Theme.of(c).brightness == Brightness.dark;
   return switch (s) {
@@ -106,8 +118,8 @@ Widget _statusPill(BuildContext c, Json car) {
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
       decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
-      child: Row(mainAxisSize:MainAxisSize.min,children:[Container(width:6,height:6,decoration:BoxDecoration(color:_color(key),shape:BoxShape.circle)),const SizedBox(width:6),Flexible(child:Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key), maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600)))]),
+      child: Row(mainAxisSize:MainAxisSize.min,children:[Container(width:6,height:6,decoration:BoxDecoration(color:_colorFor(c,key),shape:BoxShape.circle)),const SizedBox(width:6),Flexible(child:Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key), maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: _colorFor(c,key), fontSize: 12, fontWeight: FontWeight.w600)))]),
     ),
   );
 }
@@ -198,10 +210,9 @@ class _VehiclesState extends State<Vehicles> {
       Future<void> addVehicle() async {
         if (await showPage<bool>(c, _t('إضافة سيارة', 'Add vehicle'), VehicleForm(session: widget.session, kind: 'new')) == true && mounted) reload();
       }
-      Widget filter(String title, String value, IconData icon, Map<String,String> choices, ValueChanged<String> changed) => Expanded(child: FilterTabButton(
-        label: title,
+      Widget filter(String title, String value, Map<String,String> choices, ValueChanged<String> changed, {String? shortLabel}) => Expanded(child: FilterTabButton(
+        label: shortLabel ?? title,
         active: value != 'all',
-        icon: icon,
         height: 46,
         fontSize: 13,
         fontWeight: FontWeight.w400,
@@ -224,7 +235,7 @@ class _VehiclesState extends State<Vehicles> {
             if (k == 'archived') { archived = !archived; } else { archived = false; state = state == k ? 'all' : k; }
           }), child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: selected ? Border.all(color: _color(k), width: 1.4) : null),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: selected ? Border.all(color: _colorFor(c,k), width: 1.4) : null),
             child: Column(children: [
               Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}', maxLines: 1, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: late ? (accent ?? _color(k)) : null)),
               Text(k == 'archived' ? _t('المؤرشفة','Archived') : _states[k]!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: late ? FontWeight.w600 : FontWeight.w400, color: accent ?? (late ? _color(k) : (dark ? muted : const Color(0xff475467))))),
@@ -236,8 +247,8 @@ class _VehiclesState extends State<Vehicles> {
         padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(color: danger ? _softColor(c,'late') : cardSoft, borderRadius: BorderRadius.circular(14)),
         child: Column(children: [
-          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: danger ? _color('late') : muted)),
-          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: danger ? _color('late') : null)),
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: danger ? _colorFor(c,'late') : muted)),
+          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: danger ? _colorFor(c,'late') : null)),
         ]),
       ));
       return RefreshIndicator(
@@ -281,11 +292,11 @@ class _VehiclesState extends State<Vehicles> {
             if (widget.session.admin) ...[
               const SizedBox(height: 14),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                filter(_t('حالة السيارة','Vehicle status'), state, Icons.directions_car_outlined, {'all':_t('الكل','All'),'ok':_t('سليم','OK'),'near':_t('قرب','Near'),'late':_t('متأخر','Late')}, (v) => state = v),
+                filter(_t('حالة السيارة','Vehicle status'), state, {'all':_t('الكل','All'),'ok':_t('سليم','OK'),'near':_t('قرب','Near'),'late':_t('متأخر','Late')}, (v) => state = v, shortLabel: _t('حالة السيارة','Status'),),
                 const SizedBox(width: 8),
-                filter(_t('التأمين','Insurance'), insurance, Icons.verified_user_outlined, {'all':_t('الكل','All'),'expired':_t('منتهي','Expired'),'near':_t('قارب','Near'),'valid':_t('ساري','Valid')}, (v) => insurance = v),
+                filter(_t('التأمين','Insurance'), insurance, {'all':_t('الكل','All'),'expired':_t('منتهي','Expired'),'near':_t('قارب','Near'),'valid':_t('ساري','Valid')}, (v) => insurance = v,),
                 const SizedBox(width: 8),
-                filter(_t('تغيير الزيت','Oil change'), oil, Icons.water_drop_outlined, {'all':_t('الكل','All'),'unknown':_t('غير محدد','Not set'),'late':_t('متأخر','Late'),'near':_t('قارب','Near'),'ok':_t('سليم','OK')}, (v) => oil = v),
+                filter(_t('تغيير الزيت','Oil change'), oil, {'all':_t('الكل','All'),'unknown':_t('غير محدد','Not set'),'late':_t('متأخر','Late'),'near':_t('قارب','Near'),'ok':_t('سليم','OK')}, (v) => oil = v, ),
               ]),
             ],
             const SizedBox(height: 14),
@@ -413,9 +424,9 @@ class _VehicleDetailState extends State<VehicleDetail> {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: danger ? _softColor(c,'late') : (dark ? theme.colorScheme.surfaceContainer : const Color(0xfff8f9fb)), borderRadius: BorderRadius.circular(16)),
       child: Column(children: [
-        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: danger ? (dark ? _color('late') : const Color(0xff912018)) : muted)),
-        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: danger ? _color('late') : null)),
-        if (note != null) Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? _color('late') : const Color(0xff912018))),
+        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: danger ? (dark ? _colorFor(c,'late') : const Color(0xff912018)) : muted)),
+        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: danger ? _colorFor(c,'late') : null)),
+        if (note != null) Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? _colorFor(c,'late') : const Color(0xff912018))),
       ]),
     ));
     String? insuranceBadge() {
@@ -516,7 +527,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                             ),
                             child: Text(r['status'] == 'open' ? _t('مفتوح', 'Open') : _t('تم', 'Done'),
                                 style: TextStyle(
-                                    color: _color(r['status'] == 'open' ? 'near' : 'ok'),
+                                    color: _colorFor(c, r['status'] == 'open' ? 'near' : 'ok'),
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600)),
                           ),
@@ -628,7 +639,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
       padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
       children: [
         if (readingLate)
-          Container(width: double.infinity, padding: const EdgeInsets.all(13), margin: const EdgeInsets.only(bottom: 14), decoration: BoxDecoration(color: _softColor(c,'late'), borderRadius: BorderRadius.circular(14)), child: Text('${_t('قراءة العداد مستحقة — كان موعدها','Odometer reading due — was due')} ${car['reading_due']}', style: TextStyle(color: _color('late'), fontWeight: FontWeight.w700))),
+          Container(width: double.infinity, padding: const EdgeInsets.all(13), margin: const EdgeInsets.only(bottom: 14), decoration: BoxDecoration(color: _softColor(c,'late'), borderRadius: BorderRadius.circular(14)), child: Text('${_t('قراءة العداد مستحقة — كان موعدها','Odometer reading due — was due')} ${car['reading_due']}', style: TextStyle(color: _colorFor(c,'late'), fontWeight: FontWeight.w700))),
         Row(children: [
           Expanded(child: Text("${car['make']} ${car['model']}", maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
           const SizedBox(width: 8),
@@ -700,7 +711,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
     if (!widget.ownHeader) return body;
     return Scaffold(
       appBar: pageHeader(c, admin ? '${car['make']} ${car['model']}' : _t('سيارتي','My vehicle'), actions: [
-        if (admin) Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 44, height: 44, child: GlassButton(symbol: 'gearshape', semanticLabel: _t('إعدادات السيارة','Vehicle settings'), foregroundColor: Colors.white, onPressed: () => form('settings')))),
+        if (admin) Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 44, height: 44, child: GlassButton(symbol: 'gearshape', semanticLabel: _t('إعدادات السيارة','Vehicle settings'), foregroundColor: Colors.white, forceDark: true, onPressed: () => form('settings')))),
       ]),
       body: SafeArea(child: body),
     );
