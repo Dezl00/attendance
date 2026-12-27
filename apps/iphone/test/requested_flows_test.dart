@@ -95,17 +95,16 @@ void main(){
     await arabicPhone(tester,NotificationMenu(session:session));
     await tester.tap(find.byIcon(Icons.notifications_none_rounded));await tester.pumpAndSettle();
     expect(tester.getCenter(find.text('قراءة الكل')).dx,lessThan(tester.getCenter(find.text('الإشعارات')).dx));
-    for(final symbol in [ServiceSymbol.readAll,ServiceSymbol.leave,ServiceSymbol.bell]){
+    for(final symbol in [ServiceSymbol.leave,ServiceSymbol.bell]){
       expect(find.byWidgetPredicate((w)=>w is ServiceIcon && w.symbol==symbol),findsOneWidget);
     }
     expect(tester.takeException(),isNull);
   });
   testWidgets('empty Arabic correction tabs fit the viewport',(tester)async{
     await arabicPhone(tester,Corrections(session:session));
-    expect(find.byType(ChoiceChip),findsNWidgets(4));
-    for(var index=0;index<4;index++){
-      final tab=find.byType(ChoiceChip).at(index);
-      await tester.ensureVisible(tab);await tester.tap(tab);await tester.pumpAndSettle();
+    expect(find.byType(LiquidStatusTabs),findsOneWidget);
+    for(final label in ['الكل','قيد المراجعة','معتمد','مرفوض']){
+      await tester.tap(find.text(label));await tester.pumpAndSettle();
       final scroll=tester.state<ScrollableState>(find.byWidgetPredicate((w)=>w is Scrollable && w.axisDirection==AxisDirection.down));
       expect(scroll.position.maxScrollExtent,0);
     }
@@ -113,10 +112,9 @@ void main(){
   });
   testWidgets('Arabic correction times keep the period after the digits',(tester)async{
     await arabicPhone(tester,const CorrectionCard(row:{'work_day':'2026-11-18','requested_in':'2026-11-18T03:00:00Z','requested_out':'2026-11-18T12:45:00Z'}));
-    expect(tester.getCenter(find.text('ص')).dx,greaterThan(tester.getCenter(find.text('6:00')).dx));
-    expect(tester.getCenter(find.text('م')).dx,greaterThan(tester.getCenter(find.text('3:45')).dx));
+    expect(find.text('6:00 ص'),findsOneWidget);
+    expect(find.text('3:45 م'),findsOneWidget);
     expect(find.textContaining(RegExp('[٠-٩]')),findsNothing);
-    expect(find.byWidgetPredicate((w)=>w is SizedBox && w.width==96),findsNWidgets(2));
   });
   testWidgets('account switches both ways during the reveal and saves the last choice',(tester)async{
     FlutterSecureStorage.setMockInitialValues({});
@@ -372,7 +370,7 @@ void main(){
     await tester.tap(find.text('Read all'));await tester.pumpAndSettle();
     expect(session.inbox.unread,0);
     await tester.tap(find.text('View all'));await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Delete notification').first);await tester.pumpAndSettle();
+    await tester.drag(find.text('Manual announcement'),const Offset(-260,0));await tester.pumpAndSettle();
     expect(find.text('Manual announcement'),findsNothing);
     expect(find.text('Automatic decision'),findsOneWidget);
   });

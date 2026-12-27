@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
@@ -41,15 +43,13 @@ class _AdminNotificationsState extends State<AdminNotifications> {
     appBar: pageHeader(
       context,
       'Notification history',
-      actions: [
-        HeaderAddButton(label: 'New notification', onPressed: compose),
-      ],
+      actions: [HeaderAddButton(label: 'New notification', onPressed: compose)],
     ),
     body: RemoteList(
       key: ValueKey(revision),
       api: widget.session.api,
       path: 'notifications/sent',
-      responsiveCards: true,
+      listPadding: const EdgeInsets.all(16),
       emptyTitle: 'No notifications sent',
       builder: (context, row, reload) => _AnnouncementCard(row: row),
     ),
@@ -62,34 +62,99 @@ class _AnnouncementCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final legacy = row['legacy'] == true;
     final audience = switch (row['audience']) {
       'all' => 'All accounts',
       'selected' => 'Selected people',
       _ => 'Previous record',
     };
-    return Panel(
-      children: [
-        Row(
+    final failed =
+        (row['failed_devices'] as num? ?? 0).toInt() +
+        (row['removed_devices'] as num? ?? 0).toInt();
+    final created = DateTime.tryParse(row['created_at']?.toString() ?? '');
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    String dateText = '—', timeText = '';
+    if (created != null) {
+      final d = riyadh(created);
+      dateText = latinDigits(dayKey(d));
+      final hour = d.hour % 12 == 0 ? 12 : d.hour % 12;
+      timeText = latinDigits(
+        '$hour:${d.minute.toString().padLeft(2, '0')} ${ar ? (d.hour < 12 ? 'ص' : 'م') : (d.hour < 12 ? 'AM' : 'PM')}',
+      );
+    }
+    Widget pill(String text) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(
+        color: designSoft(context),
+        borderRadius: BorderRadius.circular(99),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: dark ? const Color(0xffc3cad4) : const Color(0xff475467),
+        ),
+      ),
+    );
+    Widget cell(dynamic value, String label, {bool red = false}) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: red
+              ? (dark ? const Color(0xff55160c) : const Color(0xfffef3f2))
+              : designCell(context),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
           children: [
-            CircleAvatar(
-              backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-              foregroundColor: Theme.of(context).colorScheme.primary,
-              child: const Icon(Icons.campaign_outlined),
+            Text(
+              latinDigits('${value ?? 0}'),
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: red
+                    ? (dark ? const Color(0xfffda29b) : const Color(0xffb42318))
+                    : null,
+              ),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                row['title']?.toString() ?? '',
-                style: Theme.of(context).textTheme.titleMedium,
+            Text(
+              t(context, label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: red
+                    ? (dark ? const Color(0xfffda29b) : const Color(0xffb42318))
+                    : designMuted(context),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
-        Text(row['body']?.toString() ?? ''),
+      ),
+    );
+    return DesignCard(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Text(
+          row['title']?.toString() ?? '',
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+        ),
+        if ((row['body']?.toString() ?? '').isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              row['body'].toString(),
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.6,
+                color: dark ? const Color(0xffc3cad4) : const Color(0xff475467),
+              ),
+            ),
+          ),
         if ((row['image_url'] as String?)?.isNotEmpty == true) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(14),
             child: Image.network(
@@ -102,53 +167,56 @@ class _AnnouncementCard extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Wrap(
-          spacing: 8,
+          spacing: 6,
           runSpacing: 6,
           children: [
-            Chip(
-              avatar: const Icon(Icons.group_outlined, size: 17),
-              label: Text(t(context, audience)),
-            ),
+            pill(t(context, audience)),
             if (row['recipient_count'] != null)
-              Chip(
-                avatar: const Icon(Icons.people_alt_outlined, size: 17),
-                label: Text(
-                  '${t(context, 'Accounts')}: ${row['recipient_count'] ?? 0}',
-                ),
+              pill(
+                '${t(context, 'Accounts')}: ${latinDigits('${row['recipient_count']}')}',
               ),
-            if (!legacy)
-              Chip(
-                avatar: const Icon(Icons.notifications_active_outlined, size: 17),
-                label: Text(
-                  '${t(context, 'Delivered devices')}: ${row['sent_devices'] ?? 0}',
-                ),
-              ),
-            if (!legacy &&
-                ((row['failed_devices'] as num? ?? 0) +
-                        (row['removed_devices'] as num? ?? 0)) >
-                    0)
-              Chip(
-                avatar: const Icon(Icons.error_outline_rounded, size: 17),
-                label: Text(
-                  '${t(context, 'Undelivered devices')}: ${(row['failed_devices'] as num? ?? 0) + (row['removed_devices'] as num? ?? 0)}',
-                ),
-              ),
-            if (legacy) Chip(label: Text(t(context, 'Previous record'))),
           ],
         ),
-        const Divider(height: 22),
-        Row(
-          children: [
-            Icon(
-              Icons.schedule_rounded,
-              size: 17,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 7),
-            Expanded(child: Text(stamp(row['created_at']))),
-          ],
+        if (!legacy) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              cell(row['sent_devices'], 'Devices received'),
+              const SizedBox(width: 8),
+              cell(failed, 'Did not receive', red: failed > 0),
+            ],
+          ),
+        ],
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.only(top: 8),
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: designBorder(context))),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.schedule_rounded,
+                size: 14,
+                color: designMuted(context),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                dateText,
+                textDirection: TextDirection.ltr,
+                style: TextStyle(fontSize: 11, color: designMuted(context)),
+              ),
+              if (timeText.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Text(
+                  timeText,
+                  style: TextStyle(fontSize: 11, color: designMuted(context)),
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );
@@ -198,14 +266,12 @@ class _NotificationComposerState extends State<_NotificationComposer> {
     try {
       final loaded = <Json>[];
       for (var page = 1; page <= 100000; page++) {
-        final batch = asRows(await widget.session.api.json(
-          'employees',
-          query: {
-            'role': 'employee',
-            'active': 'true',
-            'page': '$page',
-          },
-        ));
+        final batch = asRows(
+          await widget.session.api.json(
+            'employees',
+            query: {'role': 'employee', 'active': 'true', 'page': '$page'},
+          ),
+        );
         loaded.addAll(batch);
         if (batch.length < 80) break;
       }
@@ -225,10 +291,7 @@ class _NotificationComposerState extends State<_NotificationComposer> {
       useSafeArea: true,
       showDragHandle: true,
       constraints: const BoxConstraints(maxWidth: 560),
-      builder: (_) => _RecipientPicker(
-        people: people,
-        initial: selected,
-      ),
+      builder: (_) => _RecipientPicker(people: people, initial: selected),
     );
     if (result != null && mounted) setState(() => selected = result);
   }
@@ -330,9 +393,8 @@ class _NotificationComposerState extends State<_NotificationComposer> {
               labelText: t(context, 'Title'),
               border: const OutlineInputBorder(),
             ),
-            validator: (value) => (value ?? '').trim().isEmpty
-                ? t(context, 'Required')
-                : null,
+            validator: (value) =>
+                (value ?? '').trim().isEmpty ? t(context, 'Required') : null,
           ),
           const SizedBox(height: 8),
           TextFormField(
@@ -345,9 +407,8 @@ class _NotificationComposerState extends State<_NotificationComposer> {
               alignLabelWithHint: true,
               border: const OutlineInputBorder(),
             ),
-            validator: (value) => (value ?? '').trim().isEmpty
-                ? t(context, 'Required')
-                : null,
+            validator: (value) =>
+                (value ?? '').trim().isEmpty ? t(context, 'Required') : null,
           ),
           const SizedBox(height: 8),
           TextFormField(
@@ -383,9 +444,7 @@ class _NotificationComposerState extends State<_NotificationComposer> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.send_rounded),
-            label: Text(
-              t(context, sending ? 'Sending' : 'Send notification'),
-            ),
+            label: Text(t(context, sending ? 'Sending' : 'Send notification')),
           ),
         ],
       ),
