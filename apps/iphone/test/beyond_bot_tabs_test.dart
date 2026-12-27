@@ -38,6 +38,25 @@ void main() {
         lessThan(tester.getSize(chips.at(1)).width));
   });
 
+  testWidgets('suggestion chip label is vertically centered ar/en',
+      (tester) async {
+    await tester.pumpWidget(_host(Row(children: [
+      BeyondBotSuggestionChip(
+          label: 'مواعيد الزيت', styleIndex: 0, onTap: () {}),
+      BeyondBotSuggestionChip(
+          label: 'Oil schedule', styleIndex: 1, onTap: () {}),
+    ])));
+    final chips = find.byType(BeyondBotSuggestionChip);
+    for (var i = 0; i < 2; i++) {
+      final chipCenter = tester.getCenter(chips.at(i));
+      final textCenter = tester.getCenter(find.descendant(
+          of: chips.at(i), matching: find.byType(Text)));
+      expect(textCenter.dy, closeTo(chipCenter.dy, 0.5),
+          reason: 'chip $i label must sit on the vertical center');
+      expect(tester.getSize(chips.at(i)).height, 44);
+    }
+  });
+
   testWidgets('every marquee tab stays tappable at every slide phase',
       (tester) async {
     tester.view.physicalSize = const Size(390, 200);

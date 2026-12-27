@@ -1109,18 +1109,25 @@ class Pane extends StatelessWidget {
         ),
       ),
     );
-    if (emptyTitle != null) {
-      return CustomScrollView(
-        primary: false,
-        physics: const ClampingScrollPhysics(),
-        slivers: [
-          SliverPadding(
-            padding: padding ?? const EdgeInsets.fromLTRB(20, 16, 20, 0),
-            sliver: SliverList.builder(
-              itemCount: count,
-              itemBuilder: (context, index) => item(context, index, 1000),
-            ),
+    // One scroll-view structure whether or not the list is empty.
+    // Switching between ListView and CustomScrollView when a filter
+    // emptied the list destroyed the header state (the Liquid tabs
+    // pill jumped to «قيد المراجعة» with no motion) and ghosted the
+    // old rows over the empty state.
+    final scroll = CustomScrollView(
+      primary: false,
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        SliverPadding(
+          padding:
+              (padding ?? const EdgeInsets.fromLTRB(20, 20, 20, 20)) +
+              EdgeInsets.only(bottom: bottomInset),
+          sliver: SliverList.builder(
+            itemCount: count,
+            itemBuilder: (context, index) => item(context, index, 960),
           ),
+        ),
+        if (emptyTitle != null)
           SliverFillRemaining(
             hasScrollBody: false,
             child: Padding(
@@ -1131,17 +1138,7 @@ class Pane extends StatelessWidget {
               ),
             ),
           ),
-        ],
-      );
-    }
-    final scroll = ListView.builder(
-      primary: false,
-      padding:
-          (padding ?? const EdgeInsets.fromLTRB(20, 20, 20, 20)) +
-          EdgeInsets.only(bottom: bottomInset),
-      physics: const AlwaysScrollableScrollPhysics(),
-      itemCount: count,
-      itemBuilder: (context, index) => item(context, index, 960),
+      ],
     );
     return onRefresh == null
         ? scroll
@@ -2123,16 +2120,18 @@ class _LiquidStatusTabsState extends State<LiquidStatusTabs>
                 final base = dark
                     ? const Color(0xffc3cad4)
                     : const Color(0xff475467);
-                if (_controller.value >= 1) {
-                  return i == widget.selected ? Colors.white : base;
-                }
-                final p = Curves.ease.transform(
-                  ((elapsed - 100) / 180).clamp(0.0, 1.0),
-                );
-                if (i == widget.selected)
-                  return Color.lerp(base, Colors.white, p)!;
-                if (i == _from) return Color.lerp(Colors.white, base, p)!;
-                return base;
+                // Colour follows how much of the tab the pill actually
+                // covers, so the label turns white exactly as the
+                // blue arrives under it and never sits grey-on-blue
+                // (the old fixed 100ms delay made it vanish mid-move).
+                final tabLeft = rects[i].$1;
+                final tabRight = tabLeft + rects[i].$2;
+                final covered =
+                    (math.min(right, tabRight) - math.max(left, tabLeft))
+                        .clamp(0.0, rects[i].$2) /
+                    rects[i].$2;
+                final p = Curves.ease.transform(covered.clamp(0.0, 1.0));
+                return Color.lerp(base, Colors.white, p)!;
               }
 
               return Stack(

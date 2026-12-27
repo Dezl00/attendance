@@ -4991,11 +4991,25 @@ class BeyondBotSuggestionChip extends StatelessWidget {
                   border: Border.all(color: border),
                   borderRadius: BorderRadius.circular(22),
                 ),
-                child: Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 12, color: fg)),
+                // Center the label vertically in the 40-high chip:
+                // without this the min-height slack collected under
+                // the text and it sat above the vertical center.
+                // widthFactor keeps the chip hugging its label.
+                child: Align(
+                  alignment: Alignment.center,
+                  widthFactor: 1,
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      // Even line-height distribution so Arabic and
+                      // English glyphs sit on the chip's center line.
+                      textHeightBehavior: const TextHeightBehavior(
+                        applyHeightToFirstAscent: false,
+                        applyHeightToLastDescent: false,
+                      ),
+                      style: TextStyle(fontSize: 12, color: fg, height: 1.2)),
+                ),
               ),
             ),
           ),

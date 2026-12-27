@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dangerReasons, scrubSensitiveText } from "../server/beyond-bot";
+import { dangerReasons, scrubSensitiveText, spokenDates } from "../server/beyond-bot";
 
 const op = (method: string, path: string, body: Record<string, unknown> = {}) =>
   ({ method, path, query: {}, body, summary: "" });
@@ -37,4 +37,12 @@ test("phase1: sensitive values are masked in stored/shown text", () => {
   );
   // Short numbers (amounts, plates, counts) are not masked.
   assert.equal(scrubSensitiveText("راتب 5000 وعدد 90"), "راتب 5000 وعدد 90");
+});
+
+test("spoken dates use long form with ميلادياً, written format untouched elsewhere", () => {
+  assert.equal(spokenDates("انتهى في 20/12/2026", "ar"), "انتهى في 20 ديسمبر 2026 ميلادياً");
+  assert.equal(spokenDates("من 2026-12-20 إلى 5/1/2027", "ar"),
+    "من 20 ديسمبر 2026 ميلادياً إلى 5 يناير 2027 ميلادياً");
+  assert.equal(spokenDates("20/12/2026", "en"), "20/12/2026");
+  assert.equal(spokenDates("رقم 20/13/2026", "ar"), "رقم 20/13/2026");
 });

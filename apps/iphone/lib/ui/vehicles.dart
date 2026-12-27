@@ -2,6 +2,7 @@ import '../i18n.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../data/api.dart';
@@ -109,6 +110,247 @@ class PlateBoxes extends StatelessWidget {
     }
     addGroup(digits);
     return Semantics(label:_t('رقم اللوحة','Plate number'),child:Directionality(textDirection:TextDirection.rtl,child:SizedBox(width:large?double.infinity:150,height:height,child:children.isEmpty?const SizedBox.shrink():Row(children:children))));
+  }
+}
+
+/// Delete-confirmation plate entry: one empty box per letter and per
+/// digit of the actual plate, letters group on the right and digits
+/// on the left like the plate display. A letter box refuses digits
+/// and a digit box refuses letters, typing advances to the next box,
+/// backspace on an empty box returns to the previous one, and
+/// [onChanged] reports the assembled value plus whether it matches
+/// the plate exactly.
+class PlateConfirmInput extends StatefulWidget {
+  const PlateConfirmInput({
+    super.key,
+    required this.plate,
+    required this.onChanged,
+  });
+  final String plate;
+  final void Function(String value, bool matches) onChanged;
+  @override
+  State<PlateConfirmInput> createState() => _PlateConfirmInputState();
+}
+
+class _PlateConfirmInputState extends State<PlateConfirmInput> {
+  late final List<String> _letters;
+  late final List<String> _digits;
+  late final List<TextEditingController> _controllers;
+  late final List<FocusNode> _nodes;
+  late final List<String> _values;
+
+  static bool _isDigit(String e) => RegExp(r'[0-9٠-٩۰-۹]').hasMatch(e);
+  static String _latinDigit(String e) {
+    const arabic = '٠١٢٣٤٥٦٧٨٩', eastern = '۰۱۲۳۴۵۶۷۸۹';
+    if (arabic.contains(e)) return '${arabic.indexOf(e)}';
+    if (eastern.contains(e)) return '${eastern.indexOf(e)}';
+    return e;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final chars = widget.plate
+        .replaceAll(RegExp(r'\s+'), '')
+        .split('')
+        .where((e) => e.isNotEmpty)
+        .toList();
+    _letters = chars.where((e) => !_isDigit(e)).toList();
+    _digits = chars.where(_isDigit).map(_latinDigit).toList();
+    final count = _letters.length + _digits.length;
+    _controllers = List.generate(count, (_) => TextEditingController());
+    _nodes = List.generate(count, (_) => FocusNode());
+    _values = List.filled(count, '');
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers) c.dispose();
+    for (final n in _nodes) n.dispose();
+    super.dispose();
+  }
+
+  bool _letterBox(int index) => index < _letters.length;
+
+  void _report() {
+    final value = _values.join();
+    final target = [..._letters, ..._digits].join();
+    widget.onChanged(
+        value, value.toUpperCase() == target.toUpperCase());
+  }
+
+  void _onChanged(int index, String raw) {
+    final letter = _letterBox(index);
+    // Keep only the first character of the box's own kind; anything
+    // else (a digit in a letter box, a letter in a digit box) is
+    // refused and the box stays as it was.
+    String? accepted;
+    for (final ch in raw.split('')) {
+      if (letter ? !_isDigit(ch) : _isDigit(ch)) {
+        accepted = letter ? ch : _latinDigit(ch);
+        break;
+      }
+    }
+    final controller = _controllers[index];
+    if (accepted == null) {
+      if (raw.isEmpty && _values[index].isNotEmpty) {
+        _values[index] = '';
+        controller.clear();
+        _report();
+      } else if (raw.isNotEmpty) {
+        // Refused character: restore the last accepted value.
+        controller.value = TextEditingValue(
+          text: _values[index],
+          selection:
+              TextSelection.collapsed(offset: _values[index].length),
+        );
+      }
+      return;
+    }
+    _values[index] = accepted;
+    controller.value = TextEditingValue(
+      text: accepted,
+      selection: const TextSelection.collapsed(offset: 1),
+    );
+    _report();
+    if (index + 1 < _nodes.length) _nodes[index + 1].requestFocus();
+  }
+
+  Widget _box(BuildContext c, int index) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    final letter = _letterBox(index);
+    return Expanded(
+      child: TextField(
+        key: ValueKey('plate-box-$index'),
+        controller: _controllers[index],
+        focusNode: _nodes[index],
+        textAlign: TextAlign.center,
+        maxLength: 1,
+        buildCounter: (_, {required currentLength, required isFocused, maxLength}) =>
+            null,
+        keyboardType: letter ? TextInputType.text : TextInputType.number,
+        textCapitalization:
+            letter ? TextCapitalization.characters : TextCapitalization.none,
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        decoration: InputDecoration(
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          filled: true,
+          fillColor: dark
+              ? Theme.of(c).colorScheme.surfaceContainer
+              : const Color(0xfff8f9fb),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: dark
+                  ? Theme.of(c).colorScheme.outlineVariant
+                  : const Color(0xffd0d5dd),
+            ),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: dark
+                  ? Theme.of(c).colorScheme.outlineVariant
+                  : const Color(0xffd0d5dd),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xff0759ea), width: 1.6),
+          ),
+        ),
+        onChanged: (v) => _onChanged(index, v),
+        onTapOutside: (_) {},
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final muted = Theme.of(c).brightness == Brightness.dark
+        ? Theme.of(c).colorScheme.onSurfaceVariant
+        : const Color(0xff667085);
+    Widget groupLabel(String text) => Text(
+          text,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted),
+        );
+    final children = <Widget>[];
+    void addBoxes(int from, int count) {
+      for (var i = 0; i < count; i++) {
+        if (children.isNotEmpty) children.add(const SizedBox(width: 6));
+        children.add(_box(c, from + i));
+      }
+    }
+
+    addBoxes(0, _letters.length);
+    if (_letters.isNotEmpty && _digits.isNotEmpty) {
+      children.add(const SizedBox(width: 6));
+      children.add(Container(
+        width: 1,
+        height: 34,
+        color: Theme.of(c).brightness == Brightness.dark
+            ? Theme.of(c).colorScheme.outlineVariant
+            : const Color(0xffd0d5dd),
+      ));
+    }
+    addBoxes(_letters.length, _digits.length);
+    return Semantics(
+      label: _t('رقم اللوحة للتأكيد', 'Plate to confirm'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Group labels follow the plate layout: letters on the
+          // right, digits on the left, in both languages.
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: Row(
+              children: [
+                if (_letters.isNotEmpty)
+                  Expanded(
+                    flex: _letters.length,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: groupLabel(_t('الحروف', 'Letters')),
+                    ),
+                  ),
+                if (_digits.isNotEmpty)
+                  Expanded(
+                    flex: _digits.length,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: groupLabel(_t('الأرقام', 'Digits')),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: Focus(
+              canRequestFocus: false,
+              onKeyEvent: (node, event) {
+                // Backspace in an empty box returns to the previous
+                // box and clears it.
+                if (event.logicalKey != LogicalKeyboardKey.backspace)
+                  return KeyEventResult.ignored;
+                final index = _nodes.indexWhere((n) => n.hasFocus);
+                if (index > 0 && _values[index].isEmpty) {
+                  _values[index - 1] = '';
+                  _controllers[index - 1].clear();
+                  _nodes[index - 1].requestFocus();
+                  _report();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: Row(children: children),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -515,6 +757,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
         (_t('التأمين','Insurance'), '${car['insurer'] ?? '—'}', null),
         (_t('انتهاء التأمين','Insurance expiry'), '${car['insurance_end'] ?? '—'}', badge),
       ],
+      (_t('لون السيارة','Vehicle color'), '${car['color'] ?? '—'}', null),
       (_t('موعد قراءة العداد','Odometer reading due'), '${car['reading_due'] ?? '—'}', null),
     ];
     return Column(children: [
@@ -811,6 +1054,7 @@ class _VehicleFormState extends State<VehicleForm> {
   bool saving = false;
   late String category;
   String? assignee;
+  bool _confirmMatches = false;
   String assigneeLabel = _t('بدون إسناد', 'Unassigned');
   @override
   void initState() {
@@ -961,6 +1205,7 @@ class _VehicleFormState extends State<VehicleForm> {
         if (kind == 'edit') ...[
           field('make', _t('نوع السيارة', 'Make'), initial: widget.car?['make']),
           field('model', _t('الموديل', 'Model'), initial: widget.car?['model']),
+          field('color', _t('لون السيارة', 'Vehicle color'), required: false, initial: widget.car?['color']),
           field('plate', _t('رقم اللوحة', 'Plate number'), initial: widget.car?['plate']),
           field('vin', _t('رقم الهيكل', 'VIN'), initial: widget.car?['vin']),
         ],
@@ -969,9 +1214,17 @@ class _VehicleFormState extends State<VehicleForm> {
           field('oil_km', _t('عداد آخر تغيير زيت', 'Odometer at last oil change'), number: true, required: false, initial: widget.car?['oil_km']),
         ],
         if (kind == 'delete') ...[
-          Text(_t('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة للتأكيد.', 'Permanent deletion cannot be undone; history and attachments will be deleted. Type the plate to confirm.')),
+          Text(_t('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة في المربعات للتأكيد.', 'Permanent deletion cannot be undone; history and attachments will be deleted. Type the plate in the boxes to confirm.')),
+          SizedBox(height: 12),
+          PlateConfirmInput(
+            plate: '${widget.car?['plate'] ?? ''}',
+            onChanged: (value, matches) {
+              values['confirm_plate'] = value;
+              if (matches != _confirmMatches)
+                setState(() => _confirmMatches = matches);
+            },
+          ),
           SizedBox(height: 10),
-          field('confirm_plate', _t('رقم اللوحة للتأكيد', 'Plate to confirm')),
         ],
         if (kind == 'archive')
           Text(widget.car?['archived_at'] != null
@@ -980,6 +1233,7 @@ class _VehicleFormState extends State<VehicleForm> {
         if (kind == 'new') ...[
           field('make', _t('نوع السيارة', 'Make')),
           field('model', _t('الموديل', 'Model')),
+          field('color', _t('لون السيارة', 'Vehicle color'), required: false),
           field('plate', _t('رقم اللوحة', 'Plate number')),
           field('vin', _t('رقم الهيكل', 'VIN')),
           field('km', _t('العداد الحالي', 'Current odometer'), number: true),
@@ -1071,7 +1325,7 @@ class _VehicleFormState extends State<VehicleForm> {
             ),
           ),
         FilledButton(
-          onPressed: saving ? null : submit,
+          onPressed: saving || (kind == 'delete' && !_confirmMatches) ? null : submit,
           child: Text(saving ? (Localizations.localeOf(c).languageCode == 'ar' ? 'جارٍ الحفظ…' : 'Saving…') : (Localizations.localeOf(c).languageCode == 'ar' ? 'حفظ' : 'Save')),
         ),
       ],

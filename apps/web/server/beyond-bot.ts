@@ -2343,8 +2343,27 @@ type SpeakResult = { audio: { mime: string; data: string } | null; voice_error: 
 // Long replies are spoken up to the last complete sentence inside the cap
 // instead of being cut mid-sentence, and the app is told (spoken_truncated)
 // so it can say the rest is written above.
-function spokenText(text: string, cap = 700): { text: string; truncated: boolean } {
-  const clean = text.replace(/[*_#>`]/g, "").trim();
+// Mohamed: any date spoken aloud is read in long form — day number,
+// month name, year, then «ميلادياً» («20 ديسمبر 2026 ميلادياً») —
+// never as separated numbers. Applied to the spoken text only; the
+// written chat reply keeps its numeric date format.
+const ARABIC_MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+  "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+export function spokenDates(text: string, locale: string): string {
+  if (locale !== "ar") return text;
+  const long = (day: number, month: number, year: number, raw: string) =>
+    day >= 1 && day <= 31 && month >= 1 && month <= 12
+      ? `${day} ${ARABIC_MONTHS[month - 1]} ${year} ميلادياً`
+      : raw;
+  return text
+    .replace(/\b(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})\b/g,
+      (raw, y, m, d) => long(Number(d), Number(m), Number(y), raw))
+    .replace(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})\b/g,
+      (raw, d, m, y) => long(Number(d), Number(m), Number(y), raw));
+}
+
+function spokenText(text: string, locale = "ar", cap = 700): { text: string; truncated: boolean } {
+  const clean = spokenDates(text.replace(/[*_#>`]/g, "").trim(), locale);
   if (clean.length <= cap) return { text: clean, truncated: false };
   const head = clean.slice(0, cap);
   const sentenceEnd = Math.max(
@@ -2361,7 +2380,7 @@ function spokenText(text: string, cap = 700): { text: string; truncated: boolean
 // transient failure may fall back, inside a short total deadline: worst
 // case about 5s + 3.5s instead of the old 16s of silence.
 async function speak(text: string, locale: string, settings: BotSettings = DEFAULT_BOT_SETTINGS, deadline = Date.now() + 12_000): Promise<SpeakResult> {
-  const { text: clean, truncated } = spokenText(text);
+  const { text: clean, truncated } = spokenText(text, locale);
   if (!clean) return { audio: null, voice_error: null, spoken_truncated: false };
   const payload = {
     contents: [{ role: "user", parts: [{ text: clean }] }],
@@ -2422,7 +2441,7 @@ W POST corrections{user_id,work_day=YYYY-MM-DD,requested_in=ISO+03:00,requested_
   },
   vehicles: {
     text: `R vehicles(?state=all|ok|near|late|unknown,insurance=all|expired|near|valid,oil=all|unknown|late|near|ok,archived=active|archived|all,q,page);vehicles/people(?q) (active people only, max 50);vehicles/{id};vehicles/{id}/events(?page). Filter mapping: تأمين منتهي=insurance=expired, تأمين قارب=insurance=near, زيت متأخر=oil=late, زيت قارب=oil=near, مؤرشفة=archived=archived. The counts block in a vehicles reply is UNFILTERED by state; never use it as a filtered count. Vehicle state values are ok|near|late|unknown; vehicle event status is open|done, kind is reading|oil|maintenance|fault|accident. Complaint status is review|resolved|rejected; leave/correction/adjustment status is review|approved|rejected.
-W POST vehicles{make,model,plate,vin,insurer,insurance_end,oil_interval,oil_notice,insurance_notice,oil_km,km,assignee};POST vehicles/{id}/edit{make,model,plate,vin};POST vehicles/{id}/archive{archived};POST vehicles/{id}/delete{confirm_plate};POST vehicles/{id}/settings{insurer,insurance_end,oil_interval,oil_notice,insurance_notice};POST vehicles/{id}/assignment{assignee};POST vehicles/{id}/mileage{km,oil_km};POST vehicles/{id}/review{event,response};POST vehicles/{id}/events{id=uuid,kind=maintenance|fault|accident,description,category,other} (oil/reading events need files, unavailable via bot).`,
+W POST vehicles{make,model,color,plate,vin,insurer,insurance_end,oil_interval,oil_notice,insurance_notice,oil_km,km,assignee};POST vehicles/{id}/edit{make,model,color,plate,vin};POST vehicles/{id}/archive{archived};POST vehicles/{id}/delete{confirm_plate};POST vehicles/{id}/settings{insurer,insurance_end,oil_interval,oil_notice,insurance_notice};POST vehicles/{id}/assignment{assignee};POST vehicles/{id}/mileage{km,oil_km};POST vehicles/{id}/review{event,response};POST vehicles/{id}/events{id=uuid,kind=maintenance|fault|accident,description,category,other} (oil/reading events need files, unavailable via bot).`,
   },
   projects: {
     text: `R dashboard(?view=overview);projects(?all=1);projects/{id};contracts(?q,profession,status=active|soon|expired|pending|missing,page). Project status = active boolean: تفعيل/نشط active=true, إيقاف/متوقف active=false, changed by PATCH projects/{id}{active}.
@@ -4099,7 +4118,7 @@ const VEHICLE_STATE_AR: Record<string, string> = {
   ok: "سليمة", near: "قاربت", late: "متأخرة", unknown: "غير معروف", maintenance: "صيانة",
 };
 type VehicleField = "type" | "make" | "model" | "plate" | "assignee" | "insurer"
-  | "insurance_end" | "odometer" | "oil_next" | "state" | "vin";
+  | "insurance_end" | "odometer" | "oil_next" | "state" | "vin" | "color";
 const VEHICLE_FIELD_RES: Array<[VehicleField, RegExp]> = [
   ["insurance_end", /(انتهاء التأمين|تأمينها (بيخلص|بينتهي|هيخلص|هينتهي)|التأمين (بيخلص|بينتهي) امتى|insurance (end|expir))/i],
   ["insurer", /(شركة التأمين|مؤمنة عند مين|التأمين عند مين|insurer|insurance company)/i],
@@ -4108,6 +4127,7 @@ const VEHICLE_FIELD_RES: Array<[VehicleField, RegExp]> = [
   ["assignee", /(مسندة لمين|مع مين|عند مين|مين سايقها|مين بيستخدمها|المسندة إلى|assignee|assigned to|who has it)/i],
   ["plate", /(لوحتها|اللوحة|نمرتها|رقمها|plate)/i],
   ["vin", /(شاسيه|vin)/i],
+  ["color", /(لونها|لون السيارة|لون العربية|اللون|vehicle colou?r|its colou?r)/i],
   ["make", /(ماركتها|الماركة|make)/i],
   ["model", /(موديلها|الموديل|model)/i],
   ["type", /(نوعها|نوع السيارة|نوع العربية|ايه نوعها|إيه نوعها|what (type|kind)|vehicle type)/i],
@@ -4146,6 +4166,7 @@ function vehicleFieldLine(field: VehicleField, car: Record<string, unknown>, ar:
       ? `الحالة: ${VEHICLE_STATE_AR[String(car.state ?? "")] ?? val(car.state)}`
       : `State: ${val(car.state)}`;
     case "vin": return ar ? `رقم الشاسيه: ${val(car.vin)}` : `VIN: ${val(car.vin)}`;
+    case "color": return ar ? `لون السيارة: ${val(car.color)}` : `Vehicle color: ${val(car.color)}`;
   }
 }
 async function fetchVehicleFieldQuestion(
@@ -4207,7 +4228,7 @@ async function fetchVehicleFieldQuestion(
     label: [car.make, car.model].filter(Boolean).join(" "),
     plate: car.plate ? String(car.plate) : undefined }, last_question: message });
   if (wantsAllDetails) {
-    const fields: VehicleField[] = ["type", "plate", "assignee", "insurer",
+    const fields: VehicleField[] = ["type", "color", "plate", "assignee", "insurer",
       "insurance_end", "odometer", "oil_next", "state"];
     return { reply: fields.map(field => vehicleFieldLine(field, car, ar)).join("\n") };
   }
@@ -5761,7 +5782,7 @@ function liveSetup(locale: string, settings: BotSettings) {
       "You are Beyond Bot, the voice assistant inside the Beyond Attendance company system. Speak " + (locale === "ar" ? dialect + " Arabic" : "English") + ", short and natural.",
       "Company topics only: employees, attendance, projects, vehicles, requests, complaints, salaries. Refuse anything else briefly.",
       "For names questions (project employees, who is late/absent/present today, pending leave/correction requests, complaints, vehicles) call list_company_names with the user question exactly as asked and speak its reply exactly, every name, never a sample.",
-      "Answer ONLY what was asked, exactly to the size of the question: vehicle type alone when he asks the type, never the whole vehicle card; two questions get two answers and nothing else. Full details only when he explicitly asks for details/data/report (تفاصيل/بيانات كاملة/تقرير), and an explicit detailed report stays detailed. Vehicle plates are spoken character by character («ت ت ت 8 8 8 8»), never joined («تتت 8888»).",
+      "Answer ONLY what was asked, exactly to the size of the question: vehicle type alone when he asks the type, never the whole vehicle card; two questions get two answers and nothing else. Full details only when he explicitly asks for details/data/report (تفاصيل/بيانات كاملة/تقرير), and an explicit detailed report stays detailed. Vehicle plates are spoken character by character («ت ت ت 8 8 8 8»), never joined («تتت 8888»). Any date you speak is read in long form: day number, month name, year, then «ميلادياً» — 20/12/2026 is spoken «20 ديسمبر 2026 ميلادياً», never as separated numbers.",
       "For fast employee data (بيانات فلان, رقم/قسم/مسمى فلان), attendance distribution by project (توزيع الحضور على المشاريع) and job-title distribution by project (توزيع المسمى الوظيفي على المشاريع), call list_company_names with the user question exactly as asked and speak its reply exactly.",
       "For complaints questions call get_company_stats and use its complaints fields (total_complaints, complaints_in_review); never guess whether complaints exist.",
       "For nationalities/departments/job titles and the count of each, call get_company_stats and read nationality_breakdown/department_breakdown/job_title_breakdown exactly as returned; never merge, split, or rename a group, and never answer only the distinct count when each count was asked.",

@@ -148,7 +148,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   window.addEventListener("keydown",closeOnEscape);
   return()=>window.removeEventListener("keydown",closeOnEscape);
  },[mode,busy]);
- const fieldNames:Record<string,string>={make:t("نوع السيارة","Make"),model:t("الموديل","Model"),plate:t("رقم اللوحة","License plate"),confirm_plate:t("رقم اللوحة للتأكيد","Plate confirmation"),vin:t("رقم الهيكل","VIN"),insurer:t("شركة التأمين","Insurer"),insurance_end:t("انتهاء التأمين","Insurance expiry"),oil_interval:t("فترة تغيير الزيت","Oil change interval"),oil_notice:t("تنبيه الزيت","Oil reminder"),insurance_notice:t("تنبيه التأمين","Insurance reminder"),oil_km:t("عداد آخر تغيير زيت","Mileage at last oil change"),km:t("قراءة العداد","Odometer reading"),assignee:t("الإسناد إلى","Assign to"),contract:t("عقد السيارة","Vehicle contract"),description:t("التفاصيل","Details"),response:t("رد الإدارة","Management response"),category:t("نوع الصيانة","Maintenance type"),other:t("نوع الصيانة الآخر","Other maintenance type"),oil_type:t("نوع الزيت","Oil type"),cost:t("التكلفة","Cost"),date:t("التاريخ","Date"),files:t("المرفقات","Attachments")};
+ const fieldNames:Record<string,string>={make:t("نوع السيارة","Make"),model:t("الموديل","Model"),color:t("لون السيارة","Vehicle color"),plate:t("رقم اللوحة","License plate"),confirm_plate:t("رقم اللوحة للتأكيد","Plate confirmation"),vin:t("رقم الهيكل","VIN"),insurer:t("شركة التأمين","Insurer"),insurance_end:t("انتهاء التأمين","Insurance expiry"),oil_interval:t("فترة تغيير الزيت","Oil change interval"),oil_notice:t("تنبيه الزيت","Oil reminder"),insurance_notice:t("تنبيه التأمين","Insurance reminder"),oil_km:t("عداد آخر تغيير زيت","Mileage at last oil change"),km:t("قراءة العداد","Odometer reading"),assignee:t("الإسناد إلى","Assign to"),contract:t("عقد السيارة","Vehicle contract"),description:t("التفاصيل","Details"),response:t("رد الإدارة","Management response"),category:t("نوع الصيانة","Maintenance type"),other:t("نوع الصيانة الآخر","Other maintenance type"),oil_type:t("نوع الزيت","Oil type"),cost:t("التكلفة","Cost"),date:t("التاريخ","Date"),files:t("المرفقات","Attachments")};
  const describeError=(e:unknown)=>{
   if(e instanceof ApiError){
    if(e.code==="invalid_fields"&&e.fields.length)return t("راجع الحقول دي: ","Please check these fields: ")+e.fields.map(f=>fieldNames[f.split(".")[0]]||f).join(t("، ",", "));
@@ -165,8 +165,8 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   saving(true);error("");
   try{
    const files=await attachments(f,t);
-   if(mode==="new")await api("vehicles","POST",{make:v.make,model:v.model,plate:v.plate,vin:v.vin,insurer:v.insurer,insurance_end:v.insurance_end,km:Number(v.km),oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval),oil_km:v.oil_km?Number(v.oil_km):null,assignee:v.assignee||null,contract:files[0]});
-   else if(mode==="edit")await api("vehicles/"+id+"/edit","POST",{make:v.make,model:v.model,plate:v.plate,vin:v.vin,contract:files[0]});
+   if(mode==="new")await api("vehicles","POST",{make:v.make,model:v.model,color:v.color||null,plate:v.plate,vin:v.vin,insurer:v.insurer,insurance_end:v.insurance_end,km:Number(v.km),oil_notice:Number(v.oil_notice),insurance_notice:Number(v.insurance_notice),oil_interval:Number(v.oil_interval),oil_km:v.oil_km?Number(v.oil_km):null,assignee:v.assignee||null,contract:files[0]});
+   else if(mode==="edit")await api("vehicles/"+id+"/edit","POST",{make:v.make,model:v.model,color:v.color||null,plate:v.plate,vin:v.vin,contract:files[0]});
    else if(mode==="archive")await api("vehicles/"+id+"/archive","POST",{archived:!car.archived_at});
    else if(mode==="delete"){await api("vehicles/"+id+"/delete","POST",{confirm_plate:v.confirm_plate});select("");}
    else if(mode==="mileage")await api("vehicles/"+id+"/mileage","POST",{km:Number(v.km),oil_km:v.oil_km?Number(v.oil_km):null});
@@ -193,7 +193,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    if(d.contract)lines.push(t("تم إرفاق عقد السيارة","Vehicle contract attached"));
   }
   else if(r.kind==="edit"||r.kind==="settings"){
-   const labels:Record<string,string>={make:t("نوع السيارة","Make"),model:t("الموديل","Model"),plate:t("اللوحة","Plate"),vin:t("رقم الهيكل","VIN"),insurer:t("شركة التأمين","Insurer"),insurance_end:t("انتهاء التأمين","Insurance expiry"),oil_interval:t("فترة تغيير الزيت (كم)","Oil interval (km)"),oil_notice:t("تنبيه الزيت قبل (كم)","Oil reminder (km)"),insurance_notice:t("تنبيه التأمين قبل (أيام)","Insurance reminder (days)")};
+   const labels:Record<string,string>={make:t("نوع السيارة","Make"),model:t("الموديل","Model"),color:t("لون السيارة","Vehicle color"),plate:t("اللوحة","Plate"),vin:t("رقم الهيكل","VIN"),insurer:t("شركة التأمين","Insurer"),insurance_end:t("انتهاء التأمين","Insurance expiry"),oil_interval:t("فترة تغيير الزيت (كم)","Oil interval (km)"),oil_notice:t("تنبيه الزيت قبل (كم)","Oil reminder (km)"),insurance_notice:t("تنبيه التأمين قبل (أيام)","Insurance reminder (days)")};
    for(const k of Object.keys(labels))if(d.from&&d.to&&String(d.from[k]??"")!==String(d.to[k]??""))lines.push(labels[k]+": "+(d.from[k]??"—")+" ← "+(d.to[k]??"—"));
    if(d.contract_replaced)lines.push(t("تم استبدال عقد السيارة","Vehicle contract replaced"));
    if(!lines.length)lines.push(t("تم الحفظ بدون تغيير في البيانات","Saved with no data changes"));
@@ -250,6 +250,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     <div><dt>{t("رقم الهيكل","VIN")}</dt><dd dir="ltr">{car.vin}</dd></div>
     <div><dt>{t("التأمين","Insurer")}</dt><dd>{car.insurer}</dd></div>
     <div><dt>{t("انتهاء التأمين","Insurance expiry")}</dt><dd>{car.insurance_end}</dd></div></>}
+    <div><dt>{t("لون السيارة","Vehicle color")}</dt><dd>{car.color||"—"}</dd></div>
     <div><dt>{t("العداد الحالي","Current mileage")}</dt><dd>{fmt(car.km)} {t("كم","km")}</dd></div>
     <div><dt>{t("تغيير الزيت القادم","Next oil change")}</dt><dd>{car.oil_km==null?t("غير محدد","Not set"):fmt(car.oil_km+car.oil_interval)+" "+t("كم","km")}</dd></div>
     <div><dt>{t("موعد قراءة العداد","Next reading")}</dt><dd>{car.reading_due}</dd></div>
@@ -328,6 +329,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
        <div className="fleet-form-grid">
         <Field name="make" title={t("نوع السيارة","Make")}/>
         <Field name="model" title={t("الموديل","Model")}/>
+        <Field name="color" title={t("لون السيارة","Vehicle color")} required={false}/>
        </div>
        <PlateInput name="plate" title={t("رقم اللوحة","License plate")}/>
        <Field name="vin" title={t("رقم الهيكل","VIN")} dir="ltr"/>
@@ -356,6 +358,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
       <div className="fleet-form-grid">
        <Field name="make" title={t("نوع السيارة","Make")} value={car.make}/>
        <Field name="model" title={t("الموديل","Model")} value={car.model}/>
+       <Field name="color" title={t("لون السيارة","Vehicle color")} value={car.color||""} required={false}/>
       </div>
       <PlateInput name="plate" title={t("رقم اللوحة","License plate")} initial={car.plate}/>
       <Field name="vin" title={t("رقم الهيكل","VIN")} value={car.vin} dir="ltr"/>

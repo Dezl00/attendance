@@ -402,12 +402,20 @@ class AccountScreen extends StatelessWidget {
                         child: SizedBox(
                           width: 44,
                           height: 44,
-                          child: GlassButton(
-                            symbol: 'gearshape',
-                            semanticLabel: t(context, 'Account settings'),
-                            foregroundColor: Colors.white,
-                            forceDark: true,
+                          // Plain button, no Liquid Glass: the native
+                          // glass press state drew an ugly pale square
+                          // on long press (same fix as the vehicle gear).
+                          child: IconButton(
+                            tooltip: t(context, 'Account settings'),
                             onPressed: () => _settings(context),
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.white.withValues(
+                                alpha: 0.18,
+                              ),
+                              foregroundColor: Colors.white,
+                              shape: const CircleBorder(),
+                            ),
+                            icon: const Icon(Icons.settings, size: 24),
                           ),
                         ),
                       ),

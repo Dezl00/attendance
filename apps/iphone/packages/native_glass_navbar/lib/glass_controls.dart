@@ -371,22 +371,30 @@ class _GlassSwitchState extends State<GlassSwitch> {
 
 /// How a [GlassButton] is filled.
 enum GlassButtonStyle {
-  /// Translucent native glass (iOS 26) / tinted capsule before it.
+  /// Soft filled capsule.
   glass,
 
-  /// Prominent native glass (iOS 26) / filled capsule before it.
+  /// Filled capsule in the tint colour.
   prominent,
 
   /// No fill of its own; for buttons sitting on a [GlassSurface].
   plain,
 }
 
-/// A native `UIButton` with a glass configuration, for the floating
-/// layer only. Content and form buttons stay flat Flutter buttons.
+/// A plain Flutter capsule button for the floating layer.
+///
+/// This used to host a native `UIButton` with a glass configuration,
+/// but its native press state drew an ugly pale square on long
+/// press, so Mohamed ordered the glass removed from every floating
+/// button (account gear, Beyond Bot header, scroll-to-bottom,
+/// attachment/report close-save-share). The API and shapes stay so
+/// call sites keep their icons, places and functions; the press
+/// state is now a soft capsule overlay. Switches and the nav bar
+/// remain native.
 ///
 /// Give it an SF Symbol name in [symbol] and/or a [title]. The parent
 /// sizes it; keep at least a 44x44 touch target.
-class GlassButton extends StatefulWidget {
+class GlassButton extends StatelessWidget {
   const GlassButton({
     super.key,
     required this.onPressed,
@@ -409,159 +417,67 @@ class GlassButton extends StatefulWidget {
   final Color? foregroundColor;
   final double symbolSize;
 
-  /// Render with the dark system appearance regardless of app theme,
-  /// for buttons sitting on a fixed dark/colored background (black
-  /// attachment viewer, blue header) where light glass would wash out.
+  /// Render with the dark appearance regardless of app theme, for
+  /// buttons sitting on a fixed dark/colored background (black
+  /// attachment viewer, blue header).
   final bool forceDark;
 
   @override
-  State<GlassButton> createState() => _GlassButtonState();
-}
-
-class _GlassButtonState extends State<GlassButton> {
-  MethodChannel? _channel;
-  Map<String, dynamic>? _lastSent;
-  Map<String, dynamic>? _pendingParams;
-
-  Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
-    ..._baseParams(context, forceDark: widget.forceDark),
-    'enabled': widget.onPressed != null,
-    'semanticLabel': widget.semanticLabel,
-    'symbol': widget.symbol ?? '',
-    'title': widget.title ?? '',
-    'style': widget.style.name,
-    'tintColor': widget.tintColor?.toARGB32(),
-    'foregroundColor': widget.foregroundColor?.toARGB32(),
-    'symbolSize': widget.symbolSize,
-  };
-
-  void _sendUpdate() {
-    if (!mounted) return;
-    final params = _params(context);
-    final channel = _channel;
-    if (channel == null) {
-      // Platform view not created yet: keep the latest state and
-      // apply it on creation instead of dropping the update.
-      _pendingParams = params;
-      return;
-    }
-    if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
-    _lastSent = params;
-    channel.invokeMethod('update', params);
-  }
-
-  void _flushPending(Map<String, dynamic> creationParams) {
-    final pending = _pendingParams;
-    _pendingParams = null;
-    if (pending == null || _paramsEqual(pending, creationParams)) {
-      _lastSent = creationParams;
-      return;
-    }
-    _lastSent = pending;
-    _channel?.invokeMethod('update', pending);
-  }
-
-  @override
-  void didUpdateWidget(GlassButton oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _sendUpdate();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sendUpdate();
-  }
-
-  @override
-  void dispose() {
-    _channel?.setMethodCallHandler(null);
-    _channel = null;
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform != TargetPlatform.iOS ||
-        !GlassScope.visible(context)) {
-      _channel = null;
-      _lastSent = null;
-      const icons = <String, IconData>{
-        'xmark': Icons.close,
-        'gearshape': Icons.settings_outlined,
-        'arrow.down': Icons.arrow_downward,
-        'arrow.down.to.line': Icons.download_outlined,
-        'square.and.arrow.up': Icons.ios_share_outlined,
-        'slider.horizontal.3': Icons.tune,
-        'clock.arrow.circlepath': Icons.history,
-        'chevron.left': Icons.chevron_left,
-        'chevron.right': Icons.chevron_right,
-      };
-      final child = Row(
-        mainAxisSize: MainAxisSize.min,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          if (widget.symbol != null)
-            Icon(
-              icons[widget.symbol] ?? Icons.circle_outlined,
-              size: widget.symbolSize,
-            ),
-          if (widget.symbol != null && widget.title != null)
-            const SizedBox(width: 6),
-          if (widget.title != null) Text(widget.title!),
-        ],
-      );
-      return Semantics(
-        button: true,
-        label: widget.semanticLabel,
-        child: switch (widget.style) {
-          GlassButtonStyle.prominent => FilledButton(
-            onPressed: widget.onPressed,
-            style: FilledButton.styleFrom(
-              backgroundColor: widget.tintColor,
-              foregroundColor: widget.foregroundColor,
-              padding: EdgeInsets.zero,
-              shape: const StadiumBorder(),
-            ),
-            child: child,
+    final theme = Theme.of(context);
+    final dark = forceDark || theme.brightness == Brightness.dark;
+    const icons = <String, IconData>{
+      'xmark': Icons.close,
+      'gearshape': Icons.settings_outlined,
+      'arrow.down': Icons.arrow_downward,
+      'arrow.down.to.line': Icons.download_outlined,
+      'square.and.arrow.up': Icons.ios_share_outlined,
+      'slider.horizontal.3': Icons.tune,
+      'clock.arrow.circlepath': Icons.history,
+      'chevron.left': Icons.chevron_left,
+      'chevron.right': Icons.chevron_right,
+    };
+    final foreground =
+        foregroundColor ??
+        (style == GlassButtonStyle.prominent
+            ? Colors.white
+            : dark
+            ? Colors.white
+            : theme.colorScheme.onSurface);
+    final background = switch (style) {
+      GlassButtonStyle.prominent => tintColor ?? theme.colorScheme.primary,
+      GlassButtonStyle.plain => Colors.transparent,
+      GlassButtonStyle.glass =>
+        dark
+            ? Colors.white.withValues(alpha: 0.18)
+            : theme.colorScheme.surfaceContainerHighest,
+    };
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (symbol != null)
+          Icon(icons[symbol] ?? Icons.circle_outlined, size: symbolSize),
+        if (symbol != null && title != null) const SizedBox(width: 6),
+        if (title != null) Text(title!),
+      ],
+    );
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      child: FilledButton(
+        onPressed: onPressed,
+        style: ButtonStyle(
+          backgroundColor: WidgetStatePropertyAll(background),
+          foregroundColor: WidgetStatePropertyAll(foreground),
+          overlayColor: WidgetStatePropertyAll(
+            foreground.withValues(alpha: 0.10),
           ),
-          GlassButtonStyle.plain => TextButton(
-            onPressed: widget.onPressed,
-            style: TextButton.styleFrom(
-              foregroundColor: widget.foregroundColor,
-              padding: EdgeInsets.zero,
-              shape: const StadiumBorder(),
-            ),
-            child: child,
-          ),
-          GlassButtonStyle.glass => FilledButton.tonal(
-            onPressed: widget.onPressed,
-            style: FilledButton.styleFrom(
-              foregroundColor: widget.foregroundColor,
-              padding: EdgeInsets.zero,
-              shape: const StadiumBorder(),
-            ),
-            child: child,
-          ),
-        },
-      );
-    }
-    final params = _params(context);
-    return ClipRect(
-      child: UiKitView(
-        viewType: 'NativeGlassButton',
-        creationParams: params,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-          Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
-        },
-        onPlatformViewCreated: (id) {
-          _channel = MethodChannel('NativeGlassButton_$id');
-          _channel!.setMethodCallHandler((call) async {
-            if (call.method == 'pressed') widget.onPressed?.call();
-          });
-          _flushPending(params);
-        },
+          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          elevation: const WidgetStatePropertyAll(0),
+        ),
+        child: child,
       ),
     );
   }
@@ -660,8 +576,9 @@ class _GlassSurfaceState extends State<GlassSurface> {
             decoration: BoxDecoration(
               color:
                   widget.tintColor ??
-                  Theme.of(context).colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.72),
+                  Theme.of(
+                    context,
+                  ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.72),
               borderRadius: BorderRadius.circular(widget.cornerRadius),
             ),
             child: widget.child,

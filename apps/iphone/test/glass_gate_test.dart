@@ -173,4 +173,81 @@ void main() {
       expect(style.fontWeight, FontWeight.w600);
     }
   });
+
+  testWidgets(
+      'employee corrections: pill animates to pending even when empty',
+      (tester) async {
+    var selected = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Directionality(
+            textDirection: TextDirection.rtl,
+            child: StatefulBuilder(
+              builder: (context, setState) => Pane.builder(
+                // Pending filter empties the employee list: this used
+                // to swap the scroll-view type, destroy the tabs
+                // state, and the pill jumped with no liquid motion.
+                emptyTitle: selected == 1 ? 'لا توجد طلبات تصحيح' : null,
+                itemCount: selected == 1 ? 1 : 3,
+                itemBuilder: (context, index) => index == 0
+                    ? LiquidStatusTabs(
+                        key: const ValueKey('liquid-status-tabs'),
+                        labels: const [
+                          'الكل',
+                          'قيد المراجعة',
+                          'معتمد',
+                          'مرفوض'
+                        ],
+                        selected: selected,
+                        onChanged: (i) => setState(() => selected = i),
+                      )
+                    : Text('طلب $index'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    double pillLeft() {
+      final boxes = find.descendant(
+        of: find.byType(LiquidStatusTabs),
+        matching: find.byType(DecoratedBox),
+      );
+      for (final element in boxes.evaluate()) {
+        final box = element.widget as DecoratedBox;
+        final decoration = box.decoration;
+        if (decoration is BoxDecoration &&
+            decoration.color == const Color(0xff0759ea)) {
+          return tester.getTopLeft(find.byWidget(box)).dx;
+        }
+      }
+      fail('blue pill not found');
+    }
+
+    final start = pillLeft();
+    await tester.tap(find.text('قيد المراجعة'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final mid = pillLeft();
+    // Label stays readable mid-move: already turning white with the
+    // pill coverage instead of sitting grey on blue.
+    final label = tester.widget<Text>(find.text('قيد المراجعة'));
+    expect(label.style!.color, isNot(const Color(0xff475467)));
+    await tester.pumpAndSettle();
+    final end = pillLeft();
+    expect(mid, isNot(closeTo(start, 0.5)),
+        reason: 'pill must have left «الكل» by 120ms');
+    expect(mid, isNot(closeTo(end, 0.5)),
+        reason: 'pill must still be moving toward «قيد المراجعة» at 120ms, '
+            'not jumped there when the list emptied');
+    // And back: approved repopulates the list, pill still animates.
+    await tester.tap(find.text('معتمد'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    final midBack = pillLeft();
+    await tester.pumpAndSettle();
+    expect(midBack, isNot(closeTo(pillLeft(), 0.5)),
+        reason: 'pill must animate back out of the empty pending tab');
+  });
 }
