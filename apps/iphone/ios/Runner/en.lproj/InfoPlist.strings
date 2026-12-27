@@ -1,2 +1,3 @@
 "NSMicrophoneUsageDescription" = "Beyond Bot uses the microphone when you choose to ask a question by voice.";
 "NSLocationWhenInUseUsageDescription" = "Beyond Attendance uses your location only when you register attendance at a project.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "Beyond Attendance uses your location only when you register attendance to verify you are within the project zone.";

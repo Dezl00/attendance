@@ -1,3 +1,4 @@
 "NSMicrophoneUsageDescription" = "يستخدم بيوند بوت الميكروفون عندما تختار السؤال بصوتك.";
 "NSLocationWhenInUseUsageDescription" = "يستخدم بيوند اتندانس موقعك فقط عند تسجيل الحضور في مشروع.";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "يستخدم بيوند اتندانس موقعك فقط عند تسجيل الحضور للتحقق من وجودك داخل نطاق المشروع.";
 "CFBundleDisplayName" = "بيوند اتندانس";

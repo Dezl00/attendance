@@ -20,6 +20,8 @@
 	<string>Beyond Attendance</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Beyond Attendance uses your location only when you register attendance at a project.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Beyond Attendance uses your location only when you register attendance to verify you are within the project zone.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

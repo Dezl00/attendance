@@ -37,7 +37,9 @@ test("phase4: mobile clients gate mock/reduced location and load details on dema
       assert.ok(i18n.includes(`'${key}'`), `${app} ${key}`);
   }
   const plist = readFileSync(path.join(process.cwd(), "../iphone/ios/Runner/Info.plist"), "utf8");
-  assert.ok(!plist.includes("NSLocationAlways"), "no Always location description");
+  // Apple ITMS-90683 requires the Always purpose string because referenced
+  // location APIs may access it; the app still only requests When In Use.
+  assert.ok(plist.includes("NSLocationAlwaysAndWhenInUseUsageDescription"));
   assert.ok(plist.includes("NSLocationWhenInUseUsageDescription"));
 });
 
