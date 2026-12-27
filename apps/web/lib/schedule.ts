@@ -27,12 +27,30 @@ export function riyadhDay(now = new Date()) {
   return latinDigits(new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).format(now));
 }
 
-// Attendance reminders run 05:30-20:00 Riyadh; outside that window the cron
-// endpoint returns before touching the database so Neon can sleep overnight.
-export function attendanceRemindersOpen(now = new Date()) {
+// Cron time gates (Asia/Riyadh, start inclusive, end exclusive). Outside
+// these windows the cron endpoints return before touching the database so
+// Neon compute can sleep. Vehicle and contract alerts are not gated here.
+function riyadhMinuteOfDay(now: Date) {
   const riyadh = new Date(now.getTime() + 3 * 60 * 60 * 1000);
-  const minute = riyadh.getUTCHours() * 60 + riyadh.getUTCMinutes();
-  return minute >= 5 * 60 + 30 && minute < 20 * 60;
+  return riyadh.getUTCHours() * 60 + riyadh.getUTCMinutes();
+}
+const inWindows = (minute: number, windows: ReadonlyArray<readonly [number, number]>) =>
+  windows.some(([start, end]) => minute >= start && minute < end);
+
+// Work reminders only: 05:30-06:00, 08:30-09:30, 14:30-15:30, 16:30-17:30.
+export const attendanceReminderWindows = [
+  [5 * 60 + 30, 6 * 60],
+  [8 * 60 + 30, 9 * 60 + 30],
+  [14 * 60 + 30, 15 * 60 + 30],
+  [16 * 60 + 30, 17 * 60 + 30],
+] as const;
+export function attendanceRemindersOpen(now = new Date()) {
+  return inWindows(riyadhMinuteOfDay(now), attendanceReminderWindows);
+}
+
+// Auto-checkout only: 15:00-22:00.
+export function autoCheckoutOpen(now = new Date()) {
+  return inWindows(riyadhMinuteOfDay(now), [[15 * 60, 22 * 60]]);
 }
 
 export function dateOf(day: string) { return new Date(day + "T00:00:00Z"); }

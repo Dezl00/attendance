@@ -13,13 +13,20 @@ export async function POST(request:Request) {
   try{
     const input=await request.json() as {kind?:unknown};
     if(input.kind!=="in"&&input.kind!=="out"&&input.kind!=="all"&&input.kind!=="vehicles")return Response.json({error:"invalid_kind"},{status:422});
-    // Work reminders are closed 20:00-05:30 Riyadh: exit before any database
-    // query so the compute can sleep. Vehicle alerts are not gated.
-    if(input.kind!=="vehicles"&&!attendanceRemindersOpen())return Response.json({skipped:"outside_reminder_hours",window:"05:30-20:00 Asia/Riyadh"});
+    // Work reminders run only 05:30-06:00, 08:30-09:30, 14:30-15:30 and
+    // 16:30-17:30 Riyadh; outside them exit before any database query so
+    // the compute can sleep. Vehicle alerts are not gated: an explicit
+    // vehicles request always runs, and the daily 19:00 Riyadh vehicle
+    // alerts still run on reminder hits during that hour (reminders
+    // themselves stay skipped then).
+    const remindersOpen=attendanceRemindersOpen();
+    const vehicleHour=new Date().getUTCHours()===16;
+    if(input.kind!=="vehicles"&&!remindersOpen&&!vehicleHour)return Response.json({skipped:"outside_reminder_hours",windows:"05:30-06:00,08:30-09:30,14:30-15:30,16:30-17:30 Asia/Riyadh"});
     await ensureNotificationSchema();
     const db=await store();
-    if(input.kind==="vehicles"||new Date().getUTCHours()===16)await db.transaction(tx=>dailyVehicleAlerts(tx));
+    if(input.kind==="vehicles"||vehicleHour)await db.transaction(tx=>dailyVehicleAlerts(tx));
     if(input.kind==="vehicles")return Response.json({vehicles:true});
+    if(!remindersOpen)return Response.json({skipped:"outside_reminder_hours",vehicles:true,windows:"05:30-06:00,08:30-09:30,14:30-15:30,16:30-17:30 Asia/Riyadh"});
     let result,failed=0;
     const failureCount=(delivery:Awaited<ReturnType<typeof sendAttendanceReminders>>)=>"failed" in delivery?delivery.failed??0:0;
     if(input.kind==="all"){

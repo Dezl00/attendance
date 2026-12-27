@@ -5,7 +5,7 @@ import { dispatch } from "../server/api";
 import { audit,migrate,one,store } from "../server/db";
 import { hashPassword } from "../server/identity";
 import { distance,hours,lateness,settlePendingOfflineEvents } from "../server/attendance";
-import { attendanceRemindersOpen,riyadhDay } from "../lib/schedule";
+import { attendanceRemindersOpen,autoCheckoutOpen,riyadhDay } from "../lib/schedule";
 import { sendAttendanceReminders } from "../server/notifications";
 import { autoCheckout } from "../server/auto-checkout";
 
@@ -18,12 +18,18 @@ test("Riyadh schedule, geofence, grace and overtime remain independent",()=>{
   assert.equal(lateness(at("06:15"),day,policy),0);assert.equal(lateness(at("06:16"),day,policy),16);
   assert.equal(lateness(at("06:10"),day,{...policy,grace_enabled:false}),10);assert.equal(lateness(at("06:30"),day,{...policy,late_enabled:false}),0);
   assert.ok(Math.abs(distance(0,0,0,1)-111195)<2);assert.equal(riyadhDay(new Date("2026-11-11T22:15:00Z")),"2026-11-12");
-  // Reminder gate: open 05:30-20:00 Riyadh, closed 20:00-05:30.
-  assert.equal(attendanceRemindersOpen(at("05:29")),false);
-  assert.equal(attendanceRemindersOpen(at("05:30")),true);
-  assert.equal(attendanceRemindersOpen(at("19:59")),true);
-  assert.equal(attendanceRemindersOpen(at("20:00")),false);
-  assert.equal(attendanceRemindersOpen(at("00:00")),false);
+  // Reminder gate (Riyadh, start inclusive, end exclusive):
+  // 05:30-06:00, 08:30-09:30, 14:30-15:30, 16:30-17:30 only.
+  for(const [time,open] of [["05:29",false],["05:30",true],["05:59",true],["06:00",false],
+    ["08:29",false],["08:30",true],["09:29",true],["09:30",false],
+    ["14:29",false],["14:30",true],["15:29",true],["15:30",false],
+    ["16:29",false],["16:30",true],["17:29",true],["17:30",false],
+    ["00:00",false],["12:00",false],["19:00",false],["23:59",false]] as const)
+    assert.equal(attendanceRemindersOpen(at(time)),open,"reminders "+time);
+  // Auto-checkout gate: 15:00-22:00 Riyadh only.
+  for(const [time,open] of [["14:59",false],["15:00",true],["21:59",true],["22:00",false],
+    ["00:00",false],["05:30",false],["12:00",false]] as const)
+    assert.equal(autoCheckoutOpen(at(time)),open,"auto-checkout "+time);
 });
 
 test("one database serves native and browser workflows with audited decisions",async t=>{
