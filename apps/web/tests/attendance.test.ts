@@ -100,7 +100,10 @@ test("one database serves native and browser workflows with audited decisions",a
     const row=list.find((person:any)=>person.id===alice.id);
     assert.equal(row.name,alice.name);
     assert.ok(!("bank_account" in row)&&!("active_sessions" in row));
-    assert.ok("bank_account" in adminEmployees[0]);
+    // Phase 4: even the default list carries no sensitive fields;
+    // one record at a time (people scope) still returns them.
+    assert.ok(!("bank_account" in adminEmployees[0])&&!("national_id" in adminEmployees[0]));
+    assert.ok("bank_account" in (await get("employees/"+alice.id)));
     assert.ok("active_sessions" in (await get("employees?view=devices"))[0]);
     assert.deepEqual(Object.keys((await get("employees?view=options"))[0]).sort(),["id","name","role"]);
     const full=await get("dashboard"),overview=await get("dashboard?view=overview");
@@ -144,7 +147,9 @@ test("one database serves native and browser workflows with audited decisions",a
   const updated=await expect(request(`employees/${alice.id}`,"PATCH",{email:"employee@example.com",department:"الإنشاءات"},browser));
   assert.equal(updated.phone,staffPhone);assert.equal(updated.email,"employee@example.com");assert.equal(updated.department,"الإنشاءات");assert.equal(updated.nationality,"مصرية");
   const employeeProfile=await expect(request("me","GET",undefined,mobile));
-  assert.equal(employeeProfile.job_title,"مهندسة");assert.equal(employeeProfile.national_id,null);assert.ok(("employee_no" in employeeProfile));assert.ok(!("contract_file_name" in employeeProfile));
+  assert.equal(employeeProfile.job_title,"مهندسة");assert.ok(!("national_id" in employeeProfile));assert.ok(!("bank_account" in employeeProfile));assert.ok(("employee_no" in employeeProfile));assert.ok(!("contract_file_name" in employeeProfile));
+  const ownDetails=await expect(request("me/details","GET",undefined,mobile));
+  assert.ok("national_id" in ownDetails&&"bank_account" in ownDetails);
   const contract={file_name:"contract.pdf",file_type:"application/pdf",file_data:"data:application/pdf;base64,JVBERi0xLjQ="};
   await expect(request(`employees/${alice.id}/contract`,"POST",contract,mobile),403);
   await expect(request(`employees/${alice.id}/contract`,"POST",contract,browser));

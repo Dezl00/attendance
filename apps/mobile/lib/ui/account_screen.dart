@@ -24,7 +24,7 @@ class _AccountDetailsState extends State<AccountDetails>{
   Map<String,dynamic> details={};
   @override void initState(){super.initState();load();}
   Future<void> load()async{
-    try{final data=await widget.session.api.json('me');if(mounted)setState(()=>details=Map<String,dynamic>.from(data));}
+    try{final data=await widget.session.api.json('me/details');if(mounted)setState(()=>details=Map<String,dynamic>.from(data));}
     catch(e){if(mounted)notify(context,issue(context,e));}
   }
   @override Widget build(BuildContext context){

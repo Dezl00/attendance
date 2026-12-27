@@ -420,7 +420,9 @@ class _VehicleDetailState extends State<VehicleDetail> {
   }
 
   Widget _dataCells(BuildContext c) {
-    final admin = widget.session.admin;
+    // VIN/insurance rows follow the server: vehicles-scope managers
+    // only; an admin without the scope sees the employee view.
+    final admin = widget.session.hasScope('vehicles');
     final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
     final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
     final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);

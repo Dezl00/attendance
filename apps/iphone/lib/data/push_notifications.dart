@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 import 'notification_sound.dart';
 
 final pushMessengerKey = GlobalKey<ScaffoldMessengerState>();
@@ -59,11 +58,8 @@ class PushNotifications {
 
   Future<void> requestFirstRunPermissions() async {
     if (!Platform.isAndroid) return;
-    try {
-      if (await Geolocator.checkPermission() == LocationPermission.denied) {
-        await Geolocator.requestPermission();
-      }
-    } catch (_) {}
+    // Location is requested in context (home map / attendance punch)
+    // after sign-in, never at first run before the user knows why.
     try {
       if (!_ready) {
         await Firebase.initializeApp();

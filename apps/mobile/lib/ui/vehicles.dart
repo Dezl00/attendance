@@ -572,7 +572,9 @@ class _VehicleDetailState extends State<VehicleDetail> {
   }
 
   Widget _dataCells(BuildContext c) {
-    final admin = widget.session.admin;
+    // VIN/insurance rows follow the server: vehicles-scope managers
+    // only; an admin without the scope sees the employee view.
+    final admin = widget.session.hasScope('vehicles');
     final cells = <(String, String)>[
       if (admin) ...[
         (_t('المسند إليه', 'Assignee'), '${car['assignee_name'] ?? _t('بدون إسناد', 'Unassigned')}'),

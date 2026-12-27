@@ -116,7 +116,7 @@ function FileField({title,required=false,multiple=false,accept}:{title:string;re
 }
 export function Vehicles({standalone=false}:{standalone?:boolean}){
  const t=useFleetText(),{locale}=useWorkspace(),{states,kinds,categories}=vehicleLabels(locale==="ar");
- const manager=useSession().user.role!=="employee";
+ const sessionUser=useSession().user,manager=sessionUser.role==="owner"||(sessionUser.admin_permissions??[]).includes("vehicles");
  const [state,filter]=useState("all"),[page,setPage]=useState(1),[historyPage,setHistoryPage]=useState(1),[archived,setArchived]=useState(false),[id,select]=useState(""),[mode,setMode]=useState(""),[category,choose]=useState("tires"),[fault,error]=useState(""),[busy,saving]=useState(false);
  const [menuOpen,setMenuOpen]=useState(false);
  const [term,setTerm]=useState(""),q=useDebounced(term);
@@ -186,8 +186,8 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   const none=t("بدون إسناد","Unassigned");
   if(r.kind==="assignment")lines.push(t("من: ","From: ")+(r.from_name||none),t("إلى: ","To: ")+(r.to_name||none));
   else if(r.kind==="created"){
-   lines.push(t("اللوحة: ","Plate: ")+d.plate,t("رقم الهيكل: ","VIN: ")+d.vin);
-   lines.push(t("التأمين: ","Insurance: ")+d.insurer+t(" حتى "," until ")+d.insurance_end);
+   lines.push(t("اللوحة: ","Plate: ")+d.plate);
+   if(manager)lines.push(t("رقم الهيكل: ","VIN: ")+d.vin,t("التأمين: ","Insurance: ")+d.insurer+t(" حتى "," until ")+d.insurance_end);
    lines.push(t("العداد عند الإضافة: ","Mileage when added: ")+fmt(d.km)+t(" كم"," km")+(d.oil_km!=null?t(" · آخر تغيير زيت عند "," · last oil change at ")+fmt(d.oil_km)+t(" كم"," km"):""));
    lines.push(t("الإسناد عند الإضافة: ","Assigned when added: ")+(r.assignee_name||none));
    if(d.contract)lines.push(t("تم إرفاق عقد السيارة","Vehicle contract attached"));
@@ -246,10 +246,10 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     </div>}
    </div>
    <dl className="fleet-info">
-    <div><dt>{t("المسند إليه","Assigned to")}</dt><dd>{car.assignee_name||"—"}</dd></div>
+    {manager&&<><div><dt>{t("المسند إليه","Assigned to")}</dt><dd>{car.assignee_name||"—"}</dd></div>
     <div><dt>{t("رقم الهيكل","VIN")}</dt><dd dir="ltr">{car.vin}</dd></div>
     <div><dt>{t("التأمين","Insurer")}</dt><dd>{car.insurer}</dd></div>
-    <div><dt>{t("انتهاء التأمين","Insurance expiry")}</dt><dd>{car.insurance_end}</dd></div>
+    <div><dt>{t("انتهاء التأمين","Insurance expiry")}</dt><dd>{car.insurance_end}</dd></div></>}
     <div><dt>{t("العداد الحالي","Current mileage")}</dt><dd>{fmt(car.km)} {t("كم","km")}</dd></div>
     <div><dt>{t("تغيير الزيت القادم","Next oil change")}</dt><dd>{car.oil_km==null?t("غير محدد","Not set"):fmt(car.oil_km+car.oil_interval)+" "+t("كم","km")}</dd></div>
     <div><dt>{t("موعد قراءة العداد","Next reading")}</dt><dd>{car.reading_due}</dd></div>
@@ -306,7 +306,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
       <td><PlateBoxes plate={v.plate} small/></td>
       <td>{v.assignee_name||t("بدون إسناد","Unassigned")}</td>
       <td>{fmt(v.km)} {t("كم","km")}</td>
-      <td>{v.insurance_end}</td>
+      <td>{manager?v.insurance_end:"—"}</td>
       <td>{v.reading_due}</td>
       <td><span className="fleet-pill" data-state={v.archived_at?"archived":v.state}>{v.archived_at?t("مؤرشفة","Archived"):states[v.state]}</span></td>
      </tr>

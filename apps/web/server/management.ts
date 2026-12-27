@@ -27,7 +27,7 @@ export const exceptionInput=z.object({user_id:z.uuid(),work_day:dayInput,kind:z.
 export const adjustmentInput=z.object({record_id:z.uuid(),kind:z.enum(["deduction","warning","overtime"]),amount:z.number().min(0).max(10000000),reason:label});
 export const adminPermissionsInput=z.array(z.enum(ADMIN_SCOPES)).max(ADMIN_SCOPES.length);
 export const prefs=z.object({locale:z.enum(["ar","en"]),theme:z.enum(["system","dark","light"])});
-export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
+export async function savePerson(db:DB,a:Auth,body:unknown,id?:string,mobile=false) {
   requireScope(a,"people");
   if(!id) {
     const p=person.extend({password:passwordInput.optional(),admin_permissions:adminPermissionsInput.optional()}).parse(body);
@@ -59,6 +59,20 @@ export async function savePerson(db:DB,a:Auth,body:unknown,id?:string) {
   requireThat(!(target.role==="owner" && (p.role || p.active===false)),403,"owner_protected");
   requireThat(target.account_ready || !p.role || p.role==="employee",403,"phone_required");
   const changes:Record<string,unknown>=Object.fromEntries(Object.entries(p).filter(([key])=>key!=="password"&&key!=="admin_permissions").map(([key,value])=>[key,value===""?null:value]));
+  // Old mobile builds edited from the (now trimmed) employees list,
+  // so their editor submits every HR field empty. A mobile PATCH
+  // that would blank three or more stored HR fields at once is that
+  // wipe pattern, not an intentional clear: preserve those fields
+  // and apply the rest. Web (detail-loaded) edits are unaffected,
+  // and clearing one or two fields from mobile still works.
+  if(mobile){
+    const hrFields=["personal_email","department","job_title","bank_account","nationality","national_id","residence_expiry","passport_number","passport_expiry","gender","birth_date","residency_status","marital_status","address_street","address_country","address_city","address_state","address_postal_code","contract_reference","contract_start","contract_end","contract_type","insurance_document_no","insurance_expiry"];
+    const blanked=hrFields.filter(key=>changes[key]===null);
+    if(blanked.length>=3){
+      const current=await one(db,"SELECT "+hrFields.join(",")+" FROM users WHERE id=$1",[id]);
+      for(const key of blanked)if(current?.[key])delete changes[key];
+    }
+  }
   if(p.role==="admin")changes.mobile_attendance=false;
   if(p.phone) requireThat(target.role==="employee",403,"phone_immutable");
   if(p.phone && !target.account_ready){

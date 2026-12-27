@@ -1345,6 +1345,47 @@ class _PersonEditorState extends State<PersonEditor> {
           (widget.person?['role'] as String?) ??
           (widget.adminRole ? 'admin' : 'employee');
   late bool active = widget.person?['active'] as bool? ?? true;
+  // The employees list no longer carries the sensitive HR fields, so
+  // editing loads the single record first. Saving stays blocked
+  // until it arrives: otherwise the empty HR fields would wipe the
+  // stored bank/identity/passport data.
+  bool _detailLoaded = false;
+  String? _contractName;
+  @override
+  void initState() {
+    super.initState();
+    _contractName = widget.person?['contract_file_name'] as String?;
+    if (widget.person == null) {
+      _detailLoaded = true;
+    } else {
+      _loadDetail();
+    }
+  }
+
+  Future<void> _loadDetail() async {
+    try {
+      final data = await widget.session.api
+          .json('employees/${widget.person!['id']}');
+      if (!mounted) return;
+      final detail = Map<String, dynamic>.from(data as Map);
+      setState(() {
+        name.text = detail['name']?.toString() ?? name.text;
+        phone.text = detail['phone']?.toString() ?? phone.text;
+        email.text = detail['email']?.toString() ?? '';
+        for (final key in _hrFields.keys) {
+          hr[key]!.text = detail[key]?.toString() ?? '';
+        }
+        type = (detail['employee_type'] as String?) ?? type;
+        role = (detail['role'] as String?) ?? role;
+        active = detail['active'] as bool? ?? active;
+        _contractName = detail['contract_file_name'] as String?;
+        _detailLoaded = true;
+      });
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    }
+  }
+
   @override
   void dispose() {
     name.dispose();
@@ -1357,6 +1398,10 @@ class _PersonEditorState extends State<PersonEditor> {
 
   Future<void> save() async {
     final c = context;
+    if (!_detailLoaded) {
+      notify(c, issue(c, const Failure('loading')));
+      return;
+    }
     if (!form.currentState!.validate()) return;
     final body = <String, dynamic>{
       'name': name.text.trim(),
@@ -1546,7 +1591,7 @@ class _PersonEditorState extends State<PersonEditor> {
                   onPressed: attachContract,
                   icon: const Icon(Icons.attach_file),
                   label: Text(
-                    widget.person!['contract_file_name'] ??
+                    _contractName ??
                         t(c, 'Attach contract'),
                   ),
                 ),

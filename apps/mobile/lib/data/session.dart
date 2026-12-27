@@ -407,6 +407,24 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     final id = owner!;
     final position = await locate();
     if (owner != id) throw const Failure('login_required');
+    // A mocked/simulated fix (Android mock-location apps, iOS
+    // simulated location) never becomes attendance evidence, online
+    // or offline. The server rejects a reported mock as well.
+    if (position.isMocked) throw const Failure('mock_location');
+    if (position.accuracy <= 0) throw const Failure('poor_accuracy');
+    // Approximate-only permission cannot meet the accuracy policy;
+    // say so plainly instead of a generic weak-GPS error.
+    try {
+      if (await Geolocator.getLocationAccuracy() ==
+          LocationAccuracyStatus.reduced) {
+        throw const Failure('location_reduced');
+      }
+    } on Failure {
+      rethrow;
+    } catch (_) {
+      // Accuracy-status is advisory; the fix itself is still checked
+      // against the policy limit below and on the server.
+    }
     final projectLat=project?['latitude'] as num?,projectLng=project?['longitude'] as num?,projectRadius=project?['radius'] as num?;
     if(projectLat!=null && projectLng!=null && projectRadius!=null && Geolocator.distanceBetween(position.latitude,position.longitude,projectLat.toDouble(),projectLng.toDouble())>projectRadius)throw const Failure('outside_project');
     final backlog = (await local.pending(id)).isNotEmpty;

@@ -5,7 +5,7 @@ import { vehicleApi } from "./vehicles";
 import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments";
 import { z } from "zod";
 import { digest, audit, likePattern, one, Problem, requireThat, store, type DB } from "./db";
-import { secret, admin, authenticate, changePassword, hasScope, login, loginSchema, passwordInput, protectTarget, requireScope, safeFields, employeeFields, SESSION_TTL_DAYS, sessionTtlSeconds, type Auth } from "./identity";
+import { ADMIN_SCOPES, secret, admin, authenticate, changePassword, hasScope, login, loginSchema, passwordInput, protectTarget, requireScope, safeFields, sessionFields, employeeFields, SESSION_TTL_DAYS, sessionTtlSeconds, type Auth } from "./identity";
 import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, submitEvent } from "./attendance";
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
@@ -17,6 +17,10 @@ import { confirmPasswordReset, requestPasswordReset, resetConfirmSchema, resetRe
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const persistentSessionAge=2_147_000_000;
+// Per-process secret marking the bot's internal operation fetches
+// (see the employees list). Generated at boot, never sent to any
+// client, so an external caller cannot claim the internal view.
+const botInternalToken=secret();
 function sessionCookie(res:Response,req:Request,name:string,val:string,age:number) {
   const secure=new URL(process.env.PUBLIC_ORIGIN??req.url).protocol==="https:" || (process.env.NODE_ENV==="production" && !process.env.LOCAL_DATABASE_DIR);
   res.headers.append("Set-Cookie",name+"="+val+"; Path=/; HttpOnly; SameSite=Strict; Max-Age="+age+(secure?"; Secure":""));
@@ -32,7 +36,7 @@ async function profile(db: DB, a: Auth, req: Request) {
     if(label && label.length<=120 && !/[\u0000-\u001f\u007f]/.test(label))
       await db.query("UPDATE devices SET label=$2 WHERE id=$1 AND platform='mobile' AND label IS DISTINCT FROM $2",[a.device,label]);
   }
-  const row=await one(db,"SELECT "+safeFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1 AND archived_at IS NULL) AS has_vehicles FROM users WHERE id=$1",[a.id]);
+  const row=await one(db,"SELECT "+sessionFields+", EXISTS(SELECT 1 FROM vehicles WHERE assignee=$1 AND archived_at IS NULL) AS has_vehicles FROM users WHERE id=$1",[a.id]);
   if(row)row.admin_permissions=a.permissions??[];
   return row;
 }
@@ -112,6 +116,14 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
   }
   if(route==="me" && get) {
     return ok(await profile(db,a,req));
+  }
+  // The full own record (bank/identity/passport/address/birth) is
+  // fetched only when the account-details screen opens, never as
+  // part of the session profile that polls and caches carry.
+  if(route==="me/details" && get) {
+    const row=await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[a.id]);
+    if(row)row.admin_permissions=a.permissions??[];
+    return ok(row);
   }
   if(route==="me/profile" && patch){
     throw new Problem(403,"profile_read_only");
@@ -317,10 +329,19 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       const view=url.searchParams.get("view");
       const sessions="(SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions";
-      const list="id,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions";
-      // Keep the original full response for mobile and existing API clients.
+      const list="id,employee_no,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions";
+      // A list of up to 80 people never carries bank/identity/
+      // passport/address/birth fields: the single-record endpoint
+      // (people scope) is where an admin edits one employee. The
+      // one exception is the bot's internal fetch (process-secret
+      // header, unguessable and never exposed), whose deterministic
+      // filters read every field and whose sensitive gate strips
+      // them before anything reaches the model or the admin.
+      const botInternal=req.headers.get("x-beyond-bot-internal")===botInternalToken;
       const fields=view==="options"?"id,name,role":view==="list"?list:
-        view==="devices"?list+","+sessions:employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions;
+        view==="devices"?list+","+sessions:botInternal
+          ?employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions
+          :list+",allow_multiple_devices";
       return ok((await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 OR phone ILIKE $1)
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
@@ -347,7 +368,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       await db.query("UPDATE users SET allow_multiple_devices=$2 WHERE id=$1",[id,allow]);
       await audit(db,a.id,"device_policy_changed",id,{allow});return ok();
     }
-    if((post&&!id)||(patch&&id&&!action)) return ok(await savePerson(db,a,body,id?idCheck(id):undefined));
+    if((post&&!id)||(patch&&id&&!action)) return ok(await savePerson(db,a,body,id?idCheck(id):undefined,req.headers.has("authorization")));
     if(id && action==="contract" && post){
       const target=await protectTarget(db,a,idCheck(id));
       requireThat(target.role==="employee",404,"not_found");
@@ -530,7 +551,9 @@ export async function dispatch(req:Request,parts:string[]) {
       const execute=async(method:string,operationPath:string,query:Record<string,string>,operationBody:Record<string,unknown>,idempotencyKey?:string)=>{
         const url=new URL(`/api/v1/${operationPath}`,req.url);
         for(const [key,value] of Object.entries(query))url.searchParams.set(key,value);
-        const synthetic=new Request(url,{method,headers:req.headers});
+        const headers=new Headers(req.headers);
+        headers.set("x-beyond-bot-internal",botInternalToken);
+        const synthetic=new Request(url,{method,headers});
         if(method==="GET"){
           const pool=await store();
           return data(pool,await authenticate(pool,synthetic,false),synthetic,operationPath.split("/"),operationBody);
@@ -573,7 +596,11 @@ export async function dispatch(req:Request,parts:string[]) {
         await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND (device_id=$2 OR $3::boolean) AND revoked_at IS NULL",[row.id,row.device,row.role==="employee"&&!row.allow_multiple_devices]);
         await db.query("INSERT INTO sessions(user_id,device_id,token_hash,expires_at) VALUES($1,$2,$3,now()+($4||' days')::interval)",[row.id,row.device,digest(token),String(SESSION_TTL_DAYS)]);
         await audit(db,row.id,"login",row.device);
-        return json({token,installation:req.headers.get("x-installation"),user:await one(db,"SELECT "+safeFields+" FROM users WHERE id=$1",[row.id])});
+        const user=await one(db,"SELECT "+sessionFields+" FROM users WHERE id=$1",[row.id]);
+        user.admin_permissions=row.role==="owner"?[...ADMIN_SCOPES]
+          :row.role==="admin"?((await one(db,"SELECT scopes FROM admin_permissions WHERE user_id=$1",[row.id]))?.scopes??[])
+            .filter((x:string)=>(ADMIN_SCOPES as readonly string[]).includes(x)):[];
+        return json({token,installation:req.headers.get("x-installation"),user});
       });
     }
     if(req.method==="POST" && path.startsWith("auth/password-reset/")){

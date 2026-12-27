@@ -49,7 +49,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     const archived=manager?z.enum(["active","archived","all"]).parse(url.searchParams.get("archived")||"active"):"active";
     const q=(url.searchParams.get("q")||"").trim().slice(0,80).replace(/[\\%_]/g,ch=>"\\"+ch);
     const scope="($1::boolean OR assignee=$2)";
-    const rows=await db.query(`SELECT id,make,model,plate,vin,assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,insurer,insurance_end::text,oil_interval,oil_notice,insurance_notice,oil_km,km,reading_due::text,state,contract_name,archived_at::text FROM vehicle_status WHERE ${scope} AND ($8='all' OR ($8='archived')=(archived_at IS NOT NULL)) AND ($9='' OR plate ILIKE '%'||$9||'%' OR make ILIKE '%'||$9||'%' OR model ILIKE '%'||$9||'%' OR EXISTS(SELECT 1 FROM users u WHERE u.id=assignee AND u.name ILIKE '%'||$9||'%')) AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 31 OFFSET $7`,[manager,a.id,state,insurance,oil,riyadhDay(),(page-1)*30,archived,q]);
+    const rows=await db.query(`SELECT id,make,model,plate,CASE WHEN $1 THEN vin END vin,CASE WHEN $1 THEN assignee END assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $1 THEN insurer END insurer,CASE WHEN $1 THEN insurance_end::text END insurance_end,oil_interval,oil_notice,CASE WHEN $1 THEN insurance_notice END insurance_notice,oil_km,km,reading_due::text,state,CASE WHEN $1 THEN contract_name END contract_name,archived_at::text FROM vehicle_status WHERE ${scope} AND ($8='all' OR ($8='archived')=(archived_at IS NOT NULL)) AND ($9='' OR plate ILIKE '%'||$9||'%' OR make ILIKE '%'||$9||'%' OR model ILIKE '%'||$9||'%' OR EXISTS(SELECT 1 FROM users u WHERE u.id=assignee AND u.name ILIKE '%'||$9||'%')) AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 31 OFFSET $7`,[manager,a.id,state,insurance,oil,riyadhDay(),(page-1)*30,archived,q]);
     const counts=await db.query(`SELECT state,count(*)::int n FROM vehicle_status WHERE ${scope} AND archived_at IS NULL GROUP BY state`,[manager,a.id]);
     const archivedCount=await db.query(`SELECT count(*)::int n FROM vehicle_status WHERE ${scope} AND archived_at IS NOT NULL`,[manager,a.id]);
     return ok({rows:rows.rows.slice(0,30),more:rows.rows.length>30,counts:Object.fromEntries(counts.rows.map(r=>[r.state,r.n])),archived_count:archivedCount.rows[0].n});
@@ -65,7 +65,7 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   }
   const car=await one(db,`SELECT id,make,model,plate,vin,assignee,insurer,insurance_end::text,km,oil_interval,oil_km,oil_notice,insurance_notice,archived_at FROM vehicles WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL)) ${method==="GET"?"":"FOR UPDATE"}`,[z.uuid().parse(id),manager,a.id]);
   requireThat(car,404,"not_found");
-  if(!action && method==="GET")return ok(await one(db,"SELECT id,make,model,plate,vin,assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,insurer,insurance_end::text,oil_interval,oil_notice,insurance_notice,oil_km,km,reading_due::text,state,contract_name,archived_at::text FROM vehicle_status WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL))",[id,manager,a.id]));
+  if(!action && method==="GET")return ok(await one(db,"SELECT id,make,model,plate,CASE WHEN $2 THEN vin END vin,CASE WHEN $2 THEN assignee END assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $2 THEN insurer END insurer,CASE WHEN $2 THEN insurance_end::text END insurance_end,oil_interval,oil_notice,CASE WHEN $2 THEN insurance_notice END insurance_notice,oil_km,km,reading_due::text,state,CASE WHEN $2 THEN contract_name END contract_name,archived_at::text FROM vehicle_status WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL))",[id,manager,a.id]));
   if(action==="edit" && method==="POST"){
     requireScope(a,"vehicles");const v=z.object({make:label,model:label,plate:label,vin:label,contract:upload.optional()}).parse(body);
     const contract=prepared.contract!==undefined?prepared.contract:v.contract?await storeAttachment(v.contract.data,v.contract.mime,"vehicles/contracts",a.id):null;
@@ -123,14 +123,29 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   }
   if(action==="events" && method==="GET"){
     const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")||1);
-    return ok((await db.query(`SELECT e.id,e.kind,e.details,e.status,e.response,e.created_at,e.reviewed_at,
+    const rows=(await db.query(`SELECT e.id,e.kind,e.details,e.status,e.response,e.created_at,e.reviewed_at,
       (SELECT name FROM users WHERE id=e.actor) actor_name,
       (SELECT name FROM users WHERE id=e.reviewed_by) reviewer_name,
       (SELECT name FROM users WHERE id::text=e.details->>'from') from_name,
       (SELECT name FROM users WHERE id::text=e.details->>'to') to_name,
       (SELECT name FROM users WHERE id::text=e.details->>'assignee') assignee_name,
       ARRAY(SELECT f.id FROM vehicle_files f WHERE f.event=e.id) files
-      FROM vehicle_events e WHERE vehicle=$1 AND ($2 OR e.actor=$3) ORDER BY e.created_at DESC,e.id DESC LIMIT 30 OFFSET $4`,[id,manager,a.id,(page-1)*30])).rows);
+      FROM vehicle_events e WHERE vehicle=$1 AND ($2 OR e.actor=$3) ORDER BY e.created_at DESC,e.id DESC LIMIT 30 OFFSET $4`,[id,manager,a.id,(page-1)*30])).rows;
+    // VIN/insurance/contract facts live in created/edit/settings
+    // event details; a non-manager never receives them, even in
+    // history rows they can otherwise see.
+    if(!manager)for(const row of rows){
+      const scrub=(value:any):any=>{
+        if(!value||typeof value!=="object")return value;
+        const copy={...value};
+        for(const key of ["vin","insurer","insurance_end","insurance_notice","contract","contract_replaced"])delete copy[key];
+        if(copy.from)copy.from=scrub(copy.from);
+        if(copy.to)copy.to=scrub(copy.to);
+        return copy;
+      };
+      row.details=scrub(row.details);
+    }
+    return ok(rows);
   }
   if(action==="files" && method==="GET"){
     const file=await one(db,"SELECT f.asset,f.mime,f.name FROM vehicle_files f JOIN vehicle_events e ON e.id=f.event WHERE f.id=$1 AND e.vehicle=$2 AND ($3 OR e.actor=$4)",[z.uuid().parse(child),id,manager,a.id]);

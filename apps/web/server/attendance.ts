@@ -8,7 +8,27 @@ import { placeName } from "./geocode";
 
 export const eventInput=z.object({id:z.uuid(),kind:z.enum(["in","out"]),client_at:z.iso.datetime({offset:true}),
   latitude:z.number().min(-90).max(90),longitude:z.number().min(-180).max(180),accuracy:z.number().positive().max(100000),
-  project_id:z.uuid().optional(),offline:z.boolean().default(false)});
+  project_id:z.uuid().optional(),offline:z.boolean().default(false),
+  // Honest clients report the platform mock flag (Android
+  // Location.isMock / iOS simulated location) and refuse locally;
+  // the server rejects a reported mock too. A modified client can
+  // omit it, so this is one layer, not proof of a real fix.
+  mocked:z.boolean().optional()});
+// Offline evidence is only as trustworthy as the device clock and
+// GPS that produced it, so its age is bounded: a punch may be
+// delivered at most 72 hours after it was taken (a weekend without
+// coverage still syncs), and at most 5 minutes "in the future"
+// (device clock skew). Older or further-future evidence is rejected
+// as offline_expired / invalid_time instead of rewriting history
+// without limit; the correction-request flow is the path for a
+// genuinely late punch.
+export const OFFLINE_MAX_AGE_MS = 72*60*60_000;
+export const OFFLINE_FUTURE_SKEW_MS = 5*60_000;
+export function offlineTimeProblem(clientAt:Date,now:Date):string {
+  if(+clientAt > +now+OFFLINE_FUTURE_SKEW_MS) return "invalid_time";
+  if(+now-+clientAt > OFFLINE_MAX_AGE_MS) return "offline_expired";
+  return "";
+}
 export const dayInput=z.iso.date();
 type Evidence=z.infer<typeof eventInput>;
 export const currentPolicy = (db:DB) => one(db,"SELECT * FROM policies ORDER BY id DESC LIMIT 1");
@@ -74,11 +94,16 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
   const nearest=projects.filter(pr=>!e.project_id||pr.id===e.project_id).map(pr=>({...pr,meters:distance(e.latitude,e.longitude,pr.latitude,pr.longitude)}))
     .filter(pr=>pr.meters<=pr.radius).sort((x,y)=>x.meters-y.meters)[0];
   let reason="";
-  if(e.accuracy>p.max_accuracy) reason="poor_accuracy";
+  if(e.mocked) reason="mock_location";
+  else if(e.latitude===0&&e.longitude===0) reason="invalid_location";
+  else if(e.accuracy>p.max_accuracy) reason="poor_accuracy";
   else if(!nearest&&!canRecordOutsideProject) reason="outside_project";
   else if(e.offline) {
-    const device=await one(db,"SELECT linked_at FROM devices WHERE id=$1",[a.device]);
-    if(+at > +now+60000 || +at < +new Date(device.linked_at)-60000) reason="invalid_time";
+    reason=offlineTimeProblem(at,now);
+    if(!reason) {
+      const device=await one(db,"SELECT linked_at FROM devices WHERE id=$1",[a.device]);
+      if(+at < +new Date(device.linked_at)-OFFLINE_FUTURE_SKEW_MS) reason="invalid_time";
+    }
   }
   if(!reason) reason=await recordProblem(db,a.id,e.kind,at,nearest?.id??null,p);
   const status=reason?"rejected":"approved";
@@ -96,7 +121,7 @@ export async function submitEvent(db:DB,a:Auth,e:Evidence) {
     if(db.defer)db.defer(fillPlace);else await fillPlace();
   }
   if(status==="approved") await applyEvent(db,a.id,e.id,e.kind,at,nearest?.id??null,p);
-  await audit(db,a.id,"attendance_"+status,e.id,{reason});
+  await audit(db,a.id,"attendance_"+status,e.id,{reason,offline:e.offline,...(e.mocked?{mocked:true}:{})});
   return {id:e.id,status,reason,project_id:nearest?.id ?? null,distance:nearest?.meters ?? null};
 }
 export async function settlePendingOfflineEvents(db:DB) {
@@ -104,7 +129,8 @@ export async function settlePendingOfflineEvents(db:DB) {
   for (const event of pending.rows) {
     await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[event.user_id]);
     const at = new Date(event.client_at);
-    const reason = await recordProblem(db,event.user_id,event.kind,at,event.project_id,{id:event.policy_id});
+    const reason = offlineTimeProblem(at,new Date(event.received_at ?? Date.now()))
+      || await recordProblem(db,event.user_id,event.kind,at,event.project_id,{id:event.policy_id});
     const status = reason ? "rejected" : "approved";
     if (!reason) {
       const policy = await one(db,"SELECT * FROM policies WHERE id=$1",[event.policy_id]);

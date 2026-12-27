@@ -432,6 +432,26 @@ const failures = <String, List<String>>{
     'GPS accuracy is too low. Move to an open area and retry.',
     'دقة الموقع ضعيفة. انتقل إلى مكان مفتوح وأعد المحاولة.',
   ],
+  'mock_location': [
+    'A mock (fake) GPS location was detected. Turn off mock location and retry.',
+    'تم اكتشاف موقع وهمي (Mock GPS). أوقف الموقع الوهمي وأعد المحاولة.',
+  ],
+  'location_reduced': [
+    'Precise location is off for this app. Enable precise location in the device settings and retry.',
+    'الموقع الدقيق غير مفعّل لهذا التطبيق. فعّل الموقع الدقيق من إعدادات الجهاز وأعد المحاولة.',
+  ],
+  'offline_expired': [
+    'This offline punch arrived more than 72 hours after it was taken, so it was not accepted. Submit a correction request.',
+    'وصلت هذه البصمة الأوفلاين بعد أكثر من 72 ساعة من تسجيلها، فلم تُقبل. قدّم طلب تصحيح حضور.',
+  ],
+  'loading': [
+    'Still loading the employee record. Try again in a moment.',
+    'جارٍ تحميل بيانات الموظف. حاول مرة أخرى بعد لحظات.',
+  ],
+  'invalid_location': [
+    'The location coordinates are invalid. Retry in an open area.',
+    'إحداثيات الموقع غير صالحة. أعد المحاولة في مكان مفتوح.',
+  ],
   'location_denied': [
     'Allow location access to register attendance.',
     'اسمح بالوصول إلى الموقع لتسجيل الحضور.',

@@ -5,8 +5,16 @@ import { audit, digest, one, Problem, requireThat, store, type DB } from "./db";
 
 const derive = promisify(scrypt);
 const dummy = "0".repeat(32) + "." + "0".repeat(128);
+// Full own/admin record: bank, identity, passport, address and birth
+// fields. Served only for one record at a time (me/details for the
+// owner of the data, employees/{id} for a people-scope admin) and to
+// the bot's internal fetch, whose sensitive gate strips them again.
 export const safeFields = "id,employee_no,name,phone,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,change_required,locale,theme,created_at,last_login,email,personal_email,department,job_title,bank_account,nationality,national_id,residence_expiry,passport_number,passport_expiry,gender,birth_date,residency_status,marital_status,address_street,address_country,address_city,address_state,address_postal_code,contract_reference,contract_start,contract_end,contract_type,insurance_document_no,insurance_expiry";
 export const employeeFields = safeFields + ",contract_file_name";
+// Session profile sent on login, me and session/overview: only what
+// the shell and home screens read. The sensitive HR fields above must
+// not ride along on every poll or sit in client caches.
+export const sessionFields = "id,employee_no,name,phone,employee_type,role,active,attendance_enabled,mobile_attendance,account_ready,change_required,locale,theme,email,department,job_title";
 export const secret = () => randomBytes(32).toString("base64url");
 export const passwordInput = z.string().min(10).max(128);
 // Spaces anywhere in a phone number are ignored as if they were not typed
@@ -199,7 +207,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
     await tx.query("UPDATE users SET last_login=now() WHERE id=$1",[u.id]);
     await tx.query("DELETE FROM login_limits WHERE key=ANY($1)",[limits.filter(([k])=>!k.startsWith("login:ip:")).map(([k])=>k)]);
     await audit(tx,u.id,"login",d.id);
-    const profile=await one(tx,"SELECT "+safeFields+" FROM users WHERE id=$1",[u.id]);
+    const profile=await one(tx,"SELECT "+sessionFields+" FROM users WHERE id=$1",[u.id]);
     profile.admin_permissions = u.role==="owner" ? [...ADMIN_SCOPES]
       : u.role==="admin" ? ((await one(tx,"SELECT scopes FROM admin_permissions WHERE user_id=$1",[u.id]))?.scopes ?? [])
         .filter((x:string)=>(ADMIN_SCOPES as readonly string[]).includes(x)) : [];

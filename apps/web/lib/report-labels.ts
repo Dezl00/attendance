@@ -17,7 +17,7 @@ const names:Record<string,[string,string]>={
   reason:["السبب","Reason"],response:["الرد","Response"],present:["حاضر","Present"],absent:["غائب","Absent"],off:["عطلة","Day off"],leave:["إجازة","Leave"],
   review:["قيد المراجعة","In review"],scheduled:["مجدول","Scheduled"],approved:["مقبول","Approved"],rejected:["مرفوض","Rejected"],
   total:["أيام الحضور","Days attended"],yes:["نعم","Yes"],no:["لا","No"],in:["حضور","Check-in"],out:["انصراف","Check-out"],kind:["النوع","Type"],
-  poor_accuracy:["دقة الموقع ضعيفة","Low GPS accuracy"],outside_project:["خارج نطاق المشاريع","Outside project area"],invalid_time:["توقيت غير صالح","Invalid time"],
+  poor_accuracy:["دقة الموقع ضعيفة","Low GPS accuracy"],outside_project:["خارج نطاق المشاريع","Outside project area"],invalid_time:["توقيت غير صالح","Invalid time"],offline_expired:["وصلت البصمة الأوفلاين بعد أكثر من 72 ساعة من تسجيلها، فلم تُقبل. قدّم طلب تصحيح حضور.","The offline punch arrived more than 72 hours after it was taken, so it was not accepted. Submit a correction request."],mock_location:["تم اكتشاف موقع وهمي (Mock GPS)، فلم تُقبل البصمة.","A mock (fake) GPS location was detected, so the punch was not accepted."],invalid_location:["إحداثيات الموقع غير صالحة.","The location coordinates are invalid."],
 
   absence:["تحليل الغياب","Absence analysis"],early:["انصراف مبكر","Early departure"],overtime:["العمل الإضافي","Overtime"],leaves:["الإجازات","Leave"],
   assigned:["التكليف","Assignment"],assignment:["مشروع التكليف","Assigned project"],required:["أيام مطلوبة","Required days"],rate:["نسبة الحضور","Attendance %"],

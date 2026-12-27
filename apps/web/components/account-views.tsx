@@ -29,6 +29,9 @@ function AccountContent(){
   const {user,updateUser,online}=useSession(),{tr,locale}=useWorkspace();
   const section=user.change_required?"security":(["settings","appearance","security","sessions"].includes(requested)?requested:"settings");
   const devices=useData<Row>(section==="sessions"?"me/devices":null);
+  // Sensitive own fields load only on the profile section.
+  const details=useData<Row>(section==="settings"&&!user.change_required?"me/details":null);
+  const profile={...user,...(details.data??{})};
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function preferences(e:FormEvent<HTMLFormElement>){
     e.preventDefault();setBusy(true);setError("");setNotice("");
@@ -56,7 +59,7 @@ function AccountContent(){
     </nav>}<Notice code={error}/><Notice code={notice} good/>
     {user.change_required&&<Notice code="change_password"/>}
     <section hidden={section!=="settings"} className="card account-profile"><span className="profile-mark" aria-hidden="true">{user.name.trim().slice(0,1)}</span><div className="section-title"><h2>{user.name}</h2><span className="badge">{tr(user.employee_type)}</span></div>
-      <dl>{profileFields.filter(key=>user[key]).map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{user[key]||"—"}</bdi></dd></div>)}</dl></section>
+      <dl>{profileFields.filter(key=>profile[key]).map(key=><div key={key}><dt>{tr(key)}</dt><dd><bdi>{profile[key]||"—"}</bdi></dd></div>)}</dl></section>
     <section hidden={section!=="settings"} className="card menu-list" aria-label={tr("more")}>
       <MenuLink href={user.role==="employee"?"/leave":"/admin/leaves"} icon={<CalendarDays size={19}/>}>{tr("leave_request")}</MenuLink>
       <MenuLink href={user.role==="employee"?"/complaints":"/admin/complaints"} icon={<MessageCircle size={19}/>}>{tr("complaints")}</MenuLink>
