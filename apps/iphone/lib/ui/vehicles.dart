@@ -2,7 +2,6 @@ import '../i18n.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../data/api.dart';
@@ -103,12 +102,12 @@ class PlateBoxes extends StatelessWidget {
     ));
     final children=<Widget>[];
     void addGroup(List<String> group){for(final ch in group){if(children.isNotEmpty)children.add(SizedBox(width:gap));children.add(box(ch));}}
-    addGroup(digits);
+    addGroup(letters);
     if(digits.isNotEmpty&&letters.isNotEmpty){
       children.add(SizedBox(width:gap));
       children.add(Container(width:1,height:height-(large?16:10),color:Theme.of(c).brightness==Brightness.dark?Theme.of(c).colorScheme.outlineVariant:const Color(0xffd0d5dd)));
     }
-    addGroup(letters);
+    addGroup(digits);
     return Semantics(label:_t('رقم اللوحة','Plate number'),child:Directionality(textDirection:TextDirection.rtl,child:SizedBox(width:large?double.infinity:150,height:height,child:children.isEmpty?const SizedBox.shrink():Row(children:children))));
   }
 }
@@ -171,24 +170,59 @@ class _VehiclesState extends State<Vehicles> {
   Timer? searchTimer;
   final searchController = TextEditingController();
   late Future<dynamic> list;
-  Future<dynamic> load() => widget.session.api.json(
-    'vehicles',
-    query: {
-      'page': '$page',
-      'state': state,
-      'insurance': insurance,
-      'oil': oil,
-      'archived': archived ? 'archived' : 'active',
-      'q': term,
-    },
-  );
+  bool _refreshing = false;
+  Map<String, String> get _query => {
+    'page': '$page',
+    'state': state,
+    'insurance': insurance,
+    'oil': oil,
+    'archived': archived ? 'archived' : 'active',
+    'q': term,
+  };
+  String get _queryKey => _query.entries.map((e) => '${e.key}=${e.value}').join('&');
+  // Cache-first: show saved vehicles instantly, refresh in the
+  // background only when stale, never blank the page with a loader.
+  Future<dynamic> load({bool force = false}) async {
+    final api = widget.session.api;
+    final query = _query;
+    final key = _queryKey;
+    if (!force) {
+      var cached = api.cached('vehicles', query: query);
+      if (cached == null) {
+        await api.restoreCache('vehicles', query: query);
+        cached = api.cached('vehicles', query: query);
+      }
+      if (cached != null) {
+        if (!api.isFresh('vehicles', query: query)) {
+          unawaited(
+            api
+                .refresh('vehicles', query: query)
+                .then((value) {
+                  if (mounted && _queryKey == key)
+                    setState(() => list = Future.value(value));
+                })
+                .catchError((Object _) {}),
+          );
+        }
+        return cached;
+      }
+    }
+    return api.refresh('vehicles', query: query);
+  }
   @override
   void initState() {
     super.initState();
     list = load();
   }
 
-  void reload() => setState(() => list = load());
+  void reload({bool force = false}) {
+    if (force) _refreshing = true;
+    final future = load(force: force);
+    setState(() => list = future);
+    future.whenComplete(() {
+      if (mounted && _refreshing) setState(() => _refreshing = false);
+    }).ignore();
+  }
   @override
   void dispose() {
     searchTimer?.cancel();
@@ -201,8 +235,11 @@ class _VehiclesState extends State<Vehicles> {
     return FutureBuilder<dynamic>(
     future: list,
     builder: (c, s) {
-      if (s.connectionState != ConnectionState.done)
-        return const Center(child: CircularProgressIndicator());
+      if (!s.hasData && s.connectionState != ConnectionState.done)
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: Skeleton(rows: 3),
+        );
       if (s.hasError)
         return Center(child: TextButton(onPressed: reload, child: Text(issue(c, s.error!))));
       final data = s.data as Json, rows = (data['rows'] as List).cast<Json>();
@@ -216,7 +253,7 @@ class _VehiclesState extends State<Vehicles> {
       final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
       void apply(void Function() change) => setState(() { page = 1; change(); list = load(); });
       Future<void> addVehicle() async {
-        if (await showPage<bool>(c, _t('إضافة سيارة', 'Add vehicle'), VehicleForm(session: widget.session, kind: 'new')) == true && mounted) reload();
+        if (await showPage<bool>(c, _t('إضافة سيارة', 'Add vehicle'), VehicleForm(session: widget.session, kind: 'new')) == true && mounted) reload(force: true);
       }
       Widget filter(String title, String value, Map<String,String> choices, ValueChanged<String> changed, {String? shortLabel}) => Expanded(child: FilterTabButton(
         label: shortLabel ?? title,
@@ -260,7 +297,7 @@ class _VehiclesState extends State<Vehicles> {
         ]),
       ));
       return RefreshIndicator(
-        onRefresh: () async { reload(); await list; },
+        onRefresh: () async { reload(force: true); await list; },
         child: ListView(
           padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
           children: [
@@ -308,6 +345,20 @@ class _VehiclesState extends State<Vehicles> {
               ]),
             ],
             const SizedBox(height: 14),
+            if (widget.session.api.staleSince != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  _t('تظهر بيانات محفوظة', 'Showing saved data'),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
+              ),
+            if (_refreshing || s.connectionState != ConnectionState.done)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 14),
+                child: Skeleton(rows: 1),
+              ),
             for (final car in rows) ...[
               Material(color: theme.colorScheme.surface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: border)), child: InkWell(
                 borderRadius: BorderRadius.circular(18),
@@ -374,6 +425,7 @@ class VehicleDetail extends StatefulWidget implements OwnPageHeader {
 class _VehicleDetailState extends State<VehicleDetail> {
   late Json car;
   late Future<dynamic> events;
+  bool _updating = false;
   int page = 1;
   final Set<String> expanded = {};
   Future<dynamic> load() => widget.session.api.json(
@@ -408,16 +460,22 @@ class _VehicleDetailState extends State<VehicleDetail> {
       VehicleForm(session: widget.session, kind: kind, car: car, event: event),
     );
     if (result != true || !mounted) return;
+    setState(() => _updating = true);
     try {
       final updated = await widget.session.api.refresh(
         "vehicles/${car['id']}",
       );
+      widget.session.api.updateCachedVehicleRow(
+        Map<String, dynamic>.from(updated as Map),
+      );
       if (mounted)
         setState(() {
-          car = updated;
+          car = Map<String, dynamic>.from(updated);
           events = load();
+          _updating = false;
         });
     } catch (_) {
+      if (mounted) setState(() => _updating = false);
       if (mounted) Navigator.pop(context);
     }
   }
@@ -494,8 +552,8 @@ class _VehicleDetailState extends State<VehicleDetail> {
   Widget _history(BuildContext c) => FutureBuilder<dynamic>(
         future: events,
         builder: (ctx, s) {
-          if (s.hasError) return Text(issue(c, s.error!));
-          if (!s.hasData) return const LinearProgressIndicator();
+          if (s.hasError && !s.hasData) return Text(issue(c, s.error!));
+          if (!s.hasData) return const Skeleton(rows: 2);
           final rows = (s.data as List).cast<Json>();
           if (rows.isEmpty) return Padding(
             padding: EdgeInsets.all(16),
@@ -709,6 +767,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
             ))),
         ])),
         const SizedBox(height: 16),
+        if (_updating) const Skeleton(rows: 1),
         if (tab == 0) ...[
           _dataCells(c),
           if (admin && car['contract_name'] != null)
@@ -720,7 +779,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
     if (!widget.ownHeader) return body;
     return Scaffold(
       appBar: pageHeader(c, admin ? '${car['make']} ${car['model']}' : _t('سيارتي','My vehicle'), actions: [
-        if (admin) Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 44, height: 44, child: GlassButton(symbol: 'gearshape', semanticLabel: _t('إعدادات السيارة','Vehicle settings'), foregroundColor: Colors.white, forceDark: true, onPressed: () => form('settings')))),
+        if (admin) Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 44, height: 44, child: IconButton(tooltip: _t('إعدادات السيارة','Vehicle settings'), onPressed: () => form('settings'), icon: const Icon(Icons.settings_outlined, color: Colors.white)))),
       ]),
       body: SafeArea(child: body),
     );

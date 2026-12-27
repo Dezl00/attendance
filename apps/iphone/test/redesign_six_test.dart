@@ -107,8 +107,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('الأحد'), findsOneWidget);
-    expect(find.text('9:30 ص'), findsOneWidget);
-    expect(find.text('6:30 م'), findsOneWidget);
+    expect(find.text('9:30\u00A0ص'), findsOneWidget);
+    expect(find.text('6:30\u00A0م'), findsOneWidget);
     expect(find.text('إجازة مرضية'), findsWidgets);
     expect(find.byType(SoftStatusBadge), findsNWidgets(2));
     expect(tester.takeException(), isNull);

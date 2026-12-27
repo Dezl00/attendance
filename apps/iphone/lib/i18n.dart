@@ -276,6 +276,8 @@ const arabic = <String, String>{
   'Category': 'الفئة',
   'Report employees': 'الموظفين',
   'Print': 'طباعة',
+  'Attendance and absence': 'الحضور والغياب',
+  'Duration': 'المدة',
   'Choose additional report filters.': 'اختر فلاتر التقرير الإضافية.',
   'Filters': 'الفلاتر',
   'Month': 'الشهر',

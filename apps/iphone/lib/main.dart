@@ -238,6 +238,7 @@ class AttendanceApp extends StatelessWidget {
       title: 'Beyond Attendance',
       locale: Locale(session.locale),
       scaffoldMessengerKey: pushMessengerKey,
+      navigatorObservers: [GlassScope.observer],
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: appTheme(false, session.locale),
@@ -255,7 +256,7 @@ class AttendanceApp extends StatelessWidget {
         // get a centered readable column instead of stretched rows.
         final scaler = media.textScaler.clamp(
             minScaleFactor: 0.85, maxScaleFactor: 1.3);
-        Widget content = child!;
+        Widget content = GlassScope(child: child!);
         if (media.size.width > 720 && !session.admin) {
           content = Center(
             child: ConstrainedBox(

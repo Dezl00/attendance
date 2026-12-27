@@ -393,28 +393,16 @@ class LeaveCard extends StatelessWidget {
               color: designCell(context),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  if (reason.isNotEmpty) ...[
-                    TextSpan(
-                      text: '${t(context, 'Note')}: ',
-                      style: TextStyle(color: designMuted(context)),
-                    ),
-                    TextSpan(text: reason),
-                  ],
-                  if (reason.isNotEmpty && reply != null && reply.isNotEmpty)
-                    const TextSpan(text: '\n'),
-                  if (reply != null && reply.isNotEmpty) ...[
-                    TextSpan(
-                      text: '${t(context, 'Response')}: ',
-                      style: TextStyle(color: designMuted(context)),
-                    ),
-                    TextSpan(text: reply),
-                  ],
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (reason.isNotEmpty)
+                  NoteText(label: t(context, 'Note'), text: reason),
+                if (reply != null && reply.isNotEmpty) ...[
+                  if (reason.isNotEmpty) const SizedBox(height: 6),
+                  NoteText(label: t(context, 'Response'), text: reply),
                 ],
-              ),
-              style: const TextStyle(fontSize: 12, height: 1.8),
+              ],
             ),
           ),
         ],
@@ -461,20 +449,9 @@ class LeaveReviewsPage extends StatelessWidget {
     Json row,
     VoidCallback reload,
     bool approve,
-  ) => SizedBox(
-    height: 44,
-    child: FilledButton(
-      style: FilledButton.styleFrom(
-        elevation: 0,
-        backgroundColor: approve ? designBlue : designSoft(c),
-        foregroundColor: approve
-            ? Colors.white
-            : (Theme.of(c).brightness == Brightness.dark
-                  ? const Color(0xffc3cad4)
-                  : const Color(0xff344054)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        textStyle: const TextStyle(fontSize: 13),
-      ),
+  ) => SoftActionButton(
+      label: t(c, approve ? 'Approve' : 'Reject'),
+      approve: approve,
       onPressed: () async {
         final confirmed = await showDialog<bool>(
           context: c,
@@ -522,9 +499,7 @@ class LeaveReviewsPage extends StatelessWidget {
           if (c.mounted) notify(c, issue(c, e));
         }
       },
-      child: Text(t(c, approve ? 'Approve' : 'Reject')),
-    ),
-  );
+    );
 }
 
 Widget _proofButtons(BuildContext c, Session session, Json row) => Row(
@@ -532,31 +507,14 @@ Widget _proofButtons(BuildContext c, Session session, Json row) => Row(
     for (final save in [false, true]) ...[
       if (save) const SizedBox(width: 8),
       Expanded(
-        child: SizedBox(
-          height: 44,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                elevation: 0,
-                backgroundColor: designSoft(c),
-                foregroundColor: Theme.of(c).brightness == Brightness.dark
-                    ? const Color(0xffc3cad4)
-                    : const Color(0xff344054),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                textStyle: const TextStyle(fontSize: 12),
-              ),
-              onPressed: () => openAppAttachment(
-                c,
-                session.api,
-                "leaves/${row['id']}/file",
-                row['attachment_name'],
-                save: save,
-              ),
-              child: Text(t(c, save ? 'Download' : 'View attachment')),
-            ),
+        child: SoftActionButton(
+          label: t(c, save ? 'Download' : 'View attachment'),
+          onPressed: () => openAppAttachment(
+            c,
+            session.api,
+            "leaves/${row['id']}/file",
+            row['attachment_name'],
+            save: save,
           ),
         ),
       ),

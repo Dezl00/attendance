@@ -1647,13 +1647,29 @@ class _ManagementCardState extends State<_ManagementCard> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  widget.row['name']?.toString() ?? '—',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+                // Latin names lay out LTR (ellipsis at the real end)
+                // while staying aligned to the Arabic start side.
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Directionality(
+                    textDirection:
+                        RegExp(r'[A-Za-z]').hasMatch(
+                              widget.row['name']?.toString() ?? '',
+                            ) &&
+                            !RegExp(r'[\u0600-\u06FF]').hasMatch(
+                              widget.row['name']?.toString() ?? '',
+                            )
+                        ? TextDirection.ltr
+                        : TextDirection.rtl,
+                    child: Text(
+                      widget.row['name']?.toString() ?? '—',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -1691,11 +1707,22 @@ class _ManagementCardState extends State<_ManagementCard> {
                         const SizedBox(width: 6),
                       if (widget.subtitle != null)
                         Expanded(
-                          child: Text(
-                            widget.subtitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11, color: muted),
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Directionality(
+                              // Phone numbers are LTR so the leading +
+                              // stays first in the Arabic UI.
+                              textDirection:
+                                  RegExp(r'^[+0-9]').hasMatch(widget.subtitle!)
+                                  ? TextDirection.ltr
+                                  : Directionality.of(c),
+                              child: Text(
+                                latinDigits(widget.subtitle!),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11, color: muted),
+                              ),
+                            ),
                           ),
                         ),
                     ],
@@ -1712,6 +1739,7 @@ class _ManagementCardState extends State<_ManagementCard> {
                 ? null
                 : (v) => _changeEmployeeToggle(active: v),
           ),
+          const SizedBox(width: 8),
           SizedBox(
             width: 54,
             height: 44,
@@ -1752,11 +1780,16 @@ class _ManagementCardState extends State<_ManagementCard> {
             tooltip: t(c, 'More'),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            elevation: 0,
+            elevation: 6,
             color: theme.colorScheme.surface,
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: dark
+                    ? theme.colorScheme.outlineVariant
+                    : const Color(0xffeaecf0),
+              ),
             ),
             icon: SizedBox(
               width: 44,
@@ -1792,10 +1825,14 @@ class _ManagementCardState extends State<_ManagementCard> {
                           ),
                         ),
                       ),
-                      GlassSwitch(
-                        value: attendance,
-                        semanticLabel: t(c, 'Attendance tracking'),
-                        onChanged: null,
+                      Icon(
+                        attendance
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        size: 20,
+                        color: attendance
+                            ? glassSwitchTint
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ],
                   ),

@@ -62,6 +62,9 @@ private class GlassPlatformView: NSObject, FlutterPlatformView {
     super.init()
     container.backgroundColor = .clear
     container.isOpaque = false
+    // Beyond Track fix: clip the hosted control to its bounds so no
+    // part of it can paint outside the reserved rect.
+    container.clipsToBounds = true
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self = self else {
         result(nil)

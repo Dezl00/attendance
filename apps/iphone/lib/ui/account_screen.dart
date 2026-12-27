@@ -622,7 +622,8 @@ class AccountScreen extends StatelessWidget {
       ],
     );
     if (!session.admin) return list;
-    // Floating Beyond Bot entry, bottom-left above the nav bar,
+    // Floating Beyond Bot entry above the nav bar, on the start side
+    // (right in Arabic, left in English),
     // with its speech bubble. The animated 3D icon is the confirmed
     // beyond-bot-3d-256.webp (48-frame loop, transparent), stored as
     // a base64 asset because the GitHub connector only pushes UTF-8
@@ -630,8 +631,8 @@ class AccountScreen extends StatelessWidget {
     return Stack(
       children: [
         list,
-        Positioned(
-          left: 16,
+        PositionedDirectional(
+          start: 16,
           bottom: 49 + MediaQuery.paddingOf(context).bottom + 12,
           child: Semantics(
             button: true,
@@ -647,43 +648,34 @@ class AccountScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    constraints: const BoxConstraints(maxWidth: 150),
+                    constraints: const BoxConstraints(maxWidth: 170),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
+                      horizontal: 12,
+                      vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: dark ? const Color(0xff20242a) : Colors.white,
-                      border: Border.all(color: border),
+                      color: const Color(0xff0759ea),
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Text(
                       t(context, 'I am Beyond Bot, ask me!'),
-                      style: TextStyle(fontSize: 11, color: ink),
+                      style: const TextStyle(fontSize: 13, color: Colors.white),
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.only(left: 22),
+                    padding: const EdgeInsetsDirectional.only(start: 22),
                     child: Transform.rotate(
                       angle: 0.7853981633974483,
                       child: Container(
                         width: 10,
                         height: 10,
-                        decoration: BoxDecoration(
-                          color: dark ? const Color(0xff20242a) : Colors.white,
-                          border: Border(
-                            right: BorderSide(color: border),
-                            bottom: BorderSide(color: border),
-                          ),
+                        decoration: const BoxDecoration(
+                          color: Color(0xff0759ea),
                         ),
                       ),
                     ),
                   ),
-                  Image.asset(
-                    'assets/brand/beyond-bot-3d-256.webp',
-                    width: 64,
-                    height: 64,
-                    fit: BoxFit.contain,
+                  _BeyondBotFloatingIcon(
                     semanticLabel: t(context, 'Beyond Bot'),
                   ),
                 ],
@@ -908,7 +900,17 @@ class _BeyondBotFloatingIconState extends State<_BeyondBotFloatingIcon> {
   @override
   Widget build(BuildContext context) {
     final data = bytes;
-    if (data == null) return const SizedBox(width: 64, height: 64);
+    if (data == null) {
+      // While decoding (or if the asset ever fails) show the company
+      // mark instead of an empty 64x64 hole.
+      return Image.asset(
+        'assets/brand/mark.png',
+        width: 64,
+        height: 64,
+        fit: BoxFit.contain,
+        semanticLabel: widget.semanticLabel,
+      );
+    }
     return Image.memory(
       data,
       width: 64,

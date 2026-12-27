@@ -112,8 +112,8 @@ void main(){
   });
   testWidgets('Arabic correction times keep the period after the digits',(tester)async{
     await arabicPhone(tester,const CorrectionCard(row:{'work_day':'2026-11-18','requested_in':'2026-11-18T03:00:00Z','requested_out':'2026-11-18T12:45:00Z'}));
-    expect(find.text('6:00 ص'),findsOneWidget);
-    expect(find.text('3:45 م'),findsOneWidget);
+    expect(find.text('6:00\u00A0ص'),findsOneWidget);
+    expect(find.text('3:45\u00A0م'),findsOneWidget);
     expect(find.textContaining(RegExp('[٠-٩]')),findsNothing);
   });
   testWidgets('account switches both ways during the reveal and saves the last choice',(tester)async{

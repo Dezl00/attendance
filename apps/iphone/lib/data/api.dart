@@ -77,6 +77,7 @@ class Api {
     if (group=='push' || group=='auth' || path=='me/quick-login') return;
     final related=switch(group){
       'notifications'=>{'notifications'},
+      'vehicles'=>{'vehicles'},
       'complaints' || 'salaries'=>{group,'notifications'},
       'leaves' || 'corrections'=>{group,'notifications','attendance','reports','dashboard','exceptions'},
       _=>null,
@@ -87,6 +88,27 @@ class Api {
       final path=Uri.parse(key.substring(base.length)).pathSegments;
       if(related!=null && (path.length<3 || !related.contains(path[2])))continue;
       _cachedAt.remove(key); _dirty.add(key); _pending.remove(key);
+    }
+  }
+
+  /// Replaces one vehicle row inside every cached vehicles list, so
+  /// returning from an edit shows the new data with zero requests.
+  void updateCachedVehicleRow(Map<String,dynamic> car){
+    final owner=cacheOwner; if(owner==null)return;
+    for(final key in _memory.keys.toList()){
+      if(!key.startsWith('$owner:response:'))continue;
+      final uri=Uri.parse(key.substring(owner.length+10));
+      if(uri.pathSegments.length<3||uri.pathSegments[2]!='vehicles')continue;
+      final value=_memory[key];
+      if(value is Map && value['rows'] is List){
+        final rows=(value['rows'] as List).map((r)=>r is Map && '${r['id']}'=='${car['id']}' ? car : r).toList();
+        final updated={...value.cast<String,dynamic>(),'rows':rows};
+        _storeMemory(key,updated);
+        _cachedAt[key]=DateTime.now();
+        _dirty.remove(key);
+        final cacheKey='response:${key.substring(owner.length+10)}';
+        unawaited(writeCache?.call(owner,cacheKey,updated).catchError((Object _){}) ?? Future.value());
+      }
     }
   }
 
@@ -151,6 +173,38 @@ class Api {
         try { code = (jsonDecode(utf8.decode(bytes)) as Json)['error'] as String? ?? code; } on FormatException { /* Server or proxy returned HTML. */ }
         if (response.statusCode == 401 && code == 'login_required' && token == suppliedToken) expired?.call();
         throw Failure(code, response.statusCode);
+      }
+      return bytes;
+    } on TimeoutException { opened?.abort(); throw const Failure('offline'); }
+      on SocketException { throw const Failure('offline'); }
+      on HttpException { throw const Failure('offline'); }
+      on HandshakeException { throw const Failure('tls'); }
+  }
+  /// Like [request] but reports downloaded bytes / total (total is
+  /// -1 when the server sends no Content-Length), for print progress.
+  Future<Uint8List> requestWithProgress(String path,{Map<String,String>? query,void Function(int received,int total)? onProgress}) async {
+    if(!hasNetworkLink)throw const Failure('offline');
+    final suppliedToken=token;
+    HttpClientRequest? opened;
+    try{
+      final request=await transport.openUrl('GET',endpoint(path,query)).timeout(const Duration(seconds:12));
+      opened=request;
+      request.followRedirects=false;
+      if(installation!=null)request.headers.set('x-installation',installation!);
+      if(suppliedToken!=null)request.headers.set('authorization','Bearer $suppliedToken');
+      final response=await request.close().timeout(const Duration(seconds:45));
+      final total=response.contentLength;
+      final chunks=<int>[];
+      await for(final chunk in response.timeout(const Duration(seconds:60))){
+        chunks.addAll(chunk);
+        onProgress?.call(chunks.length,total);
+      }
+      final bytes=Uint8List.fromList(chunks);
+      if(response.statusCode<200||response.statusCode>=300){
+        String code='service_unavailable';
+        try{code=(jsonDecode(utf8.decode(bytes)) as Json)['error'] as String? ?? code;}on FormatException{}
+        if(response.statusCode==401&&code=='login_required'&&token==suppliedToken)expired?.call();
+        throw Failure(code,response.statusCode);
       }
       return bytes;
     } on TimeoutException { opened?.abort(); throw const Failure('offline'); }

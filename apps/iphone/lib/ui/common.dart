@@ -587,7 +587,9 @@ Future<Set<T>?> showFilterSheet<T>(
       builder: (c, setSheet) {
         final screen = MediaQuery.sizeOf(c).height;
         final content = 150.0 + options.length * 52;
-        final height = content.clamp(screen * .4, screen * .85).toDouble();
+        // Sized to content (Mohamed): a 2-option sheet no longer
+        // reserves 40% of the screen of empty space.
+        final height = content.clamp(240.0, screen * .85).toDouble();
         final theme = Theme.of(c);
         return SizedBox(
           height: height,
@@ -646,6 +648,15 @@ Future<Set<T>?> showFilterSheet<T>(
                               child: Row(
                                 children: [
                                   const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      option.$2,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 14),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
                                   Icon(
                                     multiple
                                         ? (temp.contains(option.$1)
@@ -660,15 +671,6 @@ Future<Set<T>?> showFilterSheet<T>(
                                               ? const Color(0xff84adff)
                                               : const Color(0xff0759ea))
                                         : theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Text(
-                                      option.$2,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontSize: 14),
-                                    ),
                                   ),
                                   const SizedBox(width: 12),
                                 ],
@@ -686,13 +688,7 @@ Future<Set<T>?> showFilterSheet<T>(
                     Expanded(
                       child: FilledButton.tonal(
                         onPressed: () => setSheet(() => temp = {}),
-                        style: FilledButton.styleFrom(
-                          elevation: 0,
-                          minimumSize: const Size(0, 48),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
+                        style: resetButtonStyle(c),
                         child: Text(t(c, 'Reset')),
                       ),
                     ),
@@ -765,7 +761,7 @@ class FilterTabButton extends StatelessWidget {
                 : (dark
                       ? theme.colorScheme.outlineVariant
                       : const Color(0xffd0d5dd)),
-            width: 1.5,
+            width: 1.0,
           ),
         ),
         child: InkWell(
@@ -1668,6 +1664,7 @@ class _RemoteListState extends State<RemoteList> {
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: LiquidStatusTabs(
+            key: const ValueKey('liquid-status-tabs'),
             labels: [
               t(context, 'All'),
               t(context, 'Pending'),
@@ -1789,6 +1786,97 @@ const designBlue = Color(0xff0759ea);
 const designBlueDeep = Color(0xff1c46b8);
 const designBlueSoft = Color(0xffeef3fe);
 
+/// Reset buttons are light gray everywhere (Mohamed), never the
+/// light-blue tonal default.
+ButtonStyle resetButtonStyle(BuildContext context,
+    {double height = 48, double radius = 14}) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return FilledButton.styleFrom(
+    elevation: 0,
+    backgroundColor: dark ? const Color(0xff20242a) : const Color(0xfff2f4f7),
+    foregroundColor: dark ? const Color(0xffc3cad4) : const Color(0xff344054),
+    minimumSize: Size(0, height),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+  );
+}
+
+/// One shared soft action button for approve/reject and attachment
+/// view/download: same font (13), same height (44) everywhere.
+class SoftActionButton extends StatelessWidget {
+  const SoftActionButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.approve,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+
+  /// True: soft green, false: soft red (badge colours), null: gray.
+  final bool? approve;
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final (bg, fg) = switch (approve) {
+      true => dark
+          ? (const Color(0xff053321), const Color(0xff6ce9a6))
+          : (const Color(0xffecfdf3), const Color(0xff067647)),
+      false => dark
+          ? (const Color(0xff55160c), const Color(0xfffda29b))
+          : (const Color(0xfffef3f2), const Color(0xffb42318)),
+      null => (
+          designSoft(context),
+          dark ? const Color(0xffc3cad4) : const Color(0xff344054)
+        ),
+    };
+    return SizedBox(
+      height: 44,
+      child: FilledButton(
+        style: FilledButton.styleFrom(
+          elevation: 0,
+          backgroundColor: bg,
+          foregroundColor: fg,
+          padding: EdgeInsets.zero,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          textStyle: const TextStyle(fontSize: 13),
+        ),
+        onPressed: onPressed,
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+}
+
+/// A note/response with its label separated from the text, and the
+/// text laid out in its own language direction so English notes in
+/// the Arabic UI keep their punctuation at the right end.
+class NoteText extends StatelessWidget {
+  const NoteText({super.key, required this.label, required this.text});
+  final String label;
+  final String text;
+  @override
+  Widget build(BuildContext context) {
+    final latin = RegExp(r'[A-Za-z]').hasMatch(text) &&
+        !RegExp(r'[\u0600-\u06FF]').hasMatch(
+            text.substring(0, text.length.clamp(0, 12)));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('$label:',
+            style: TextStyle(fontSize: 12, color: designMuted(context))),
+        Text(
+          text,
+          textDirection: latin ? TextDirection.ltr : TextDirection.rtl,
+          textAlign: latin ? TextAlign.left : TextAlign.right,
+          style: const TextStyle(fontSize: 12, height: 1.8),
+        ),
+      ],
+    );
+  }
+}
+
+
 /// Card from the attached designs: 1px #EAECF0 border, radius 18,
 /// padding 12, 10px below. No shadow, no gradient.
 class DesignCard extends StatelessWidget {
@@ -1903,6 +1991,14 @@ class _LiquidStatusTabsState extends State<LiquidStatusTabs>
     duration: const Duration(milliseconds: 540),
   );
   int _from = 0;
+  // Pill edges as fractions of the track width, captured when a new
+  // selection interrupts a running animation so the pill continues
+  // from where it actually is instead of jumping back to the
+  // previously selected tab (the pending tab looked unanimated).
+  double? _fromLeftFrac;
+  double? _fromRightFrac;
+  List<(double, double)>? _lastRects;
+  double _lastWidth = 0;
   static const _curve = Cubic(0.3, 1.25, 0.5, 1);
 
   @override
@@ -1916,6 +2012,25 @@ class _LiquidStatusTabsState extends State<LiquidStatusTabs>
   void didUpdateWidget(LiquidStatusTabs old) {
     super.didUpdateWidget(old);
     if (old.selected != widget.selected) {
+      final rects = _lastRects;
+      if (rects != null && _lastWidth > 0 && _controller.value < 1) {
+        final elapsed = _controller.value * 540;
+        final fromRect = _fromLeftFrac != null
+            ? (_fromLeftFrac! * _lastWidth,
+                (_fromRightFrac! - _fromLeftFrac!) * _lastWidth)
+            : rects[_from];
+        final toRect = rects[old.selected];
+        final movingRight =
+            toRect.$1 + toRect.$2 / 2 >= fromRect.$1 + fromRect.$2 / 2;
+        _fromLeftFrac =
+            _edge(fromRect.$1, toRect.$1, elapsed, !movingRight) / _lastWidth;
+        _fromRightFrac = _edge(fromRect.$1 + fromRect.$2,
+                toRect.$1 + toRect.$2, elapsed, movingRight) /
+            _lastWidth;
+      } else {
+        _fromLeftFrac = null;
+        _fromRightFrac = null;
+      }
       _from = old.selected;
       if (MediaQuery.disableAnimationsOf(context)) {
         _controller.value = 1;
@@ -1960,6 +2075,8 @@ class _LiquidStatusTabsState extends State<LiquidStatusTabs>
       builder: (context, box) {
         final width = box.maxWidth;
         final rects = _rects(width, rtl);
+        _lastRects = rects;
+        _lastWidth = width;
         return Container(
           height: 52,
           decoration: BoxDecoration(
@@ -1970,7 +2087,13 @@ class _LiquidStatusTabsState extends State<LiquidStatusTabs>
             animation: _controller,
             builder: (context, _) {
               final elapsed = _controller.value * 540;
-              final fromRect = rects[_from], toRect = rects[widget.selected];
+              final fromRect = _fromLeftFrac != null
+                  ? (
+                      _fromLeftFrac! * width,
+                      (_fromRightFrac! - _fromLeftFrac!) * width
+                    )
+                  : rects[_from];
+              final toRect = rects[widget.selected];
               final movingRight =
                   toRect.$1 + toRect.$2 / 2 >= fromRect.$1 + fromRect.$2 / 2;
               final left = _edge(fromRect.$1, toRect.$1, elapsed, !movingRight);

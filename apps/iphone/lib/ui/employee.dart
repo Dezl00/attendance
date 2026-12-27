@@ -571,7 +571,7 @@ class CorrectionCard extends StatelessWidget {
         ? (date.hour < 12 ? 'ص' : 'م')
         : (date.hour < 12 ? 'AM' : 'PM');
     return latinDigits(
-      '$hour:${date.minute.toString().padLeft(2, '0')} $period',
+      '$hour:${date.minute.toString().padLeft(2, '0')}\u00A0$period',
     );
   }
 
@@ -652,10 +652,15 @@ class CorrectionCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, color: designMuted(context)),
             ),
-            Text(
-              _time(context, value),
-              textDirection: TextDirection.ltr,
-              style: const TextStyle(fontSize: 14),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _time(context, value),
+                textDirection: TextDirection.ltr,
+                maxLines: 1,
+                softWrap: false,
+                style: const TextStyle(fontSize: 14),
+              ),
             ),
           ],
         ),
@@ -704,31 +709,13 @@ class CorrectionCard extends StatelessWidget {
             cell('New check-out time', row['requested_out']),
           ],
         ),
-        if (reason.isNotEmpty || (reply != null && reply.isNotEmpty)) ...[
+        if (reason.isNotEmpty) ...[
           const SizedBox(height: 8),
-          Text.rich(
-            TextSpan(
-              children: [
-                if (reason.isNotEmpty) ...[
-                  TextSpan(
-                    text: '${t(context, 'Note')}: ',
-                    style: TextStyle(color: designMuted(context)),
-                  ),
-                  TextSpan(text: reason),
-                ],
-                if (reason.isNotEmpty && reply != null && reply.isNotEmpty)
-                  const TextSpan(text: '\n'),
-                if (reply != null && reply.isNotEmpty) ...[
-                  TextSpan(
-                    text: '${t(context, 'Response')}: ',
-                    style: TextStyle(color: designMuted(context)),
-                  ),
-                  TextSpan(text: reply),
-                ],
-              ],
-            ),
-            style: const TextStyle(fontSize: 12, height: 1.8),
-          ),
+          NoteText(label: t(context, 'Note'), text: reason),
+        ],
+        if (reply != null && reply.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          NoteText(label: t(context, 'Response'), text: reply),
         ],
         if (actions.isNotEmpty) ...[const SizedBox(height: 8), ...actions],
       ],
@@ -752,42 +739,27 @@ class ReviewActions extends StatelessWidget {
       for (final approve in [true, false]) ...[
         if (!approve) const SizedBox(width: 8),
         Expanded(
-          child: SizedBox(
-            height: 44,
-            child: FilledButton(
-              style: FilledButton.styleFrom(
-                elevation: 0,
-                backgroundColor: approve ? designBlue : designSoft(context),
-                foregroundColor: approve
-                    ? Colors.white
-                    : (Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xffc3cad4)
-                          : const Color(0xff344054)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                textStyle: const TextStyle(fontSize: 13),
-              ),
-              onPressed: () async {
-                final reason = await reviewReason(
-                  context,
-                  approve ? 'Approve' : 'Reject',
+          child: SoftActionButton(
+            label: t(context, approve ? 'Approve' : 'Reject'),
+            approve: approve,
+            onPressed: () async {
+              final reason = await reviewReason(
+                context,
+                approve ? 'Approve' : 'Reject',
+              );
+              if (reason == null) return;
+              try {
+                await session.api.json(
+                  path,
+                  method: 'POST',
+                  body: {'approve': approve, 'reason': reason},
                 );
-                if (reason == null) return;
-                try {
-                  await session.api.json(
-                    path,
-                    method: 'POST',
-                    body: {'approve': approve, 'reason': reason},
-                  );
-                  reload();
-                  await session.refresh();
-                } catch (e) {
-                  if (context.mounted) notify(context, issue(context, e));
-                }
-              },
-              child: Text(t(context, approve ? 'Approve' : 'Reject')),
-            ),
+                reload();
+                await session.refresh();
+              } catch (e) {
+                if (context.mounted) notify(context, issue(context, e));
+              }
+            },
           ),
         ),
       ],

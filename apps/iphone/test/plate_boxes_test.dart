@@ -3,58 +3,59 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// One plate case. [cells] is the expected cell sequence in visual
-/// right-to-left order: the digit group first (rightmost), then the
-/// separator (when both groups exist), then the letter group.
-/// [digitCount] is how many of the leading cells are digits.
-typedef _PlateCase = ({String plate, List<String> cells, int digitCount});
+/// right-to-left order: the letter group first (rightmost), then the
+/// separator (when both groups exist), then the digit group on the
+/// left (Mohamed, 2026-12-27). [letterCount] is how many of the
+/// leading cells are letters.
+typedef _PlateCase = ({String plate, List<String> cells, int letterCount});
 
 const _cases = <_PlateCase>[
   // 3 cells: digits only, letters only (spaced), mixed (spaced).
-  (plate: '123', cells: ['1', '2', '3'], digitCount: 3),
-  (plate: 'أ ب ت', cells: ['أ', 'ب', 'ت'], digitCount: 0),
-  (plate: '12 أ', cells: ['1', '2', 'أ'], digitCount: 2),
+  (plate: '123', cells: ['1', '2', '3'], letterCount: 0),
+  (plate: 'أ ب ت', cells: ['أ', 'ب', 'ت'], letterCount: 3),
+  (plate: '12 أ', cells: ['أ', '1', '2'], letterCount: 1),
   // 5 cells: digits only, letters only, mixed (spaced).
-  (plate: '12345', cells: ['1', '2', '3', '4', '5'], digitCount: 5),
-  (plate: 'أبتثج', cells: ['أ', 'ب', 'ت', 'ث', 'ج'], digitCount: 0),
-  (plate: '123 أ ب', cells: ['1', '2', '3', 'أ', 'ب'], digitCount: 3),
+  (plate: '12345', cells: ['1', '2', '3', '4', '5'], letterCount: 0),
+  (plate: 'أبتثج', cells: ['أ', 'ب', 'ت', 'ث', 'ج'], letterCount: 5),
+  (plate: '123 أ ب', cells: ['أ', 'ب', '1', '2', '3'], letterCount: 2),
   // 7 cells: digits only, letters only (spaced), mixed (spaced).
   (
     plate: '1234567',
     cells: ['1', '2', '3', '4', '5', '6', '7'],
-    digitCount: 7,
+    letterCount: 0,
   ),
   (
     plate: 'أ ب ت ث ج ح خ',
     cells: ['أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ'],
-    digitCount: 0,
+    letterCount: 7,
   ),
   (
     plate: '1234 أ ب ت',
-    cells: ['1', '2', '3', '4', 'أ', 'ب', 'ت'],
-    digitCount: 4,
+    cells: ['أ', 'ب', 'ت', '1', '2', '3', '4'],
+    letterCount: 3,
   ),
   // 8 cells: digits only, letters only, mixed (spaced).
   (
     plate: '12345678',
     cells: ['1', '2', '3', '4', '5', '6', '7', '8'],
-    digitCount: 8,
+    letterCount: 0,
   ),
   (
     plate: 'أبتثجحخد',
     cells: ['أ', 'ب', 'ت', 'ث', 'ج', 'ح', 'خ', 'د'],
-    digitCount: 0,
+    letterCount: 8,
   ),
   (
     plate: '12345 أ ب ت',
-    cells: ['1', '2', '3', '4', '5', 'أ', 'ب', 'ت'],
-    digitCount: 5,
+    cells: ['أ', 'ب', 'ت', '1', '2', '3', '4', '5'],
+    letterCount: 3,
   ),
   // 8 cells, interleaved input with spaces: digits are regrouped to the
-  // right and letters to the left, whatever order they were typed in.
+  // right and digits to the left, whatever order they were typed in.
   (
     plate: 'أ 1 ب 2 ت 3 ث 4',
-    cells: ['1', '2', '3', '4', 'أ', 'ب', 'ت', 'ث'],
-    digitCount: 4,
+    cells: ['أ', 'ب', 'ت', 'ث', '1', '2', '3', '4'],
+    letterCount: 4,
   ),
 ];
 
@@ -138,14 +139,14 @@ Finder _cellTexts(Finder plate) =>
     find.descendant(of: plate, matching: find.byType(Text));
 
 /// Verifies one rendered plate: exact total size, cell count and content,
-/// RTL order (digits rightmost, then separator, then letters), separator
+/// RTL order (letters rightmost, then separator, then digits left), separator
 /// presence/absence, and that the cells span the plate's full width.
 void _expectPlate(
   WidgetTester tester, {
   required Key key,
   required Size expectedSize,
   required List<String> cells,
-  required int digitCount,
+  required int letterCount,
   required bool large,
 }) {
   final plate = find.byKey(key);
@@ -199,7 +200,7 @@ void _expectPlate(
   // Separator: exactly one, between the digit and letter groups, when
   // both groups exist; absent when either group is missing.
   final separator = _separator(plate);
-  final mixed = digitCount > 0 && digitCount < cells.length;
+  final mixed = letterCount > 0 && letterCount < cells.length;
   if (!mixed) {
     expect(separator, findsNothing);
   } else {
@@ -209,13 +210,13 @@ void _expectPlate(
     expect(rect.height, large ? 30 : 14);
     expect(
       rect.center.dx,
-      lessThan(centers[digitCount - 1]),
-      reason: 'separator must sit left of the last digit',
+      lessThan(centers[letterCount - 1]),
+      reason: 'separator must sit left of the last letter',
     );
     expect(
       rect.center.dx,
-      greaterThan(centers[digitCount]),
-      reason: 'separator must sit right of the first letter',
+      greaterThan(centers[letterCount]),
+      reason: 'separator must sit right of the first digit',
     );
   }
 }
@@ -227,14 +228,14 @@ void _expectBothSizes(
   WidgetTester tester, {
   required double width,
   required List<String> cells,
-  required int digitCount,
+  required int letterCount,
 }) {
   _expectPlate(
     tester,
     key: _largeKey,
     expectedSize: Size(width - 32, 46),
     cells: cells,
-    digitCount: digitCount,
+    letterCount: letterCount,
     large: true,
   );
   _expectPlate(
@@ -242,7 +243,7 @@ void _expectBothSizes(
     key: _smallKey,
     expectedSize: const Size(150, 24),
     cells: cells,
-    digitCount: digitCount,
+    letterCount: letterCount,
     large: false,
   );
 }
@@ -258,7 +259,7 @@ void main() {
             tester,
             width: width,
             cells: c.cells,
-            digitCount: c.digitCount,
+            letterCount: c.letterCount,
           );
         },
       );
@@ -271,7 +272,7 @@ void main() {
         'empty plate ($plate) keeps both sizes, no cells/separator',
         (tester) async {
       await _pumpPlates(tester, width: 393, plate: plate);
-      _expectBothSizes(tester, width: 393, cells: const [], digitCount: 0);
+      _expectBothSizes(tester, width: 393, cells: const [], letterCount: 0);
     });
   }
 
@@ -298,7 +299,7 @@ void main() {
       scale: 2.5,
     ),
   ];
-  const mixed8 = ['1', '2', '3', '4', '5', 'أ', 'ب', 'ت'];
+  const mixed8 = ['أ', 'ب', 'ت', '1', '2', '3', '4', '5'];
   for (final width in _widths) {
     for (final v in variants) {
       testWidgets('8-cell mixed plate at $width, ${v.name}', (tester) async {
@@ -314,7 +315,7 @@ void main() {
           tester,
           width: width,
           cells: mixed8,
-          digitCount: 5,
+          letterCount: 3,
         );
 
         // The dark theme must actually reach the boxes: surface fill and

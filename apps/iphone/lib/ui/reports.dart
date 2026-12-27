@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -45,6 +46,9 @@ class _ReportsState extends State<Reports> {
   List<String> reportTitles = [];
   Object? error;
   bool loading = false;
+  bool printing = false;
+  double printProgress = 0;
+  Timer? _printTimer;
   int page = 1;
   int requestId = 0;
   @override
@@ -54,6 +58,12 @@ class _ReportsState extends State<Reports> {
     from = DateTime(today.year, today.month, 1);
     to = today;
     preview();
+  }
+
+  @override
+  void dispose() {
+    _printTimer?.cancel();
+    super.dispose();
   }
 
   List<String> get _effectiveTypes => contentTypes.isEmpty
@@ -146,18 +156,6 @@ class _ReportsState extends State<Reports> {
     await preview();
   }
 
-  Future<void> changeStatus(String value) async {
-    setState(() {
-      status = value;
-      if (value != 'present') lateOnly = '';
-    });
-    await preview();
-  }
-
-  Future<void> changeLate(String value) async {
-    setState(() => lateOnly = value);
-    await preview();
-  }
 
   Future<void> choosePeriod() async {
     var draft = period;
@@ -184,8 +182,7 @@ class _ReportsState extends State<Reports> {
             Row(children: [
               Expanded(child: FilledButton.tonal(
                 onPressed: () => setSheetState(() => draft = 'monthly'),
-                style: FilledButton.styleFrom(elevation: 0, minimumSize: const Size(0, 50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
+                style: resetButtonStyle(context, height: 50, radius: 999),
                 child: Text(t(context, 'Reset')),
               )),
               const SizedBox(width: 10),
@@ -282,9 +279,57 @@ class _ReportsState extends State<Reports> {
     await preview();
   }
 
+  String get _statusValue => status == 'present' && lateOnly == 'true'
+      ? 'late'
+      : status == 'present' && lateOnly == 'false'
+          ? 'ontime'
+          : status;
+
+  Future<void> _pickStatus() async {
+    final picked = await showFilterSheet<String>(context,
+        title: 'Attendance and absence',
+        options: [
+          ('', t(context, 'All')),
+          ('present', t(context, 'Present')),
+          ('absent', t(context, 'Absent')),
+          ('late', t(context, 'Late only')),
+          ('ontime', t(context, 'On time')),
+        ],
+        selected: {_statusValue});
+    if (picked == null || !mounted) return;
+    final value = picked.isEmpty ? '' : picked.first;
+    setState(() {
+      if (value == 'late') {
+        status = 'present';
+        lateOnly = 'true';
+      } else if (value == 'ontime') {
+        status = 'present';
+        lateOnly = 'false';
+      } else {
+        status = value;
+        lateOnly = '';
+      }
+    });
+    await preview();
+  }
+
   Widget _filterTabs(BuildContext context) => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(children: [
+          if (!_allStatusless) ...[
+            FilterTabButton(
+              label: t(context, 'Attendance and absence'),
+              active: status.isNotEmpty,
+              onTap: _pickStatus,
+            ),
+            const SizedBox(width: 8),
+          ],
+          FilterTabButton(
+            label: t(context, 'Duration'),
+            active: period != 'monthly',
+            onTap: choosePeriod,
+          ),
+          const SizedBox(width: 8),
           FilterTabButton(
             label: t(context, 'Content'),
             active: contentTypes.isNotEmpty,
@@ -358,28 +403,59 @@ class _ReportsState extends State<Reports> {
   }
 
   Future<void> printReport() async {
+    if (printing) return;
+    final queries = _queries(format: 'pdf');
+    final totalRows = reports.fold<int>(
+        0, (sum, r) => sum + ((r['total'] as num?)?.toInt() ?? 0));
+    setState(() {
+      printing = true;
+      printProgress = 0.05;
+    });
+    void setProgress(double value) {
+      if (!mounted) return;
+      final next = value.clamp(0.0, 1.0);
+      if (next > printProgress) setState(() => printProgress = next);
+    }
+
+    // Honest staged progress: 5% start, an asymptotic climb toward
+    // 60% while the server generates (slower for more rows), real
+    // downloaded bytes from 60% to 95%, 100% only when it appears.
+    final climb = totalRows <= 200 ? 0.16 : totalRows <= 2000 ? 0.08 : 0.04;
+    _printTimer?.cancel();
+    _printTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      final segment = 1 / queries.length;
+      final base = (printProgress / segment).floor() * segment;
+      final within = (printProgress - base) / segment;
+      if (within < 0.60)
+        setProgress(base + segment * (within + (0.60 - within) * climb));
+    });
     try {
-      final queries = _queries(format: 'pdf');
-      if (queries.length == 1) {
-        final bytes =
-            await widget.session.api.request('reports', query: queries.single);
-        if (!mounted) return;
-        await Navigator.of(context).push(MaterialPageRoute(
-          builder: (_) => _PdfPreview(
-              bytes: Uint8List.fromList(bytes),
-              name: 'Beyond-Attendance-${dayKey(from)}.pdf'),
-        ));
-        return;
-      }
       final files = <XFile>[];
       final names = <String>[];
       for (var i = 0; i < queries.length; i++) {
-        final bytes =
-            await widget.session.api.request('reports', query: queries[i]);
+        final bytes = await widget.session.api.requestWithProgress('reports',
+            query: queries[i], onProgress: (received, total) {
+          if (total > 0)
+            setProgress(
+                (i + 0.60 + 0.35 * (received / total).clamp(0.0, 1.0)) /
+                    queries.length);
+        });
+        setProgress((i + 0.95) / queries.length);
+        if (queries.length == 1) {
+          setProgress(1);
+          if (!mounted) return;
+          await Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => _PdfPreview(
+                bytes: Uint8List.fromList(bytes),
+                name: 'Beyond-Attendance-${dayKey(from)}.pdf'),
+          ));
+          return;
+        }
         files.add(XFile.fromData(bytes, mimeType: 'application/pdf'));
         names.add(
             'Beyond-Attendance-${queries[i]['type']}-${dayKey(from)}-${i + 1}.pdf');
       }
+      setProgress(1);
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox?;
       await SharePlus.instance.share(ShareParams(
@@ -391,6 +467,13 @@ class _ReportsState extends State<Reports> {
       ));
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
+    } finally {
+      _printTimer?.cancel();
+      if (mounted)
+        setState(() {
+          printing = false;
+          printProgress = 0;
+        });
     }
   }
 
@@ -424,104 +507,34 @@ class _ReportsState extends State<Reports> {
     ),
   );
 
-  Widget _primaryFilters(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(
-      color: Theme.of(context).colorScheme.surface,
-      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-      borderRadius: BorderRadius.circular(22),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.session.admin) ...[
-          _filterTabs(context),
-          const SizedBox(height: 14),
-        ],
-        if (!_allStatusless)
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              for (final option in const [
-                ('', 'All'),
-                ('present', 'Present'),
-                ('absent', 'Absent'),
-              ])
-                ChoiceChip(
-                  label: Text(t(context, option.$2)),
-                  selected: status == option.$1,
-                  selectedColor: const Color(0xff0759ea),
-                  checkmarkColor: Colors.white,
-                  labelStyle: TextStyle(color: status == option.$1 ? Colors.white : null),
-                  onSelected: (_) => changeStatus(option.$1),
-                ),
-            ],
-          ),
-        if (status == 'present') ...[
-          const SizedBox(height: 14),
-          DropdownButtonFormField<String>(
-            isExpanded: true,
-            key: ValueKey(lateOnly),
-            initialValue: lateOnly,
-            decoration: InputDecoration(
-              labelText: t(context, 'Late arrival'),
-              border: const OutlineInputBorder(),
+  // Date controls only; the filter tabs live in the sticky row and
+  // the old framed container is gone (Mohamed: delete the frame).
+  Widget _dateControls(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      if (period == 'monthly')
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: chooseMonth,
+            icon: const Icon(Icons.calendar_month_outlined),
+            label: Text(
+              t(context, 'Month') + ': ' +
+                  latinDigits(MaterialLocalizations.of(context).formatMonthYear(from)),
             ),
-            items: [
-              DropdownMenuItem(value: '', child: Text(t(context, 'All present'))),
-              DropdownMenuItem(value: 'true', child: Text(t(context, 'Late only'))),
-              DropdownMenuItem(value: 'false', child: Text(t(context, 'On time'))),
-            ],
-            onChanged: (value) {
-              if (value != null) changeLate(value);
-            },
           ),
-        ],
-        const SizedBox(height: 18),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
+        ),
+      if (period == 'custom')
+        Row(
           children: [
-            for (final value in const ['daily', 'weekly', 'monthly', 'custom'])
-              ChoiceChip(
-                label: Text(t(context, value)),
-                selected: period == value,
-                selectedColor: const Color(0xff0759ea),
-                checkmarkColor: Colors.white,
-                labelStyle: TextStyle(color: period == value ? Colors.white : null),
-                onSelected: (_) => changePeriod(value),
-              ),
+            _dateButton(context, label: 'From', value: from,
+              onPressed: () => chooseCustomDate(start: true)),
+            const SizedBox(width: 9),
+            _dateButton(context, label: 'To', value: to,
+              onPressed: () => chooseCustomDate(start: false)),
           ],
         ),
-        if (period == 'monthly') ...[
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: chooseMonth,
-              icon: const Icon(Icons.calendar_month_outlined),
-              label: Text(
-                t(context, 'Month') + ': ' +
-                    latinDigits(MaterialLocalizations.of(context).formatMonthYear(from)),
-              ),
-            ),
-          ),
-        ],
-        if (period == 'custom') ...[
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _dateButton(context, label: 'From', value: from,
-                onPressed: () => chooseCustomDate(start: true)),
-              const SizedBox(width: 9),
-              _dateButton(context, label: 'To', value: to,
-                onPressed: () => chooseCustomDate(start: false)),
-            ],
-          ),
-        ],
-      ],
-    ),
+    ],
   );
 
   @override
@@ -535,19 +548,58 @@ class _ReportsState extends State<Reports> {
         context,
         'Reports',
         actions: [
-          IconButton(
-            tooltip: t(context, 'Print'),
-            onPressed: loading ? null : printReport,
-            icon: const Icon(Icons.print_outlined),
+          TextButton(
+            onPressed: printing ? null : printReport,
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.white,
+              // Fixed white shape while the preview loads or the PDF
+              // generates; never the faded disabled look.
+              disabledForegroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            child: printing
+                ? Row(mainAxisSize: MainAxisSize.min, children: [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        value: printProgress,
+                        strokeWidth: 2,
+                        color: Colors.white,
+                        backgroundColor: Colors.white38,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      latinDigits('${(printProgress * 100).round()}%'),
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 14),
+                    ),
+                  ])
+                : Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.print_outlined, size: 19),
+                    const SizedBox(width: 6),
+                    Text(t(context, 'Print'),
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 14)),
+                  ]),
           ),
         ],
       ),
-      body: Pane(
+      body: Column(
+        children: [
+          // Sticky filter row: stays while results scroll under it.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: _filterTabs(context),
+          ),
+          Expanded(
+            child: Pane(
         emptyTitle: reports.isNotEmpty && !hasRows
             ? t(context, 'No report records')
             : null,
         children: [
-          _primaryFilters(context),
+          _dateControls(context),
           const SizedBox(height: 16),
           if (error != null) Hint(error!, retry: preview),
           if (loading && reports.isEmpty)
@@ -610,6 +662,9 @@ class _ReportsState extends State<Reports> {
               ],
             ),
           if (hasRows) const SizedBox(height: 90),
+        ],
+            ),
+          ),
         ],
       ),
     );
@@ -775,11 +830,7 @@ class _EmployeeMultiSheetState extends State<_EmployeeMultiSheet> {
             Expanded(
                 child: FilledButton.tonal(
               onPressed: () => setState(selected.clear),
-              style: FilledButton.styleFrom(
-                  elevation: 0,
-                  minimumSize: const Size(0, 48),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14))),
+              style: resetButtonStyle(c),
               child: Text(t(c, 'Reset')),
             )),
             const SizedBox(width: 8),

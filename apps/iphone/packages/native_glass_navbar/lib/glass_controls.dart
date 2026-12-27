@@ -8,16 +8,166 @@
 /// glass to distort.
 library glass_controls;
 
+import 'dart:ui' as ui;
+
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// Route-visibility gate for native glass controls, ported from
+/// Beyond Track (commit 7acf07c, "Fix native glass overlays and route
+/// visibility"). Platform views render in a UIKit layer above the
+/// Flutter surface, so a switch on a covered page bleeds over menus,
+/// sheets and the page pushed above it, and shows as a white/empty
+/// shape until the native view mounts. While a page is covered, its
+/// route is exiting, or the app is not resumed, every glass control
+/// swaps its platform view for a Flutter-drawn twin of the same size
+/// and colour, which clips and covers like ordinary Flutter content.
+class GlassRouteObserver extends NavigatorObserver {
+  /// Bumped on every navigation change so gated controls rebuild.
+  final ValueNotifier<int> tick = ValueNotifier<int>(0);
+  final Set<Route<dynamic>> _exiting = <Route<dynamic>>{};
+
+  bool get hasExitingRoute => _exiting.isNotEmpty;
+  bool isExiting(Route<dynamic>? route) =>
+      route != null && _exiting.contains(route);
+
+  bool _bumpScheduled = false;
+  void _bump() {
+    // Route changes can fire during build; deferring one frame keeps
+    // ValueListenableBuilder from being marked dirty mid-build.
+    if (_bumpScheduled) return;
+    _bumpScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _bumpScheduled = false;
+      tick.value++;
+    });
+  }
+
+  void _trackExit(Route<dynamic> route) {
+    _exiting.add(route);
+    final animation = route is ModalRoute ? route.animation : null;
+    if (animation == null) {
+      _exiting.remove(route);
+      return;
+    }
+    void listener(AnimationStatus status) {
+      if (status == AnimationStatus.dismissed) {
+        animation.removeStatusListener(listener);
+        _exiting.remove(route);
+        _bump();
+      }
+    }
+
+    animation.addStatusListener(listener);
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => _bump();
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _trackExit(route);
+    _bump();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _trackExit(route);
+    _bump();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    if (oldRoute != null) _trackExit(oldRoute);
+    _bump();
+  }
+
+  @override
+  void didStartUserGesture(
+    Route<dynamic> route,
+    Route<dynamic>? previousRoute,
+  ) => _bump();
+  @override
+  void didStopUserGesture() => _bump();
+}
+
+class _GlassScopeData extends InheritedWidget {
+  const _GlassScopeData({required this.appResumed, required super.child});
+  final bool appResumed;
+  @override
+  bool updateShouldNotify(_GlassScopeData old) => appResumed != old.appResumed;
+}
+
+/// Wrap the app in this and register [GlassScope.observer] in
+/// `MaterialApp.navigatorObservers`.
+class GlassScope extends StatefulWidget {
+  const GlassScope({super.key, required this.child});
+  final Widget child;
+
+  static final GlassRouteObserver observer = GlassRouteObserver();
+
+  /// True only while [context]'s page is the current route, no route
+  /// is exiting over it, its own transition has settled, and the app
+  /// is resumed. Outside a [GlassScope] (tests) the route checks
+  /// still apply.
+  static bool visible(BuildContext context) {
+    final data = context.dependOnInheritedWidgetOfExactType<_GlassScopeData>();
+    if (data != null && !data.appResumed) return false;
+    final route = ModalRoute.of(context);
+    if (route == null) return true;
+    if (!route.isCurrent) return false;
+    if (observer.isExiting(route)) return false;
+    final animation = route.animation;
+    if (animation != null &&
+        animation.status != AnimationStatus.completed &&
+        animation.status != AnimationStatus.dismissed) {
+      return false;
+    }
+    return true;
+  }
+
+  @override
+  State<GlassScope> createState() => _GlassScopeState();
+}
+
+class _GlassScopeState extends State<GlassScope> with WidgetsBindingObserver {
+  bool _resumed = true;
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (resumed != _resumed) setState(() => _resumed = resumed);
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: GlassScope.observer.tick,
+    builder: (context, _, child) =>
+        _GlassScopeData(appResumed: _resumed, child: child!),
+    child: widget.child,
+  );
+}
+
 /// The one switch tint used everywhere in the app.
 const Color glassSwitchTint = Color(0xff218552);
 
-Map<String, dynamic> _baseParams(BuildContext context, {bool forceDark = false}) {
+Map<String, dynamic> _baseParams(
+  BuildContext context, {
+  bool forceDark = false,
+}) {
   final media = MediaQuery.of(context);
   return <String, dynamic>{
     'isDark': forceDark || Theme.of(context).brightness == Brightness.dark,
@@ -76,12 +226,12 @@ class _GlassSwitchState extends State<GlassSwitch> {
   Map<String, dynamic>? _pendingParams;
 
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
-        ..._baseParams(context),
-        'value': widget.value,
-        'enabled': widget.onChanged != null,
-        'tintColor': widget.tintColor.toARGB32(),
-        'semanticLabel': widget.semanticLabel,
-      };
+    ..._baseParams(context),
+    'value': widget.value,
+    'enabled': widget.onChanged != null,
+    'tintColor': widget.tintColor.toARGB32(),
+    'semanticLabel': widget.semanticLabel,
+  };
 
   void _sendUpdate() {
     if (!mounted) return;
@@ -134,8 +284,13 @@ class _GlassSwitchState extends State<GlassSwitch> {
     // meant for the row or menu item around it, and it must not be an
     // extra VoiceOver stop (the row text carries the name then).
     final disabled = widget.onChanged == null;
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
-      // Tests and non-iOS previews only; on iOS the switch is always
+    if (defaultTargetPlatform != TargetPlatform.iOS ||
+        !GlassScope.visible(context)) {
+      // Tests, non-iOS previews, and covered pages (Beyond Track
+      // gate): the Flutter twin clips and covers normally, so no
+      // native switch bleeds over a menu, sheet or pushed page.
+      _channel = null;
+      _lastSent = null;
       // the native UISwitch, classic before iOS 26 and glass after.
       return IgnorePointer(
         ignoring: disabled,
@@ -145,12 +300,10 @@ class _GlassSwitchState extends State<GlassSwitch> {
             label: widget.semanticLabel,
             toggled: widget.value,
             enabled: !disabled,
-            onTap: disabled
-                ? null
-                : () => widget.onChanged!(!widget.value),
+            onTap: disabled ? null : () => widget.onChanged!(!widget.value),
             child: ExcludeSemantics(
               child: SizedBox(
-                width: 56,
+                width: 51,
                 height: 44,
                 child: CupertinoSwitch(
                   value: widget.value,
@@ -164,35 +317,40 @@ class _GlassSwitchState extends State<GlassSwitch> {
       );
     }
     final params = _params(context);
-    // The native switch keeps its intrinsic size; the platform view only
-    // reserves a 56x44 touch target around it. It is never scaled.
+    // The native switch keeps its intrinsic size (51x31); the platform
+    // view only reserves a 51x44 touch target around it. Never scaled.
     return IgnorePointer(
       ignoring: disabled,
       child: ExcludeSemantics(
         excluding: disabled,
         child: SizedBox(
-          width: 56,
+          width: 51,
           height: 44,
-          child: UiKitView(
-            viewType: 'NativeGlassSwitch',
-            creationParams: params,
-            creationParamsCodec: const StandardMessageCodec(),
-            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-              Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
-            },
-            onPlatformViewCreated: (id) {
-              _channel = MethodChannel('NativeGlassSwitch_$id');
-              _channel!.setMethodCallHandler((call) async {
-                if (call.method == 'changed') {
-                  final value = call.arguments['value'] as bool;
-                  // The native side already shows the new value; record it
-                  // as sent so the rebuild does not echo it back.
-                  _lastSent = <String, dynamic>{...?_lastSent, 'value': value};
-                  widget.onChanged?.call(value);
-                }
-              });
-              _flushPending(params);
-            },
+          child: ClipRect(
+            child: UiKitView(
+              viewType: 'NativeGlassSwitch',
+              creationParams: params,
+              creationParamsCodec: const StandardMessageCodec(),
+              gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+                Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
+              },
+              onPlatformViewCreated: (id) {
+                _channel = MethodChannel('NativeGlassSwitch_$id');
+                _channel!.setMethodCallHandler((call) async {
+                  if (call.method == 'changed') {
+                    final value = call.arguments['value'] as bool;
+                    // The native side already shows the new value; record it
+                    // as sent so the rebuild does not echo it back.
+                    _lastSent = <String, dynamic>{
+                      ...?_lastSent,
+                      'value': value,
+                    };
+                    widget.onChanged?.call(value);
+                  }
+                });
+                _flushPending(params);
+              },
+            ),
           ),
         ),
       ),
@@ -255,16 +413,16 @@ class _GlassButtonState extends State<GlassButton> {
   Map<String, dynamic>? _pendingParams;
 
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
-        ..._baseParams(context, forceDark: widget.forceDark),
-        'enabled': widget.onPressed != null,
-        'semanticLabel': widget.semanticLabel,
-        'symbol': widget.symbol ?? '',
-        'title': widget.title ?? '',
-        'style': widget.style.name,
-        'tintColor': widget.tintColor?.toARGB32(),
-        'foregroundColor': widget.foregroundColor?.toARGB32(),
-        'symbolSize': widget.symbolSize,
-      };
+    ..._baseParams(context, forceDark: widget.forceDark),
+    'enabled': widget.onPressed != null,
+    'semanticLabel': widget.semanticLabel,
+    'symbol': widget.symbol ?? '',
+    'title': widget.title ?? '',
+    'style': widget.style.name,
+    'tintColor': widget.tintColor?.toARGB32(),
+    'foregroundColor': widget.foregroundColor?.toARGB32(),
+    'symbolSize': widget.symbolSize,
+  };
 
   void _sendUpdate() {
     if (!mounted) return;
@@ -313,7 +471,10 @@ class _GlassButtonState extends State<GlassButton> {
 
   @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
+    if (defaultTargetPlatform != TargetPlatform.iOS ||
+        !GlassScope.visible(context)) {
+      _channel = null;
+      _lastSent = null;
       const icons = <String, IconData>{
         'xmark': Icons.close,
         'gearshape': Icons.settings_outlined,
@@ -330,8 +491,10 @@ class _GlassButtonState extends State<GlassButton> {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (widget.symbol != null)
-            Icon(icons[widget.symbol] ?? Icons.circle_outlined,
-                size: widget.symbolSize),
+            Icon(
+              icons[widget.symbol] ?? Icons.circle_outlined,
+              size: widget.symbolSize,
+            ),
           if (widget.symbol != null && widget.title != null)
             const SizedBox(width: 6),
           if (widget.title != null) Text(widget.title!),
@@ -342,51 +505,53 @@ class _GlassButtonState extends State<GlassButton> {
         label: widget.semanticLabel,
         child: switch (widget.style) {
           GlassButtonStyle.prominent => FilledButton(
-              onPressed: widget.onPressed,
-              style: FilledButton.styleFrom(
-                backgroundColor: widget.tintColor,
-                foregroundColor: widget.foregroundColor,
-                padding: EdgeInsets.zero,
-                shape: const StadiumBorder(),
-              ),
-              child: child,
+            onPressed: widget.onPressed,
+            style: FilledButton.styleFrom(
+              backgroundColor: widget.tintColor,
+              foregroundColor: widget.foregroundColor,
+              padding: EdgeInsets.zero,
+              shape: const StadiumBorder(),
             ),
+            child: child,
+          ),
           GlassButtonStyle.plain => TextButton(
-              onPressed: widget.onPressed,
-              style: TextButton.styleFrom(
-                foregroundColor: widget.foregroundColor,
-                padding: EdgeInsets.zero,
-                shape: const StadiumBorder(),
-              ),
-              child: child,
+            onPressed: widget.onPressed,
+            style: TextButton.styleFrom(
+              foregroundColor: widget.foregroundColor,
+              padding: EdgeInsets.zero,
+              shape: const StadiumBorder(),
             ),
+            child: child,
+          ),
           GlassButtonStyle.glass => FilledButton.tonal(
-              onPressed: widget.onPressed,
-              style: FilledButton.styleFrom(
-                foregroundColor: widget.foregroundColor,
-                padding: EdgeInsets.zero,
-                shape: const StadiumBorder(),
-              ),
-              child: child,
+            onPressed: widget.onPressed,
+            style: FilledButton.styleFrom(
+              foregroundColor: widget.foregroundColor,
+              padding: EdgeInsets.zero,
+              shape: const StadiumBorder(),
             ),
+            child: child,
+          ),
         },
       );
     }
     final params = _params(context);
-    return UiKitView(
-      viewType: 'NativeGlassButton',
-      creationParams: params,
-      creationParamsCodec: const StandardMessageCodec(),
-      gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-        Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
-      },
-      onPlatformViewCreated: (id) {
-        _channel = MethodChannel('NativeGlassButton_$id');
-        _channel!.setMethodCallHandler((call) async {
-          if (call.method == 'pressed') widget.onPressed?.call();
-        });
-        _flushPending(params);
-      },
+    return ClipRect(
+      child: UiKitView(
+        viewType: 'NativeGlassButton',
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+          Factory<TapGestureRecognizer>(TapGestureRecognizer.new),
+        },
+        onPlatformViewCreated: (id) {
+          _channel = MethodChannel('NativeGlassButton_$id');
+          _channel!.setMethodCallHandler((call) async {
+            if (call.method == 'pressed') widget.onPressed?.call();
+          });
+          _flushPending(params);
+        },
+      ),
     );
   }
 }
@@ -418,10 +583,10 @@ class _GlassSurfaceState extends State<GlassSurface> {
   Map<String, dynamic>? _pendingParams;
 
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
-        ..._baseParams(context),
-        'cornerRadius': widget.cornerRadius,
-        'tintColor': widget.tintColor?.toARGB32(),
-      };
+    ..._baseParams(context),
+    'cornerRadius': widget.cornerRadius,
+    'tintColor': widget.tintColor?.toARGB32(),
+  };
 
   void _sendUpdate() {
     if (!mounted) return;
@@ -470,14 +635,27 @@ class _GlassSurfaceState extends State<GlassSurface> {
 
   @override
   Widget build(BuildContext context) {
-    if (defaultTargetPlatform != TargetPlatform.iOS) {
-      return Container(
-        decoration: BoxDecoration(
-          color: widget.tintColor ??
-              Theme.of(context).colorScheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(widget.cornerRadius),
+    if (defaultTargetPlatform != TargetPlatform.iOS ||
+        !GlassScope.visible(context)) {
+      // Beyond Track gate: a Flutter blur twin while covered, so the
+      // native surface cannot bleed or flash white over other pages.
+      _channel = null;
+      _lastSent = null;
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+          child: Container(
+            decoration: BoxDecoration(
+              color:
+                  widget.tintColor ??
+                  Theme.of(context).colorScheme.surfaceContainerHighest
+                      .withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(widget.cornerRadius),
+            ),
+            child: widget.child,
+          ),
         ),
-        child: widget.child,
       );
     }
     final params = _params(context);
@@ -485,14 +663,16 @@ class _GlassSurfaceState extends State<GlassSurface> {
       children: [
         Positioned.fill(
           child: IgnorePointer(
-            child: UiKitView(
-              viewType: 'NativeGlassSurface',
-              creationParams: params,
-              creationParamsCodec: const StandardMessageCodec(),
-              onPlatformViewCreated: (id) {
-                _channel = MethodChannel('NativeGlassSurface_$id');
-                _flushPending(params);
-              },
+            child: ClipRect(
+              child: UiKitView(
+                viewType: 'NativeGlassSurface',
+                creationParams: params,
+                creationParamsCodec: const StandardMessageCodec(),
+                onPlatformViewCreated: (id) {
+                  _channel = MethodChannel('NativeGlassSurface_$id');
+                  _flushPending(params);
+                },
+              ),
             ),
           ),
         ),
