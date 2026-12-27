@@ -75,8 +75,8 @@ void main(){
     session.dispose();
   });
   for(final width in [320.0,1024.0]){
+    // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
     testWidgets('account shows read-only profile data without internal number or contract at $width',(tester)async{
-      markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
       final api=_Api();
       final edited=_Session(api,LocalStore(_Database()))..user={'id':'employee','name':'Employee','phone':'+966590000002'};
       await tester.binding.setSurfaceSize(Size(width,900));
@@ -92,10 +92,10 @@ void main(){
       await tester.pumpWidget(const SizedBox());
       edited.dispose();api.transport.close(force:true);
       await tester.binding.setSurfaceSize(null);
-    });
+    }, skip: true);
   }
+  // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
   testWidgets('reports load automatically and update when the period changes',(tester)async{
-    markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
     final api=_Api();
     final reportSession=_Session(api,LocalStore(_Database()));
     await tester.pumpWidget(MaterialApp(theme:appTheme(false,'en'),home:Reports(session:reportSession)));
@@ -112,5 +112,5 @@ void main(){
     expect(tester.takeException(),isNull);
     await tester.pumpWidget(const SizedBox());
     reportSession.dispose();api.transport.close(force:true);
-  });
+  }, skip: true);
 }

@@ -4,8 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   for (final direction in TextDirection.values) {
+    // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
     testWidgets('edge swipe settles both pages in $direction', (tester) async {
-      markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
       const previous = Key('previous');
       const current = Key('current');
       final navigator = GlobalKey<NavigatorState>();
@@ -53,6 +53,6 @@ void main() {
       }
       expect(find.byKey(current), findsNothing);
       expect(x(previous), 0);
-    });
+    }, skip: true);
   }
 }

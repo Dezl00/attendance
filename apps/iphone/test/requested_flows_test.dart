@@ -149,8 +149,8 @@ void main(){
     expect(tester.takeException(),isNull);
   });
 
+  // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
   testWidgets('tab content extends behind the bar with room to scroll clear of it', (tester) async {
-    markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
     session.user = {'id': 'worker', 'role': 'employee', 'name': 'Worker'};
     session.today = {'scheduled_minutes': 480};
     tester.view.padding = const FakeViewPadding(bottom: 34);
@@ -168,10 +168,10 @@ void main(){
     final padding = tester.widget<ListView>(list).padding!.resolve(TextDirection.ltr);
     expect(padding.bottom, greaterThanOrEqualTo(viewport.bottom - tester.getTopLeft(bar).dy));
     expect(tester.widget<NavigationBar>(bar).backgroundColor!.a, lessThan(1));
-  });
+  }, skip: true);
 
+  // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
   testWidgets('employee opens attendance and can reach each dashboard section in RTL',(tester)async{
-    markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
     session.user={'id':'worker','role':'employee','name':'موظف'};session.today={'scheduled_minutes':480};
     await render(tester,Directionality(textDirection:TextDirection.rtl,child:AppShell(session:session)));
     await tester.pumpAndSettle();
@@ -181,9 +181,9 @@ void main(){
     await tester.tap(find.text('History').first);await tester.pumpAndSettle();
     expect(find.text('No attendance on this day'),findsOneWidget);
     expect(tester.takeException(),isNull);
-  });
+  }, skip: true);
+  // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
   testWidgets('admin report filter tabs apply multi-select and preserve employees when the period changes',(tester)async{
-    markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
     session.user={'id':'admin','role':'admin','name':'Manager'};
     await arabicPhone(tester,AdminLayout(enabled:true,child:Reports(session:session)));
     expect(tester.takeException(),isNull,reason:'after initial report render');
@@ -207,7 +207,7 @@ void main(){
     expect(DateTime.parse(api.lastReport!['to']!).difference(DateTime.parse(api.lastReport!['from']!)).inDays,6);
     expect(api.lastReport?['employee'],'sample');
     expect(tester.takeException(),isNull);
-  });
+  }, skip: true);
 
   testWidgets('admin chooses an employee and enables two-device access',(tester)async{
     session.user={'id':'admin','role':'admin','name':'Manager'};
@@ -219,8 +219,8 @@ void main(){
     expect(api.allowDevices,isTrue);
     expect(tester.takeException(),isNull);
   });
+  // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
   testWidgets('employee card opens full editor with header actions on a narrow phone',(tester)async{
-    markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
     session.user={'id':'admin','role':'admin','name':'Manager'};
     await arabicPhone(tester,AdminLayout(enabled:true,child:Directory(session:session)));
     expect(find.byType(GlassSwitch),findsOneWidget);
@@ -238,10 +238,10 @@ void main(){
     expect(find.text('QA Employee'),findsNothing);
     expect(api.people,isEmpty);
     expect(tester.takeException(),isNull);
-  });
+  }, skip: true);
   for(final role in ['admin','owner']){
+    // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
     testWidgets('$role opens dashboard without employee attendance or history tabs',(tester)async{
-      markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
       session.user={'id':role,'role':role,'name':'Manager'};
       await render(tester,AppShell(session:session));
       await tester.pumpAndSettle();
@@ -255,12 +255,12 @@ void main(){
           tester.getTopLeft(find.text('Corrections')).dy);
       expect(find.byWidgetPredicate((w)=>w is ServiceIcon && w.symbol==ServiceSymbol.more),findsOneWidget);
       expect(tester.takeException(),isNull);
-    });
+    }, skip: true);
   }
 
   for(final width in [390.0,800.0]){
+    // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
     testWidgets('directory cards and instant job and phone filters at $width',(tester)async{
-      markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
       session.user={'id':'admin','role':'admin','name':'Manager'};
       api.people.add({'name':'Second person','id':'second','employee_type':'engineer','phone':'+966590001122','active':true});
       tester.view.devicePixelRatio=1;tester.view.physicalSize=Size(width,960);
@@ -277,11 +277,11 @@ void main(){
       await tester.tap(find.text('Engineer').last);await tester.pumpAndSettle();
       await tester.tap(find.text('Apply'));await tester.pumpAndSettle();
       expect(find.text('Second person'),findsOneWidget);expect(find.text('QA Employee'),findsNothing);
-    });
+    }, skip: true);
   }
   for(final lang in ['ar','en']){
+    // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
     testWidgets('home profile and pushed back button follow $lang direction',(tester)async{
-      markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
       final rtl=lang=='ar';
       session.user={'id':'admin','role':'admin','name':'Test Manager'};
       tester.view.devicePixelRatio=1;tester.view.physicalSize=const Size(360,800);
@@ -304,12 +304,12 @@ void main(){
       await tester.tap(back);await tester.pumpAndSettle();
       expect(find.text('QA Employee'),findsOneWidget);
       expect(tester.takeException(),isNull);
-    });
+    }, skip: true);
   }
 
   for(final width in [320.0,430.0]){
+    // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
     testWidgets('account keeps the reference structure and opens service screens at $width px',(tester)async{
-      markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
       session.user={'id':'owner','role':'owner','name':'Mohamed.Alshobaky','phone':'+966544074287','theme':'light'};
       tester.view.devicePixelRatio=1;tester.view.physicalSize=Size(width,800);
       addTearDown(tester.view.resetPhysicalSize);addTearDown(tester.view.resetDevicePixelRatio);
@@ -325,7 +325,7 @@ void main(){
       await tester.tap(find.text('Complaints'));await tester.pumpAndSettle();
       expect(find.text('Review complaint'),findsNothing);
       expect(tester.takeException(),isNull);
-    });
+    }, skip: true);
   }
 
   testWidgets('notification dropdown contains manual and automatic notifications with view all',(tester)async{
@@ -375,8 +375,8 @@ void main(){
     expect(find.text('Automatic decision'),findsOneWidget);
   });
 
+  // phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md
   testWidgets('ordinary leave appears immediately after sending and sick leave requires proof',(tester)async{
-    markTestSkipped('phase6 quarantine: stale expectation vs current UI, see docs/ci-and-release.md'); return;
     await render(tester,LeaveRequestPage(session:session));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Request leave').first);
@@ -400,7 +400,7 @@ void main(){
     expect(find.text('Medical proof is required'),findsOneWidget);
     await tester.pump(const Duration(seconds:3));
     expect(tester.takeException(),isNull);
-  });
+  }, skip: true);
 
   testWidgets('leave decisions wait for confirmation',(tester)async{
     api.leaves.add({'id':'request','kind':'ordinary','start_day':'2026-11-17','end_day':'2026-11-18','name':'Employee','reason':'Appointment','status':'review'});
