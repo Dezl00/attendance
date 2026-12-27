@@ -946,6 +946,9 @@ class _ManagementCard extends StatefulWidget {
     this.editable = true,
     this.protected = false,
     this.trackAttendance = false,
+    this.directoryRow = false,
+    this.badge,
+    this.subtitle,
   });
   final Session session;
   final String path, summary;
@@ -953,7 +956,8 @@ class _ManagementCard extends StatefulWidget {
   final IconData icon;
   final VoidCallback edit, reload;
   final bool editable, protected;
-  final bool trackAttendance;
+  final bool trackAttendance, directoryRow;
+  final String? badge, subtitle;
   @override
   State<_ManagementCard> createState() => _ManagementCardState();
 }
@@ -1091,7 +1095,7 @@ class _ManagementCardState extends State<_ManagementCard> {
 
   @override
   Widget build(BuildContext c) {
-    if(widget.trackAttendance) return _employeeRow(c);
+    if(widget.directoryRow) return _employeeRow(c);
     return Panel(
     children: [
       Row(
@@ -1169,22 +1173,28 @@ class _ManagementCardState extends State<_ManagementCard> {
   }
 
   Widget _employeeRow(BuildContext c) {
-    final theme=Theme.of(c), attendance=pendingAttendance??(widget.row['attendance_enabled']!=false);
-    Widget action(IconData icon,String tip,VoidCallback? press)=>SizedBox(width:34,height:34,child:Material(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(9),child:InkWell(onTap:press,borderRadius:BorderRadius.circular(9),child:Tooltip(message:tip,child:Icon(icon,size:18,color:const Color(0xff344054))))));
-    return Container(constraints:const BoxConstraints(minHeight:64),padding:const EdgeInsets.symmetric(vertical:7),decoration:BoxDecoration(border:Border(bottom:BorderSide(color:theme.dividerColor.withValues(alpha:.7)))),child:Row(children:[
-      Expanded(child:Row(children:[CircleAvatar(radius:16,backgroundColor:const Color(0xffeef2ff),child:Icon(Icons.person_outline,size:17,color:theme.colorScheme.primary)),const SizedBox(width:8),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[
-        Text(widget.row['name']?.toString()??'—',maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600,color:const Color(0xff172033))),
-        const SizedBox(height:2),Text(widget.summary,maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.labelSmall?.copyWith(color:const Color(0xff667085))),
-      ]))])),
-      SizedBox(width:48,child:Center(child:Transform.scale(scale:.86,child:Switch.adaptive(value:pendingActive??(widget.row['active']==true),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v),activeTrackColor:const Color(0xff198754),materialTapTargetSize:MaterialTapTargetSize.shrinkWrap)))),
-      const SizedBox(width:4),action(Icons.edit_outlined,t(c,'Edit'),widget.editable?widget.edit:null),const SizedBox(width:4),
-      PopupMenuButton<String>(tooltip:t(c,'Actions'),padding:EdgeInsets.zero,elevation:0,color:const Color(0xfff3f4f6),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),icon:Container(width:34,height:34,decoration:BoxDecoration(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(9)),child:const Icon(Icons.more_vert,color:Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
-        PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),Switch(value:attendance,onChanged:null)])),
+    final theme=Theme.of(c), dark=theme.brightness==Brightness.dark, attendance=pendingAttendance??(widget.row['attendance_enabled']!=false);
+    final muted=dark?theme.colorScheme.onSurfaceVariant:const Color(0xff667085);
+    final soft=dark?theme.colorScheme.surfaceContainerHighest:const Color(0xfff2f4f7);
+    return Container(padding:const EdgeInsets.symmetric(vertical:10),decoration:BoxDecoration(border:Border(bottom:BorderSide(color:dark?theme.colorScheme.outlineVariant:const Color(0xffeaecf0)))),child:Row(children:[
+      Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(widget.row['name']?.toString()??'—',maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600)),
+        const SizedBox(height:2),
+        Row(children:[
+          if(widget.badge!=null) Container(padding:const EdgeInsets.symmetric(horizontal:8),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(99)),child:Text(widget.badge!,maxLines:1,style:TextStyle(fontSize:11,fontWeight:FontWeight.w600,color:dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467)))),
+          if(widget.badge!=null&&widget.subtitle!=null) const SizedBox(width:6),
+          if(widget.subtitle!=null) Expanded(child:Text(widget.subtitle!,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:11,color:muted))),
+        ]),
+      ])),
+      const SizedBox(width:8),
+      SizedBox(width:44,height:44,child:Center(child:Switch.adaptive(value:pendingActive??(widget.row['active']==true),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v),activeTrackColor:const Color(0xff0759ea),materialTapTargetSize:MaterialTapTargetSize.shrinkWrap))),
+      SizedBox(width:54,height:44,child:Center(child:Material(color:soft,borderRadius:BorderRadius.circular(99),child:InkWell(borderRadius:BorderRadius.circular(99),onTap:widget.editable?widget.edit:null,child:SizedBox(width:54,height:30,child:Center(child:Text(t(c,'Edit'),maxLines:1,style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:widget.editable?(dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467)):theme.disabledColor)))))))),
+      PopupMenuButton<String>(tooltip:t(c,'More'),padding:EdgeInsets.zero,elevation:0,color:theme.colorScheme.surface,surfaceTintColor:Colors.transparent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)),icon:SizedBox(width:26,height:44,child:Icon(Icons.more_vert,size:17,color:dark?theme.colorScheme.onSurface:const Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
+        if(widget.trackAttendance) PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),Switch(value:attendance,onChanged:null)])),
         PopupMenuItem(value:'delete',enabled:!widget.protected,child:Row(children:[const Icon(Icons.delete_outline,size:19),const SizedBox(width:8),Text(t(c,'Delete'))])),
       ]),
     ]));
   }
-}
 
 class Directory extends StatefulWidget implements OwnPageHeader {
   const Directory({
@@ -1200,118 +1210,96 @@ class Directory extends StatefulWidget implements OwnPageHeader {
 
 class _DirectoryState extends State<Directory> {
   int revision = 0;
-  String search = '', job = '';
-  bool withoutLogin = false;
+  String search = '';
+  final Set<String> statusFilter = {}, jobFilter = {}, loginFilter = {};
   Session get session => widget.session;
   @override
   Widget build(BuildContext c) {
     final label = widget.administrators ? 'Administrators' : 'Employees';
+    final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
+    final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
+    final soft = dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xfff2f4f7);
+    final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
     void edit([Json? row]) => showPage(
       c,
-      row == null
-          ? (widget.administrators ? 'Add administrator' : 'Add employee')
-          : 'Edit',
-      PersonEditor(
-        session: session,
-        adminRole: widget.administrators,
-        person: row,
-        reload: () {
-          if (mounted) setState(() => revision++);
-        },
-      ),
+      row == null ? (widget.administrators ? 'Add administrator' : 'Add employee') : 'Edit',
+      PersonEditor(session: session, adminRole: widget.administrators, person: row, reload: () { if (mounted) setState(() => revision++); }),
     );
+    Widget filter(String title, Set<String> selected, List<(String,String)> options) {
+      final chosen = options.where((o) => selected.contains(o.$1)).toList();
+      final text = chosen.isEmpty ? t(c,title) : chosen.length == 1 ? chosen.single.$2 : '${t(c,title)} (${chosen.length})';
+      final active = chosen.isNotEmpty;
+      return Expanded(child: Material(
+        color: active ? const Color(0xff0759ea) : soft,
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(borderRadius: BorderRadius.circular(14), onTap: () async {
+          final picked = await showFilterSheet<String>(c, title: title, options: options, selected: selected, multiple: true);
+          if (picked != null && mounted) setState(() { selected..clear()..addAll(picked); });
+        }, child: SizedBox(height: 44, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+          Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: active ? Colors.white : (dark ? theme.colorScheme.onSurface : const Color(0xff344054))))),
+          const SizedBox(width: 6),
+          Icon(Icons.expand_more, size: 14, color: active ? Colors.white : (dark ? theme.colorScheme.onSurface : const Color(0xff344054))),
+        ])))),
+      ));
+    }
     return Scaffold(
-      appBar: pageHeader(
-        c,
-        label,
-        actions: [
-          HeaderAddButton(
-            label: widget.administrators ? 'Add administrator' : 'Add employee',
-            onPressed: () => edit(),
+      appBar: pageHeader(c, label, actions: [
+        HeaderAddButton(label: widget.administrators ? 'Add administrator' : 'Add employee', onPressed: () => edit()),
+      ]),
+      body: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Column(children: [
+        Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 8), child: SizedBox(height: 46, child: TextField(
+          style: const TextStyle(fontSize: 14),
+          decoration: InputDecoration(
+            hintText: t(c, widget.administrators ? 'Search an administrator' : 'Search an employee'),
+            hintStyle: TextStyle(fontSize: 14, color: muted),
+            prefixIcon: Icon(Icons.search, size: 20, color: muted),
+            suffixIcon: search.isEmpty ? null : IconButton(icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() => search = '')),
+            filled: false,
+            contentPadding: EdgeInsets.zero,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: border)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: border)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xff0759ea))),
           ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        decoration: InputDecoration(
-                          hintText: t(c, 'Name or phone number'),
-                          prefixIcon: const Icon(Icons.search,size:20),
-                          suffixIcon: search.isEmpty?null:IconButton(icon:const Icon(Icons.close,size:18),onPressed:()=>setState(()=>search='')),
-                          filled:true,fillColor:Colors.white,
-                          contentPadding:const EdgeInsets.symmetric(vertical:10),
-                          border:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:BorderSide(color:Theme.of(c).dividerColor)),
-                          enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:BorderSide(color:Theme.of(c).dividerColor)),
-                          focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:const BorderSide(color:Color(0xff0860e8))),
-                        ),
-                        onChanged: (s) => setState(() => search = s),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    PopupMenuButton<String>(
-                      tooltip:t(c,'Filters'),padding:EdgeInsets.zero,
-                      elevation:0,color:const Color(0xfff3f4f6),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),
-                      icon:Container(height:48,padding:const EdgeInsets.symmetric(horizontal:12),decoration:BoxDecoration(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(11)),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.filter_list,size:19,color:Color(0xff344054)),const SizedBox(width:5),Text(t(c,'Filters'),style:Theme.of(c).textTheme.labelLarge),if(job.isNotEmpty||withoutLogin) ...[const SizedBox(width:4),Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xff0860e8),shape:BoxShape.circle))],const Icon(Icons.keyboard_arrow_down,size:18)])),
-                      onSelected:(value)=>setState((){if(value.startsWith('job:'))job=value.substring(4);if(value=='login')withoutLogin=!withoutLogin;}),
-                      itemBuilder:(context)=>[
-                        for(final value in ['','worker','supervisor','engineer','administrative'])
-                          CheckedPopupMenuItem<String>(value:'job:'+value,checked:job==value,child:Text(t(c,value.isEmpty?'All job types':value))),
-                        if(!widget.administrators) CheckedPopupMenuItem<String>(value:'login',checked:withoutLogin,child:Text(t(c,'Accounts without login'))),
-                      ],
-                    ),
-                  ],
-                ))),
+          onChanged: (s) => setState(() => search = s),
+        ))),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 0, 16, 8), child: Row(children: [
+          filter('Status', statusFilter, [('active',t(c,'Active')),('inactive',t(c,'Inactive'))]),
+          const SizedBox(width: 8),
+          filter('Job title', jobFilter, [for (final v in ['worker','supervisor','engineer','administrative']) (v,t(c,v))]),
+          const SizedBox(width: 8),
+          filter('Login account', loginFilter, [('has',t(c,'Has login account')),('without',t(c,'No login'))]),
+        ])),
+        Expanded(child: RemoteList(
+          key: ValueKey(revision),
+          api: session.api,
+          path: 'employees',
+          loadAllPages: true,
+          responsiveCards: false,
+          listPadding: const EdgeInsets.fromLTRB(16,0,16,90),
+          matches: (row) =>
+              (statusFilter.isEmpty || statusFilter.contains(row['active'] == true ? 'active' : 'inactive')) &&
+              (jobFilter.isEmpty || jobFilter.contains('${row['employee_type']}')) &&
+              (loginFilter.isEmpty || loginFilter.contains(row['account_ready'] == true ? 'has' : 'without')) &&
+              matchesEmployee(row, search),
+          query: {'role': widget.administrators ? 'admin' : 'employee'},
+          builder: (c, row, reload) => _ManagementCard(
+            key: ValueKey(row['id']),
+            session: session,
+            path: 'employees',
+            row: row,
+            summary: '',
+            badge: row['employee_type'] != null ? t(c, row['employee_type']) : t(c, row['role'] ?? 'employee'),
+            subtitle: row['phone']?.toString() ?? (row['account_ready'] != true ? t(c,'No login account') : null),
+            icon: widget.administrators ? Icons.admin_panel_settings_outlined : Icons.person_outline,
+            protected: row['role'] == 'owner' || row['id'] == session.owner,
+            trackAttendance: !widget.administrators,
+            directoryRow: true,
+            editable: row['role'] != 'owner' || row['id'] == session.owner,
+            edit: () => edit(row),
+            reload: reload,
           ),
-          Expanded(
-            child: RemoteList(
-              key: ValueKey(revision),
-              api: session.api,
-              path: 'employees',
-              loadAllPages: true,
-              responsiveCards: false,
-              loadingPlaceholder: Column(children:[for(var i=0;i<4;i++)Container(height:62,padding:const EdgeInsets.symmetric(vertical:8),decoration:const BoxDecoration(border:Border(bottom:BorderSide(color:Color(0xffe5e7eb)))),child:Row(children:[CircleAvatar(radius:16,backgroundColor:Color(0xfff3f4f6)),const SizedBox(width:8),Expanded(child:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Container(height:11,width:150,decoration:BoxDecoration(color:Color(0xfff3f4f6),borderRadius:BorderRadius.circular(6))),const SizedBox(height:6),Container(height:9,width:190,decoration:BoxDecoration(color:Color(0xfff3f4f6),borderRadius:BorderRadius.circular(6)))])),const SizedBox(width:48,child:Center(child:SizedBox(width:34,height:16,child:ColoredBox(color:Color(0xfff3f4f6))))),const SizedBox(width:4),const SizedBox(width:34,height:34,child:ColoredBox(color:Color(0xfff3f4f6))),const SizedBox(width:4),const SizedBox(width:48,height:34,child:ColoredBox(color:Color(0xfff3f4f6)))]))]),
-              header: [
-                if(!widget.administrators) Container(height:34,padding:const EdgeInsets.symmetric(horizontal:8),decoration:const BoxDecoration(color:Color(0xfff5f6fa)),child:Row(children:[
-                  Expanded(child:Text(t(c,'Employee'),style:Theme.of(c).textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600))),
-                  SizedBox(width:48,child:Text(t(c,'Status'),textAlign:TextAlign.center,style:Theme.of(c).textTheme.labelSmall?.copyWith(fontWeight:FontWeight.w600))),
-                    SizedBox(width:86,child:Text(t(c,'Actions'),textAlign:TextAlign.center,style:Theme.of(c).textTheme.labelSmall?.copyWith(fontWeight:FontWeight.w600))),
-                ])),
-              ],
-              matches: (row) =>
-                  (job.isEmpty || row['employee_type'] == job) &&
-                  (!withoutLogin || row['account_ready'] != true) &&
-                  matchesEmployee(row, search),
-              query: {'role': widget.administrators ? 'admin' : 'employee'},
-              builder: (c, row, reload) => _ManagementCard(
-                key: ValueKey(row['id']),
-                session: session,
-                path: 'employees',
-                row: row,
-                summary: [
-                  if (row['employee_type'] != null) t(c, row['employee_type']),
-                  if (row['phone'] != null)
-                    row['phone']
-                  else if (row['account_ready'] != true)
-                    t(c, 'No login account'),
-                ].whereType<String>().join(' · '),
-                icon: widget.administrators
-                    ? Icons.admin_panel_settings_outlined
-                    : Icons.person_outline,
-                protected: row['role'] == 'owner' || row['id'] == session.owner,
-                trackAttendance: !widget.administrators,
-                editable: row['role'] != 'owner' || row['id'] == session.owner,
-                edit: () => edit(row),
-                reload: reload,
-              ),
-            ),
-          ),
-        ],
-      ),
+        )),
+      ]))),
     );
   }
 }

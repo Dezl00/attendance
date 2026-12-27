@@ -229,6 +229,48 @@ Future<T?> showFormDialog<T>(BuildContext context,String title,Widget child)=>sh
     );
   });
 
+Future<Set<T>?> showFilterSheet<T>(BuildContext context,{required String title,required List<(T,String)> options,required Set<T> selected,bool multiple=false})=>showModalBottomSheet<Set<T>>(
+  context:context,isScrollControlled:true,useSafeArea:true,
+  shape:const RoundedRectangleBorder(borderRadius:BorderRadius.vertical(top:Radius.circular(28))),
+  builder:(c){
+    var temp={...selected};
+    return StatefulBuilder(builder:(c,setSheet){
+      final screen=MediaQuery.sizeOf(c).height;
+      final content=150.0+options.length*52;
+      final height=content.clamp(screen*.4,screen*.85).toDouble();
+      final theme=Theme.of(c);
+      return SizedBox(height:height,child:Padding(padding:const EdgeInsets.fromLTRB(16,10,16,16),child:Column(children:[
+        Container(width:44,height:5,decoration:BoxDecoration(color:theme.colorScheme.outlineVariant,borderRadius:BorderRadius.circular(999))),
+        const SizedBox(height:14),
+        Row(children:[Expanded(child:Text(t(c,title),style:theme.textTheme.titleMedium)),IconButton(visualDensity:VisualDensity.compact,onPressed:()=>Navigator.pop(c),icon:const Icon(Icons.close_rounded))]),
+        const SizedBox(height:6),
+        Expanded(child:ListView(children:[
+          for(final option in options)
+            Padding(padding:const EdgeInsets.only(bottom:4),child:Material(
+              color:temp.contains(option.$1)?theme.colorScheme.surfaceContainerHighest:Colors.transparent,
+              borderRadius:BorderRadius.circular(12),
+              child:InkWell(borderRadius:BorderRadius.circular(12),onTap:()=>setSheet((){
+                if(multiple){ if(!temp.remove(option.$1)) temp.add(option.$1); }
+                else temp={option.$1};
+              }),child:SizedBox(height:48,child:Row(children:[
+                const SizedBox(width:12),
+                Icon(multiple?(temp.contains(option.$1)?Icons.check_box:Icons.check_box_outline_blank):(temp.contains(option.$1)?Icons.radio_button_checked:Icons.radio_button_unchecked),size:20,color:temp.contains(option.$1)?const Color(0xff0759ea):theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width:10),
+                Expanded(child:Text(option.$2,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:14))),
+                const SizedBox(width:12),
+              ]))),
+            )),
+        ])),
+        const SizedBox(height:10),
+        Row(children:[
+          Expanded(child:FilledButton.tonal(onPressed:()=>setSheet(()=>temp={}),style:FilledButton.styleFrom(elevation:0,minimumSize:const Size(0,48),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),child:Text(t(c,'Reset')))),
+          const SizedBox(width:8),
+          Expanded(child:FilledButton(onPressed:()=>Navigator.pop(c,temp),style:FilledButton.styleFrom(backgroundColor:const Color(0xff0759ea),foregroundColor:Colors.white,elevation:0,minimumSize:const Size(0,48),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14))),child:Text(t(c,'Apply')))),
+        ]),
+      ])));
+    });
+  });
+
 class FlatActionButton extends StatelessWidget {
   const FlatActionButton({super.key,required this.icon,required this.label,required this.onPressed});
   final IconData icon;
@@ -314,7 +356,8 @@ class HeaderAddButton extends StatelessWidget {
 }
 
 class Pane extends StatelessWidget {
-  const Pane({super.key, required this.children, this.onRefresh,this.emptyTitle});
+  const Pane({super.key, required this.children, this.onRefresh,this.emptyTitle,this.padding});
+  final EdgeInsets? padding;
   final String? emptyTitle;
   final List<Widget> children;
   final Future<void> Function()? onRefresh;
@@ -323,12 +366,12 @@ class Pane extends StatelessWidget {
     if(emptyTitle!=null){
       return CustomScrollView(primary:false,physics:const ClampingScrollPhysics(),slivers:[
         SliverToBoxAdapter(child:Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:1000),
-          child:Padding(padding:const EdgeInsets.fromLTRB(20,16,20,0),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))))),
+          child:Padding(padding:padding??const EdgeInsets.fromLTRB(20,16,20,0),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))))),
         SliverFillRemaining(hasScrollBody:false,child:Padding(padding:EdgeInsets.only(bottom:bottomInset),
           child:Align(alignment:const Alignment(0,-.32),child:EmptyState(title:emptyTitle!,height:null)))),
       ]);
     }
-    final scroll = ListView(primary:false,padding:EdgeInsets.fromLTRB(20,20,20,20+bottomInset),physics:const AlwaysScrollableScrollPhysics(),children:[
+    final scroll = ListView(primary:false,padding:(padding??const EdgeInsets.fromLTRB(20,20,20,20))+EdgeInsets.only(bottom:bottomInset),physics:const AlwaysScrollableScrollPhysics(),children:[
       Center(child:ConstrainedBox(constraints:const BoxConstraints(maxWidth:960),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:children))),
     ]);
     return onRefresh == null ? scroll : RefreshIndicator(onRefresh:onRefresh!,child:scroll);
@@ -462,6 +505,7 @@ class RemoteList extends StatefulWidget {
     this.responsiveCards = false,
     this.loadingPlaceholder,
     this.matches,
+    this.listPadding,
   });
   final Api api;
   final String path;
@@ -471,6 +515,7 @@ class RemoteList extends StatefulWidget {
   final bool loadAllPages, responsiveCards;
   final Widget? loadingPlaceholder;
   final bool Function(Json)? matches;
+  final EdgeInsets? listPadding;
   final List<Widget> header;
   final bool statusFilter;
   final String emptyTitle;
@@ -546,6 +591,7 @@ class _RemoteListState extends State<RemoteList> {
         : (rows ?? <Json>[]);
     final shown=widget.matches==null?byStatus:byStatus.where(widget.matches!);
     return Pane(
+      padding:widget.listPadding,
       emptyTitle:rows!=null && shown.isEmpty?t(context,widget.emptyTitle):null,
       onRefresh: () => load(force:true),
       children: [
