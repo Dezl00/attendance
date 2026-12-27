@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/attendance.test.ts tests/report-files.test.ts tests/client-cache.test.ts tests/reporting.test.ts tests/beyond-bot-phase1.test.ts tests/phase2.test.ts tests/phase3.test.ts tests/phase4.test.ts",
+    "test": "node --import tsx --test tests/attendance.test.ts tests/report-files.test.ts tests/client-cache.test.ts tests/reporting.test.ts tests/beyond-bot-phase1.test.ts tests/phase2.test.ts tests/phase3.test.ts tests/phase4.test.ts tests/phase5.test.ts",
     "db:local": "tsx scripts/prepare-local.ts",
     "db:verify": "tsx scripts/prepare-verification.ts"
   },

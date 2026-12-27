@@ -2,7 +2,7 @@ import {periodRange} from "../lib/periods";
 import {planning,payroll,savedReports} from "./planning";
 import {assertOpen,planFor} from "./work-rules";
 import { vehicleApi } from "./vehicles";
-import { attachmentBytes, serveAttachment, storeAttachment } from "./attachments";
+import { attachmentBytes, serveAttachment, scheduleAttachmentCleanup, storeAttachment, MAX_ATTACHMENT_DATA_CHARS, MAX_CONTRACT_DATA_CHARS } from "./attachments";
 import { z } from "zod";
 import { digest, audit, likePattern, one, Problem, requireThat, store, type DB } from "./db";
 import { ADMIN_SCOPES, secret, admin, authenticate, changePassword, hasScope, login, loginSchema, passwordInput, protectTarget, requireScope, safeFields, sessionFields, employeeFields, SESSION_TTL_DAYS, sessionTtlSeconds, type Auth } from "./identity";
@@ -80,9 +80,9 @@ export interface PreparedUploads { attachment?: string|null; contract?: string|n
 export async function prepareUploads(parts:string[],body:any,actor:Auth):Promise<PreparedUploads> {
   const owner=actor.id;
   const route=parts.join("/");
-  const up=async(data:unknown,mime:unknown,group:string)=>
-    typeof data==="string"&&data.length<=4_600_000&&typeof mime==="string"
-      &&["application/pdf","image/jpeg","image/png","image/webp"].includes(mime)
+  const up=async(data:unknown,mime:unknown,group:string,cap=MAX_ATTACHMENT_DATA_CHARS,mimes=["application/pdf","image/jpeg","image/png","image/webp"])=>
+    typeof data==="string"&&data.length<=cap&&typeof mime==="string"
+      &&mimes.includes(mime)
       &&data.startsWith(`data:${mime};base64,`)
       ? storeAttachment(data,mime,group,owner) : undefined;
   // Coarse authorization first: an actor who cannot use the route
@@ -92,6 +92,8 @@ export async function prepareUploads(parts:string[],body:any,actor:Auth):Promise
   if(route==="complaints")return {attachment:await up(body?.attachment_data,body?.attachment_type,"complaints")};
   if(route==="vehicles"||(parts[0]==="vehicles"&&parts[2]==="edit"))
     return hasScope(actor,"vehicles")?{contract:await up(body?.contract?.data,body?.contract?.mime,"vehicles/contracts")}:{};
+  if(parts[0]==="employees"&&parts[2]==="contract")
+    return hasScope(actor,"people")?{contract:await up(body?.file_data,body?.file_type,"employees/contracts",MAX_CONTRACT_DATA_CHARS,["application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document"])}:{};
   if(parts[0]==="vehicles"&&parts[2]==="events"&&Array.isArray(body?.files))
     return {files:await Promise.all(body.files.slice(0,4).map((f:any)=>up(f?.data,f?.mime,"vehicles/"+String(body?.kind??"event"))))};
   return {};
@@ -100,6 +102,7 @@ const hasUpload=(parts:string[],body:any)=>{
   const route=parts.join("/");
   return (route==="leaves"||route==="complaints")&&typeof body?.attachment_data==="string"
     || (route==="vehicles"||(parts[0]==="vehicles"&&parts[2]==="edit"))&&typeof body?.contract?.data==="string"
+    || parts[0]==="employees"&&parts[2]==="contract"&&typeof body?.file_data==="string"
     || parts[0]==="vehicles"&&parts[2]==="events"&&Array.isArray(body?.files)&&body.files.length>0;
 };
 
@@ -209,10 +212,10 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     requireThat(file,404,"not_found");
     if(!file.attachment_data && !action)return ok(file);
     if(action)return serveAttachment(file.attachment_data,file.attachment_type,file.attachment_name,req);
-    const bytes=await attachmentBytes(file.attachment_data,file.attachment_type);
-    return ok({...file,attachment_data:`data:${file.attachment_type};base64,${bytes.toString("base64")}`});
+    const {bytes,mime:detected}=await attachmentBytes(file.attachment_data,file.attachment_type);
+    return ok({...file,attachment_type:detected,attachment_data:`data:${detected};base64,${bytes.toString("base64")}`});
   }
-  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(4_500_000).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<4_500_000,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,prepared.attachment!==undefined?prepared.attachment:await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
+  if(route==="leaves"&&post){requireThat(a.role==="employee",403,"forbidden");const v=z.object({kind:z.enum(["ordinary","sick"]),start_day:z.iso.date(),end_day:z.iso.date(),reason:z.string().trim().min(1).max(800),attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["application/pdf","image/jpeg","image/png"]).optional(),attachment_data:z.string().max(MAX_ATTACHMENT_DATA_CHARS).optional()}).parse(body);requireThat(v.end_day>=v.start_day,422,"invalid_fields");await assertOpen(db,v.start_day,v.end_day);const rules=await currentPolicy(db);requireThat(rules[v.kind+"_enabled"],409,"policy_disabled");requireThat(v.kind!=="sick"||!rules.sick_proof||!!v.attachment_data&&!!v.attachment_type,422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.startsWith("data:"),422,"invalid_fields");requireThat(!v.attachment_data||v.attachment_data.length<=MAX_ATTACHMENT_DATA_CHARS,422,"invalid_fields");const row=await one(db,"INSERT INTO leave_requests(user_id,kind,start_day,end_day,reason,attachment_name,attachment_type,attachment_data,proof_required) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",[a.id,v.kind,v.start_day,v.end_day,v.reason,v.attachment_name??null,v.attachment_type??null,prepared.attachment!==undefined?prepared.attachment:await storeAttachment(v.attachment_data,v.attachment_type,"leaves",a.id),rules.sick_proof]);try{await sendAdminNotification(db,{destination:"leaves",title:"طلب إجازة جديد",body:"يوجد طلب إجازة بانتظار المراجعة."});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_requested",row.id,{kind:v.kind,start_day:v.start_day,end_day:v.end_day});return ok(row);}
   if(section==="leaves"&&action==="review"&&post){requireScope(a,"reviews");const v=z.object({approve:z.boolean(),response:z.string().trim().min(1).max(800)}).parse(body);const leave=await one(db,"SELECT user_id,status,start_day::text,end_day::text FROM leave_requests WHERE id=$1 FOR UPDATE",[idCheck(id)]);requireThat(leave,404,"not_found");requireThat(leave.status==="review",409,"already_reviewed");await assertOpen(db,leave.start_day,leave.end_day);
     if(v.approve){
       await db.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[leave.user_id]);
@@ -227,7 +230,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
   }
   if(route==="complaints"&&post){
     const v=z.object({subject:z.string().trim().min(1).max(120),message:z.string().trim().min(1).max(2000),
-      attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["image/jpeg","image/png","image/webp"]).optional(),attachment_data:z.string().max(4_300_000).optional()}).parse(body);
+      attachment_name:z.string().max(180).optional(),attachment_type:z.enum(["image/jpeg","image/png","image/webp"]).optional(),attachment_data:z.string().max(MAX_ATTACHMENT_DATA_CHARS).optional()}).parse(body);
     requireThat((!v.attachment_data&&!v.attachment_name&&!v.attachment_type)||!!v.attachment_data&&!!v.attachment_name&&!!v.attachment_type,422,"invalid_fields");
     requireThat(!v.attachment_data||v.attachment_data.startsWith(`data:${v.attachment_type};base64,`),422,"invalid_fields");
     const row=await one(db,"INSERT INTO complaints(user_id,subject,message,attachment_name,attachment_type,attachment_data) VALUES($1,$2,$3,$4,$5,$6) RETURNING id",
@@ -315,7 +318,9 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
           await tx.query("UPDATE users SET allow_multiple_devices=false WHERE id=ANY($1::uuid[])",[ids]);
         }
         if(input.action==="delete"){
-          await tx.query("UPDATE users SET deleted_at=now(),active=false WHERE id=ANY($1::uuid[])",[ids]);
+          const contracts=(await tx.query<{contract_file_data:string|null}>("SELECT contract_file_data FROM users WHERE id=ANY($1::uuid[]) AND contract_file_data IS NOT NULL",[ids])).rows;
+          await tx.query("UPDATE users SET deleted_at=now(),active=false,contract_file_name=NULL,contract_file_type=NULL,contract_file_data=NULL WHERE id=ANY($1::uuid[])",[ids]);
+          for(const row of contracts)scheduleAttachmentCleanup(tx,row.contract_file_data);
           await tx.query("UPDATE sessions SET revoked_at=now() WHERE user_id=ANY($1::uuid[]) AND revoked_at IS NULL",[ids]);
           await tx.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL WHERE user_id=ANY($1::uuid[]) AND unbound_at IS NULL",[ids]);
         }
@@ -350,9 +355,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     }
     if(id && !action && del){
       const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id && (target.role==="employee"||a.role==="owner"),403,"forbidden");
-      await db.query("UPDATE users SET deleted_at=now(),active=false WHERE id=$1",[id]);
+      const contract=(await one(db,"SELECT contract_file_data FROM users WHERE id=$1",[id]))?.contract_file_data;
+      await db.query("UPDATE users SET deleted_at=now(),active=false,contract_file_name=NULL,contract_file_type=NULL,contract_file_data=NULL WHERE id=$1",[id]);
       await db.query("UPDATE sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL",[id]);
       await db.query("UPDATE devices SET unbound_at=now(),quick_hash=NULL WHERE user_id=$1 AND unbound_at IS NULL",[id]);
+      scheduleAttachmentCleanup(db,contract);
       await audit(db,a.id,"user_deleted",id);return ok();
     }
     if(id && action==="devices" && patch){
@@ -372,15 +379,23 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     if(id && action==="contract" && post){
       const target=await protectTarget(db,a,idCheck(id));
       requireThat(target.role==="employee",404,"not_found");
-      const v=z.object({file_name:z.string().trim().min(1).max(180),file_type:z.enum(["application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document"]),file_data:z.string().min(1).max(11_200_000)}).strict().parse(body);
+      const v=z.object({file_name:z.string().trim().min(1).max(180),file_type:z.enum(["application/pdf","application/msword","application/vnd.openxmlformats-officedocument.wordprocessingml.document"]),file_data:z.string().min(1).max(MAX_CONTRACT_DATA_CHARS)}).strict().parse(body);
       requireThat(v.file_data.startsWith(`data:${v.file_type};base64,`),422,"invalid_fields");
-      await db.query("UPDATE users SET contract_file_name=$2,contract_file_type=$3,contract_file_data=$4 WHERE id=$1",[id,v.file_name,v.file_type,v.file_data]);
+      // The file itself lives in Cloudinary like every other
+      // attachment; the column keeps only the cloud: reference
+      // (legacy rows still hold a data: URL and keep working).
+      const stored=prepared.contract!==undefined?prepared.contract:await storeAttachment(v.file_data,v.file_type,"employees/contracts",a.id);
+      const previous=(await one(db,"SELECT contract_file_data FROM users WHERE id=$1",[id]))?.contract_file_data;
+      await db.query("UPDATE users SET contract_file_name=$2,contract_file_type=$3,contract_file_data=$4 WHERE id=$1",[id,v.file_name,v.file_type,stored]);
+      if(previous&&previous!==stored)scheduleAttachmentCleanup(db,previous);
       await audit(db,a.id,"employee_contract_uploaded",id,{file_name:v.file_name});return ok({file_name:v.file_name});
     }
     if(id && action==="contract" && get){
       await protectTarget(db,a,idCheck(id));
-      const file=await one(db,"SELECT contract_file_name file_name,contract_file_type file_type,contract_file_data file_data FROM users WHERE id=$1 AND deleted_at IS NULL",[id]);
-      requireThat(file?.file_data,404,"not_found");return ok(file);
+      const file=await one(db,"SELECT contract_file_name file_name,contract_file_type file_type,contract_file_data stored FROM users WHERE id=$1 AND deleted_at IS NULL",[id]);
+      requireThat(file?.stored,404,"not_found");
+      const {bytes,mime:detected}=await attachmentBytes(file.stored,file.file_type);
+      return ok({file_name:file.file_name,file_type:detected,file_data:`data:${detected};base64,${bytes.toString("base64")}`});
     }
     if(id && !action && get){const u=await one(db,"SELECT "+employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions FROM users WHERE id=$1 AND deleted_at IS NULL",[idCheck(id)]);requireThat(u,404,"not_found");return ok(u);}
     if(action==="devices" && get)return ok(await devices(db,a,idCheck(id)));

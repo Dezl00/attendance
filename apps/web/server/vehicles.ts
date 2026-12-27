@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { hasScope, requireScope, type Auth } from "./identity";
-import { likePattern, one, requireThat, type DB } from "./db";
+import { audit, likePattern, one, requireThat, type DB } from "./db";
 import { sendUserNotification } from "./notifications";
-import { serveAttachment, storeAttachment } from "./attachments";
+import { serveAttachment, scheduleAttachmentCleanup, storeAttachment, MAX_ATTACHMENT_DATA_CHARS } from "./attachments";
 import { riyadhDay } from "../lib/schedule";
 
 const label=z.string().trim().min(1).max(160);
 const mileage=z.number().int().min(0).max(100000000);
-const upload=z.object({name:label,mime:z.enum(["image/jpeg","image/png","image/webp","application/pdf"]),data:z.string().max(4500000)});
+const upload=z.object({name:label,mime:z.enum(["image/jpeg","image/png","image/webp","application/pdf"]),data:z.string().max(MAX_ATTACHMENT_DATA_CHARS)});
 const vehicleInput=z.object({make:label,model:label,plate:label,vin:label,insurer:label,insurance_end:z.iso.date(),oil_interval:mileage.positive(),oil_notice:mileage.default(200),insurance_notice:z.number().int().min(0).max(366).default(30),oil_km:mileage.nullable(),km:mileage,assignee:z.uuid().nullable(),contract:upload.optional()});
-const eventInput=z.object({id:z.uuid(),kind:z.enum(["reading","oil","maintenance","fault","accident"]),km:mileage.optional(),category:z.enum(["tires","battery","brakes","oil","other"]).optional(),other:label.optional(),description:z.string().trim().max(2000).optional(),oil_type:label.optional(),cost:z.number().nonnegative().max(10000000).optional(),date:z.iso.date().optional(),files:z.array(upload).max(4).default([])});
+const eventInput=z.object({id:z.uuid(),kind:z.enum(["reading","oil","maintenance","fault","accident"]),km:mileage.optional(),category:z.enum(["tires","battery","brakes","oil","other"]).optional(),other:label.optional(),description:z.string().trim().max(2000).optional(),oil_type:label.optional(),cost:z.number().nonnegative().max(10000000).optional(),date:z.iso.date().optional(),files:z.array(upload).max(4).default([])}).refine(e=>e.files.reduce((sum,f)=>sum+f.data.length,0)<=6_000_000,{message:"files_too_large"});
 async function eligible(db:DB,id:string|null){
   if(id)requireThat(await one(db,"SELECT id FROM users WHERE id=$1 AND active AND deleted_at IS NULL",[id]),422,"invalid_assignee");
 }
@@ -63,13 +63,14 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     if(car.assignee)await alert(db,car,"تم إسناد سيارة إليك","assignment",randomUUID(),car.assignee);
     await statusAlerts(db,car);return ok({id:car.id});
   }
-  const car=await one(db,`SELECT id,make,model,plate,vin,assignee,insurer,insurance_end::text,km,oil_interval,oil_km,oil_notice,insurance_notice,archived_at FROM vehicles WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL)) ${method==="GET"?"":"FOR UPDATE"}`,[z.uuid().parse(id),manager,a.id]);
+  const car=await one(db,`SELECT id,make,model,plate,vin,assignee,insurer,insurance_end::text,km,oil_interval,oil_km,oil_notice,insurance_notice,archived_at,contract FROM vehicles WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL)) ${method==="GET"?"":"FOR UPDATE"}`,[z.uuid().parse(id),manager,a.id]);
   requireThat(car,404,"not_found");
   if(!action && method==="GET")return ok(await one(db,"SELECT id,make,model,plate,CASE WHEN $2 THEN vin END vin,CASE WHEN $2 THEN assignee END assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $2 THEN insurer END insurer,CASE WHEN $2 THEN insurance_end::text END insurance_end,oil_interval,oil_notice,CASE WHEN $2 THEN insurance_notice END insurance_notice,oil_km,km,reading_due::text,state,CASE WHEN $2 THEN contract_name END contract_name,archived_at::text FROM vehicle_status WHERE id=$1 AND ($2 OR (assignee=$3 AND archived_at IS NULL))",[id,manager,a.id]));
   if(action==="edit" && method==="POST"){
     requireScope(a,"vehicles");const v=z.object({make:label,model:label,plate:label,vin:label,contract:upload.optional()}).parse(body);
     const contract=prepared.contract!==undefined?prepared.contract:v.contract?await storeAttachment(v.contract.data,v.contract.mime,"vehicles/contracts",a.id):null;
     await db.query("UPDATE vehicles SET make=$2,model=$3,plate=$4,vin=$5,contract=COALESCE($6,contract),contract_type=COALESCE($7,contract_type),contract_name=COALESCE($8,contract_name) WHERE id=$1",[id,v.make,v.model,v.plate.toUpperCase(),v.vin.toUpperCase(),contract,v.contract?.mime??null,v.contract?.name??null]);
+    if(contract&&car.contract&&car.contract!==contract)scheduleAttachmentCleanup(db,car.contract);
     await db.query("INSERT INTO vehicle_events(id,vehicle,actor,kind,details,status) VALUES($1,$2,$3,'edit',$4,'done')",[randomUUID(),id,a.id,JSON.stringify({from:{make:car.make,model:car.model,plate:car.plate,vin:car.vin},to:{make:v.make,model:v.model,plate:v.plate.toUpperCase(),vin:v.vin.toUpperCase()},contract_replaced:!!v.contract})]);
     return ok({ok:true});
   }
@@ -85,10 +86,13 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
   if(action==="delete" && method==="POST"){
     requireScope(a,"vehicles");const {confirm_plate}=z.object({confirm_plate:label}).parse(body);
     requireThat(confirm_plate.toUpperCase()===String(car.plate).toUpperCase(),422,"plate_confirmation_mismatch");
+    const assets=(await db.query<{asset:string}>("SELECT asset FROM vehicle_files WHERE event IN (SELECT id FROM vehicle_events WHERE vehicle=$1)",[id])).rows.map(r=>r.asset);
     await db.query("DELETE FROM vehicle_alerts WHERE vehicle=$1",[id]);
     await db.query("DELETE FROM vehicle_files WHERE event IN (SELECT id FROM vehicle_events WHERE vehicle=$1)",[id]);
     await db.query("DELETE FROM vehicle_events WHERE vehicle=$1",[id]);
     await db.query("DELETE FROM vehicles WHERE id=$1",[id]);
+    await audit(db,a.id,"vehicle_deleted",id,{plate:car.plate});
+    for(const value of new Set([car.contract,...assets]))scheduleAttachmentCleanup(db,value);
     return ok({ok:true,deleted:true});
   }
   requireThat(!car.archived_at||action==="events"&&method==="GET"||action==="files"||action==="contract",422,"vehicle_archived");
