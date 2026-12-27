@@ -376,7 +376,10 @@ class AccountScreen extends StatelessWidget {
         16,
         0,
         16,
-        24 + MediaQuery.paddingOf(context).bottom + (session.admin ? 132 : 0),
+        // Admin extra clears the floating Beyond Bot column at full
+        // scroll: nav 49 + gap 12 + balloon ~40 + tail 12 + icon 110
+        // + gap 12, less the 24 base padding below.
+        24 + MediaQuery.paddingOf(context).bottom + (session.admin ? 212 : 0),
       ),
       children: [
         Center(
@@ -648,27 +651,28 @@ class AccountScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Container(
-                    constraints: const BoxConstraints(maxWidth: 170),
+                    constraints: const BoxConstraints(maxWidth: 212),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                      horizontal: 14.4,
+                      vertical: 9.6,
                     ),
                     decoration: BoxDecoration(
                       color: const Color(0xff0759ea),
-                      borderRadius: BorderRadius.circular(14),
+                      borderRadius: BorderRadius.circular(16.8),
                     ),
                     child: Text(
                       t(context, 'I am Beyond Bot, ask me!'),
-                      style: const TextStyle(fontSize: 13, color: Colors.white),
+                      style: const TextStyle(fontSize: 15, color: Colors.white),
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsetsDirectional.only(start: 22),
+                    // Tail centered over the 110 icon (center 55).
+                    padding: const EdgeInsetsDirectional.only(start: 49),
                     child: Transform.rotate(
                       angle: 0.7853981633974483,
                       child: Container(
-                        width: 10,
-                        height: 10,
+                        width: 12,
+                        height: 12,
                         decoration: const BoxDecoration(
                           color: Color(0xff0759ea),
                         ),
@@ -902,19 +906,19 @@ class _BeyondBotFloatingIconState extends State<_BeyondBotFloatingIcon> {
     final data = bytes;
     if (data == null) {
       // While decoding (or if the asset ever fails) show the company
-      // mark instead of an empty 64x64 hole.
+      // mark instead of an empty 110x110 hole.
       return Image.asset(
         'assets/brand/mark.png',
-        width: 64,
-        height: 64,
+        width: 110,
+        height: 110,
         fit: BoxFit.contain,
         semanticLabel: widget.semanticLabel,
       );
     }
     return Image.memory(
       data,
-      width: 64,
-      height: 64,
+      width: 110,
+      height: 110,
       fit: BoxFit.contain,
       gaplessPlayback: true,
       semanticLabel: widget.semanticLabel,
