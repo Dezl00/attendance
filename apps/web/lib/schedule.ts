@@ -27,6 +27,14 @@ export function riyadhDay(now = new Date()) {
   return latinDigits(new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit" }).format(now));
 }
 
+// Attendance reminders run 05:30-20:00 Riyadh; outside that window the cron
+// endpoint returns before touching the database so Neon can sleep overnight.
+export function attendanceRemindersOpen(now = new Date()) {
+  const riyadh = new Date(now.getTime() + 3 * 60 * 60 * 1000);
+  const minute = riyadh.getUTCHours() * 60 + riyadh.getUTCMinutes();
+  return minute >= 5 * 60 + 30 && minute < 20 * 60;
+}
+
 export function dateOf(day: string) { return new Date(day + "T00:00:00Z"); }
 export function iso(date: Date) { return date.toISOString().slice(0, 10); }
 export function addDays(date: Date, days: number) { return new Date(date.getTime() + days * 86400000); }

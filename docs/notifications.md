@@ -17,6 +17,8 @@ Add these environment variables to the Vercel `web` project:
 
 Add the same `CRON_SECRET` to GitHub under **Settings → Secrets and variables → Actions** and to both Cron-job.org requests as `Authorization: Bearer <CRON_SECRET>`. If rotating it, update all three services together. Cron-job.org runs the reminder and auto-checkout endpoints every five minutes in the `Asia/Riyadh` timezone. The GitHub workflows are manual-only fallbacks and no longer have a schedule.
 
+Attendance reminders are gated to 05:30-20:00 Asia/Riyadh: between 20:00 and 05:30 the reminder endpoint returns `outside_reminder_hours` before any database query, so the database compute can sleep overnight. This gate does not affect auto-checkout, vehicle alerts, contract alerts, or any other notifications.
+
 Check-in reminders use the project where the employee checked in on the previous calendar day in Riyadh. The employee is eligible from ten minutes after that project's scheduled start, with a one-hour retry window. Employees who already checked in today or have no active project on yesterday's check-in record are skipped. Check-out reminders use today's open attendance record and are sent during the ten minutes before that project's scheduled end.
 
 Delivery claims are per user, device, day and reminder kind. Successful devices are skipped on retry; failed devices remain eligible. Abandoned claims expire after five minutes. A crash after FCM accepts delivery but before the database records success can still cause a duplicate on recovery.

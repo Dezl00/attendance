@@ -2,6 +2,7 @@ import { dailyVehicleAlerts } from "../../../../server/vehicles";
 import { timingSafeEqual } from "node:crypto";
 import { store } from "../../../../server/db";
 import { ensureNotificationSchema, sendAttendanceReminders } from "../../../../server/notifications";
+import { attendanceRemindersOpen } from "../../../../lib/schedule";
 
 export const runtime="nodejs";
 export const maxDuration=300;
@@ -12,6 +13,9 @@ export async function POST(request:Request) {
   try{
     const input=await request.json() as {kind?:unknown};
     if(input.kind!=="in"&&input.kind!=="out"&&input.kind!=="all"&&input.kind!=="vehicles")return Response.json({error:"invalid_kind"},{status:422});
+    // Work reminders are closed 20:00-05:30 Riyadh: exit before any database
+    // query so the compute can sleep. Vehicle alerts are not gated.
+    if(input.kind!=="vehicles"&&!attendanceRemindersOpen())return Response.json({skipped:"outside_reminder_hours",window:"05:30-20:00 Asia/Riyadh"});
     await ensureNotificationSchema();
     const db=await store();
     if(input.kind==="vehicles"||new Date().getUTCHours()===16)await db.transaction(tx=>dailyVehicleAlerts(tx));
