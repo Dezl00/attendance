@@ -109,17 +109,6 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     return '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
   }
 
-  String _dateLabel(BuildContext context) {
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
-    final date = riyadh();
-    const weekdaysAr = ['الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
-    const monthsAr = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
-    const weekdaysEn = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-    const monthsEn = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    return ar
-        ? '${weekdaysAr[date.weekday - 1]}، ${date.day} ${monthsAr[date.month - 1]}'
-        : '${weekdaysEn[date.weekday - 1]}, ${date.day} ${monthsEn[date.month - 1]}';
-  }
 
   Future<bool> _register(String kind, DateTime? start) async {
     if (_busy) return false;

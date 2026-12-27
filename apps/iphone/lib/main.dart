@@ -13,7 +13,6 @@ import 'data/session.dart';
 import 'data/push_notifications.dart';
 import 'i18n.dart';
 import 'ui/common.dart';
-import 'ui/service_icon.dart';
 import 'ui/theme_reveal.dart';
 import 'ui/employee.dart';
 import 'ui/reports.dart';
@@ -610,7 +609,6 @@ class _AppShellState extends State<AppShell> {
     final compactHeader =
         selected != 0 && !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final navSelectedColor = dashboardBlue;
     final glassTabs = [
       for (final title in titles)

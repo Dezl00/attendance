@@ -12,6 +12,55 @@ val signingProperties = Properties()
 val signingFile = rootProject.file("key.properties")
 if (signingFile.exists()) signingProperties.load(FileInputStream(signingFile))
 
+// Release signing must never fall back to the debug key silently: a
+// debug-signed "release" artifact looks installable but can never be
+// uploaded to Play and would strand users on a different signature.
+// The only escape hatch is explicit and opt-in, for throwaway preview
+// APKs:  flutter build apk --release \
+//          --android-project-arg=allowDebugReleaseSigning=true
+val allowDebugReleaseSigning =
+    providers.gradleProperty("allowDebugReleaseSigning")
+        .map { it.equals("true", ignoreCase = true) }
+        .orElse(false)
+        .get()
+
+val requiredSigningKeys = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+if (signingFile.exists()) {
+    val missing = requiredSigningKeys.filter { signingProperties.getProperty(it).isNullOrBlank() }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "android/key.properties is missing required keys: ${missing.joinToString(", ")}. " +
+                "Refusing to configure a release build with incomplete signing."
+        )
+    }
+    val store = file(signingProperties.getProperty("storeFile"))
+    if (!store.exists()) {
+        throw GradleException(
+            "Release keystore not found at ${store.absolutePath} (storeFile in android/key.properties)."
+        )
+    }
+}
+
+// Fail only when a release packaging task is actually requested, so
+// debug/profile builds and `flutter analyze`/`flutter test` (which never
+// run Gradle) keep working on a machine without the release keystore.
+gradle.taskGraph.whenReady {
+    val releasePackaging = allTasks.any { task ->
+        task.name.contains("Release") &&
+            (task.name.startsWith("assemble") || task.name.startsWith("bundle") ||
+                task.name.startsWith("package") || task.name.startsWith("sign"))
+    }
+    if (releasePackaging && !signingFile.exists() && !allowDebugReleaseSigning) {
+        throw GradleException(
+            "Release build requested but android/key.properties is missing. " +
+                "Refusing to sign a release artifact with the debug key. " +
+                "Provide key.properties (CI injects it from secrets), or pass " +
+                "--android-project-arg=allowDebugReleaseSigning=true for a " +
+                "throwaway preview build that will never reach Play."
+        )
+    }
+}
+
 android {
     namespace = "com.beyondtrack.attendance"
     compileSdk = flutter.compileSdkVersion
@@ -39,6 +88,15 @@ android {
 
     buildTypes {
         release {
+            // R8 code shrinking + resource shrinking. Keep rules live in
+            // proguard-rules.pro and are documented there; the first R8
+            // release must be device-smoke-tested before Play rollout.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             if (signingFile.exists()) {
                 signingConfigs.create("shorebirdRelease") {
                     keyAlias = signingProperties["keyAlias"] as String
@@ -48,7 +106,15 @@ android {
                     storeType = "JKS"
                 }
                 signingConfig = signingConfigs.getByName("shorebirdRelease")
-            } else signingConfig = signingConfigs.getByName("debug")
+            } else if (allowDebugReleaseSigning) {
+                // Explicit preview-only opt-in (see top of file). Never
+                // reachable by accident: the task-graph guard above fails
+                // release packaging without key.properties otherwise.
+                signingConfig = signingConfigs.getByName("debug")
+            }
+            // No key.properties and no opt-in: no signingConfig at all, and
+            // the task-graph guard fails the build with a clear message
+            // instead of silently producing a debug-signed release.
         }
     }
 }

@@ -59,6 +59,8 @@ async function connect(): Promise<Store> {
     };
   }
   if (!process.env.LOCAL_DATABASE_DIR) throw new Error("Set DATABASE_URL or an explicit LOCAL_DATABASE_DIR for single-process development.");
+  // PGlite is a devDependency: this branch is local development/tests
+  // only. Production sets DATABASE_URL and never reaches this import.
   const { PGlite } = await import("@electric-sql/pglite");
   const db = new PGlite(process.env.LOCAL_DATABASE_DIR);
   await db.waitReady;

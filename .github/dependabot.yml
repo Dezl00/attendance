@@ -1,0 +1,41 @@
+# Weekly dependency update PRs. Grouped minor/patch so the inbox gets
+# one reviewable PR per ecosystem instead of one per package; majors
+# arrive individually and are never auto-merged. CI (ci.yml) must be
+# green before any of these merge.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: /apps/web
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      web-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: pub
+    directory: /apps/mobile
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      mobile-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]
+
+  - package-ecosystem: pub
+    directory: /apps/iphone
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      iphone-minor-patch:
+        patterns: ['*']
+        update-types: [minor, patch]

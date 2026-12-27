@@ -3,7 +3,7 @@ description: Beyond Attendance for Android and iOS
 publish_to: none
 version: 1.0.2+45
 environment:
-  sdk: ">=3.8.0 <4.0.0"
+  sdk: ">=3.9.2 <4.0.0"
 dependencies:
   flutter:
     sdk: flutter
@@ -25,6 +25,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   sqflite_common_ffi: ^2.3.6
+  flutter_lints: ^6.0.0
 flutter:
   uses-material-design: true
   assets:

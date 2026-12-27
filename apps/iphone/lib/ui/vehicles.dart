@@ -353,6 +353,7 @@ class _VehiclesState extends State<Vehicles> {
     },
     );
   }
+}
 
 class VehicleDetail extends StatefulWidget implements OwnPageHeader {
   const VehicleDetail({
@@ -626,7 +627,6 @@ class _VehicleDetailState extends State<VehicleDetail> {
     _vAr = Localizations.localeOf(c).languageCode == 'ar';
     final admin = widget.session.admin;
     final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
-    final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
     final soft = dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xfff2f4f7);
     final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
     final today = DateTime.now().toIso8601String().split('T').first;
@@ -724,6 +724,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
       body: SafeArea(child: body),
     );
   }
+}
 
 class VehicleForm extends StatefulWidget {
   const VehicleForm({

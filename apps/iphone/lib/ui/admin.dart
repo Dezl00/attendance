@@ -288,10 +288,7 @@ class _DashboardState extends State<_Dashboard> {
 }
 
 const _dashBlue = Color(0xff0860e8),
-    _dashGreen = Color(0xff18a957),
-    _dashInk = Color(0xff101828),
-    _dashMuted = Color(0xff667085),
-    _dashLine = Color(0xffe7eaf0);
+    _dashGreen = Color(0xff18a957);
 
 class _AdminHero extends StatelessWidget {
   const _AdminHero({
@@ -1207,6 +1204,7 @@ class _ManagementCardState extends State<_ManagementCard> {
       ]),
     ]));
   }
+}
 
 class Directory extends StatefulWidget implements OwnPageHeader {
   const Directory({
@@ -1230,7 +1228,6 @@ class _DirectoryState extends State<Directory> {
     final label = widget.administrators ? 'Administrators' : 'Employees';
     final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
     final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
-    final soft = dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xfff2f4f7);
     final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
     void edit([Json? row]) => showPage(
       c,

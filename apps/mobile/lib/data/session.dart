@@ -46,6 +46,19 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
 
   String? get owner => user?['id'] as String?;
   bool get admin => user != null && user!['role'] != 'employee';
+  // Granular admin scopes from the server. The owner holds all of them.
+  // A cached profile from before scopes existed has no key yet and is
+  // treated as full until the next refresh replaces it.
+  // (Same implementation as apps/iphone; it was missing here, which
+  // broke the Android compile when vehicles.dart started calling it.)
+  bool hasScope(String scope) {
+    if (user == null) return false;
+    if (user!['role'] == 'owner') return true;
+    if (user!['role'] != 'admin') return false;
+    final granted = user!['admin_permissions'];
+    if (granted is! List) return true;
+    return granted.contains(scope);
+  }
   bool get mustChange => user?['change_required'] == true;
   String get _key => 'beyond:${api.origin}';
   final _quickVault = const FlutterSecureStorage(

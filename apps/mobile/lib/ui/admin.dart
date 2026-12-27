@@ -284,8 +284,6 @@ class _DashboardState extends State<_Dashboard> {
 
 const _dashBlue = Color(0xff0860e8),
     _dashGreen = Color(0xff18a957),
-    _dashInk = Color(0xff101828),
-    _dashMuted = Color(0xff667085),
     _dashLine = Color(0xffe7eaf0);
 
 class _AdminHero extends StatelessWidget {

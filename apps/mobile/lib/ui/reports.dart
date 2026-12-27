@@ -473,7 +473,6 @@ class _ReportsState extends State<Reports> {
 
   @override
   Widget build(BuildContext context) {
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Scaffold(
       appBar: pageHeader(
         context,

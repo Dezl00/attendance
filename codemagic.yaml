@@ -1,30 +1,43 @@
+# Codemagic workflows. Tool versions are pinned on purpose: "stable" /
+# "latest" / "default" silently change the compiler under a release.
+# Upgrade Flutter/Xcode/CocoaPods deliberately, in one commit, together
+# with the GitHub workflows (which pin the same Flutter version), then
+# run analyze + tests before any store build.
+#
+#   Flutter    3.47.9   (same as .github/workflows/*)
+#   Xcode      26.2     (the version TestFlight builds already used)
+#   CocoaPods  1.16.2
 workflows:
+  # Manual unsigned iOS build of the REAL iPhone codebase (apps/iphone).
+  # This used to build apps/mobile (the Android codebase) by mistake, so
+  # the iPhone app (Beyond Bot included) was never compile-checked here.
+  # No automatic trigger: starting this workflow is a deliberate action.
   ios-unsigned:
-    name: iOS Unsigned
+    name: iOS Unsigned (apps/iphone)
     instance_type: mac_mini_m2
     max_build_duration: 60
+    working_directory: apps/iphone
     environment:
-      flutter: stable
-      xcode: latest
-      cocoapods: default
+      flutter: 3.47.9
+      xcode: 26.2
+      cocoapods: 1.16.2
     scripts:
-      - name: Get packages
-        script: |
-          cd apps/mobile
-          flutter pub get
+      - name: Install packages (locked)
+        script: flutter pub get --enforce-lockfile
+      - name: Analyze
+        script: flutter analyze --no-pub --no-fatal-infos
+      - name: Test
+        script: flutter test --no-pub
       - name: Build iOS no codesign
-        script: |
-          cd apps/mobile
-          flutter build ios --release --no-codesign
+        script: flutter build ios --release --no-codesign --no-pub
       - name: Make IPA
         script: |
-          cd apps/mobile
           mkdir -p build/ipa/Payload
           cp -R build/ios/iphoneos/Runner.app build/ipa/Payload/
           cd build/ipa
           zip -r app-unsigned.ipa Payload
     artifacts:
-      - apps/mobile/build/ipa/app-unsigned.ipa
+      - apps/iphone/build/ipa/app-unsigned.ipa
   iphone-testflight:
     name: Beyond Attendance iPhone TestFlight
     triggering:
@@ -38,16 +51,17 @@ workflows:
     integrations:
       app_store_connect: Codemagic
     environment:
-      flutter: stable
+      flutter: 3.47.9
       xcode: 26.2
+      cocoapods: 1.16.2
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.beyondtrack.attendance
     scripts:
       - name: Apply distribution profile
         script: xcode-project use-profiles
-      - name: Install packages
-        script: flutter pub get
+      - name: Install packages (locked)
+        script: flutter pub get --enforce-lockfile
       - name: Verify build number is unified
         script: |
           set -eu
@@ -57,10 +71,16 @@ workflows:
             echo "pubspec build ($pubspec_build) != app_version.dart appBuild ($code_build). Bump both together."
             exit 1
           }
+      # Gate the store build on the same checks CI runs: a red analyze or
+      # test must stop the IPA, not be discovered on a tester's phone.
+      - name: Analyze
+        script: flutter analyze --no-pub --no-fatal-infos
+      - name: Test
+        script: flutter test --no-pub
       - name: Build signed IPA
         # No --build-number override: the IPA carries the pubspec build,
         # which is the same number the app reports and the gate compares.
-        script: flutter build ipa --release --export-options-plist="$HOME/export_options.plist"
+        script: flutter build ipa --release --no-pub --export-options-plist="$HOME/export_options.plist"
       - name: Verify push registration in the signed iPhone app
         script: |
           set -eu

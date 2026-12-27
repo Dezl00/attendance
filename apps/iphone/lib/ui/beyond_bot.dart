@@ -107,7 +107,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   DateTime? _recordStartedAt;
   DateTime? _lastLoudAt;
   DateTime? _lastStrongAt;
-  DateTime? _speechStartedAt;
   bool _heardSpeech = false;
   int _loudFrames = 0;
   double _smoothedLevel = 0;
@@ -204,7 +203,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
   // Session cache of spoken replies keyed by text, so listening to the same
   // reply again never spends another TTS call (quota is the scarce part).
   final Map<String, String> _voiceCache = {};
-  bool _quotaNotified = false;
   // Today's usage + last quota failure from the server (audit-based), so
   // the header never claims "ready" blindly while the quota is exhausted.
   Map<String, dynamic>? _usage;
@@ -422,7 +420,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
           if (raw >= _speechThreshold) {
             _loudFrames++;
             if (_loudFrames >= 3) {
-              if (!_heardSpeech) _speechStartedAt = DateTime.now();
               _heardSpeech = true;
               _lastLoudAt = DateTime.now();
               if (raw >= _speechThreshold + 0.08) {
@@ -2072,7 +2069,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _heardSpeech = false;
         _loudFrames = 0;
         _smoothedLevel = 0;
-        _speechStartedAt = null;
         _noiseFloor = 0.10;
         _speechThreshold = 0.22;
         _lastStrongAt = null;
@@ -2187,7 +2183,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       setState(() => _voiceReplyText =
           short.length > 240 ? '${short.substring(0, 240)}…' : short);
       if (_lastReplyAudio != null && _voiceMode) {
-        _quotaNotified = false;
         if (data['spoken_truncated'] == true && mounted) {
           notify(context, t(context, 'Long reply: I spoke the first part; the rest is written above'));
         }
@@ -2196,7 +2191,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       } else if (_voiceMode && data['voice_error'] != null) {
         // Voice failed after every key: say so clearly in the voice
         // screen (reply text above stays visible), then resume listening.
-        _quotaNotified = true;
         _notifyVoiceError(data['voice_error']);
       }
       if (mounted && _voiceMode) {
@@ -2251,7 +2245,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
         _heardSpeech = false;
         _loudFrames = 0;
         _smoothedLevel = 0;
-        _speechStartedAt = null;
         _noiseFloor = 0.10;
         _speechThreshold = 0.22;
         _lastStrongAt = null;
@@ -2468,20 +2461,6 @@ class _BeyondBotPageState extends State<BeyondBotPage>
     unawaited(_channel.invokeMethod('stopAudio').catchError((_) => null));
   }
 
-  Widget _logo(double size) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      width: size,
-      height: size,
-      padding: EdgeInsets.all(size * 0.14),
-      decoration: BoxDecoration(
-        border: Border.all(
-            color: dark ? const Color(0xff48484a) : const Color(0xffd9d9de)),
-        borderRadius: BorderRadius.circular(size * 0.32),
-      ),
-      child: Image.asset('assets/brand/mark.png', fit: BoxFit.contain),
-    );
-  }
 
   Widget _header({required bool chat}) {
     Widget roundBtn(String symbol, String tip, VoidCallback? onTap) =>

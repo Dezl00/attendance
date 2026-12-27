@@ -87,7 +87,7 @@ class _ReportsState extends State<Reports> {
   List<Map<String, String>> _queries({String? format, int? target}) => [
         for (final type in _effectiveTypes)
           for (final employeeType
-              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes)
+              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes.cast<String?>())
             _queryFor(type, employeeType, format: format, target: target),
       ];
   Future<void> changePeriod(String value) async {
@@ -327,7 +327,7 @@ class _ReportsState extends State<Reports> {
       for (final type in _effectiveTypes) {
         final datas = await Future.wait([
           for (final employeeType
-              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes)
+              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes.cast<String?>())
             widget.session.api.json('reports',
                 query: _queryFor(type, employeeType, target: target)),
         ]);

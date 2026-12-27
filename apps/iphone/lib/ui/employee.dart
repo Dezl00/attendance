@@ -10,7 +10,6 @@ import '../i18n.dart';
 import 'attendance_home.dart';
 import 'home_icons.dart';
 import 'common.dart';
-import 'shift.dart';
 import 'project_proximity.dart';
 import 'leave_notifications.dart';
 
