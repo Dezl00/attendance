@@ -348,12 +348,7 @@ function sanitize(value: unknown, depth = 0, key = "", inList = false): unknown 
     }
     return out;
   }
-  if (typeof value === "string") {
-    // Plates reach the model spelled character by character («ت ت ت
-    // 8 8 8 8») so voice never reads «تتت» as one word.
-    if (key === "plate") return spellPlate(value);
-    return cutText(localizeTime(value, key), IDENTITY_KEYS.has(key) ? 1200 : 700);
-  }
+  if (typeof value === "string") return cutText(localizeTime(value, key), IDENTITY_KEYS.has(key) ? 1200 : 700);
   return value;
 }
 
@@ -590,8 +585,11 @@ function disambiguateLabels(rows: Record<string, unknown>[], labels: string[]): 
   return labels.map((label, index) => {
     if ((counts.get(label) ?? 0) < 2) return label;
     const row = rows[index] ?? {};
-    const hint = [row.employee_no, row.department, row.job_title, row.plate, row.code]
-      .find(value => value != null && String(value).trim() !== "");
+    const hintEntry = (["employee_no", "department", "job_title", "plate", "code"] as const)
+      .map(key => [key, row[key]] as const)
+      .find(([, value]) => value != null && String(value).trim() !== "");
+    const hint = hintEntry
+      ? (hintEntry[0] === "plate" ? spellPlate(hintEntry[1]) : hintEntry[1]) : null;
     return hint ? `${label} (${hint})` : label;
   });
 }
@@ -605,7 +603,10 @@ function rowLabel(op: Operation, row: Record<string, unknown>, wantsDetails: boo
     .filter(value => value != null && value !== "")
     .map(value => cutText(String(value), 160));
   let parts: string[];
-  if (op.path === "vehicles") parts = pick(["plate", "make", "model"]);
+  if (op.path === "vehicles") {
+    parts = pick(["make", "model"]);
+    if (row.plate) parts.push(spellPlate(row.plate));
+  }
   else if (op.path === "projects") parts = pick(["name", "title", "code"]);
   else parts = pick(["name", "title", "subject", "code"]).slice(0, 1);
   if (!parts.length) {
@@ -3356,10 +3357,14 @@ async function fetchVehiclesAnswer(
   const stateAr: Record<string, string> = { ok: "سليمة", near: "قاربت", late: "متأخرة", unknown: "غير معروف", maintenance: "صيانة" };
   const listed = chosen.slice(0, 100).map((row, index) => {
     const name = [row.make, row.model].filter(Boolean).join(" ") || String(row.plate ?? "");
+    // Only what the filter asked about: an insurance list carries the
+    // insurance end, an assignment list the assignee, a plain list the
+    // spelled plate alone — never the whole card per row.
     const bits = [row.plate ? spellPlate(row.plate) : "",
-      row.assignee_name ? (ar ? `مع ${row.assignee_name}` : `with ${row.assignee_name}`) : (ar ? "غير مسندة" : "unassigned"),
-      row.insurance_end ? (ar ? `التأمين لحد ${String(row.insurance_end).slice(0, 10)}` : `insurance to ${String(row.insurance_end).slice(0, 10)}`) : "",
-      row.state ? (ar ? stateAr[String(row.state)] ?? String(row.state) : String(row.state)) : ""].filter(Boolean);
+      (assigned || unassigned)
+        ? (row.assignee_name ? (ar ? `مع ${row.assignee_name}` : `with ${row.assignee_name}`) : (ar ? "غير مسندة" : "unassigned")) : "",
+      insurance && row.insurance_end ? (ar ? `التأمين لحد ${displayValue(String(row.insurance_end).slice(0, 10), "ar")}` : `insurance to ${displayValue(String(row.insurance_end).slice(0, 10), "en")}`) : "",
+      (oil || state) && row.state ? (ar ? stateAr[String(row.state)] ?? String(row.state) : String(row.state)) : ""].filter(Boolean);
     return `${index + 1}. ${name} — ${bits.join("، ")}`;
   }).join("\n");
   if (chosen.length === 1) {
@@ -4064,6 +4069,9 @@ async function fetchEmployeeQuick(
   }
   const lines: string[] = [];
   for (const item of asked) {
+    if (ALL_SENSITIVE_KEYS.has(item.key)
+        && !allowedSensitiveKeys(message).has(item.key)) continue;
+    if (ALL_SENSITIVE_KEYS.has(item.key)) noteSensitiveRead([item.key]);
     let value: unknown = row[item.key];
     if (item.key === "hired_on" && (value == null || value === "")) {
       const planning = await executeJson(execute,
@@ -4114,9 +4122,10 @@ async function fetchProjectAttendanceDistribution(
     .filter(row => row.project)
     .sort((x, y) => y.present - x.present || y.people - x.people);
   if (!rows.length) return null;
+  const ranged = period.from !== period.to;
   const lines = rows.map((row, index) => ar
-    ? `${index + 1}. ${row.project}: حاضر ${row.present} من ${row.required}، غائب ${row.absences}، متأخر ${row.late}، إجازة ${row.leave}`
-    : `${index + 1}. ${row.project}: present ${row.present} of ${row.required}, absent ${row.absences}, late ${row.late}, leave ${row.leave}`);
+    ? `${index + 1}. ${row.project}: ${ranged ? `أيام حضور ${row.present} من ${row.required}` : `حاضر ${row.present} من ${row.required}`}، غائب ${row.absences}، متأخر ${row.late}، إجازة ${row.leave}`
+    : `${index + 1}. ${row.project}: ${ranged ? `attendance-days ${row.present} of ${row.required}` : `present ${row.present} of ${row.required}`}, absent ${row.absences}, late ${row.late}, leave ${row.leave}`);
   return { reply: ar
     ? `توزيع الحضور على المشاريع ${period.labelAr}:\n${lines.join("\n")}`
     : `Attendance by project ${period.labelEn}:\n${lines.join("\n")}` };
@@ -4185,7 +4194,14 @@ async function deterministicAnswer(
   db: any, execute: BotExecute, message: string,
   history: Array<{ role: string; text: string }>, locale: string,
 ): Promise<{ reply: string } | null> {
-  if (!deterministicAllowed(message)) return null;
+  if (!deterministicAllowed(message)) {
+    // Two read questions in one breath («نوعها ايه؟ ولوحتها ايه؟») still
+    // answer deterministically, field by field; anything with write
+    // intent stays with the model.
+    if (hasWriteIntent(message)) return null;
+    return await fetchVehicleFieldQuestion(execute, message, history, locale).catch(() => null)
+      ?? await fetchEmployeeQuick(execute, message, locale).catch(() => null);
+  }
   return await fetchProjectJobTitleDistribution(db, message, locale).catch(() => null)
     ?? await fetchProjectAttendanceDistribution(execute, message, locale).catch(() => null)
     ?? await fetchGroupFollowUp(execute, message, history, locale).catch(() => null)
