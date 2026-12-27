@@ -301,6 +301,42 @@ Future<Set<T>?> showFilterSheet<T>(BuildContext context,{required String title,r
     });
   });
 
+/// Filter tab button: outlined with the title inside by default; filled
+/// blue with a white count badge when a filter is active.
+class FilterTabButton extends StatelessWidget {
+  const FilterTabButton({super.key,required this.label,required this.active,required this.onTap,this.count,this.icon,this.height=44,this.fontSize=12,this.fontWeight=FontWeight.w600,this.semanticLabel});
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+  final int? count;
+  final IconData? icon;
+  final double height,fontSize;
+  final FontWeight fontWeight;
+  final String? semanticLabel;
+  @override Widget build(BuildContext context){
+    final theme=Theme.of(context),dark=theme.brightness==Brightness.dark;
+    final fg=active?Colors.white:(dark?theme.colorScheme.onSurface:const Color(0xff344054));
+    return Semantics(button:true,label:semanticLabel??label,child:Material(
+      color:active?const Color(0xff0759ea):Colors.transparent,
+      shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14),
+        side:BorderSide(color:active?const Color(0xff0759ea):(dark?theme.colorScheme.outlineVariant:const Color(0xffd0d5dd)),width:1.5)),
+      child:InkWell(borderRadius:BorderRadius.circular(14),onTap:onTap,child:LayoutBuilder(builder:(context,constraints)=>SizedBox(height:height,child:Padding(
+        padding:EdgeInsets.symmetric(horizontal:height>44?10:12),
+        child:Row(mainAxisSize:MainAxisSize.min,children:[
+          if(icon!=null)...[Icon(icon,size:18,color:fg),const SizedBox(width:6)],
+          if(constraints.hasBoundedWidth) Flexible(child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:fontSize,fontWeight:fontWeight,color:fg))) else ConstrainedBox(constraints:const BoxConstraints(maxWidth:220),child:Text(label,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:fontSize,fontWeight:fontWeight,color:fg))),
+          if(active&&count!=null&&count!>0)...[
+            const SizedBox(width:6),
+            Container(padding:const EdgeInsets.symmetric(horizontal:7,vertical:1),
+              decoration:BoxDecoration(color:Colors.white,borderRadius:BorderRadius.circular(999)),
+              child:Text(latinDigits('$count'),maxLines:1,style:const TextStyle(fontSize:12,fontWeight:FontWeight.w700,color:Color(0xff0759ea),height:1.5))),
+          ],
+          const SizedBox(width:6),
+          Icon(Icons.expand_more,size:14,color:fg),
+        ])))))));
+  }
+}
+
 class FlatActionButton extends StatelessWidget {
   const FlatActionButton({super.key,required this.icon,required this.label,required this.onPressed});
   final IconData icon;

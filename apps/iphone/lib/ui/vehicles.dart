@@ -198,23 +198,19 @@ class _VehiclesState extends State<Vehicles> {
       Future<void> addVehicle() async {
         if (await showPage<bool>(c, _t('إضافة سيارة', 'Add vehicle'), VehicleForm(session: widget.session, kind: 'new')) == true && mounted) reload();
       }
-      Widget filter(String title, String value, IconData icon, Map<String,String> choices, ValueChanged<String> changed) => Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: muted)),
-        const SizedBox(height: 4),
-        Material(color: soft, borderRadius: BorderRadius.circular(14), child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () async {
-            final picked = await showFilterSheet<String>(c, title: title, options: [for (final e in choices.entries) (e.key, e.value)], selected: {value});
-            if (picked != null && mounted) apply(() => changed(picked.isEmpty ? 'all' : picked.first));
-          },
-          child: SizedBox(height: 46, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 10), child: Row(children: [
-            Icon(icon, size: 18, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054)),
-            const SizedBox(width: 6),
-            Expanded(child: Text(choices[value] ?? _t('الكل','All'), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054)))),
-            Icon(Icons.expand_more, size: 14, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054)),
-          ]))),
-        )),
-      ]));
+      Widget filter(String title, String value, IconData icon, Map<String,String> choices, ValueChanged<String> changed) => Expanded(child: FilterTabButton(
+        label: title,
+        active: value != 'all',
+        icon: icon,
+        height: 46,
+        fontSize: 13,
+        fontWeight: FontWeight.w400,
+        semanticLabel: '$title: ${choices[value] ?? _t('الكل','All')}',
+        onTap: () async {
+          final picked = await showFilterSheet<String>(c, title: title, options: [for (final e in choices.entries) (e.key, e.value)], selected: {value});
+          if (picked != null && mounted) apply(() => changed(picked.isEmpty ? 'all' : picked.first));
+        },
+      ));
       Widget stat(String k) {
         final selected = k == 'archived' ? archived : (!archived && state == k);
         final late = k == 'late';

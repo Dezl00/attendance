@@ -33,21 +33,20 @@ class Reports extends StatefulWidget implements OwnPageHeader {
 
 class _ReportsState extends State<Reports> {
   String period = 'monthly';
-  String type = 'attendance';
+  final Set<String> contentTypes = {};
+  final Set<String> employeeTypes = {};
+  final Set<String> projectIds = {};
+  final Map<String, String> selectedEmployees = {};
   String status = '';
   String lateOnly = '';
-  String employeeType = '';
-  String region = '';
-  String project = '';
-  Json? employee;
   late DateTime from;
   late DateTime to;
-  Json? report;
+  List<Json> reports = [];
+  List<String> reportTitles = [];
   Object? error;
   bool loading = false;
   int page = 1;
   int requestId = 0;
-  String? reportKey;
   @override
   void initState() {
     super.initState();
@@ -57,20 +56,40 @@ class _ReportsState extends State<Reports> {
     preview();
   }
 
-  Map<String, String> get filters => {
-    if (widget.session.admin && employee != null) 'employee': employee!['id'],
-    if (widget.session.admin && employeeType.isNotEmpty) 'employee_type': employeeType,
-    if (widget.session.admin && region.trim().isNotEmpty) 'region': region.trim(),
-    if (widget.session.admin && project.isNotEmpty) 'project': project,
-    if (status.isNotEmpty) 'status': status,
-    if (status == 'present' && lateOnly.isNotEmpty) 'late_only': lateOnly,
-    'type': type,
-    'from': dayKey(from),
-    'to': dayKey(to),
-    'locale': widget.session.locale,
-    'layout': 'mobile',
-  };
-  String _key(Map<String, String> query) => Uri(queryParameters: query).query;
+  List<String> get _effectiveTypes => contentTypes.isEmpty
+      ? const ['attendance']
+      : [for (final kind in _reportKinds) if (contentTypes.contains(kind)) kind];
+  bool get _allStatusless =>
+      _effectiveTypes.every(_statuslessKinds.contains);
+  Map<String, String> _queryFor(String type, String? employeeType,
+          {String? format, int? target}) =>
+      {
+        if (widget.session.admin && selectedEmployees.isNotEmpty)
+          'employee': selectedEmployees.keys.join(','),
+        if (widget.session.admin && employeeType != null)
+          'employee_type': employeeType,
+        if (widget.session.admin && projectIds.isNotEmpty)
+          'project': projectIds.join(','),
+        if (status.isNotEmpty && !_statuslessKinds.contains(type))
+          'status': status,
+        if (status == 'present' &&
+            lateOnly.isNotEmpty &&
+            !_statuslessKinds.contains(type))
+          'late_only': lateOnly,
+        'type': type,
+        'from': dayKey(from),
+        'to': dayKey(to),
+        'locale': widget.session.locale,
+        'layout': 'mobile',
+        if (format != null) 'format': format,
+        if (target != null) 'page': '$target',
+      };
+  List<Map<String, String>> _queries({String? format, int? target}) => [
+        for (final type in _effectiveTypes)
+          for (final employeeType
+              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes)
+            _queryFor(type, employeeType, format: format, target: target),
+      ];
   Future<void> changePeriod(String value) async {
     var end = DateUtils.dateOnly(riyadh());
     if (value == 'custom' && period != 'custom') {
@@ -185,121 +204,194 @@ class _ReportsState extends State<Reports> {
     if (applied != null && mounted) await changePeriod(applied);
   }
 
-  Future<void> openAdvancedFilters() async {
-    final selected = await showModalBottomSheet<_ReportFilterSelection>(
-      context: context, isScrollControlled: true, useSafeArea: true,
-      showDragHandle: true, constraints: const BoxConstraints(maxWidth: 560),
-      builder: (context) => FractionallySizedBox(
-        heightFactor: .88,
-        child: _ReportFiltersSheet(session: widget.session,
-          initial: _ReportFilterSelection(type: type, employee: employee,
-            employeeType: employeeType, project: project, region: region)),
-      ),
-    );
-    if (selected == null || !mounted) return;
+  Future<void> _pickContent() async {
+    final picked = await showFilterSheet<String>(context,
+        title: 'Content',
+        options: [for (final kind in _reportKinds) (kind, t(context, kind))],
+        selected: contentTypes,
+        multiple: true);
+    if (picked == null || !mounted) return;
     setState(() {
-      type = selected.type;
-      if (_statuslessKinds.contains(type)) {
+      contentTypes
+        ..clear()
+        ..addAll(picked.length >= _reportKinds.length ? const <String>{} : picked);
+      if (_allStatusless) {
         status = '';
         lateOnly = '';
       }
-      if (type == 'corrections') {
-        project = '';
-        region = '';
-      }
-      employee = selected.employee;
-      employeeType = selected.employeeType;
-      project = selected.project;
-      region = selected.region;
     });
     await preview();
   }
 
+  Future<void> _pickCategory() async {
+    const categories = ['worker', 'supervisor', 'engineer', 'administrative'];
+    final picked = await showFilterSheet<String>(context,
+        title: 'Category',
+        options: [for (final v in categories) (v, t(context, v))],
+        selected: employeeTypes,
+        multiple: true);
+    if (picked == null || !mounted) return;
+    setState(() {
+      employeeTypes
+        ..clear()
+        ..addAll(picked.length >= categories.length ? const <String>{} : picked);
+    });
+    await preview();
+  }
+
+  Future<void> _pickProjects() async {
+    final projects = [
+      for (final row in widget.session.projects)
+        if (row['id'] != null) row
+    ];
+    final picked = await showFilterSheet<String>(context,
+        title: 'Project',
+        options: [
+          for (final row in projects)
+            ('${row['id']}', row['name']?.toString() ?? '')
+        ],
+        selected: projectIds,
+        multiple: true);
+    if (picked == null || !mounted) return;
+    setState(() {
+      projectIds
+        ..clear()
+        ..addAll(picked.length >= projects.length && projects.isNotEmpty
+            ? const <String>{}
+            : picked);
+    });
+    await preview();
+  }
+
+  Future<void> _pickEmployees() async {
+    final picked = await showModalBottomSheet<Map<String, String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+      builder: (context) => _EmployeeMultiSheet(
+          api: widget.session.api, initial: selectedEmployees),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      selectedEmployees
+        ..clear()
+        ..addAll(picked);
+    });
+    await preview();
+  }
+
+  Widget _filterTabs(BuildContext context) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          FilterTabButton(
+            label: t(context, 'Content'),
+            active: contentTypes.isNotEmpty,
+            count: contentTypes.length,
+            onTap: _pickContent,
+          ),
+          const SizedBox(width: 8),
+          FilterTabButton(
+            label: t(context, 'Category'),
+            active: employeeTypes.isNotEmpty,
+            count: employeeTypes.length,
+            onTap: _pickCategory,
+          ),
+          const SizedBox(width: 8),
+          FilterTabButton(
+            label: t(context, 'Project'),
+            active: projectIds.isNotEmpty,
+            count: projectIds.length,
+            onTap: _pickProjects,
+          ),
+          const SizedBox(width: 8),
+          FilterTabButton(
+            label: t(context, 'Report employees'),
+            active: selectedEmployees.isNotEmpty,
+            count: selectedEmployees.length,
+            onTap: _pickEmployees,
+          ),
+        ]),
+      );
+
   Future<void> preview({int target = 1}) async {
     final id = ++requestId;
-    final query = {...filters, 'page': '$target'};
-    final key = _key(query);
-    var cached = widget.session.api.cached('reports', query: query);
     setState(() {
       loading = true;
       error = null;
-      if (cached is Json) {
-        report = cached;
-        reportKey = key;
-        page = target;
-      } else if (reportKey != key) {
-        report = null;
-        reportKey = key;
-      }
     });
     try {
-      if (cached == null) {
-        await widget.session.api.restoreCache('reports', query: query);
-        cached = widget.session.api.cached('reports', query: query);
-        if (mounted && id == requestId && cached is Json)
-          setState(() {
-            report = cached;
-            reportKey = key;
-            page = target;
-          });
+      final sections = <Json>[];
+      final titles = <String>[];
+      for (final type in _effectiveTypes) {
+        final datas = await Future.wait([
+          for (final employeeType
+              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes)
+            widget.session.api.json('reports',
+                query: _queryFor(type, employeeType, target: target)),
+        ]);
+        final rows = <dynamic>[];
+        var total = 0;
+        for (final data in datas) {
+          final json = data as Json;
+          rows.addAll(json['rows'] as List);
+          total += (json['total'] as num).toInt();
+        }
+        final first = datas.first as Json;
+        sections.add({...first, 'rows': rows, 'total': total});
+        titles.add(type);
       }
-      final data =
-          await (cached is Json &&
-                      !widget.session.api.isFresh('reports', query: query)
-                  ? widget.session.api.refresh('reports', query: query)
-                  : widget.session.api.json('reports', query: query))
-              as Json;
       if (mounted && id == requestId)
         setState(() {
-          report = data;
-          reportKey = key;
+          reports = sections;
+          reportTitles = titles;
           page = target;
           error = null;
         });
     } catch (e) {
-      if (mounted && id == requestId && cached == null)
+      if (mounted && id == requestId && reports.isEmpty)
         setState(() => error = e);
     } finally {
       if (mounted && id == requestId) setState(() => loading = false);
     }
   }
 
-  Future<void> previewPdf() async {
+  Future<void> printReport() async {
     try {
-      final bytes = await widget.session.api.request('reports', query: {...filters, 'format': 'pdf'});
+      final queries = _queries(format: 'pdf');
+      if (queries.length == 1) {
+        final bytes =
+            await widget.session.api.request('reports', query: queries.single);
+        if (!mounted) return;
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => _PdfPreview(
+              bytes: Uint8List.fromList(bytes),
+              name: 'Beyond-Attendance-${dayKey(from)}.pdf'),
+        ));
+        return;
+      }
+      final files = <XFile>[];
+      final names = <String>[];
+      for (var i = 0; i < queries.length; i++) {
+        final bytes =
+            await widget.session.api.request('reports', query: queries[i]);
+        files.add(XFile.fromData(bytes, mimeType: 'application/pdf'));
+        names.add(
+            'Beyond-Attendance-${queries[i]['type']}-${dayKey(from)}-${i + 1}.pdf');
+      }
       if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute(
-        builder: (_) => _PdfPreview(bytes: Uint8List.fromList(bytes), name: 'Beyond-Attendance-${dayKey(from)}.pdf'),
+      final box = context.findRenderObject() as RenderBox?;
+      await SharePlus.instance.share(ShareParams(
+        files: files,
+        fileNameOverrides: names,
+        title: 'Beyond Attendance',
+        sharePositionOrigin:
+            box == null ? null : box.localToGlobal(Offset.zero) & box.size,
       ));
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     }
-  }
-
-  Future<void> download(String format) async {
-    final bytes = await widget.session.api.request(
-      'reports',
-      query: {...filters, 'format': format},
-    );
-    if (!mounted) return;
-    final box = context.findRenderObject() as RenderBox?;
-    await SharePlus.instance.share(
-      ShareParams(
-        files: [
-          XFile.fromData(
-            bytes,
-            mimeType: format == 'pdf'
-                ? 'application/pdf'
-                : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          ),
-        ],
-        fileNameOverrides: ['Beyond-Attendance-${dayKey(from)}.$format'],
-        title: 'Beyond Attendance',
-        sharePositionOrigin: box == null
-            ? null
-            : box.localToGlobal(Offset.zero) & box.size,
-      ),
-    );
   }
 
   Widget _dateButton(
@@ -342,40 +434,28 @@ class _ReportsState extends State<Reports> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!_statuslessKinds.contains(type))
-          Row(
+        if (widget.session.admin) ...[
+          _filterTabs(context),
+          const SizedBox(height: 14),
+        ],
+        if (!_allStatusless)
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final option in const [
-                      ('', 'All'),
-                      ('present', 'Present'),
-                      ('absent', 'Absent'),
-                    ])
-                      ChoiceChip(
-                        label: Text(t(context, option.$2)),
-                        selected: status == option.$1,
-                        selectedColor: const Color(0xff0759ea),
-                        checkmarkColor: Colors.white,
-                        labelStyle: TextStyle(color: status == option.$1 ? Colors.white : null),
-                        onSelected: (_) => changeStatus(option.$1),
-                      ),
-                  ],
+              for (final option in const [
+                ('', 'All'),
+                ('present', 'Present'),
+                ('absent', 'Absent'),
+              ])
+                ChoiceChip(
+                  label: Text(t(context, option.$2)),
+                  selected: status == option.$1,
+                  selectedColor: const Color(0xff0759ea),
+                  checkmarkColor: Colors.white,
+                  labelStyle: TextStyle(color: status == option.$1 ? Colors.white : null),
+                  onSelected: (_) => changeStatus(option.$1),
                 ),
-              ),
-              FilledButton.tonalIcon(
-                onPressed: loading ? null : () => previewPdf(),
-                icon: const Icon(Icons.print_outlined, size: 18),
-                label: Text(Localizations.localeOf(context).languageCode == 'ar' ? 'طباعة' : 'Print'),
-                style: FilledButton.styleFrom(elevation: 0,
-                    backgroundColor: Theme.of(context).brightness == Brightness.dark ? Theme.of(context).colorScheme.surfaceContainerHighest : const Color(0xfff0f2f5),
-                    foregroundColor: Theme.of(context).brightness == Brightness.dark ? Theme.of(context).colorScheme.onSurface : const Color(0xff344054),
-                    minimumSize: const Size(0, 40),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999))),
-              ),
             ],
           ),
         if (status == 'present') ...[
@@ -446,46 +526,39 @@ class _ReportsState extends State<Reports> {
 
   @override
   Widget build(BuildContext context) {
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final hasRows =
+        reports.any((report) => (report['rows'] as List).isNotEmpty);
+    final hasMore = reports.any(
+        (report) => page * 80 < (report['total'] as num).toInt());
     return Scaffold(
       appBar: pageHeader(
         context,
         'Reports',
         actions: [
-          if (widget.session.admin)
-            IconButton(
-              tooltip: t(context, 'Filters'),
-              onPressed: openAdvancedFilters,
-              icon: const Icon(Icons.tune_rounded),
-            ),
-          if (widget.session.admin)
-            IconButton(
-              tooltip: t(context, 'Export'),
-              onPressed: loading
-                  ? null
-                  : () async {
-                      try {
-                        await download('pdf');
-                      } catch (e) {
-                        if (context.mounted) notify(context, issue(context, e));
-                      }
-                    },
-              icon: const Icon(Icons.ios_share_rounded),
-            ),
+          IconButton(
+            tooltip: t(context, 'Print'),
+            onPressed: loading ? null : printReport,
+            icon: const Icon(Icons.print_outlined),
+          ),
         ],
       ),
       body: Pane(
-        emptyTitle: report != null && (report!['rows'] as List).isEmpty
+        emptyTitle: reports.isNotEmpty && !hasRows
             ? t(context, 'No report records')
             : null,
         children: [
           _primaryFilters(context),
           const SizedBox(height: 16),
           if (error != null) Hint(error!, retry: preview),
-          if (loading && report == null)
+          if (loading && reports.isEmpty)
             const SizedBox(height: 260, child: Skeleton(rows: 2)),
-          if (report != null) ...[
-            if ((report!['rows'] as List).isNotEmpty)
+          for (var section = 0; section < reports.length; section++) ...[
+            if (reports.length > 1) ...[
+              Text(t(context, reportTitles[section]),
+                  style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+            ],
+            if ((reports[section]['rows'] as List).isNotEmpty)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
@@ -494,60 +567,64 @@ class _ReportsState extends State<Reports> {
                   headingRowHeight: 44,
                   columnSpacing: 18,
                   columns: [
-                    for (var i = 0; i < report!['columns'].length; i++)
-                      if (_visibleColumn(i))
-                        DataColumn(label: Text(report!['columns'][i])),
+                    for (var i = 0;
+                        i < reports[section]['columns'].length;
+                        i++)
+                      if (_visibleColumn(reports[section], i))
+                        DataColumn(
+                            label: Text(reports[section]['columns'][i])),
                   ],
                   rows: [
-                    for (final row in report!['rows'] as List)
+                    for (final row in reports[section]['rows'] as List)
                       DataRow(
                         cells: [
-                          for (var i = 0; i < report!['columns'].length; i++)
-                            if (_visibleColumn(i))
-                              DataCell(_cell(i, row[i])),
+                          for (var i = 0;
+                              i < reports[section]['columns'].length;
+                              i++)
+                            if (_visibleColumn(reports[section], i))
+                              DataCell(_cell(reports[section], i, row[i])),
                         ],
                       ),
                   ],
                 ),
               ),
-            if ((report!['rows'] as List).isNotEmpty)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  TextButton(
-                    onPressed: page > 1 && !loading
-                        ? () => preview(target: page - 1)
-                        : null,
-                    child: Text(t(context, 'Previous')),
-                  ),
-                  Text('$page'),
-                  TextButton(
-                    onPressed: page * 80 < (report!['total'] as num) && !loading
-                        ? () => preview(target: page + 1)
-                        : null,
-                    child: Text(t(context, 'Next')),
-                  ),
-                ],
-              ),
+            if (reports.length > 1) const SizedBox(height: 20),
           ],
-          if (report != null && (report!['rows'] as List).isNotEmpty)
-            const SizedBox(height: 90),
+          if (hasRows)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                TextButton(
+                  onPressed: page > 1 && !loading
+                      ? () => preview(target: page - 1)
+                      : null,
+                  child: Text(t(context, 'Previous')),
+                ),
+                Text(latinDigits('$page')),
+                TextButton(
+                  onPressed: hasMore && !loading
+                      ? () => preview(target: page + 1)
+                      : null,
+                  child: Text(t(context, 'Next')),
+                ),
+              ],
+            ),
+          if (hasRows) const SizedBox(height: 90),
         ],
       ),
     );
   }
 
-
-  bool _visibleColumn(int i) {
-    final keys = report!['keys'] as List?;
+  bool _visibleColumn(Json report, int i) {
+    final keys = report['keys'] as List?;
     final key = keys != null && i < keys.length ? '${keys[i]}' : '';
     if (const {'outside', 'source', 'approved_ot', 'assignment'}.contains(key)) return false;
-    if (!widget.session.admin && _isEmployeeNameColumn(report!['columns'][i].toString())) return false;
+    if (!widget.session.admin && _isEmployeeNameColumn(report['columns'][i].toString())) return false;
     return true;
   }
 
-  Widget _cell(int i, Object? value) {
-    final keys = report!['keys'] as List?;
+  Widget _cell(Json report, int i, Object? value) {
+    final keys = report['keys'] as List?;
     final key = keys != null && i < keys.length ? '${keys[i]}' : '';
     final text = latinDigits(value?.toString() ?? '—');
     if (key != 'status') return Text(text);
@@ -576,215 +653,54 @@ class _ReportsState extends State<Reports> {
   }.contains(value.trim());
 }
 
-class _ReportFilterSelection {
-  const _ReportFilterSelection({
-    required this.type,
-    required this.employee,
-    required this.employeeType,
-    required this.project,
-    required this.region,
-  });
-  final String type;
-  final Json? employee;
-  final String employeeType;
-  final String project;
-  final String region;
-}
-
-class _ReportFiltersSheet extends StatefulWidget {
-  const _ReportFiltersSheet({required this.session, required this.initial});
-  final Session session;
-  final _ReportFilterSelection initial;
-  @override
-  State<_ReportFiltersSheet> createState() => _ReportFiltersSheetState();
-}
-
-class _ReportFiltersSheetState extends State<_ReportFiltersSheet> {
-  late String type = widget.initial.type;
-  late Json? employee = widget.initial.employee;
-  late String employeeType = widget.initial.employeeType;
-  late String project = widget.initial.project;
-  late String region = widget.initial.region;
-  late final TextEditingController regionController = TextEditingController(text: region);
-
-  @override
-  void dispose() {
-    regionController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final projects = widget.session.projects.where((row) => row['id'] != null);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  t(context, 'Filters'),
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-              ),
-              IconButton(
-                tooltip: t(context, 'Close'),
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
-          ),
-          Text(
-            t(context, 'Choose additional report filters.'),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: ListView(
-              children: [
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  key: ValueKey(type),
-                  initialValue: type,
-                  decoration: InputDecoration(
-                    labelText: t(context, 'Report content'),
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: [
-                    for (final item in _reportKinds)
-                      DropdownMenuItem(value: item, child: Text(t(context, item))),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => type = value);
-                  },
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  key: ValueKey(employeeType),
-                  initialValue: employeeType,
-                  decoration: InputDecoration(
-                    labelText: t(context, 'Employee type'),
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: [
-                    DropdownMenuItem(value: '', child: Text(t(context, 'All'))),
-                    for (final item in const [
-                      'worker',
-                      'supervisor',
-                      'engineer',
-                      'administrative',
-                    ])
-                      DropdownMenuItem(value: item, child: Text(t(context, item))),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => employeeType = value);
-                  },
-                ),
-                const SizedBox(height: 12),
-                if (type != 'corrections') DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  key: ValueKey(project),
-                  initialValue: project,
-                  decoration: InputDecoration(
-                    labelText: t(context, 'Project'),
-                    border: const OutlineInputBorder(),
-                  ),
-                  items: [
-                    DropdownMenuItem(value: '', child: Text(t(context, 'All'))),
-                    for (final row in projects)
-                      DropdownMenuItem(
-                        value: row['id'].toString(),
-                        child: Text(row['name']?.toString() ?? ''),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) setState(() => project = value);
-                  },
-                ),
-                const SizedBox(height: 12),
-                if (type != 'corrections') TextField(
-                  controller: regionController,
-                  maxLength: 90,
-                  decoration: InputDecoration(
-                    labelText: t(context, 'Region'),
-                    border: const OutlineInputBorder(),
-                    counterText: '',
-                  ),
-                  onChanged: (value) => region = value,
-                ),
-                const SizedBox(height: 8),
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: Text(t(context, 'Employee')),
-                  subtitle: Text(employee?['name'] ?? t(context, 'All employees')),
-                  children: [
-                    _EmployeeOptions(
-                      api: widget.session.api,
-                      onPick: (row) => setState(() => employee = row),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(
-              context,
-              _ReportFilterSelection(
-                type: type,
-                employee: employee,
-                employeeType: employeeType,
-                project: project,
-                region: regionController.text,
-              ),
-            ),
-            icon: const Icon(Icons.visibility_outlined),
-            label: Text(t(context, 'Preview')),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _EmployeeOptions extends StatefulWidget {
-  const _EmployeeOptions({required this.api, required this.onPick});
+class _EmployeeMultiSheet extends StatefulWidget {
+  const _EmployeeMultiSheet({required this.api, required this.initial});
   final Api api;
-  final ValueChanged<Json?> onPick;
+  final Map<String, String> initial;
   @override
-  State<_EmployeeOptions> createState() => _EmployeeOptionsState();
+  State<_EmployeeMultiSheet> createState() => _EmployeeMultiSheetState();
 }
 
-class _EmployeeOptionsState extends State<_EmployeeOptions> {
+class _EmployeeMultiSheetState extends State<_EmployeeMultiSheet> {
+  late final Map<String, String> selected = {...widget.initial};
   String search = '';
   @override
   Widget build(BuildContext c) {
-    final available =
-        MediaQuery.sizeOf(c).height - MediaQuery.viewInsetsOf(c).bottom;
+    final theme = Theme.of(c);
+    final height = (MediaQuery.sizeOf(c).height * .85)
+        .clamp(MediaQuery.sizeOf(c).height * .4, double.infinity)
+        .toDouble();
     return SizedBox(
-      height: (available * .50).clamp(160, 340).toDouble(),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: TextField(
-              decoration: InputDecoration(
-                hintText: t(c, 'Name or phone number'),
-                prefixIcon: const Icon(Icons.search),
-              ),
-              onChanged: (v) => setState(() => search = v),
+      height: height,
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+            16, 10, 16, 16 + MediaQuery.viewInsetsOf(c).bottom),
+        child: Column(children: [
+          Container(
+              width: 44,
+              height: 5,
+              decoration: BoxDecoration(
+                  color: theme.colorScheme.outlineVariant,
+                  borderRadius: BorderRadius.circular(999))),
+          const SizedBox(height: 14),
+          Row(children: [
+            Expanded(
+                child: Text(t(c, 'Report employees'),
+                    style: theme.textTheme.titleMedium)),
+            IconButton(
+                visualDensity: VisualDensity.compact,
+                onPressed: () => Navigator.pop(c),
+                icon: const Icon(Icons.close_rounded)),
+          ]),
+          const SizedBox(height: 6),
+          TextField(
+            decoration: InputDecoration(
+              hintText: t(c, 'Name or phone number'),
+              prefixIcon: const Icon(Icons.search),
             ),
+            onChanged: (v) => setState(() => search = v),
           ),
-          if (search.isEmpty)
-            ListTile(
-              dense: true,
-              title: Text(t(c, 'All employees')),
-              onTap: () => widget.onPick(null),
-            ),
+          const SizedBox(height: 8),
           Expanded(
             child: PrimaryScrollController.none(
               child: RemoteList(
@@ -793,15 +709,90 @@ class _EmployeeOptionsState extends State<_EmployeeOptions> {
                 query: const {'role': 'employee'},
                 loadAllPages: true,
                 matches: (row) => matchesEmployee(row, search),
-                builder: (c, row, _) => ListTile(
-                  title: Text(row['name']),
-                  subtitle: Text(row['phone'] ?? ''),
-                  onTap: () => widget.onPick(row),
-                ),
+                builder: (c, row, _) {
+                  final id = '${row['id']}';
+                  final checked = selected.containsKey(id);
+                  return Material(
+                    color: checked
+                        ? theme.colorScheme.surfaceContainerHighest
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => setState(() {
+                        if (checked) {
+                          selected.remove(id);
+                        } else {
+                          selected[id] = row['name']?.toString() ?? '';
+                        }
+                      }),
+                      child: SizedBox(
+                        height: 52,
+                        child: Row(children: [
+                          const SizedBox(width: 12),
+                          Icon(
+                              checked
+                                  ? Icons.check_box
+                                  : Icons.check_box_outline_blank,
+                              size: 20,
+                              color: checked
+                                  ? const Color(0xff0759ea)
+                                  : theme.colorScheme.onSurfaceVariant),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(row['name']?.toString() ?? '',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 14)),
+                                if ((row['phone']?.toString() ?? '')
+                                    .isNotEmpty)
+                                  Text(latinDigits(row['phone'].toString()),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
               ),
             ),
           ),
-        ],
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+                child: FilledButton.tonal(
+              onPressed: () => setState(selected.clear),
+              style: FilledButton.styleFrom(
+                  elevation: 0,
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14))),
+              child: Text(t(c, 'Reset')),
+            )),
+            const SizedBox(width: 8),
+            Expanded(
+                child: FilledButton(
+              onPressed: () => Navigator.pop(c, selected),
+              style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xff0759ea),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14))),
+              child: Text(t(c, 'Apply')),
+            )),
+          ]),
+        ]),
       ),
     );
   }

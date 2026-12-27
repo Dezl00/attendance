@@ -1230,19 +1230,17 @@ class _DirectoryState extends State<Directory> {
     );
     Widget filter(String title, Set<String> selected, List<(String,String)> options) {
       final chosen = options.where((o) => selected.contains(o.$1)).toList();
-      final text = chosen.isEmpty ? t(c,title) : chosen.length == 1 ? chosen.single.$2 : '${t(c,title)} (${chosen.length})';
-      final active = chosen.isNotEmpty;
-      return Expanded(child: Material(
-        color: active ? const Color(0xff0759ea) : soft,
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(borderRadius: BorderRadius.circular(14), onTap: () async {
+      return Expanded(child: FilterTabButton(
+        label: t(c,title),
+        active: chosen.isNotEmpty,
+        count: chosen.length,
+        semanticLabel: chosen.isEmpty ? t(c,title) : '${t(c,title)}: ${chosen.map((o) => o.$2).join('، ')}',
+        onTap: () async {
           final picked = await showFilterSheet<String>(c, title: title, options: options, selected: selected, multiple: true);
-          if (picked != null && mounted) setState(() { selected..clear()..addAll(picked); });
-        }, child: SizedBox(height: 44, child: Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
-          Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: active ? Colors.white : (dark ? theme.colorScheme.onSurface : const Color(0xff344054))))),
-          const SizedBox(width: 6),
-          Icon(Icons.expand_more, size: 14, color: active ? Colors.white : (dark ? theme.colorScheme.onSurface : const Color(0xff344054))),
-        ])))),
+          if (picked != null && mounted) setState(() {
+            selected..clear()..addAll(picked.length >= options.length ? const <String>{} : picked);
+          });
+        },
       ));
     }
     return Scaffold(

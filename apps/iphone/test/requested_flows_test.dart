@@ -182,30 +182,25 @@ void main(){
     expect(find.text('No attendance on this day'),findsOneWidget);
     expect(tester.takeException(),isNull);
   });
-  testWidgets('admin report filters wait for Preview and preserve the employee when the period changes',(tester)async{
+  testWidgets('admin report filter tabs apply multi-select and preserve employees when the period changes',(tester)async{
     session.user={'id':'admin','role':'admin','name':'Manager'};
     await arabicPhone(tester,AdminLayout(enabled:true,child:Reports(session:session)));
-    final initialError=tester.takeException();
-    expect(initialError,isNull,reason:'after initial report render');
+    expect(tester.takeException(),isNull,reason:'after initial report render');
     expect(find.byType(DataTable),findsOneWidget);
-    final filter=find.byIcon(Icons.tune_rounded);
-    expect(tester.getCenter(filter).dx,lessThan(tester.getCenter(find.text('التقارير')).dx));
-    await tester.tap(filter);await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.tune_rounded),findsNothing);
+    expect(find.byIcon(Icons.ios_share_rounded),findsNothing);
+    expect(find.byIcon(Icons.print_outlined),findsOneWidget);
+    for(final label in ['المحتوى','الفئة','المشروع','الموظفين'])
+      expect(find.text(label),findsOneWidget);
+    await tester.ensureVisible(find.text('الموظفين'));
+    await tester.tap(find.text('الموظفين'));await tester.pumpAndSettle();
     expect(tester.takeException(),isNull);
-    final employeeSection=find.byType(ExpansionTile).last;
-    await tester.drag(find.byType(ListView).last,const Offset(0,-220));await tester.pumpAndSettle();
-    await tester.ensureVisible(employeeSection);
-    await tester.tap(employeeSection);await tester.pumpAndSettle();
-    final sheetList=find.byType(ListView).at(1);
-    final listRect=tester.getRect(sheetList);
-    await tester.dragFrom(Offset(listRect.left+8,listRect.center.dy),const Offset(0,-220));await tester.pumpAndSettle();
-    expect(tester.takeException(),isNull,reason:'after expanding employee filters');
     await tester.enterText(find.byType(TextField).last,'٠٥٠٠');await tester.pumpAndSettle();
-    await tester.tap(find.descendant(of:find.byType(ListTile),matching:find.text('QA Employee')));await tester.pumpAndSettle();
+    await tester.tap(find.text('QA Employee').last);await tester.pumpAndSettle();
     expect(api.lastReport?['employee'],isNull);
-    await tester.tap(find.text('معاينة').last);await tester.pumpAndSettle();
+    await tester.tap(find.text('تطبيق').last);await tester.pumpAndSettle();
     expect(api.lastReport?['employee'],'sample');
-    await tester.tap(find.byType(DropdownButtonFormField<String>).first);await tester.pumpAndSettle();
+    expect(find.text('1'),findsOneWidget);
     await tester.tap(find.text('أسبوعي').last);await tester.pumpAndSettle();
     expect(api.lastReport?['type'],'attendance');
     expect(DateTime.parse(api.lastReport!['to']!).difference(DateTime.parse(api.lastReport!['from']!)).inDays,6);
@@ -269,8 +264,9 @@ void main(){
       await tester.enterText(find.byType(TextField),'٠٥٩٠٠٠');await tester.pumpAndSettle();
       expect(find.text('Second person'),findsOneWidget);expect(find.text('QA Employee'),findsNothing);
       await tester.enterText(find.byType(TextField),'');await tester.pumpAndSettle();
-      await tester.tap(find.text('All job types'));await tester.pumpAndSettle();
+      await tester.tap(find.text('Job title'));await tester.pumpAndSettle();
       await tester.tap(find.text('Engineer').last);await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply'));await tester.pumpAndSettle();
       expect(find.text('Second person'),findsOneWidget);expect(find.text('QA Employee'),findsNothing);
     });
   }
