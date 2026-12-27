@@ -101,7 +101,7 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
     `SELECT id,password_hash,active FROM users WHERE deleted_at IS NULL AND account_ready
      AND ${storedPhoneDigits()} = ANY($1) ORDER BY (phone=$2) DESC LIMIT 5`,
     [phoneDigitVariants(input.phone),input.phone])).rows;
-  let user = candidates[0];
+  let user: Record<string, any> | undefined = candidates[0];
   for (const candidate of candidates) {
     const ok = await matches(input.password,candidate.password_hash ?? dummy);
     if (candidate.active && candidate.password_hash && ok) { user = candidate; break; }
