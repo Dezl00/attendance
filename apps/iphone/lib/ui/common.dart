@@ -31,7 +31,7 @@ class GlassSwitchTile extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 56),
           child: Row(children: [
-            Expanded(child: Text(title)),
+            Expanded(child: onChanged == null ? Text(title) : ExcludeSemantics(child: Text(title))),
             GlassSwitch(
               value: value,
               onChanged: onChanged,

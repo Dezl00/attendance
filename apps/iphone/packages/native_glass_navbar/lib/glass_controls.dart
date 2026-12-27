@@ -23,7 +23,11 @@ Map<String, dynamic> _baseParams(BuildContext context) {
     'isDark': Theme.of(context).brightness == Brightness.dark,
     'isRTL': Directionality.of(context) == TextDirection.rtl,
     'reduceMotion': media.disableAnimations,
-    'reduceTransparency': media.highContrast,
+    // Flutter does not expose iOS Reduce Transparency. Send only the
+    // separate high-contrast flag; the native side reads
+    // UIAccessibility.isReduceTransparencyEnabled itself and treats
+    // either one as a request for the solid fallback.
+    'highContrast': media.highContrast,
   };
 }
 
@@ -64,6 +68,11 @@ class _GlassSwitchState extends State<GlassSwitch> {
   MethodChannel? _channel;
   Map<String, dynamic>? _lastSent;
 
+  /// Latest state seen before the platform view exists. Updates that
+  /// arrive before creation are kept here and applied on creation
+  /// instead of being dropped.
+  Map<String, dynamic>? _pendingParams;
+
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
         ..._baseParams(context),
         'value': widget.value,
@@ -73,12 +82,29 @@ class _GlassSwitchState extends State<GlassSwitch> {
       };
 
   void _sendUpdate() {
-    final channel = _channel;
-    if (channel == null || !mounted) return;
+    if (!mounted) return;
     final params = _params(context);
+    final channel = _channel;
+    if (channel == null) {
+      _pendingParams = params;
+      return;
+    }
     if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
     _lastSent = params;
     channel.invokeMethod('update', params);
+  }
+
+  /// Applies any state that changed while the platform view was still
+  /// being created, on top of the [creationParams] it was built with.
+  void _flushPending(Map<String, dynamic> creationParams) {
+    final pending = _pendingParams;
+    _pendingParams = null;
+    if (pending == null || _paramsEqual(pending, creationParams)) {
+      _lastSent = creationParams;
+      return;
+    }
+    _lastSent = pending;
+    _channel?.invokeMethod('update', pending);
   }
 
   @override
@@ -102,18 +128,35 @@ class _GlassSwitchState extends State<GlassSwitch> {
 
   @override
   Widget build(BuildContext context) {
+    // A disabled switch is display-only: it must not swallow touches
+    // meant for the row or menu item around it, and it must not be an
+    // extra VoiceOver stop (the row text carries the name then).
+    final disabled = widget.onChanged == null;
     if (defaultTargetPlatform != TargetPlatform.iOS) {
       // Tests and non-iOS previews only; on iOS the switch is always
       // the native UISwitch, classic before iOS 26 and glass after.
-      return Semantics(
-        label: widget.semanticLabel,
-        child: SizedBox(
-          width: 56,
-          height: 44,
-          child: CupertinoSwitch(
-            value: widget.value,
-            onChanged: widget.onChanged,
-            activeTrackColor: widget.tintColor,
+      return IgnorePointer(
+        ignoring: disabled,
+        child: ExcludeSemantics(
+          excluding: disabled,
+          child: Semantics(
+            label: widget.semanticLabel,
+            toggled: widget.value,
+            enabled: !disabled,
+            onTap: disabled
+                ? null
+                : () => widget.onChanged!(!widget.value),
+            child: ExcludeSemantics(
+              child: SizedBox(
+                width: 56,
+                height: 44,
+                child: CupertinoSwitch(
+                  value: widget.value,
+                  onChanged: widget.onChanged,
+                  activeTrackColor: widget.tintColor,
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -121,29 +164,35 @@ class _GlassSwitchState extends State<GlassSwitch> {
     final params = _params(context);
     // The native switch keeps its intrinsic size; the platform view only
     // reserves a 56x44 touch target around it. It is never scaled.
-    return SizedBox(
-      width: 56,
-      height: 44,
-      child: UiKitView(
-        viewType: 'NativeGlassSwitch',
-        creationParams: params,
-        creationParamsCodec: const StandardMessageCodec(),
-        gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
-          Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
-        },
-        onPlatformViewCreated: (id) {
-          _channel = MethodChannel('NativeGlassSwitch_$id');
-          _lastSent = params;
-          _channel!.setMethodCallHandler((call) async {
-            if (call.method == 'changed') {
-              final value = call.arguments['value'] as bool;
-              // The native side already shows the new value; record it
-              // as sent so the rebuild does not echo it back.
-              _lastSent = <String, dynamic>{...?_lastSent, 'value': value};
-              widget.onChanged?.call(value);
-            }
-          });
-        },
+    return IgnorePointer(
+      ignoring: disabled,
+      child: ExcludeSemantics(
+        excluding: disabled,
+        child: SizedBox(
+          width: 56,
+          height: 44,
+          child: UiKitView(
+            viewType: 'NativeGlassSwitch',
+            creationParams: params,
+            creationParamsCodec: const StandardMessageCodec(),
+            gestureRecognizers: <Factory<OneSequenceGestureRecognizer>>{
+              Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+            },
+            onPlatformViewCreated: (id) {
+              _channel = MethodChannel('NativeGlassSwitch_$id');
+              _channel!.setMethodCallHandler((call) async {
+                if (call.method == 'changed') {
+                  final value = call.arguments['value'] as bool;
+                  // The native side already shows the new value; record it
+                  // as sent so the rebuild does not echo it back.
+                  _lastSent = <String, dynamic>{...?_lastSent, 'value': value};
+                  widget.onChanged?.call(value);
+                }
+              });
+              _flushPending(params);
+            },
+          ),
+        ),
       ),
     );
   }
@@ -195,6 +244,7 @@ class GlassButton extends StatefulWidget {
 class _GlassButtonState extends State<GlassButton> {
   MethodChannel? _channel;
   Map<String, dynamic>? _lastSent;
+  Map<String, dynamic>? _pendingParams;
 
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
         ..._baseParams(context),
@@ -209,12 +259,29 @@ class _GlassButtonState extends State<GlassButton> {
       };
 
   void _sendUpdate() {
-    final channel = _channel;
-    if (channel == null || !mounted) return;
+    if (!mounted) return;
     final params = _params(context);
+    final channel = _channel;
+    if (channel == null) {
+      // Platform view not created yet: keep the latest state and
+      // apply it on creation instead of dropping the update.
+      _pendingParams = params;
+      return;
+    }
     if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
     _lastSent = params;
     channel.invokeMethod('update', params);
+  }
+
+  void _flushPending(Map<String, dynamic> creationParams) {
+    final pending = _pendingParams;
+    _pendingParams = null;
+    if (pending == null || _paramsEqual(pending, creationParams)) {
+      _lastSent = creationParams;
+      return;
+    }
+    _lastSent = pending;
+    _channel?.invokeMethod('update', pending);
   }
 
   @override
@@ -307,10 +374,10 @@ class _GlassButtonState extends State<GlassButton> {
       },
       onPlatformViewCreated: (id) {
         _channel = MethodChannel('NativeGlassButton_$id');
-        _lastSent = params;
         _channel!.setMethodCallHandler((call) async {
           if (call.method == 'pressed') widget.onPressed?.call();
         });
+        _flushPending(params);
       },
     );
   }
@@ -340,6 +407,7 @@ class GlassSurface extends StatefulWidget {
 class _GlassSurfaceState extends State<GlassSurface> {
   MethodChannel? _channel;
   Map<String, dynamic>? _lastSent;
+  Map<String, dynamic>? _pendingParams;
 
   Map<String, dynamic> _params(BuildContext context) => <String, dynamic>{
         ..._baseParams(context),
@@ -348,12 +416,29 @@ class _GlassSurfaceState extends State<GlassSurface> {
       };
 
   void _sendUpdate() {
-    final channel = _channel;
-    if (channel == null || !mounted) return;
+    if (!mounted) return;
     final params = _params(context);
+    final channel = _channel;
+    if (channel == null) {
+      // Platform view not created yet: keep the latest state and
+      // apply it on creation instead of dropping the update.
+      _pendingParams = params;
+      return;
+    }
     if (_lastSent != null && _paramsEqual(_lastSent!, params)) return;
     _lastSent = params;
     channel.invokeMethod('update', params);
+  }
+
+  void _flushPending(Map<String, dynamic> creationParams) {
+    final pending = _pendingParams;
+    _pendingParams = null;
+    if (pending == null || _paramsEqual(pending, creationParams)) {
+      _lastSent = creationParams;
+      return;
+    }
+    _lastSent = pending;
+    _channel?.invokeMethod('update', pending);
   }
 
   @override
@@ -398,7 +483,7 @@ class _GlassSurfaceState extends State<GlassSurface> {
               creationParamsCodec: const StandardMessageCodec(),
               onPlatformViewCreated: (id) {
                 _channel = MethodChannel('NativeGlassSurface_$id');
-                _lastSent = params;
+                _flushPending(params);
               },
             ),
           ),

@@ -102,6 +102,12 @@ class Devices extends StatefulWidget implements OwnPageHeader {
 
 class _DevicesState extends State<Devices> {
   bool changing = false;
+
+  /// Requested multiple-devices value while the confirmation dialog
+  /// or the save is in flight. Cleared when the change finishes, so
+  /// cancelling or failing returns the switch to the stored value
+  /// instead of snapping back immediately and then on again.
+  bool? pendingAllow;
   Json? data;
   Object? error;
 
@@ -130,7 +136,10 @@ class _DevicesState extends State<Devices> {
 
   Future<void> change(String action, {bool? allow}) async {
     if (changing) return;
-    setState(() => changing = true);
+    setState(() {
+      changing = true;
+      pendingAllow = allow;
+    });
     try {
       if (allow == null) {
         final reason = await reviewReason(
@@ -173,7 +182,11 @@ class _DevicesState extends State<Devices> {
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     } finally {
-      if (mounted) setState(() => changing = false);
+      if (mounted)
+        setState(() {
+          changing = false;
+          pendingAllow = null;
+        });
     }
   }
 
@@ -302,30 +315,37 @@ class _DevicesState extends State<Devices> {
       bool grayIcon = false,
       TextDirection? textDirection,
       int subtitleLines = 1,
+      // For the switch row the switch carries the one screen-reader
+      // name (title + subtitle); the visible text is then excluded
+      // so VoiceOver does not read the name twice.
+      bool excludeTextSemantics = false,
     }) =>
         Row(
           children: [
             iconTile(icon, filled: filledIcon, gray: grayIcon),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: textDirection,
-                    style: theme.textTheme.bodyMedium?.copyWith(fontSize: 15),
-                  ),
-                  Text(
-                    subtitle,
-                    maxLines: subtitleLines,
-                    overflow: TextOverflow.ellipsis,
-                    textDirection: textDirection,
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
-                  ),
-                ],
+              child: ExcludeSemantics(
+                excluding: excludeTextSemantics,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: textDirection,
+                      style: theme.textTheme.bodyMedium?.copyWith(fontSize: 15),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: subtitleLines,
+                      overflow: TextOverflow.ellipsis,
+                      textDirection: textDirection,
+                      style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                    ),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -472,10 +492,17 @@ class _DevicesState extends State<Devices> {
                               'Allow using the account on more than one device',
                             ),
                             subtitleLines: 2,
+                            // One screen-reader name: the switch
+                            // carries title + subtitle. While a change
+                            // is in flight the switch is disabled and
+                            // excluded from semantics, so the row text
+                            // stays readable instead.
+                            excludeTextSemantics: !changing,
                             trailing: GlassSwitch(
-                              value: data!['allow_multiple_devices'] == true,
+                              value: pendingAllow ??
+                                  (data!['allow_multiple_devices'] == true),
                               semanticLabel:
-                                  t(context, 'Allow multiple devices'),
+                                  '${t(context, 'Multiple devices')}. ${t(context, 'Allow using the account on more than one device')}',
                               onChanged: changing
                                   ? null
                                   : (v) => change('devices', allow: v),

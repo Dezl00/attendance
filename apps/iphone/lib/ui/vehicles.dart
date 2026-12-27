@@ -101,11 +101,14 @@ class PlateBoxes extends StatelessWidget {
 Widget _statusPill(BuildContext c, Json car) {
   final archived = car['archived_at'] != null;
   final key = archived ? 'archived' : '${car['state']}';
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-    decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
-    child: Row(mainAxisSize:MainAxisSize.min,children:[Container(width:6,height:6,decoration:BoxDecoration(color:_color(key),shape:BoxShape.circle)),const SizedBox(width:6),Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key),
-        style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600))]),
+  return ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(c).width * 0.45),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
+      child: Row(mainAxisSize:MainAxisSize.min,children:[Container(width:6,height:6,decoration:BoxDecoration(color:_color(key),shape:BoxShape.circle)),const SizedBox(width:6),Flexible(child:Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key), maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600)))]),
+    ),
   );
 }
 
@@ -215,6 +218,9 @@ class _VehiclesState extends State<Vehicles> {
       Widget stat(String k) {
         final selected = k == 'archived' ? archived : (!archived && state == k);
         final late = k == 'late';
+        // Brighter dark-mode variants: the light-mode near/late colors are
+        // too dark on the dark card backgrounds.
+        final accent = !dark ? null : k == 'near' ? const Color(0xfffdb022) : k == 'late' ? const Color(0xfff97066) : null;
         return Expanded(child: Material(
           color: late ? _softColor(c,k) : cardSoft,
           borderRadius: BorderRadius.circular(16),
@@ -224,8 +230,8 @@ class _VehiclesState extends State<Vehicles> {
             padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
             decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: selected ? Border.all(color: _color(k), width: 1.4) : null),
             child: Column(children: [
-              Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}', maxLines: 1, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: late ? _color(k) : null)),
-              Text(k == 'archived' ? _t('المؤرشفة','Archived') : _states[k]!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: late ? FontWeight.w600 : FontWeight.w400, color: late ? _color(k) : (dark ? muted : const Color(0xff475467)))),
+              Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}', maxLines: 1, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: late ? (accent ?? _color(k)) : null)),
+              Text(k == 'archived' ? _t('المؤرشفة','Archived') : _states[k]!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: late ? FontWeight.w600 : FontWeight.w400, color: accent ?? (late ? _color(k) : (dark ? muted : const Color(0xff475467))))),
             ]),
           )),
         ));
@@ -450,17 +456,17 @@ class _VehicleDetailState extends State<VehicleDetail> {
             Container(
               padding: const EdgeInsets.symmetric(vertical: 11),
               decoration: BoxDecoration(border: i == rows.length - 1 ? null : Border(bottom: BorderSide(color: border))),
-              child: Row(children: [
-                Text(rows[i].$1, style: TextStyle(fontSize: 13, color: muted)),
+              child: LayoutBuilder(builder: (c, box) => Row(children: [
+                ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.45), child: Text(rows[i].$1, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: muted))),
                 const SizedBox(width: 12),
-                Expanded(child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                Expanded(child: LayoutBuilder(builder: (c, valueBox) => Row(mainAxisAlignment: MainAxisAlignment.end, children: [
                   if (rows[i].$3 != null) ...[
-                    Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: dark ? const Color(0xff3d2f14) : const Color(0xfffffaeb), borderRadius: BorderRadius.circular(99)), child: Text(rows[i].$3!, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? const Color(0xfffdb022) : const Color(0xff93370d)))),
+                    Flexible(child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: dark ? const Color(0xff3d2f14) : const Color(0xfffffaeb), borderRadius: BorderRadius.circular(99)), child: Text(rows[i].$3!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? const Color(0xfffdb022) : const Color(0xff93370d))))),
                     const SizedBox(width: 8),
                   ],
-                  Flexible(child: Text(rows[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-                ])),
-              ]),
+                  ConstrainedBox(constraints: BoxConstraints(maxWidth: rows[i].$3 == null ? valueBox.maxWidth : valueBox.maxWidth * 0.6), child: Text(rows[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+                ]))),
+              ])),
             ),
         ]),
       ),

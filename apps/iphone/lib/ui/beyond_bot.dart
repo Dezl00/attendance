@@ -4345,15 +4345,18 @@ class _BeyondBotPageState extends State<BeyondBotPage>
                     right: 0,
                     bottom: 12,
                     child: Center(
-                      child: AnimatedScale(
-                        scale: _showScrollDown ? 1 : 0,
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOut,
-                        child: AnimatedOpacity(
-                          opacity: _showScrollDown ? 1 : 0,
-                          duration: const Duration(milliseconds: 180),
-                          child: IgnorePointer(
-                            ignoring: !_showScrollDown,
+                      // No scale transform on the glass button: scaling
+                      // a native glass control distorts it. Fade only,
+                      // and not even that with Reduce Motion on.
+                      child: AnimatedOpacity(
+                        opacity: _showScrollDown ? 1 : 0,
+                        duration: MediaQuery.disableAnimationsOf(context)
+                            ? Duration.zero
+                            : const Duration(milliseconds: 180),
+                        child: IgnorePointer(
+                          ignoring: !_showScrollDown,
+                          child: ExcludeSemantics(
+                            excluding: !_showScrollDown,
                             child: SizedBox(
                               width: 44,
                               height: 44,

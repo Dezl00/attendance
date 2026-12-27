@@ -24,14 +24,21 @@ private struct GlassBaseConfig: Equatable {
   var isDark = false
   var isRTL = false
   var reduceMotion = false
-  var reduceTransparency = false
+  var highContrast = false
+
+  /// Flutter cannot see iOS Reduce Transparency, so it is read here
+  /// directly. High contrast (the one flag Flutter does expose) is an
+  /// additional trigger for the same solid fallback.
+  var reduceTransparency: Bool {
+    UIAccessibility.isReduceTransparencyEnabled || highContrast
+  }
 
   init(from dict: [String: Any]?) {
     guard let dict = dict else { return }
     isDark = dict["isDark"] as? Bool ?? false
     isRTL = dict["isRTL"] as? Bool ?? false
     reduceMotion = dict["reduceMotion"] as? Bool ?? false
-    reduceTransparency = dict["reduceTransparency"] as? Bool ?? false
+    highContrast = dict["highContrast"] as? Bool ?? false
   }
 
   func apply(to view: UIView) {
@@ -44,6 +51,8 @@ private struct GlassBaseConfig: Equatable {
 private class GlassPlatformView: NSObject, FlutterPlatformView {
   let container = UIView()
   let channel: FlutterMethodChannel
+  private var lastArguments: [String: Any]?
+  private var transparencyObserver: NSObjectProtocol?
 
   init(viewId: Int64, messenger: FlutterBinaryMessenger, channelName: String) {
     channel = FlutterMethodChannel(
@@ -65,9 +74,29 @@ private class GlassPlatformView: NSObject, FlutterPlatformView {
         result(FlutterMethodNotImplemented)
       }
     }
+    // Reduce Transparency lives only on this side, so a change in
+    // Settings must re-apply the last configuration (the signature in
+    // the button/surface includes the effective value, so the solid
+    // fallback switches on and off without a Flutter rebuild).
+    transparencyObserver = NotificationCenter.default.addObserver(
+      forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self = self, let last = self.lastArguments else { return }
+      self.update(from: last)
+    }
   }
 
-  func update(from dict: [String: Any]?) {}
+  deinit {
+    if let transparencyObserver = transparencyObserver {
+      NotificationCenter.default.removeObserver(transparencyObserver)
+    }
+  }
+
+  func update(from dict: [String: Any]?) {
+    if let dict = dict { lastArguments = dict }
+  }
 
   func view() -> UIView { container }
 
@@ -127,7 +156,11 @@ func registerGlassControls(with registrar: FlutterPluginRegistrar) {
 
 private final class GlassSwitchView: GlassPlatformView {
   private let toggle = UISwitch()
-  private var base = GlassBaseConfig(from: nil)
+  // Nil until the first configuration arrives, so that first
+  // configuration is always applied. Defaulting to light/LTR here
+  // made a light/LTR app skip apply() entirely and follow the system
+  // appearance and direction instead of the app's.
+  private var base: GlassBaseConfig?
   private var lastValue: Bool?
   private var lastEnabled: Bool?
   private var lastLabel: String?
@@ -153,22 +186,31 @@ private final class GlassSwitchView: GlassPlatformView {
 
   override func update(from dict: [String: Any]?) {
     guard let dict = dict else { return }
+    super.update(from: dict)
     let newBase = GlassBaseConfig(from: dict)
     if newBase != base {
       base = newBase
-      base.apply(to: container)
-      base.apply(to: toggle)
+      newBase.apply(to: container)
+      newBase.apply(to: toggle)
     }
     if let value = dict["value"] as? Bool, value != lastValue {
+      // The first value is the initial state, not a change: apply it
+      // without animation so the switch never slides in on appear.
+      let isInitial = lastValue == nil
       lastValue = value
-      toggle.setOn(value, animated: !base.reduceMotion)
+      toggle.setOn(value, animated: !isInitial && !newBase.reduceMotion)
     }
     if let enabled = dict["enabled"] as? Bool, enabled != lastEnabled {
       lastEnabled = enabled
       toggle.isEnabled = enabled
-      // A disabled switch must not swallow touches meant for the row
-      // or menu item around it.
+      // A disabled switch is display-only: it must not swallow
+      // touches meant for the row or menu item around it, and it
+      // must not be an extra VoiceOver stop.
       container.isUserInteractionEnabled = enabled
+      toggle.isUserInteractionEnabled = enabled
+      container.accessibilityElementsHidden = !enabled
+      toggle.accessibilityElementsHidden = !enabled
+      toggle.isAccessibilityElement = enabled
     }
     if let label = dict["semanticLabel"] as? String, label != lastLabel {
       lastLabel = label
@@ -200,14 +242,17 @@ private final class GlassButtonView: GlassPlatformView {
 
   override func update(from dict: [String: Any]?) {
     guard let dict = dict else { return }
+    super.update(from: dict)
+    let base = GlassBaseConfig(from: dict)
     // One signature for the whole configuration: rebuilds that change
-    // nothing send nothing and reconfigure nothing.
+    // nothing send nothing and reconfigure nothing. The effective
+    // Reduce Transparency value is part of it because it can change
+    // in Settings without any change in the dictionary from Flutter.
     let signature = dict.keys.sorted().map { "\($0)=\(String(describing: dict[$0]))" }
-      .joined(separator: "|")
+      .joined(separator: "|") + "|reduceTransparency=\(base.reduceTransparency)"
     if signature == lastSignature { return }
     lastSignature = signature
 
-    let base = GlassBaseConfig(from: dict)
     base.apply(to: container)
     base.apply(to: button)
 
@@ -283,12 +328,16 @@ private final class GlassSurfaceView: GlassPlatformView {
 
   override func update(from dict: [String: Any]?) {
     guard let dict = dict else { return }
+    super.update(from: dict)
+    let base = GlassBaseConfig(from: dict)
+    // The effective Reduce Transparency value is part of the
+    // signature because it can change in Settings without any
+    // change in the dictionary from Flutter.
     let signature = dict.keys.sorted().map { "\($0)=\(String(describing: dict[$0]))" }
-      .joined(separator: "|")
+      .joined(separator: "|") + "|reduceTransparency=\(base.reduceTransparency)"
     if signature == lastSignature { return }
     lastSignature = signature
 
-    let base = GlassBaseConfig(from: dict)
     base.apply(to: container)
     base.apply(to: effectView)
     let radius = (dict["cornerRadius"] as? NSNumber)?.doubleValue ?? 22

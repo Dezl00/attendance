@@ -59,17 +59,6 @@ const _profileFields={'name':'Name','phone':'Mobile number','email':'Work email'
 class AccountScreen extends StatelessWidget {
   const AccountScreen({super.key, required this.session});
   final Session session;
-  Future<void> _quick(BuildContext context, bool enabled) async {
-    try {
-      if (!enabled) {
-        await session.disableQuickLogin();
-        return;
-      }
-      await session.setQuickLogin();
-    } catch (e) {
-      if (context.mounted) notify(context, issue(context, e));
-    }
-  }
 
   Future<void> _preference(
     BuildContext context,
@@ -205,6 +194,10 @@ class AccountScreen extends StatelessWidget {
       String? value,
       Widget? trailing,
       VoidCallback? onTap,
+      // For switch rows the switch itself carries the one
+      // screen-reader name (title + subtitle); the visible text is
+      // then excluded so VoiceOver does not read the name twice.
+      bool excludeTextSemantics = false,
     }) => InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: onTap,
@@ -215,27 +208,30 @@ class AccountScreen extends StatelessWidget {
             iconBox(icon),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    t(context, title),
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w300,
-                      color: ink,
-                    ),
-                  ),
-                  if (subtitle != null)
+              child: ExcludeSemantics(
+                excluding: excludeTextSemantics,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      t(context, subtitle),
+                      t(context, title),
                       style: TextStyle(
-                        fontSize: 12,
-                        color: muted,
+                        fontSize: 16,
                         fontWeight: FontWeight.w300,
+                        color: ink,
                       ),
                     ),
-                ],
+                    if (subtitle != null)
+                      Text(
+                        t(context, subtitle),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: muted,
+                          fontWeight: FontWeight.w300,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
             if (value != null)
@@ -485,16 +481,23 @@ class AccountScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 card([
-                  row(
-                    icon: Icons.fingerprint,
-                    title: 'Quick sign-in',
-                    subtitle: 'Use device security to sign in',
-                    trailing: GlassSwitch(
-                      value: session.quickEnabled,
-                      semanticLabel: t(context, 'Quick sign-in'),
-                      onChanged: session.quickAvailable || session.quickEnabled
-                          ? (v) => _quick(context, v)
-                          : null,
+                  _QuickSignInSwitch(
+                    session: session,
+                    builder: (value, onChanged) => row(
+                      icon: Icons.fingerprint,
+                      title: 'Quick sign-in',
+                      subtitle: 'Use device security to sign in',
+                      // One screen-reader name: the switch carries
+                      // title + subtitle. When the switch is disabled
+                      // it is excluded from semantics, so the row text
+                      // stays readable instead.
+                      excludeTextSemantics: onChanged != null,
+                      trailing: GlassSwitch(
+                        value: value,
+                        semanticLabel:
+                            '${t(context, 'Quick sign-in')}. ${t(context, 'Use device security to sign in')}',
+                        onChanged: onChanged,
+                      ),
                     ),
                   ),
                   row(
@@ -552,6 +555,61 @@ class AccountScreen extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Quick sign-in switch with a pending value.
+///
+/// The native switch moves as soon as it is tapped, but enabling or
+/// disabling quick sign-in is async (device-security prompt, server
+/// call) and can fail or be cancelled without [Session] notifying.
+/// Holding the requested value here and clearing it in `finally`
+/// rebuilds the switch with the session's real value, so a failure
+/// or cancellation visibly returns the switch instead of leaving it
+/// showing the opposite of the actual state.
+class _QuickSignInSwitch extends StatefulWidget {
+  const _QuickSignInSwitch({required this.session, required this.builder});
+  final Session session;
+  final Widget Function(bool value, ValueChanged<bool>? onChanged) builder;
+  @override
+  State<_QuickSignInSwitch> createState() => _QuickSignInSwitchState();
+}
+
+class _QuickSignInSwitchState extends State<_QuickSignInSwitch> {
+  bool? _pendingValue;
+  bool _busy = false;
+
+  Future<void> _toggle(bool enabled) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _pendingValue = enabled;
+    });
+    try {
+      if (enabled) {
+        await widget.session.setQuickLogin();
+      } else {
+        await widget.session.disableQuickLogin();
+      }
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _pendingValue = null;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    return widget.builder(
+      _pendingValue ?? session.quickEnabled,
+      session.quickAvailable || session.quickEnabled ? _toggle : null,
     );
   }
 }

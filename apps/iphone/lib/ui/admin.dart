@@ -983,9 +983,11 @@ class _ManagementCardState extends State<_ManagementCard> {
         pendingAttendance = value;
       }
     });
+    var succeeded = false;
     final request = (previous ?? Future<void>.value()).catchError((Object _) {}).then((_) async {
       try {
         await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{field:value});
+        succeeded = true;
         if (!mounted) return;
         widget.row[field] = value;
         if ((isActive ? _activeVersion : _attendanceVersion) == version) {
@@ -1013,11 +1015,13 @@ class _ManagementCardState extends State<_ManagementCard> {
     await request;
     if (mounted && (isActive ? _activeVersion : _attendanceVersion) == version) {
       setState(() {
+        // On failure pending stays null so the switch falls back to the
+        // unchanged row value; only a successful PATCH pins the new value.
         if (isActive) {
-          pendingActive = value;
+          pendingActive = succeeded ? value : null;
           _activeTail = null;
         } else {
-          pendingAttendance = value;
+          pendingAttendance = succeeded ? value : null;
           _attendanceTail = null;
         }
       });
@@ -1044,6 +1048,8 @@ class _ManagementCardState extends State<_ManagementCard> {
       finally { if(mounted) setState(()=>changingAttendance=false); }
       return;
     }
+    if (busy) return;
+    setState(() => busy = true);
     try {
       if (active == null && attendanceEnabled == null) {
         final confirmed = await showDialog<bool>(
@@ -1177,18 +1183,18 @@ class _ManagementCardState extends State<_ManagementCard> {
       Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(widget.row['name']?.toString()??'—',maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(fontSize:13,fontWeight:FontWeight.w600)),
         const SizedBox(height:2),
-        Row(children:[
-          if(widget.badge!=null) Container(padding:const EdgeInsets.symmetric(horizontal:8),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(99)),child:Text(widget.badge!,maxLines:1,style:TextStyle(fontSize:11,fontWeight:FontWeight.w600,color:dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467)))),
+        LayoutBuilder(builder:(c,box)=>Row(children:[
+          if(widget.badge!=null) ConstrainedBox(constraints:BoxConstraints(maxWidth:widget.subtitle==null?box.maxWidth:box.maxWidth*0.65),child:Container(padding:const EdgeInsets.symmetric(horizontal:8),decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(99)),child:Text(widget.badge!,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:11,fontWeight:FontWeight.w600,color:dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467))))),
           if(widget.badge!=null&&widget.subtitle!=null) const SizedBox(width:6),
           if(widget.subtitle!=null) Expanded(child:Text(widget.subtitle!,maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:11,color:muted))),
-        ]),
+        ])),
       ])),
       const SizedBox(width:8),
       GlassSwitch(value:pendingActive??(widget.row['active']==true),semanticLabel:t(c,'Login access'),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v)),
-      SizedBox(width:54,height:44,child:Center(child:Material(color:soft,borderRadius:BorderRadius.circular(99),child:InkWell(borderRadius:BorderRadius.circular(99),onTap:widget.editable?widget.edit:null,child:SizedBox(width:54,height:30,child:Center(child:Text(t(c,'Edit'),maxLines:1,style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:widget.editable?(dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467)):theme.disabledColor)))))))),
-      PopupMenuButton<String>(tooltip:t(c,'More'),padding:EdgeInsets.zero,elevation:0,color:theme.colorScheme.surface,surfaceTintColor:Colors.transparent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)),icon:SizedBox(width:26,height:44,child:Icon(Icons.more_vert,size:17,color:dark?theme.colorScheme.onSurface:const Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
+      SizedBox(width:54,height:44,child:Material(color:Colors.transparent,child:InkWell(borderRadius:BorderRadius.circular(99),onTap:widget.editable?widget.edit:null,child:Center(child:Container(width:54,height:30,alignment:Alignment.center,decoration:BoxDecoration(color:soft,borderRadius:BorderRadius.circular(99)),child:Text(t(c,'Edit'),maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:widget.editable?(dark?theme.colorScheme.onSurfaceVariant:const Color(0xff475467)):theme.disabledColor))))))),
+      PopupMenuButton<String>(tooltip:t(c,'More'),padding:EdgeInsets.zero,constraints:const BoxConstraints(minWidth:44,minHeight:44),elevation:0,color:theme.colorScheme.surface,surfaceTintColor:Colors.transparent,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(14)),icon:SizedBox(width:44,height:44,child:Icon(Icons.more_vert,size:17,color:dark?theme.colorScheme.onSurface:const Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
         if(widget.trackAttendance) PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),GlassSwitch(value:attendance,semanticLabel:t(c,'Attendance tracking'),onChanged:null)])),
-        PopupMenuItem(value:'delete',enabled:!widget.protected,child:Row(children:[const Icon(Icons.delete_outline,size:19),const SizedBox(width:8),Text(t(c,'Delete'))])),
+        PopupMenuItem(value:'delete',enabled:!widget.protected&&!busy,child:Row(children:[const Icon(Icons.delete_outline,size:19),const SizedBox(width:8),Text(t(c,'Delete'))])),
       ]),
     ]));
   }
@@ -1275,7 +1281,7 @@ class _DirectoryState extends State<Directory> {
           listPadding: const EdgeInsets.fromLTRB(16,0,16,90),
           matches: (row) =>
               (statusFilter.isEmpty || statusFilter.contains(row['active'] == true ? 'active' : 'inactive')) &&
-              (jobFilter.isEmpty || jobFilter.contains('${row['employee_type']}')) &&
+              (jobFilter.isEmpty || row['employee_type'] == null || jobFilter.contains('${row['employee_type']}')) &&
               (loginFilter.isEmpty || loginFilter.contains(row['account_ready'] == true ? 'has' : 'without')) &&
               matchesEmployee(row, search),
           query: {'role': widget.administrators ? 'admin' : 'employee'},
@@ -1286,7 +1292,7 @@ class _DirectoryState extends State<Directory> {
             row: row,
             summary: '',
             badge: row['employee_type'] != null ? t(c, row['employee_type']) : t(c, row['role'] ?? 'employee'),
-            subtitle: row['phone']?.toString() ?? (row['account_ready'] != true ? t(c,'No login account') : null),
+            subtitle: (row['phone']?.toString().trim().isNotEmpty ?? false) ? row['phone'].toString() : (row['account_ready'] != true ? t(c,'No login account') : null),
             icon: widget.administrators ? Icons.admin_panel_settings_outlined : Icons.person_outline,
             protected: row['role'] == 'owner' || row['id'] == session.owner,
             trackAttendance: !widget.administrators,
