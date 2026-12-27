@@ -23,7 +23,7 @@ jobs:
       - run: flutter analyze --no-pub
       - run: flutter test --no-pub
       - run: flutter build apk --release --no-pub
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: beyond-attendance-android-preview
           path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
@@ -45,7 +45,7 @@ jobs:
         run: flutter build ios --release --no-codesign --no-pub
       - name: Package unsigned app for signing
         run: ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/ios/iphoneos/Beyond-Attendance-unsigned.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: beyond-attendance-ios-unsigned
           path: apps/mobile/build/ios/iphoneos/Beyond-Attendance-unsigned.zip

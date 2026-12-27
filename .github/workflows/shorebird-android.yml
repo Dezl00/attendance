@@ -108,7 +108,7 @@ jobs:
 
       - name: Upload installable APK
         if: ${{ inputs.operation == 'release' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: beyond-attendance-shorebird-${{ github.run_number }}
           path: apps/mobile/build/app/outputs/flutter-apk/app-release.apk
