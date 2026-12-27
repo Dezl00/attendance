@@ -41,6 +41,8 @@ const arabic = <String, String>{
   'All employees':'جميع الموظفين',
   'Add administrator':'إضافة مسؤول',
   'Allow multiple devices':'السماح بالدخول من عدة أجهزة',
+  'Multiple devices':'الدخول من عدة أجهزة',
+  'Allow using the account on more than one device':'السماح باستخدام الحساب على أكثر من جهاز',
   'Keep most recent device?':'سيبقى الجهاز المستخدم مؤخرًا مرتبطًا بالحساب، وتُنهى جلسات الأجهزة الأخرى. هل تريد المتابعة؟',
   'Tap map to set location':'اضغط على الخريطة لتحديد مركز النطاق',
   'Start time':'بداية الدوام','End time':'نهاية الدوام','Invalid shift times':'وقت الدوام غير صحيح','Detected automatically from your location':'يُحدَّد تلقائيًا حسب موقعك',
