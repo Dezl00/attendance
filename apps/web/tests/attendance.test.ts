@@ -3,11 +3,24 @@ import assert from "node:assert/strict";
 import { randomBytes,randomUUID,generateKeyPairSync } from "node:crypto";
 import { dispatch } from "../server/api";
 import { audit,migrate,one,store } from "../server/db";
-import { hashPassword } from "../server/identity";
+import { hashPassword, loginSchema, phoneInput } from "../server/identity";
 import { distance,hours,lateness,settlePendingOfflineEvents } from "../server/attendance";
 import { attendanceRemindersOpen,autoCheckoutOpen,riyadhDay } from "../lib/schedule";
 import { sendAttendanceReminders } from "../server/notifications";
 import { autoCheckout } from "../server/auto-checkout";
+
+test("spaces in the login phone number are ignored as if not typed",()=>{
+  const canonical="+966590000001";
+  for(const raw of ["+966590000001"," +966 590 000 001 ","+ 9 6 6 5 9 0 0 0 0 0 0 1",
+    "\t+966\u00A0590\u200B000\u202F001\n","0590 000 001"," 5 9 0 0 0 0 0 0 1 ",
+    "00966 590 000 001"," ".repeat(60)+"+966590000001"+" ".repeat(60)])
+    assert.equal(phoneInput.parse(raw),canonical,JSON.stringify(raw));
+  assert.equal(loginSchema.parse({phone:" +966 590 000 001 ",password:"x"}).phone,canonical);
+  // Other numbers and invalid input stay invalid; spaces never invent digits.
+  assert.equal(phoneInput.parse("+20 100 123 4567"),"+201001234567");
+  assert.throws(()=>phoneInput.parse("   "));
+  assert.throws(()=>phoneInput.parse("+966 590 000 00a"));
+});
 
 test("Riyadh schedule, geofence, grace and overtime remain independent",()=>{
   const day="2026-11-11",at=(time:string)=>new Date(day+"T"+time+":00+03:00");
@@ -43,7 +56,7 @@ test("one database serves native and browser workflows with audited decisions",a
     const res=await dispatch(req,path.split("?")[0].split("/"));const data=await res.json();return {status:res.status,data,headers:res.headers};
   };
   const expect=async(p:ReturnType<typeof request>,status=200)=>{const r=await p;assert.equal(r.status,status,JSON.stringify(r.data));return r.data;};
-  const web=await request("auth/login","POST",{phone:ownerPhone,password});assert.equal(web.status,200);
+  const web=await request("auth/login","POST",{phone:" +966 590 000 001 ",password});assert.equal(web.status,200);
   const cookies=web.headers.getSetCookie().map(v=>v.split(";")[0]).join("; "),browser={cookie:cookies};
   const ownerNative=await expect(request("auth/mobile","POST",{phone:ownerPhone,password}));
   const ownerMobile={authorization:"Bearer "+ownerNative.token,"x-installation":ownerNative.installation};
@@ -112,7 +125,7 @@ test("one database serves native and browser workflows with audited decisions",a
   await expect(request("auth/mobile","POST",{phone:"0590000009",password:"0590000009"}, {"x-installation":provisionedLogin.installation}));
   await expect(request("employees","POST",{employee_no:"E-02",name:"X",employee_type:"worker",phone:"0590000002",password},browser),409);
   const bad=await expect(request("auth/mobile","POST",{phone:staffPhone,password:"incorrect"}),401);assert.equal(bad.error,"invalid_login");
-  const native=await expect(request("auth/mobile","POST",{phone:"0590000002",password}));
+  const native=await expect(request("auth/mobile","POST",{phone:"0590 000 002",password}));
   const mobile={"authorization":"Bearer "+native.token,"x-installation":native.installation};
   await expect(request("projects","GET",undefined,mobile));
   const changed=await expect(request("me/password","POST",{old:password,password:password+"b"},mobile));mobile.authorization="Bearer "+changed.token;

@@ -9,14 +9,37 @@ export const safeFields = "id,employee_no,name,phone,employee_type,role,active,a
 export const employeeFields = safeFields + ",contract_file_name";
 export const secret = () => randomBytes(32).toString("base64url");
 export const passwordInput = z.string().min(10).max(128);
-export const phoneInput = z.string().trim().max(34).transform(v => {
-  let phone = v.replace(/[٠-٩]/g,c => String(c.charCodeAt(0)-1632)).replace(/[\s()-]/g,"").replace(/^00/,"+");
-  // Canonicalize the common Saudi formats entered without an E.164 plus sign.
-  if (/^9665\d{8}$/.test(phone)) phone = "+" + phone;
-  if (/^5\d{8}$/.test(phone)) phone = "+966" + phone;
-  if (/^05\d{8}$/.test(phone)) phone = "+966" + phone.slice(1);
-  return phone;
-}).pipe(z.string().regex(/^\+[1-9]\d{7,14}$/));
+// Spaces anywhere in a phone number are ignored as if they were not typed
+// (leading, trailing, between digits, non-breaking or zero-width), so they
+// are stripped before the length cap instead of counting toward it. This is
+// the single phone entry point for web login, mobile login, password reset
+// and employee phone entry; names and other fields are untouched.
+export const phoneInput = z.string().max(200)
+  .transform(v => v.replace(/[\s\u200B-\u200D\uFEFF]/g,""))
+  .pipe(z.string().max(34).transform(v => {
+    let phone = v.replace(/[٠-٩]/g,c => String(c.charCodeAt(0)-1632)).replace(/[()-]/g,"").replace(/^00/,"+");
+    // Canonicalize the common Saudi formats entered without an E.164 plus sign.
+    if (/^9665\d{8}$/.test(phone)) phone = "+" + phone;
+    if (/^5\d{8}$/.test(phone)) phone = "+966" + phone;
+    if (/^05\d{8}$/.test(phone)) phone = "+966" + phone.slice(1);
+    return phone;
+  }).pipe(z.string().regex(/^\+[1-9]\d{7,14}$/)));
+// Stored numbers may carry spaces, dashes, parentheses, Arabic digits, or a
+// different international spelling (00966..., 966..., 05..., 5...). Match on
+// digits only: normalize the stored value in SQL and compare against every
+// digit spelling of the canonical number.
+export const storedPhoneDigits = (column = "phone") =>
+  `regexp_replace(translate(${column},'٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹','01234567890123456789'),'[^0-9]','','g')`;
+export function phoneDigitVariants(phone: string): string[] {
+  const digits = phone.replace(/\D/g, "");
+  const variants = new Set([digits, "00" + digits]);
+  if (digits.startsWith("9665") && digits.length === 12) {
+    variants.add("0" + digits.slice(3));
+    variants.add(digits.slice(3));
+    variants.add("00966" + digits.slice(3));
+  }
+  return [...variants];
+}
 export function phonePassword(phone:string){
   const canonical=phoneInput.parse(phone);
   if(!canonical.startsWith("+9665"))throw new Problem(422,"default_password_requires_saudi_phone");
@@ -70,9 +93,23 @@ export async function login(req: Request, input: z.infer<typeof loginSchema>, mo
       since=CASE WHEN login_limits.since<now()-interval '15 minutes' THEN now() ELSE login_limits.since END RETURNING attempts`,[key]);
     requireThat(limit.attempts <= (key.startsWith("ip:") ? 120 : 12),429,"rate_limited");
   }
-  const user = await one(db,"SELECT id,password_hash,active FROM users WHERE phone=$1 AND deleted_at IS NULL AND account_ready",[input.phone]);
-  if (!(await matches(input.password,user?.password_hash ?? dummy)) || !user?.active) {
-    await audit(db,null,"login_failed",user?.id,{ip}); throw new Problem(401,"invalid_login");
+  // Match the stored number on digits only, so a stored spelling with
+  // spaces (or 05.../00966...) still signs in with the canonical number.
+  // Exact canonical rows sort first; if duplicate spellings exist, the
+  // password decides which account it is.
+  const candidates = (await db.query(
+    `SELECT id,password_hash,active FROM users WHERE deleted_at IS NULL AND account_ready
+     AND ${storedPhoneDigits()} = ANY($1) ORDER BY (phone=$2) DESC LIMIT 5`,
+    [phoneDigitVariants(input.phone),input.phone])).rows;
+  let user = candidates[0];
+  for (const candidate of candidates) {
+    const ok = await matches(input.password,candidate.password_hash ?? dummy);
+    if (candidate.active && candidate.password_hash && ok) { user = candidate; break; }
+    if (candidate === candidates[candidates.length-1]) user = undefined;
+  }
+  if (!candidates.length) await matches(input.password,dummy);
+  if (!user) {
+    await audit(db,null,"login_failed",candidates[0]?.id,{ip}); throw new Problem(401,"invalid_login");
   }
   const result = await db.transaction(async tx => {
     const u = await one(tx,"SELECT * FROM users WHERE id=$1 FOR UPDATE",[user.id]);

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, digest, one, Problem, requireThat, store } from "./db";
-import { hashPassword, passwordInput, phoneInput, secret } from "./identity";
+import { hashPassword, passwordInput, phoneDigitVariants, phoneInput, secret, storedPhoneDigits } from "./identity";
 
 // Forgot-password by SMS OTP (Tawked Verify). Public routes, iPhone first.
 // The Tawked application key lives only in the TAWKED_API_KEY env var.
@@ -30,24 +30,9 @@ export const resetConfirmSchema = z.object({
   message: "code or reset_token is required",
 });
 
-// Stored numbers may carry spaces, dashes, parentheses, Arabic digits, or a
-// different international spelling (00966..., 966..., 05..., 5...). Match on
-// digits only: normalize the stored value in SQL and compare against every
-// digit spelling of the canonical number the app sends.
-const STORED_DIGITS =
-  "regexp_replace(translate(phone,'٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹','01234567890123456789'),'[^0-9]','','g')";
-const USER_STORED_DIGITS = STORED_DIGITS.replace("phone", "u.phone");
-
-function phoneDigitVariants(phone: string): string[] {
-  const digits = phone.replace(/\D/g, "");
-  const variants = new Set([digits, "00" + digits]);
-  if (digits.startsWith("9665") && digits.length === 12) {
-    variants.add("0" + digits.slice(3));
-    variants.add(digits.slice(3));
-    variants.add("00966" + digits.slice(3));
-  }
-  return [...variants];
-}
+// Stored-number digit matching lives in identity.ts, shared with login.
+const STORED_DIGITS = storedPhoneDigits();
+const USER_STORED_DIGITS = storedPhoneDigits("u.phone");
 
 // On Vercel the platform sets x-vercel-forwarded-for/x-real-ip itself, so
 // they are trustworthy there without any env opt-in. The old code required

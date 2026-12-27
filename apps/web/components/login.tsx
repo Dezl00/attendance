@@ -19,7 +19,7 @@ export function LoginForm(){
   return <main className="login-layout"><header className="topbar"><Logo showName={false}/><div className="login-controls"><button className="language-toggle" aria-label={t.language} title={t.language} onClick={switchLocale}><Globe2 size={18}/></button><button className="theme-toggle" aria-label={dark?"Light mode":"Dark mode"} title={dark?"Light mode":"Dark mode"} onClick={event=>switchTheme({x:event.clientX,y:event.clientY})}>{dark?<Sun size={18}/>:<Moon size={18}/>}</button></div></header>
     <section className="login-card"><Breadcrumb title={tr("login")} home="/login"/><p className="muted">{tr("attendance")}</p>
       <form onSubmit={submit} className="form">
-        <label>{tr("phone")}<input name="phone" type="tel" dir="ltr" autoComplete="username" placeholder="+966 5…" required maxLength={34}/></label>
+        <label>{tr("phone")}<input name="phone" type="tel" dir="ltr" autoComplete="username" placeholder="+966 5…" required/></label>
         <label>{tr("password")}<span className="password-field"><input name="password" dir="auto" type={visible?"text":"password"} autoComplete="current-password" required maxLength={128}/>
         <button type="button" className="icon-button" aria-label={tr(visible?"hide":"show")} onClick={()=>show(!visible)}>{visible?<EyeOff size={18}/>:<Eye size={18}/>}</button></span></label>
         <Notice code={error}/><button className="primary login-submit" disabled={busy} aria-busy={busy} aria-label={busy?tr("loading"):tr("login")}>
