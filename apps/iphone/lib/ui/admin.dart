@@ -1256,11 +1256,14 @@ class _ManagementCardState extends State<_ManagementCard> {
         .catchError((Object _) {})
         .then((_) async {
           try {
-            await widget.session.api.json(
+            final saved = await widget.session.api.json(
               '${widget.path}/${widget.row['id']}',
               method: 'PATCH',
               body: {field: value},
             );
+            if (widget.path == 'employees' && saved is Json) {
+              widget.session.api.updateCachedEmployeeRow(saved);
+            }
             succeeded = true;
             if (!mounted) return;
             widget.row[field] = value;
@@ -1312,11 +1315,14 @@ class _ManagementCardState extends State<_ManagementCard> {
         pendingActive = active;
       });
       try {
-        await widget.session.api.json(
+        final saved = await widget.session.api.json(
           '${widget.path}/${widget.row['id']}',
           method: 'PATCH',
           body: {'active': active},
         );
+        if (widget.path == 'employees' && saved is Json) {
+          widget.session.api.updateCachedEmployeeRow(saved);
+        }
         if (mounted) {
           widget.row['active'] = active;
           widget.reload();
@@ -1338,11 +1344,14 @@ class _ManagementCardState extends State<_ManagementCard> {
         pendingAttendance = attendanceEnabled;
       });
       try {
-        await widget.session.api.json(
+        final saved = await widget.session.api.json(
           '${widget.path}/${widget.row['id']}',
           method: 'PATCH',
           body: {'attendance_enabled': attendanceEnabled},
         );
+        if (widget.path == 'employees' && saved is Json) {
+          widget.session.api.updateCachedEmployeeRow(saved);
+        }
         if (mounted) {
           widget.row['attendance_enabled'] = attendanceEnabled;
           widget.reload();
@@ -1380,7 +1389,7 @@ class _ManagementCardState extends State<_ManagementCard> {
         );
         if (confirmed != true || !mounted) return;
       }
-      await widget.session.api.json(
+      final saved = await widget.session.api.json(
         '${widget.path}/${widget.row['id']}',
         method: active == null && attendanceEnabled == null
             ? 'DELETE'
@@ -1391,6 +1400,16 @@ class _ManagementCardState extends State<_ManagementCard> {
             ? {'attendance_enabled': attendanceEnabled}
             : {},
       );
+      if (widget.path == 'employees') {
+        if (active == null && attendanceEnabled == null) {
+          widget.session.api.updateCachedEmployeeRow(
+            widget.row,
+            remove: true,
+          );
+        } else if (saved is Json) {
+          widget.session.api.updateCachedEmployeeRow(saved);
+        }
+      }
       if (mounted) {
         if (active != null) widget.row['active'] = active;
         if (attendanceEnabled != null)
@@ -1869,7 +1888,7 @@ class Directory extends StatefulWidget implements OwnPageHeader {
 }
 
 class _DirectoryState extends State<Directory> {
-  int revision = 0;
+  final listKey = GlobalKey<RemoteListState>();
   String search = '';
   final Set<String> statusFilter = {}, jobFilter = {}, loginFilter = {};
   Session get session => widget.session;
@@ -1892,9 +1911,9 @@ class _DirectoryState extends State<Directory> {
         session: session,
         adminRole: widget.administrators,
         person: row,
-        reload: () {
-          if (mounted) setState(() => revision++);
-        },
+        // The editor already wrote the saved row into the cache;
+        // re-display it locally with no request and no recreation.
+        reload: () => listKey.currentState?.syncFromCache(),
       ),
     );
     Widget filter(
@@ -2016,10 +2035,11 @@ class _DirectoryState extends State<Directory> {
               ),
               Expanded(
                 child: RemoteList(
-                  key: ValueKey(revision),
+                  key: listKey,
                   api: session.api,
                   path: 'employees',
                   loadAllPages: true,
+                  loadingPlaceholder: const Skeleton(rows: 4),
                   responsiveCards: false,
                   listPadding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
                   matches: (row) =>
@@ -2061,7 +2081,9 @@ class _DirectoryState extends State<Directory> {
                     editable:
                         row['role'] != 'owner' || row['id'] == session.owner,
                     edit: () => edit(row),
-                    reload: reload,
+                    // Toggle/delete already updated the cache from
+                    // the server response; sync locally, no reload.
+                    reload: () => listKey.currentState?.syncFromCache(),
                   ),
                 ),
               ),
@@ -2110,6 +2132,20 @@ class _PersonEditorState extends State<PersonEditor> {
   // stored bank/identity/passport data.
   bool _detailLoaded = false;
   String? _contractName;
+  void _applyDetail(Map<String, dynamic> detail) {
+    name.text = detail['name']?.toString() ?? name.text;
+    phone.text = detail['phone']?.toString() ?? phone.text;
+    email.text = detail['email']?.toString() ?? '';
+    for (final key in _hrFields.keys) {
+      hr[key]!.text = detail[key]?.toString() ?? '';
+    }
+    type = (detail['employee_type'] as String?) ?? type;
+    role = (detail['role'] as String?) ?? role;
+    active = detail['active'] as bool? ?? active;
+    _contractName = detail['contract_file_name'] as String?;
+    _detailLoaded = true;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -2117,32 +2153,31 @@ class _PersonEditorState extends State<PersonEditor> {
     if (widget.person == null) {
       _detailLoaded = true;
     } else {
+      // Instant from the in-memory detail cache when present, so
+      // the HR fields never pop in after the page opens.
+      final cached = widget.session.api.cached(
+        'employees/${widget.person!['id']}',
+      );
+      if (cached is Map) {
+        _applyDetail(Map<String, dynamic>.from(cached));
+      }
       _loadDetail();
     }
   }
 
   Future<void> _loadDetail() async {
+    final api = widget.session.api;
+    final path = 'employees/${widget.person!['id']}';
+    // Fresh cached detail: no request at all on re-entry.
+    if (_detailLoaded && api.isFresh(path) && !api.isDirty(path)) return;
     try {
-      final data = await widget.session.api.json(
-        'employees/${widget.person!['id']}',
-      );
+      final data = _detailLoaded
+          ? await api.refresh(path)
+          : await api.json(path);
       if (!mounted) return;
-      final detail = Map<String, dynamic>.from(data as Map);
-      setState(() {
-        name.text = detail['name']?.toString() ?? name.text;
-        phone.text = detail['phone']?.toString() ?? phone.text;
-        email.text = detail['email']?.toString() ?? '';
-        for (final key in _hrFields.keys) {
-          hr[key]!.text = detail[key]?.toString() ?? '';
-        }
-        type = (detail['employee_type'] as String?) ?? type;
-        role = (detail['role'] as String?) ?? role;
-        active = detail['active'] as bool? ?? active;
-        _contractName = detail['contract_file_name'] as String?;
-        _detailLoaded = true;
-      });
+      setState(() => _applyDetail(Map<String, dynamic>.from(data as Map)));
     } catch (e) {
-      if (mounted) notify(context, issue(context, e));
+      if (mounted && !_detailLoaded) notify(context, issue(context, e));
     }
   }
 
@@ -2180,11 +2215,12 @@ class _PersonEditorState extends State<PersonEditor> {
       },
     };
     if (password.text.isNotEmpty) body['password'] = password.text;
-    await widget.session.api.json(
+    final saved = await widget.session.api.json(
       widget.person == null ? 'employees' : 'employees/${widget.person!['id']}',
       method: widget.person == null ? 'POST' : 'PATCH',
       body: body,
     );
+    if (saved is Json) widget.session.api.updateCachedEmployeeRow(saved);
     widget.reload();
     if (c.mounted) Navigator.pop(c);
   }
@@ -2216,7 +2252,7 @@ class _PersonEditorState extends State<PersonEditor> {
       _ => '',
     };
     if (mime.isEmpty) return;
-    await widget.session.api.json(
+    final saved = await widget.session.api.json(
       'employees/${widget.person!['id']}/contract',
       method: 'POST',
       body: {
@@ -2225,6 +2261,13 @@ class _PersonEditorState extends State<PersonEditor> {
         'file_data': 'data:$mime;base64,${base64Encode(bytes)}',
       },
     );
+    if (saved is Json && saved['file_name'] != null) {
+      widget.session.api.updateCachedEmployeeRow({
+        'id': widget.person!['id'],
+        'contract_file_name': saved['file_name'],
+      });
+      if (mounted) setState(() => _contractName = '${saved['file_name']}');
+    }
     if (mounted) {
       widget.reload();
       notify(context, t(context, 'Saved'));
@@ -2256,7 +2299,12 @@ class _PersonEditorState extends State<PersonEditor> {
           ),
       ],
     ),
-    body: Pane(
+    body: widget.person != null && !_detailLoaded
+        ? const Padding(
+            padding: EdgeInsets.all(16),
+            child: Skeleton(rows: 3),
+          )
+        : Pane(
       children: [
         Form(
           key: form,
@@ -2750,6 +2798,8 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
           body: RemoteList(
             api: widget.session.api,
             path: 'employees',
+            loadAllPages: true,
+            loadingPlaceholder: const Skeleton(rows: 4),
             responsiveCards: true,
             query: const {'role': 'employee'},
             builder: (ctx, row, _) => Panel(

@@ -1213,7 +1213,13 @@ class _SkeletonState extends State<Skeleton>
               ),
             ),
           );
-      return Pane(
+      // A natural-height column, never a scroll view: nesting the
+      // old Pane (a CustomScrollView) inside another list with a
+      // fixed height cropped the second card and left the rest of
+      // the page empty (devices & sessions, build 77).
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (var i = 0; i < widget.rows; i++)
             Container(
@@ -1558,21 +1564,134 @@ class RemoteList extends StatefulWidget {
   final bool statusFilter;
   final String emptyTitle;
   @override
-  State<RemoteList> createState() => _RemoteListState();
+  State<RemoteList> createState() => RemoteListState();
 }
 
-class _RemoteListState extends State<RemoteList> {
+class RemoteListState extends State<RemoteList> {
   List<Json>? rows;
   Object? error;
   bool loading = false;
   int page = 1;
   bool more = true;
   bool refreshQueued = false;
+  bool showingSaved = false;
   String selectedStatus = 'all';
   @override
   void initState() {
     super.initState();
     load();
+  }
+
+  /// Re-displays the complete cached set without any request. Used
+  /// after a local edit/toggle/delete already updated the cache, so
+  /// the row changes in place instead of reloading the whole list.
+  void syncFromCache() {
+    if (!widget.loadAllPages) {
+      if (mounted) setState(() {});
+      return;
+    }
+    final all = _cachedAllPages();
+    if (all != null && mounted) {
+      setState(() {
+        rows = all;
+        more = false;
+        page = (all.length + 79) ~/ 80;
+        if (page < 1) page = 1;
+        error = null;
+      });
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  /// Every cached page as one list, or null when the cached set is
+  /// incomplete (a full page whose next page is not cached). A
+  /// partial set is never displayed: showing page 1 and appending
+  /// page 2 a moment later is the sudden-appearance jump.
+  List<Json>? _cachedAllPages() {
+    final api = widget.api;
+    final all = <Json>[];
+    for (var p = 1;; p++) {
+      final query = {...widget.query, 'page': '$p'};
+      final cached = api.cached(widget.path, query: query);
+      if (cached == null) return null;
+      final pageRows = asRows(cached);
+      all.addAll(pageRows);
+      if (pageRows.length < 80) return all;
+    }
+  }
+
+  Future<List<Json>?> _restoredAllPages() async {
+    final api = widget.api;
+    for (var p = 1;; p++) {
+      final query = {...widget.query, 'page': '$p'};
+      if (api.cached(widget.path, query: query) == null) {
+        await api.restoreCache(widget.path, query: query);
+        if (!mounted) return null;
+      }
+      final cached = api.cached(widget.path, query: query);
+      if (cached == null) return null;
+      if (asRows(cached).length < 80) break;
+    }
+    return _cachedAllPages();
+  }
+
+  Future<List<Json>> _fetchAllPages() async {
+    final api = widget.api;
+    final all = <Json>[];
+    for (var p = 1;; p++) {
+      final query = {...widget.query, 'page': '$p'};
+      final pageRows = asRows(await api.refresh(widget.path, query: query));
+      all.addAll(pageRows);
+      if (pageRows.length < 80) return all;
+    }
+  }
+
+  void _displayAll(List<Json> all) {
+    if (!mounted) return;
+    setState(() {
+      rows = all;
+      more = false;
+      page = (all.length + 79) ~/ 80;
+      if (page < 1) page = 1;
+      error = null;
+    });
+  }
+
+  /// Cache-first for complete lists (employees): the whole cached
+  /// set shows instantly in one frame, a fresh cache (< 2 minutes)
+  /// makes no request at all on re-entry, an older cache refreshes
+  /// in the background and swaps in once, data older than
+  /// 15 minutes is labelled saved, and the skeleton only appears
+  /// when there is no cache at all.
+  Future<void> _loadAll({bool force = false}) async {
+    final api = widget.api;
+    final firstQuery = {...widget.query, 'page': '1'};
+    final cached = await _restoredAllPages();
+    if (!mounted) return;
+    if (cached != null) {
+      _displayAll(cached);
+      final age = api.cacheAge(widget.path, query: firstQuery);
+      final saved = age != null && age >= const Duration(minutes: 15);
+      if (saved != showingSaved) setState(() => showingSaved = saved);
+      final fresh = !force &&
+          !api.isDirty(widget.path, query: firstQuery) &&
+          api.isFresh(widget.path, query: firstQuery);
+      if (fresh) return;
+      final refresh = _fetchAllPages().then((all) {
+        _displayAll(all);
+        if (mounted && showingSaved) setState(() => showingSaved = false);
+      }).catchError((Object e) {
+        if (mounted && force) setState(() => error = e);
+      });
+      if (force) await refresh;
+      return;
+    }
+    // No complete cache: fetch every page, then display once. The
+    // skeleton (loadingPlaceholder) covers this first load only.
+    final all = await _fetchAllPages();
+    _displayAll(all);
+    if (mounted && showingSaved) setState(() => showingSaved = false);
   }
 
   Future<void> load({bool append = false, bool force = false}) async {
@@ -1597,6 +1716,10 @@ class _RemoteListState extends State<RemoteList> {
 
     setState(() => loading = true);
     try {
+      if (widget.loadAllPages && !append) {
+        await _loadAll(force: force);
+        return;
+      }
       if (!append) {
         if (api.cached(widget.path, query: query) == null)
           await api.restoreCache(widget.path, query: query);
@@ -1604,35 +1727,16 @@ class _RemoteListState extends State<RemoteList> {
         final cached = api.cached(widget.path, query: query);
         if (cached != null) {
           display(cached);
-          if (!force &&
-              api.isFresh(widget.path, query: query) &&
-              !(widget.loadAllPages && more))
-            return;
+          if (!force && api.isFresh(widget.path, query: query)) return;
         }
       }
       final value =
           force ||
-              (!widget.loadAllPages &&
-                  !append &&
-                  api.cached(widget.path, query: query) != null)
+              (!append && api.cached(widget.path, query: query) != null)
           ? await api.refresh(widget.path, query: query)
           : await api.json(widget.path, query: query);
       if (!mounted) return;
       display(value);
-      while (widget.loadAllPages && more && mounted) {
-        final nextQuery = {...widget.query, 'page': '${page + 1}'};
-        final next = asRows(
-          await (force
-              ? api.refresh(widget.path, query: nextQuery)
-              : api.json(widget.path, query: nextQuery)),
-        );
-        if (!mounted) return;
-        setState(() {
-          rows = [...?rows, ...next];
-          page++;
-          more = next.length == 80;
-        });
-      }
     } catch (e) {
       if (mounted && (rows == null || append || force))
         setState(() => error = e);
@@ -1654,6 +1758,7 @@ class _RemoteListState extends State<RemoteList> {
             (row) => selectedStatus == 'all' || row['status'] == selectedStatus,
           )
         : (rows ?? <Json>[]);
+
     final shown = widget.matches == null
         ? byStatus
         : byStatus.where(widget.matches!);
@@ -1662,6 +1767,20 @@ class _RemoteListState extends State<RemoteList> {
       ...widget.header,
       if (rows == null && loading && widget.loadingPlaceholder != null)
         widget.loadingPlaceholder!,
+      if (showingSaved && rows != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text(
+            t(context, 'Showing saved data'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).brightness == Brightness.dark
+                  ? Theme.of(context).colorScheme.onSurfaceVariant
+                  : const Color(0xff667085),
+            ),
+          ),
+        ),
       if (widget.statusFilter)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),

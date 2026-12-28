@@ -196,6 +196,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       for(final path in ['leaves','complaints','salaries','corrections'])
         api.restoreCache(path,query:admin?allPage:firstPage),
       if(admin)api.restoreCache('policy'),
+      if(admin)api.restoreCache('employees',query:{'role':'employee','page':'1'}),
+      if(admin)api.restoreCache('employees',query:{'role':'admin','page':'1'}),
       api.restoreCache('attendance/history',query:firstPage),
       api.restoreCache('notifications',query:{'inbox':'1','page':'1'}),
       api.restoreCache('notifications'),

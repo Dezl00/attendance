@@ -110,6 +110,10 @@ class _DevicesState extends State<Devices> {
   bool? pendingAllow;
   Json? data;
   Object? error;
+  bool showingSaved = false;
+  String get path => widget.employee == null
+      ? 'me/devices'
+      : 'employees/${widget.employee}/devices';
 
   @override
   void initState() {
@@ -117,20 +121,51 @@ class _DevicesState extends State<Devices> {
     load();
   }
 
+  /// Cache-first like employees/vehicles: saved devices & sessions
+  /// show instantly in one frame, a fresh cache (< 2 minutes)
+  /// makes no request on re-entry, an older cache refreshes in the
+  /// background and swaps in once, data older than 15 minutes is
+  /// labelled saved, and the skeleton only appears with no cache.
   Future<void> load({bool force = false}) async {
-    final path = widget.employee == null
-        ? 'me/devices'
-        : 'employees/${widget.employee}/devices';
+    final api = widget.session.api;
     try {
-      final api = widget.session.api;
-      final result = await (force ? api.refresh(path) : api.json(path)) as Json;
+      if (!force) {
+        var cached = api.cached(path);
+        if (cached == null) {
+          await api.restoreCache(path);
+          if (!mounted) return;
+          cached = api.cached(path);
+        }
+        if (cached is Map) {
+          final age = api.cacheAge(path);
+          setState(() {
+            data = Map<String, dynamic>.from(cached);
+            error = null;
+            showingSaved =
+                age != null && age >= const Duration(minutes: 15);
+          });
+          if (!api.isDirty(path) && api.isFresh(path)) return;
+          // Background refresh; the cached page stays on screen.
+          api.refresh(path).then((result) {
+            if (mounted)
+              setState(() {
+                data = Map<String, dynamic>.from(result as Map);
+                showingSaved = false;
+                error = null;
+              });
+          }).catchError((Object _) {});
+          return;
+        }
+      }
+      final result = await api.refresh(path) as Json;
       if (mounted)
         setState(() {
           data = result;
           error = null;
+          showingSaved = false;
         });
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (mounted && data == null) setState(() => error = e);
     }
   }
 
@@ -177,6 +212,13 @@ class _DevicesState extends State<Devices> {
           method: 'PATCH',
           body: {'allow': allow},
         );
+        // Local update from the confirmed value; no reload request.
+        widget.session.api.updateCachedMap(path, {
+          'allow_multiple_devices': allow,
+        });
+        if (mounted)
+          setState(() => data = {...?data, 'allow_multiple_devices': allow});
+        return;
       }
       await load(force: true);
     } catch (e) {
@@ -478,8 +520,17 @@ class _DevicesState extends State<Devices> {
                     ],
                     if (error != null)
                       Hint(error!, retry: () => load(force: true)),
+                    if (showingSaved && data != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          t(context, 'Showing saved data'),
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: muted),
+                        ),
+                      ),
                     if (data == null && error == null)
-                      const SizedBox(height: 180, child: Skeleton(rows: 2)),
+                      const Skeleton(rows: 4),
                     if (data != null) ...[
                       if (employee && data!['role'] == 'employee') ...[
                         Container(

@@ -766,6 +766,7 @@ class _EmployeeMultiSheetState extends State<_EmployeeMultiSheet> {
                 path: 'employees',
                 query: const {'role': 'employee'},
                 loadAllPages: true,
+                loadingPlaceholder: const Skeleton(rows: 3),
                 matches: (row) => matchesEmployee(row, search),
                 builder: (c, row, _) {
                   final id = '${row['id']}';

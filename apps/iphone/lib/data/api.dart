@@ -78,6 +78,7 @@ class Api {
     final related=switch(group){
       'notifications'=>{'notifications'},
       'vehicles'=>{'vehicles'},
+      'employees'=>{'employees'},
       'complaints' || 'salaries'=>{group,'notifications'},
       'leaves' || 'corrections'=>{group,'notifications','attendance','reports','dashboard','exceptions'},
       _=>null,
@@ -112,6 +113,159 @@ class Api {
     }
   }
 
+
+  // Employee detail carries sensitive HR fields (bank, identity,
+  // passport, address, birth date). It may live in memory for the
+  // session so re-entering an employee is instant, but it is never
+  // written to or read from the disk cache. The employees list is
+  // already stripped of those fields by the server, so it persists.
+  bool _persistable(String path){
+    final parts=Uri.parse(path).pathSegments;
+    // Devices & sessions persist only after _sanitizeForCache has
+    // stripped the device IP, which the screen never displays.
+    if(parts.length>=3 && parts.first=='employees' && parts[2]=='devices')return true;
+    return !(parts.length>=2 && parts.first=='employees' && parts[1]!='bulk');
+  }
+
+  dynamic _sanitizeForCache(String path,dynamic value){
+    final parts=Uri.parse(path).pathSegments;
+    final devices=(parts.length==2 && parts.first=='me' && parts[1]=='devices')||
+        (parts.length>=3 && parts.first=='employees' && parts[2]=='devices');
+    if(!devices || value is! Map)return value;
+    final copy={...value.cast<String,dynamic>()};
+    final rows=copy['devices'];
+    if(rows is List){
+      copy['devices']=[
+        for(final row in rows)
+          if(row is Map){...row.cast<String,dynamic>()}..remove('ip') else row,
+      ];
+    }
+    return copy;
+  }
+
+  /// Merges a patch into a cached map response (devices & sessions
+  /// allow-multiple-devices) so the screen updates locally with no
+  /// reload request.
+  void updateCachedMap(String path,Map<String,dynamic> patch){
+    final owner=cacheOwner; if(owner==null)return;
+    final key='response:${endpoint(path,null)}',memoryKey='$owner:$key';
+    final current=_memory[memoryKey];
+    final updated={
+      if(current is Map)...current.cast<String,dynamic>(),
+      ...patch,
+    };
+    _storeMemory(memoryKey,updated);
+    _cachedAt[memoryKey]=DateTime.now();
+    _dirty.remove(memoryKey);
+    if(_persistable(path)){
+      unawaited(writeCache?.call(owner,key,updated).catchError((Object _){}) ?? Future.value());
+    }
+  }
+
+  Duration? cacheAge(String path,{Map<String,String>? query}){
+    final seen=_cachedAt['$cacheOwner:response:${endpoint(path,query)}'];
+    return seen==null?null:DateTime.now().difference(seen);
+  }
+
+  bool isDirty(String path,{Map<String,String>? query}) =>
+      _dirty.contains('$cacheOwner:response:${endpoint(path,query)}');
+
+  static const _employeeListFields={
+    'id','employee_no','name','role','phone','employee_type','active',
+    'attendance_enabled','mobile_attendance','account_ready','department',
+    'job_title','allow_multiple_devices','admin_permissions',
+  };
+
+  /// Applies one saved employee to every cached employees list (and
+  /// the in-memory detail) so returning from an edit, toggle or
+  /// delete shows the new row with zero requests. Lists are rebuilt
+  /// across their cached pages and re-chunked at the server page
+  /// size, so an added employee lands in name order without a
+  /// partial page appearing first. Only list-safe fields enter the
+  /// persisted lists; sensitive HR fields stay in memory only.
+  void updateCachedEmployeeRow(Map<String,dynamic> person,{bool remove=false}){
+    final owner=cacheOwner; if(owner==null)return;
+    final id='${person['id']}';
+    final safe=<String,dynamic>{
+      for(final field in _employeeListFields)
+        if(person.containsKey(field))field:person[field],
+    };
+    // Group cached list pages by their query without the page number.
+    final groups=<String,List<(int,String,List)>>{};
+    for(final key in _memory.keys.toList()){
+      if(!key.startsWith('$owner:response:'))continue;
+      final uri=Uri.parse(key.substring(owner.length+10));
+      if(uri.pathSegments.length!=3||uri.pathSegments[2]!='employees')continue;
+      final value=_memory[key];
+      if(value is! List)continue;
+      final page=int.tryParse(uri.queryParameters['page']??'1')??1;
+      final rest={...uri.queryParameters}..remove('page');
+      final group=rest.entries.map((e)=>'${e.key}=${e.value}').join('&');
+      (groups[group]??=[]).add((page,key,value));
+    }
+    for(final entry in groups.entries){
+      final pages=entry.value..sort((a,b)=>a.$1.compareTo(b.$1));
+      if(pages.first.$1!=1)continue;
+      final query=Uri.splitQueryString(entry.key);
+      final role=query['role'];
+      final matchesRole=role==null||
+          (role=='admin'
+              ? person['role']=='admin'||person['role']=='owner'
+              : person['role']==role);
+      var rows=<dynamic>[
+        for(final page in pages)
+          for(final row in page.$3)
+            if(row is Map && '${row['id']}'==id) ...[
+              if(!remove && matchesRole)
+                {...row.cast<String,dynamic>(),...safe},
+            ] else
+              row,
+      ];
+      final present=pages.any((page)=>page.$3.any(
+          (row)=>row is Map && '${row['id']}'==id));
+      if(!present && !remove && matchesRole && safe.containsKey('name')){
+        rows=[...rows,safe]..sort((a,b){
+          final byName='${(a as Map)['name']}'.compareTo('${(b as Map)['name']}');
+          return byName!=0?byName:'${a['id']}'.compareTo('${b['id']}');
+        });
+      }
+      // Re-chunk at the server page size (80).
+      final chunks=<List<dynamic>>[
+        for(var i=0;i<rows.length||i==0;i+=80)
+          rows.sublist(i,i+80>rows.length?rows.length:i+80),
+      ];
+      for(var i=0;i<chunks.length;i++){
+        final key=i<pages.length
+            ? pages[i].$2
+            : '$owner:response:${endpoint('employees',{...query,'page':'${i+1}'})}';
+        _storeMemory(key,chunks[i]);
+        _cachedAt[key]=DateTime.now();
+        _dirty.remove(key);
+        final cacheKey='response:${key.substring(owner.length+10)}';
+        unawaited(writeCache?.call(owner,cacheKey,chunks[i]).catchError((Object _){}) ?? Future.value());
+      }
+      // Pages beyond the new chunk count are stale leftovers.
+      for(var i=chunks.length;i<pages.length;i++){
+        _memory.remove(pages[i].$2);
+        _cachedAt.remove(pages[i].$2);
+        _dirty.remove(pages[i].$2);
+      }
+    }
+    // In-memory detail only; never persisted (see _persistable).
+    final detailKey='$owner:response:${endpoint('employees/$id',null)}';
+    if(remove){
+      _memory.remove(detailKey);_cachedAt.remove(detailKey);_dirty.remove(detailKey);
+    }else{
+      final current=_memory[detailKey];
+      _storeMemory(detailKey,{
+        if(current is Map)...current.cast<String,dynamic>(),
+        ...person,
+      });
+      _cachedAt[detailKey]=DateTime.now();
+      _dirty.remove(detailKey);
+    }
+  }
+
   bool isFresh(String path,{Map<String,String>? query,Duration age=const Duration(minutes:2)}){
     final seen=_cachedAt['$cacheOwner:response:${endpoint(path,query)}'];
     return seen!=null && DateTime.now().difference(seen)<age;
@@ -119,7 +273,7 @@ class Api {
 
   Future<void> restoreCache(String path,{Map<String,String>? query}) async {
     final owner=cacheOwner;
-    if(owner==null)return;
+    if(owner==null||!_persistable(path))return;
     final key='response:${endpoint(path,query)}',memoryKey='$owner:$key';
     if(_memory.containsKey(memoryKey))return;
     final generation=_cacheGeneration;
@@ -234,7 +388,7 @@ class Api {
     Future<dynamic> fetch()=>_fetch(owner,key,memoryKey,path,query);
     dynamic saved=_touchMemory(memoryKey);
     if(saved==null){
-      try{saved=await readCache?.call(owner,key);}catch(_){}
+      if(_persistable(path)){try{saved=await readCache?.call(owner,key);}catch(_){}}
       if(saved!=null)_cachedAt.putIfAbsent(memoryKey,()=>DateTime.now().subtract(_staleNoticeAge));
     }
     final savedAt=_cachedAt[memoryKey];
@@ -297,12 +451,12 @@ class Api {
     final generation=_cacheGeneration;
     late Future<dynamic> task;
     task=() async {
-      final value=await (load == null ? uncachedJson(path,query:query) : load());
+      final value=_sanitizeForCache(path,await (load == null ? uncachedJson(path,query:query) : load()));
       if(cacheOwner!=owner || generation!=_cacheGeneration)throw const Failure('login_required');
       if(identical(_pending[memoryKey],task)){
         _storeMemory(memoryKey,value); _cachedAt[memoryKey]=DateTime.now(); _dirty.remove(memoryKey);
         _setStale(null,memoryKey);
-        try{await writeCache?.call(owner,key,value);}catch(_){}
+        if(_persistable(path)){try{await writeCache?.call(owner,key,value);}catch(_){}}
       }
       return value;
     }().whenComplete((){if(identical(_pending[memoryKey],task))_pending.remove(memoryKey);});
