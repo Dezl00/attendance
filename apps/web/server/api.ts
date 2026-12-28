@@ -13,7 +13,7 @@ import { contractOverview } from "./contracts";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
-import { confirmPasswordReset, requestPasswordReset, resetConfirmSchema, resetRequestSchema, resetVerifySchema, verifyPasswordReset } from "./password-reset";
+import { confirmPasswordReset, OTP_SENDING_PAUSED_MESSAGE, requestPasswordReset, resetConfirmSchema, resetRequestSchema, resetVerifySchema, verifyPasswordReset } from "./password-reset";
 import openapiSpec from "./openapi.json";
 
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
@@ -718,7 +718,7 @@ export async function dispatch(req:Request,parts:string[]) {
       }
     }
   } catch(err) {
-    if(err instanceof Problem)return json({error:err.code},err.status);
+    if(err instanceof Problem)return json({error:err.code,...(err.code==="otp_sending_paused"?{message:OTP_SENDING_PAUSED_MESSAGE}:{})},err.status);
     if(err instanceof z.ZodError)return json({error:"invalid_fields",fields:err.issues.map(i=>i.path.join("."))},422);
     const code=(err as {code?:string}).code;
     if(code==="23505")return json({error:"duplicate"},409);

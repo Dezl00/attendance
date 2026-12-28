@@ -10,6 +10,13 @@ import { clientIp, hashPassword, passwordInput, phoneDigitVariants, phoneInput, 
 // The old single-step confirm with {phone, code, password} still works so
 // an older app build is not stranded.
 const TAWKED_BASE = "https://tawked.com/v1";
+// EMERGENCY STOP (2026-12-28): unsolicited codes were draining the
+// Tawked sending balance, so code sending is paused by default and
+// requestPasswordReset refuses before any Tawked call. Re-enable only
+// by setting TAWKED_OTP_ENABLED=1 in Vercel Production and redeploying,
+// after the source of the unsolicited requests is known.
+const otpSendingEnabled = () => process.env.TAWKED_OTP_ENABLED === "1";
+export const OTP_SENDING_PAUSED_MESSAGE = "خدمة إرسال رموز التحقق متوقفة مؤقتاً";
 const RESET_TTL_MINUTES = 10;
 const TOKEN_TTL_MINUTES = 10;
 
@@ -203,6 +210,7 @@ async function checkCodeWithTawked(verificationId: string, code: string) {
 // "code on its way". The rate limit is consumed only after the number
 // matches a real user, so mistyped numbers never lock the owner out.
 export async function requestPasswordReset(req: Request, input: z.infer<typeof resetRequestSchema>) {
+  if (!otpSendingEnabled()) throw new Problem(503, "otp_sending_paused");
   await pruneResetTables();
   const ip = ipOf(req);
   // The owner explicitly kept the honest "user not found" answer, so

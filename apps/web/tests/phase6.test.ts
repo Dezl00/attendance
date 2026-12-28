@@ -99,9 +99,11 @@ test("phase6: OTP full flow and bot negative permissions", async (t) => {
     }
     return realFetch(url, init);
   }) as typeof fetch;
+  process.env.TAWKED_OTP_ENABLED = "1";
   t.after(() => {
     globalThis.fetch = realFetch;
     delete process.env.TAWKED_API_KEY;
+    delete process.env.TAWKED_OTP_ENABLED;
   });
 
   await migrate();

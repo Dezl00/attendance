@@ -781,6 +781,10 @@ const failures = <String, List<String>>{
     'Service unavailable. Please try again.',
     'الخدمة غير متاحة. أعد المحاولة.',
   ],
+  'otp_sending_paused': [
+    'Code sending is temporarily paused.',
+    'خدمة إرسال رموز التحقق متوقفة مؤقتاً.',
+  ],
   'change_password': [
     'Set a new password first.',
     'حدّد كلمة مرور جديدة أولًا.',

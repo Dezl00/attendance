@@ -124,6 +124,14 @@ test("phase2: sessions expire and slide, scopes gate routes, OTP stays honest", 
   const renewed = await one(db, "SELECT expires_at>now()+interval '29 days' AS ok FROM sessions WHERE user_id=$1 AND revoked_at IS NULL", [staff.id]);
   assert.equal(renewed.ok, true);
 
+  // OTP emergency stop: sending is paused by default, before any
+  // lookup or Tawked call, with a clear Arabic message.
+  delete process.env.TAWKED_OTP_ENABLED;
+  const paused = await request("auth/password-reset/request", "POST", { phone: "+966590000199" });
+  assert.equal(paused.status, 503);
+  assert.equal(paused.data.error, "otp_sending_paused");
+  assert.equal(paused.data.message, "خدمة إرسال رموز التحقق متوقفة مؤقتاً");
+  process.env.TAWKED_OTP_ENABLED = "1";
   // OTP: unregistered number keeps the owner's explicit answer, a
   // registered one reaches the SMS step (503 here: no Tawked key in tests).
   const unknown = await request("auth/password-reset/request", "POST", { phone: "+966590000199" });
