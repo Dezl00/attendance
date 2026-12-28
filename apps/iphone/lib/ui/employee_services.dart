@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
+import 'attachment_source.dart';
 import 'common.dart';
 
 class ComplaintsPage extends StatefulWidget implements OwnPageHeader {
@@ -115,9 +116,9 @@ class _ComplaintFormState extends State<ComplaintForm>{
   String _mime(String name){final ext=name.toLowerCase().split('.').last;return ext=='png'?'image/png':ext=='webp'?'image/webp':'image/jpeg';}
   Future<void> pickImage()async{
     try{
-      final result=await FilePicker.pickFiles(type:FileType.custom,allowedExtensions:const['jpg','jpeg','png','webp'],withData:true);
-      if(result==null||result.files.isEmpty)return;
-      final file=result.files.first;
+      final picked=await pickAttachmentFiles(context,extensions:const['jpg','jpeg','png','webp']);
+      if(picked==null||picked.isEmpty)return;
+      final file=picked.first;
       if(file.size>3*1024*1024){if(mounted)notify(context,t(context,'Attachment too large'));return;}
       if(file.bytes==null){if(mounted)notify(context,issue(context,const Failure('invalid_fields')));return;}
       if(mounted)setState((){attachment=file;bytes=file.bytes;});

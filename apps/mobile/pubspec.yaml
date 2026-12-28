@@ -24,6 +24,7 @@ dependencies:
   pdfx: ^2.11.1
   native_glass_navbar:
     path: packages/native_glass_navbar
+  image_picker: ^1.2.4
 dev_dependencies:
   flutter_test:
     sdk: flutter

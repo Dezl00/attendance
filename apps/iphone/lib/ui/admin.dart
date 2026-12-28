@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'dart:async';
@@ -9,6 +8,7 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'account.dart';
+import 'attachment_source.dart';
 import 'project_proximity.dart';
 
 import 'dart:convert';
@@ -2227,13 +2227,12 @@ class _PersonEditorState extends State<PersonEditor> {
 
   Future<void> attachContract() async {
     if (widget.person == null) return;
-    final result = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'doc', 'docx'],
-      withData: true,
+    final picked = await pickAttachmentFiles(
+      context,
+      extensions: const ['pdf', 'doc', 'docx'],
     );
-    if (result == null || result.files.isEmpty) return;
-    final file = result.files.single,
+    if (picked == null || picked.isEmpty) return;
+    final file = picked.single,
         bytes =
             file.bytes ??
             (file.path != null ? await File(file.path!).readAsBytes() : null);

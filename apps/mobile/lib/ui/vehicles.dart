@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../data/api.dart';
 import '../data/session.dart';
+import 'attachment_source.dart';
 import 'attachment_viewer.dart';
 import 'common.dart';
 
@@ -800,6 +801,118 @@ class _VehicleDetailState extends State<VehicleDetail> {
     ]);
   }
 
+
+  /// Full details of one history record. The server already
+  /// returns actor/reviewer names and the event details; the
+  /// expanded row used to show only attachments and the admin
+  /// reply, so records without either looked like they never
+  /// opened.
+  Widget _historyDetails(BuildContext c, Json r) {
+    final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
+    final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
+    final d = (r['details'] as Map?)?.cast<String, dynamic>() ?? const {};
+    final labels = <String, String>{
+      'make': _t('نوع السيارة', 'Make'),
+      'model': _t('الموديل', 'Model'),
+      'color': _t('لون السيارة', 'Vehicle color'),
+      'plate': _t('رقم اللوحة', 'Plate number'),
+      'vin': _t('رقم الهيكل', 'VIN'),
+      'insurer': _t('شركة التأمين', 'Insurer'),
+      'insurance_end': _t('انتهاء التأمين', 'Insurance expiry'),
+      'oil_interval': _t('فترة تغيير الزيت (كم)', 'Oil change interval (km)'),
+      'oil_notice': _t('تنبيه الزيت قبل (كم)', 'Oil alert before (km)'),
+      'insurance_notice': _t('تنبيه التأمين قبل (أيام)', 'Insurance alert before (days)'),
+      'km': _t('العداد', 'Odometer'),
+      'oil_km': _t('عداد آخر تغيير زيت', 'Last oil change odometer'),
+      'from_km': _t('العداد قبل التصحيح', 'Odometer before correction'),
+      'from_oil_km': _t('عداد الزيت قبل التصحيح', 'Oil odometer before correction'),
+      'category': _t('نوع الصيانة', 'Maintenance type'),
+      'other': _t('نوع آخر', 'Other type'),
+      'description': _t('التفاصيل', 'Details'),
+      'oil_type': _t('نوع الزيت', 'Oil type'),
+      'date': _t('التاريخ', 'Date'),
+      'cost': _t('التكلفة', 'Cost'),
+      'contract': _t('عقد مرفق', 'Contract attached'),
+      'contract_replaced': _t('استبدال العقد', 'Contract replaced'),
+    };
+    String fmt(String key, Object? v) {
+      if (v == null || '$v'.isEmpty) return '—';
+      if (v is bool) return v ? _t('نعم', 'Yes') : _t('لا', 'No');
+      if (key == 'category') return _categories[v] ?? '$v';
+      if (const {'km', 'oil_km', 'from_km', 'from_oil_km'}.contains(key))
+        return '${_num(v)} ${_t('كم', 'km')}';
+      if (v is num) return _num(v);
+      return '$v';
+    }
+
+    final rows = <(String, String)>[];
+    void add(String label, Object? v) {
+      if (v != null && '$v'.isNotEmpty) rows.add((label, '$v'));
+    }
+
+    add(_t('بواسطة', 'By'), r['actor_name']);
+    add(_t('الوقت', 'Time'), _when12(r['created_at']));
+    if (r['kind'] == 'assignment') {
+      add(_t('من', 'From'), r['from_name'] ?? _t('بدون إسناد', 'Unassigned'));
+      add(_t('إلى', 'To'), r['to_name'] ?? _t('بدون إسناد', 'Unassigned'));
+    } else if (d['from'] is Map && d['to'] is Map) {
+      final from = (d['from'] as Map).cast<String, dynamic>();
+      final to = (d['to'] as Map).cast<String, dynamic>();
+      for (final key in to.keys) {
+        if ('${from[key]}' == '${to[key]}') continue;
+        rows.add((
+          labels[key] ?? key,
+          '${_t('قبل', 'Before')}: ${fmt(key, from[key])} · ${_t('بعد', 'After')}: ${fmt(key, to[key])}',
+        ));
+      }
+      for (final key in d.keys) {
+        if (key == 'from' || key == 'to') continue;
+        if (labels.containsKey(key)) rows.add((labels[key]!, fmt(key, d[key])));
+      }
+    } else {
+      for (final key in labels.keys) {
+        if (d.containsKey(key)) rows.add((labels[key]!, fmt(key, d[key])));
+      }
+    }
+    add(_t('المسند إليه', 'Assignee'), r['assignee_name']);
+    add(_t('رد بواسطة', 'Replied by'), r['reviewer_name']);
+    if (r['reviewed_at'] != null)
+      add(_t('وقت الرد', 'Reply time'), _when12(r['reviewed_at']));
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: dark ? theme.colorScheme.surfaceContainer : const Color(0xfff8f9fb),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        children: [
+          for (final row in rows)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 130,
+                    child: Text(row.$1, style: TextStyle(fontSize: 12.5, color: muted)),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      row.$2,
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _history(BuildContext c) => FutureBuilder<dynamic>(
         future: events,
         builder: (ctx, s) {
@@ -822,7 +935,11 @@ class _VehicleDetailState extends State<VehicleDetail> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      InkWell(
+                        onTap: () => setState(() {
+                          if (!expanded.remove('${r['id']}')) expanded.add('${r['id']}');
+                        }),
+                        child: Row(
                         children: [
                           Expanded(
                             child: Text(_actions[r['kind']] ?? '${r['kind']}',
@@ -852,6 +969,15 @@ class _VehicleDetailState extends State<VehicleDetail> {
                                     fontWeight: FontWeight.w600)),
                           ),
                         ],
+                        ),
+                      ),
+                      AnimatedSize(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeInOut,
+                        alignment: Alignment.topCenter,
+                        child: expanded.contains('${r['id']}')
+                            ? _historyDetails(c, r)
+                            : const SizedBox(width: double.infinity),
                       ),
                       if (expanded.contains('${r['id']}'))
                         for (final file in (r['files'] as List? ?? const []))
@@ -1125,25 +1251,24 @@ class _VehicleFormState extends State<VehicleForm> {
     ),
   );
   Future<void> pick() async {
-    final p = await FilePicker.pickFiles(
+    final picked = await pickAttachmentFiles(
+      context,
       allowMultiple: ['fault', 'accident'].contains(kind),
-      type: FileType.custom,
-      allowedExtensions: [
+      extensions: [
         'jpg',
         'jpeg',
         'png',
         'webp',
         if (['new', 'oil'].contains(kind)) 'pdf',
       ],
-      withData: true,
     );
-    if (p != null && mounted) {
-      if (p.files.length > 4 ||
-          p.files.fold<int>(0, (a, f) => a + f.size) > 3200000) {
+    if (picked != null && mounted) {
+      if (picked.length > 4 ||
+          picked.fold<int>(0, (a, f) => a + f.size) > 3200000) {
         notify(context, _t('أقصى حجم إجمالي 3.2 ميجابايت', 'Max total size 3.2 MB'));
         return;
       }
-      setState(() => files = p.files);
+      setState(() => files = picked);
     }
   }
 

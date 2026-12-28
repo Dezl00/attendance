@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
+import 'attachment_source.dart';
 import 'attendance_home.dart';
 import 'common.dart';
 import 'service_icon.dart';
@@ -49,13 +50,12 @@ class _LeaveRequestPageState extends State<LeaveRequestPage> {
 
   Future<void> pickAttachment() async {
     try {
-      final result = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png'],
-        withData: true,
+      final picked = await pickAttachmentFiles(
+        context,
+        extensions: const ['pdf', 'jpg', 'jpeg', 'png'],
       );
-      if (result == null || result.files.isEmpty) return;
-      final file = result.files.first;
+      if (picked == null || picked.isEmpty) return;
+      final file = picked.first;
       final length = file.size;
       if (length > 3 * 1024 * 1024) {
         if (mounted) notify(context, t(context, 'Attachment too large'));

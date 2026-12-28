@@ -51,6 +51,7 @@ const arabic = <String, String>{
   'Complaint details': 'تفاصيل الشكوى',
   'Send complaint': 'إرسال الشكوى',
   'Attach image': 'إرفاق صورة',
+  'Choose source': 'اختيار المصدر',
   'Remove attachment': 'إزالة المرفق',
   'Complaint sent': 'تم إرسال الشكوى',
   'Review complaint': 'مراجعة الشكوى',
