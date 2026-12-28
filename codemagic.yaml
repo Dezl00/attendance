@@ -71,6 +71,8 @@ workflows:
     integrations:
       app_store_connect: Codemagic
     environment:
+      groups:
+        - shorebird
       flutter: 3.47.9
       xcode: 26.2
       cocoapods: 1.16.2
@@ -157,6 +159,8 @@ workflows:
     instance_type: mac_mini_m2
     working_directory: apps/iphone
     environment:
+      groups:
+        - shorebird
       flutter: 3.47.9
       xcode: 26.2
       cocoapods: 1.16.2
