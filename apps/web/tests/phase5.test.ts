@@ -8,7 +8,7 @@ import { gzipSync } from "node:zlib";
 import { dispatch } from "../server/api";
 import { migrate, one, store } from "../server/db";
 import { hashPassword } from "../server/identity";
-import { attachmentBytes, deleteAttachmentIfUnreferenced, detectMime, storeAttachment } from "../server/attachments";
+import { attachmentBytes, deleteAttachmentIfUnreferenced, detectMime, serveAttachment, storeAttachment } from "../server/attachments";
 import { decryptBackup, encryptBackup, readBackup, runBackup } from "../server/backup";
 
 const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(64, 1)]);
@@ -84,6 +84,31 @@ test("phase5: cloud download is sequential and type-correct", async (t) => {
   assert.equal(image.mime, "image/webp");
   assert.equal(seen.length, 1);
   assert.ok(seen[0].includes("w_1080"));
+});
+
+test("phase5: preview delivery returns a direct signed URL, original stays full", async (t) => {
+  process.env.CLOUDINARY_CLOUD_NAME = "demo";
+  process.env.CLOUDINARY_API_KEY = "key";
+  process.env.CLOUDINARY_API_SECRET = "secret";
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  let fetches = 0;
+  globalThis.fetch = (async () => { fetches++; return new Response(new Uint8Array(JPEG), { status: 200 }); }) as typeof fetch;
+  const preview = await serveAttachment("cloud:owner/def", "image/jpeg", "a.jpg",
+    new Request("https://x.test/api?delivery=1&preview=1"));
+  const body = await preview.json();
+  assert.equal(fetches, 0, "preview URL is issued without proxying bytes");
+  assert.ok(body.url.startsWith("https://res.cloudinary.com/demo/image/authenticated/s--"));
+  assert.ok(body.url.includes("w_1080,q_auto:eco"));
+  assert.equal(body.preview, true);
+  // Save/share delivery (no preview) fetches the original: the
+  // first candidate carries no preview transformation.
+  const seen: string[] = [];
+  globalThis.fetch = (async (url: any) => { seen.push(String(url)); return new Response(new Uint8Array(JPEG), { status: 200 }); }) as typeof fetch;
+  const original = await serveAttachment("cloud:owner/def", "image/jpeg", "a.jpg",
+    new Request("https://x.test/api?delivery=1"));
+  assert.ok((await original.json()).data.startsWith("data:image/jpeg;base64,"));
+  assert.ok(!seen[0].includes("w_1080"), "original delivery never uses the preview transform");
 });
 
 test("phase5: backup v2 scrypt round-trip and legacy v1 still decrypts", () => {

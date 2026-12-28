@@ -30,6 +30,7 @@ class Api {
   String? cacheOwner;
   Future<dynamic> Function(String owner,String key)? readCache;
   Future<void> Function(String owner,String key,dynamic value)? writeCache;
+  Future<void> Function(String owner,String key)? deleteCache;
   final _memory=<String,dynamic>{};
   final _cachedAt=<String,DateTime>{};
   final _pending=<String,Future<dynamic>>{};

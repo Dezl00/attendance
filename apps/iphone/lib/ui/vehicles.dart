@@ -850,7 +850,9 @@ class _VehicleDetailState extends State<VehicleDetail> {
                         for (final file in (r['files'] as List? ?? const []))
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
-                          child: Align(
+                          child: Builder(builder: (c) {
+                            prefetchAppAttachment(widget.session.api, "vehicles/${car['id']}/files/$file");
+                            return Align(
                             alignment: Alignment.centerLeft,
                             child: SizedBox(
                               height: 34,
@@ -871,7 +873,8 @@ class _VehicleDetailState extends State<VehicleDetail> {
                                 child: Text(_t('عرض المرفق', 'View attachment'), style: TextStyle(fontSize: 12)),
                               ),
                             ),
-                          ),
+                            );
+                          }),
                         ),
                       Text(
                         [
@@ -1015,7 +1018,10 @@ class _VehicleDetailState extends State<VehicleDetail> {
         if (tab == 0) ...[
           _dataCells(c),
           if (admin && car['contract_name'] != null)
-            Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: () => openAppAttachment(c, widget.session.api, "vehicles/${car['id']}/contract", car['contract_name']), child: Text(_t('عرض العقد','View contract')))),
+            Builder(builder: (c) {
+              prefetchAppAttachment(widget.session.api, "vehicles/${car['id']}/contract");
+              return Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: () => openAppAttachment(c, widget.session.api, "vehicles/${car['id']}/contract", car['contract_name']), child: Text(_t('عرض العقد','View contract'))));
+            }),
         ] else
           _history(c),
       ],

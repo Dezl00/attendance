@@ -501,7 +501,9 @@ class LeaveReviewsPage extends StatelessWidget {
     );
 }
 
-Widget _proofButtons(BuildContext c, Session session, Json row) => Row(
+Widget _proofButtons(BuildContext c, Session session, Json row) {
+  prefetchAppAttachment(session.api, "leaves/${row['id']}/file");
+  return Row(
   children: [
     for (final save in [false, true]) ...[
       if (save) const SizedBox(width: 8),
@@ -519,7 +521,8 @@ Widget _proofButtons(BuildContext c, Session session, Json row) => Row(
       ),
     ],
   ],
-);
+  );
+}
 
 Future<void> openNotification(
   BuildContext context,

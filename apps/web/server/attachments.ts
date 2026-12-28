@@ -115,7 +115,7 @@ function downloadUrl(value: string, format: string, resource: string) {
 // candidate failed or its magic bytes did not match the stored
 // type. No parallel race, so no quota is burned on losing requests
 // and no thumbnail can win over the real document.
-function candidates(value: string, mime: string): string[] {
+function candidates(value: string, mime: string, original = false): string[] {
   if (mime === "application/pdf") return [
     downloadUrl(value, "pdf", "image"),
     signedDeliveryUrl(value, "pdf", "image"),
@@ -125,6 +125,11 @@ function candidates(value: string, mime: string): string[] {
   if (mime.startsWith("image/")) {
     const format = types[mime];
     const others = ["jpg", "png", "webp"].filter(f => f !== format);
+    if (original) return [
+      signedDeliveryUrl(value, format, "image"),
+      downloadUrl(value, format, "image"),
+      ...others.map(f => signedDeliveryUrl(value, f, "image")),
+    ];
     return [
       signedDeliveryUrl(value, format, "image", "w_1080,q_auto:eco"),
       downloadUrl(value, format, "image"),
@@ -163,7 +168,7 @@ async function fetchCapped(url: string, headers?: Record<string, string>): Promi
   } finally { clearTimeout(timer); }
 }
 
-export async function attachmentBytes(value: string, mime: string): Promise<{ bytes: Buffer; mime: string }> {
+export async function attachmentBytes(value: string, mime: string, original = false): Promise<{ bytes: Buffer; mime: string }> {
   mime = normalize(mime);
   requireThat(value && types[mime], 404, "not_found");
   if (value.startsWith("data:")) {
@@ -174,7 +179,7 @@ export async function attachmentBytes(value: string, mime: string): Promise<{ by
   }
   requireThat(value.startsWith("cloud:"), 404, "not_found");
   const statuses: string[] = [];
-  for (const target of candidates(value, mime)) {
+  for (const target of candidates(value, mime, original)) {
     try {
       const bytes = await fetchCapped(target);
       const detected = detectMime(bytes);
@@ -253,7 +258,20 @@ export async function serveAttachment(value: string, mime: string, name: string,
   requireThat(value && types[mime], 404, "not_found");
   const url = new URL(req.url), download = url.searchParams.get("download") === "1";
   const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" };
-  const { bytes, mime: detected } = await attachmentBytes(value, mime);
+  // Preview delivery for the mobile viewer: authorization already
+  // happened in the route that resolved this attachment, so hand
+  // back a signed direct Cloudinary preview URL and let the app
+  // download it in one hop instead of proxying base64 through here.
+  // The signature is unguessable and the asset stays authenticated;
+  // save/share use delivery without preview and get original bytes.
+  if (url.searchParams.get("delivery") === "1" && url.searchParams.get("preview") === "1" &&
+      mime.startsWith("image/") && value.startsWith("cloud:"))
+    return Response.json({
+      url: signedDeliveryUrl(value, types[mime], "image", "w_1080,q_auto:eco"),
+      mime, preview: true,
+    }, { headers });
+  const original = url.searchParams.get("delivery") === "1" && url.searchParams.get("preview") !== "1";
+  const { bytes, mime: detected } = await attachmentBytes(value, mime, original);
   if (url.searchParams.get("delivery") === "1")
     return Response.json({ data: `data:${detected};base64,${bytes.toString("base64")}` }, { headers });
   return new Response(new Uint8Array(bytes), {

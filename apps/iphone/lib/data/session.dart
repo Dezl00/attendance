@@ -185,7 +185,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _loadLocal() async {
-    api.cacheOwner=owner;api.readCache=local.read;api.writeCache=local.save;
+    api.cacheOwner=owner;api.readCache=local.read;api.writeCache=local.save;api.deleteCache=local.deleteCacheKey;
     final id = owner!;
     today = await local.read(id,'today');
     projects = ((await local.read(id,'projects')) as List?)?.cast<Json>() ?? [];

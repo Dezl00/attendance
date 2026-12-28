@@ -63,5 +63,6 @@ class LocalStore {
       await tx.rawDelete("DELETE FROM queue WHERE owner=? AND status!='pending' AND seq NOT IN (SELECT seq FROM queue WHERE owner=? ORDER BY seq DESC LIMIT 60)",[owner,owner]);
     });
   }
+  Future<void> deleteCacheKey(String owner,String key) => db.delete('cache',where:'owner=? AND key=?',whereArgs:[owner,key]).then((_) {});
   Future<void> clearCache(String owner) => db.delete('cache',where:'owner=?',whereArgs:[owner]).then((_) {});
 }
