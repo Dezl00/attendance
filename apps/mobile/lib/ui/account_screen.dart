@@ -456,10 +456,13 @@ class AccountScreen extends StatelessWidget {
                                 ),
                                 if (session.admin) ...[
                                   const SizedBox(width: 6),
-                                  const Icon(
-                                    Icons.star_rounded,
-                                    color: Colors.white,
-                                    size: 20,
+                                  const Text(
+                                    '★',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      height: 1,
+                                    ),
                                   ),
                                 ],
                               ],
