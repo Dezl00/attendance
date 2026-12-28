@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { audit, digest, one, Problem, requireThat, store } from "./db";
 import { clientIp, hashPassword, passwordInput, phoneDigitVariants, phoneInput, secret, storedPhoneDigits } from "./identity";
+import { sendUserNotification } from "./notifications";
 
 // Forgot-password by SMS OTP (Tawked Verify). Public routes, iPhone first.
 // The Tawked application key lives only in the TAWKED_API_KEY env var.
@@ -45,23 +46,27 @@ const USER_STORED_DIGITS = storedPhoneDigits("u.phone");
 // forwarded headers only behind a trusted proxy (TRUST_PROXY=1).
 const ipOf = clientIp;
 
-async function consumeLimit(key: string, windowMinutes: number) {
-  const db = await store();
+async function consumeLimit(db: { query: (sql: string, values?: any[]) => Promise<any> }, key: string, windowMinutes: number) {
   await db.query(`INSERT INTO login_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET
     attempts=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN 1 ELSE login_limits.attempts+1 END,
     since=CASE WHEN login_limits.since<now()-($2||' minutes')::interval THEN now() ELSE login_limits.since END`, [key, String(windowMinutes)]);
 }
-// Peek every limit before consuming any: when an IP or global cap is
-// already exhausted, the victim account's own send quota must not be
-// burned by a request that never sends a code.
+// Peek every limit before consuming any, atomically: the whole
+// check-and-consume runs in one transaction under an advisory lock,
+// so parallel requests cannot all pass the peek before any of them
+// consumes, and a request rejected by an exhausted IP or global cap
+// rolls back without burning the victim account's own send quota.
 async function assertRateLimits(limits: [string, number, number][]) {
   const db = await store();
-  for (const [key, max, windowMinutes] of limits) {
-    const row = await one(db, `SELECT attempts FROM login_limits
-      WHERE key=$1 AND since>now()-($2||' minutes')::interval`, [key, String(windowMinutes)]);
-    requireThat(!row || row.attempts < max, 429, "rate_limited");
-  }
-  for (const [key, , windowMinutes] of limits) await consumeLimit(key, windowMinutes);
+  await db.transaction(async tx => {
+    await tx.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["password-reset-rate-limits"]);
+    for (const [key, max, windowMinutes] of limits) {
+      const row = await one(tx, `SELECT attempts FROM login_limits
+        WHERE key=$1 AND since>now()-($2||' minutes')::interval`, [key, String(windowMinutes)]);
+      requireThat(!row || row.attempts < max, 429, "rate_limited");
+    }
+    for (const [key, , windowMinutes] of limits) await consumeLimit(tx, key, windowMinutes);
+  });
 }
 async function rateLimit(key: string, max: number, windowMinutes = 15) {
   await assertRateLimits([[key, max, windowMinutes]]);
@@ -114,7 +119,7 @@ async function findUser(phone: string) {
   // Duplicate spellings of one number: the exact canonical row wins,
   // then the oldest account, deterministically (never an arbitrary row).
   return one(db,
-    `SELECT id FROM users WHERE ${STORED_DIGITS}=ANY($1::text[])
+    `SELECT id, role FROM users WHERE ${STORED_DIGITS}=ANY($1::text[])
        AND deleted_at IS NULL AND account_ready AND active
      ORDER BY (phone=$2) DESC, created_at, id LIMIT 1`,
     [phoneDigitVariants(phone), phone]);
@@ -228,11 +233,12 @@ export async function requestPasswordReset(req: Request, input: z.infer<typeof r
   const user = await findUser(input.phone);
   requireThat(user, 404, "user_not_found");
   // Strict send limits, keyed by account id, not phone spelling.
-  // Per-source caps are stricter than per-account caps so one attacker
-  // cannot exhaust the victim's whole daily quota: a single IP can
-  // trigger at most 2 codes/hour and 3/day to one account, while the
-  // account ceiling (6/hour, 10/day) bounds distributed bombing and
-  // still leaves the owner room to request a code from their own IP.
+  // Tightened 2026-12-28 after external requests from a US exit sent
+  // unsolicited codes to the owner and drained the Tawked balance:
+  // account 1/minute, 2/hour, 3/day; one IP 10/hour and 20/day
+  // overall and at most 2/hour and 3/day to a single account; the
+  // whole app at most 50 codes/day. Per-IP caps only bind when a
+  // trustworthy IP exists, which clientIp now guarantees on Vercel.
   await assertRateLimits([
     ...(ip ? [
       ["reset-send-hour:ip:" + digest(ip), 10, 60] as [string, number, number],
@@ -240,10 +246,10 @@ export async function requestPasswordReset(req: Request, input: z.infer<typeof r
       ["reset-send-hour:user-ip:" + user.id + ":" + digest(ip), 2, 60] as [string, number, number],
       ["reset-send-day:user-ip:" + user.id + ":" + digest(ip), 3, 24 * 60] as [string, number, number],
     ] : []),
-    ["reset-send-day:global", 200, 24 * 60],
+    ["reset-send-day:global", 50, 24 * 60],
     ["reset-send-cooldown:user:" + user.id, 1, 1],
-    ["reset-send-hour:user:" + user.id, 6, 60],
-    ["reset-send-day:user:" + user.id, 10, 24 * 60],
+    ["reset-send-hour:user:" + user.id, 2, 60],
+    ["reset-send-day:user:" + user.id, 3, 24 * 60],
   ]);
   const started = await tawked("/verify/start",
     { to: input.phone, lang: input.locale === "en" ? "en" : "ar" }, input.phone);
@@ -254,8 +260,26 @@ export async function requestPasswordReset(req: Request, input: z.infer<typeof r
     `INSERT INTO password_resets(id,user_id,verification_id,expires_at)
      VALUES($1,$2,$3,now()+($4||' minutes')::interval)`,
     [randomUUID(), user.id, verificationId, String(RESET_TTL_MINUTES)]);
-  await audit(db, user.id, "password_reset_requested", user.id, { ip });
-  console.info("[password-reset] code sent ip_hash=" + (ip ? digest(ip).slice(0, 12) : "none"));
+  const ipHash = ip ? digest(ip).slice(0, 12) : "none";
+  await audit(db, user.id, "password_reset_requested", user.id, { ip, ip_hash: ipHash });
+  console.info("[password-reset] code sent ip_hash=" + ipHash
+    + (user.role === "owner" ? " owner_account=1" : ""));
+  // Immediate alert on the owner's own account through the existing
+  // inbox/push channel, so an unsolicited request is visible at once
+  // instead of only as an SMS. The code itself is never included,
+  // and a notification failure never fails the reset request.
+  if (user.role === "owner") {
+    try {
+      await sendUserNotification(db, user.id, {
+        title: "طلب استعادة كلمة سر لحسابك",
+        body: "وصل طلب رمز تحقق لاستعادة كلمة سر حساب المالك. بصمة مصدر الطلب: " + ipHash
+          + ". لو ما طلبتش الرمز تجاهله، ولا تشاركه مع أي حد.",
+      });
+    } catch (error) {
+      console.error("[password-reset] owner alert failed",
+        error instanceof Error ? error.name : "Error");
+    }
+  }
   return { ok: true };
 }
 

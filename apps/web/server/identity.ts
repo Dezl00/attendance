@@ -92,20 +92,21 @@ const cookie = (r: Request, name: string) => r.headers.get("cookie")?.split(";")
 export const deviceKey = (r: Request, mobile: boolean) => mobile ? r.headers.get("x-installation") : cookie(r,"ba-device");
 // One client-IP rule for login and password reset. On Vercel the
 // platform itself sets x-vercel-forwarded-for / x-real-ip and strips
-// client-supplied copies, so they are trusted when VERCEL is present
-// with no env opt-in (the old TRUST_PROXY=1 requirement was never set,
-// so the login per-IP limit never ran). Behind any other proxy the
-// forwarded headers are trusted only with TRUST_PROXY=1, meaning that
-// proxy overwrites them. TRUST_PROXY=0 disables IP limits explicitly.
+// client-supplied copies, so those two headers are always trusted
+// when VERCEL is present. TRUST_PROXY must not disable them there:
+// production carried TRUST_PROXY=0, which silently turned every
+// per-IP limit off (ip_hash=none in the reset log while unsolicited
+// codes were being sent). Off Vercel, forwarded headers are trusted
+// only with TRUST_PROXY=1, meaning that proxy overwrites them, and
+// TRUST_PROXY=0 disables IP limits explicitly. x-forwarded-for is
+// never read on Vercel, so a client cannot spoof its address there.
 export function clientIp(r: Request): string {
-  if (process.env.TRUST_PROXY === "0") return "";
   const onVercel = Boolean(process.env.VERCEL);
   if (!onVercel && process.env.TRUST_PROXY !== "1") return "";
-  const raw = (onVercel ? r.headers.get("x-vercel-forwarded-for") : null)
-    ?? r.headers.get("x-real-ip")
-    ?? r.headers.get("x-forwarded-for")?.split(",")[0]
-    ?? "";
-  const ip = raw.trim().slice(0,70);
+  const raw = onVercel
+    ? r.headers.get("x-vercel-forwarded-for") ?? r.headers.get("x-real-ip") ?? ""
+    : r.headers.get("x-real-ip") ?? r.headers.get("x-forwarded-for")?.split(",")[0] ?? "";
+  const ip = raw.trim().split(",")[0].trim().slice(0,70);
   return /^[0-9a-fA-F.:]+$/.test(ip) ? ip : "";
 }
 const ipOf = clientIp;

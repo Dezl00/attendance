@@ -21,8 +21,13 @@ test("phase2: client IP trust rules", () => {
     assert.equal(clientIp(req({ "x-forwarded-for": "not-an-ip" })), "");
     delete process.env.TRUST_PROXY; process.env.VERCEL = "1";
     assert.equal(clientIp(req({ "x-vercel-forwarded-for": "9.9.9.9", "x-forwarded-for": "1.1.1.1" })), "9.9.9.9");
+    // Production carried TRUST_PROXY=0, which silently disabled every
+    // per-IP limit on Vercel (ip_hash=none). Platform headers win
+    // there regardless; a client-supplied x-forwarded-for never does.
     process.env.TRUST_PROXY = "0";
-    assert.equal(clientIp(req({ "x-vercel-forwarded-for": "9.9.9.9" })), "");
+    assert.equal(clientIp(req({ "x-vercel-forwarded-for": "9.9.9.9" })), "9.9.9.9");
+    assert.equal(clientIp(req({ "x-real-ip": "8.8.8.8", "x-forwarded-for": "1.1.1.1" })), "8.8.8.8");
+    assert.equal(clientIp(req({ "x-forwarded-for": "1.1.1.1" })), "");
   } finally {
     process.env = saved;
   }
@@ -139,6 +144,19 @@ test("phase2: sessions expire and slide, scopes gate routes, OTP stays honest", 
   assert.equal(unknown.data.error, "user_not_found");
   const known = await request("auth/password-reset/request", "POST", { phone: "+966590000103" });
   assert.equal(known.status, 503);
+  // Atomic check-and-consume: five parallel requests for the owner
+  // account, only one may pass the 1/minute cooldown and reach the
+  // SMS step (503 here: no Tawked key); the rest are rate limited
+  // without consuming anything.
+  const parallel = await Promise.all(Array.from({ length: 5 }, () =>
+    request("auth/password-reset/request", "POST", { phone: "+966590000101" })));
+  assert.equal(parallel.filter(r => r.status === 503).length, 1,
+    JSON.stringify(parallel.map(r => r.status)));
+  assert.equal(parallel.filter(r => r.status === 429).length, 4);
+  const ownerDay = await one(db,
+    "SELECT attempts FROM login_limits WHERE key=$1",
+    ["reset-send-day:user:" + owner.id]);
+  assert.equal(ownerDay.attempts, 1);
 
   // Login lockout is per phone+IP: failures from one address do not
   // lock the owner out from another.
