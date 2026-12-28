@@ -313,6 +313,7 @@ class Api {
       opened = request;
       request.followRedirects = false;
       if (installation != null) request.headers.set('x-installation', installation!);
+      if (path.startsWith('auth/password-reset/')) request.headers.set('x-app-platform', Platform.operatingSystem);
       if (suppliedToken != null) request.headers.set('authorization', 'Bearer $suppliedToken');
       if((path=='me' || path=='session/overview') && method=='GET' && suppliedToken!=null && deviceModel!=null){
         request.headers.set('x-device-model',Uri.encodeComponent(deviceModel!));

@@ -695,6 +695,8 @@ export async function dispatch(req:Request,parts:string[]) {
       });
     }
     if(req.method==="POST" && path.startsWith("auth/password-reset/")){
+      // App only: web browsers/scanners cannot request recovery codes.
+      if(!["ios","android"].includes(req.headers.get("x-app-platform")??""))throw new Problem(403,"app_only");
       if(path==="auth/password-reset/request")return json(await requestPasswordReset(req,resetRequestSchema.parse(body)));
       if(path==="auth/password-reset/verify")return json(await verifyPasswordReset(req,resetVerifySchema.parse(body)));
       if(path==="auth/password-reset/confirm")return json(await confirmPasswordReset(req,resetConfirmSchema.parse(body)));
