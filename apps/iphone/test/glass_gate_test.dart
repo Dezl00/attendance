@@ -1,6 +1,8 @@
 import 'package:beyond_attendance/ui/common.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 
@@ -130,8 +132,9 @@ void main() {
       expect(tester.getSize(find.byType(GlassSwitch)),
           GlassSwitch.reservedSize,
           reason: 'reserved size in $direction');
-      // The Flutter twin shown while covered uses the same box and
-      // sits centered in it, matching the native switch alignment.
+      // The non-iOS Flutter twin uses the same box and sits
+      // centered in it, matching the native switch alignment. On
+      // iOS this twin never appears (see the native test below).
       final twin = find.byType(CupertinoSwitch);
       expect(twin, findsOneWidget);
       expect(tester.getSize(twin), GlassSwitch.reservedSize);
@@ -139,6 +142,120 @@ void main() {
           tester.getCenter(find.byType(GlassSwitch)),
           reason: 'twin centered in $direction');
     }
+  });
+
+  testWidgets(
+      'iOS GlassSwitch stays native under sheet, dialog and pushed page',
+      (tester) async {
+    // Platform only, like Beyond Track's current switch: on iOS the
+    // native UISwitch platform view must stay mounted at 68x48
+    // before, during and after any covering route. The old
+    // visibility gate swapped in a 51x31 CupertinoSwitch under a
+    // sheet/menu/page, so the switch visibly shrank and grew back.
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    // No real UIKit in tests: accept platform-view creation calls.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('flutter/platform_views'),
+      (call) async => null,
+    );
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('flutter/platform_views'), null));
+
+    void expectNative(String stage) {
+      expect(find.byType(UiKitView, skipOffstage: false), findsOneWidget,
+          reason: 'native platform view present $stage');
+      expect(
+          find.byType(CupertinoSwitch, skipOffstage: false), findsNothing,
+          reason: 'no Flutter twin on iOS $stage');
+      expect(
+          tester.getSize(find.byType(GlassSwitch, skipOffstage: false)),
+          GlassSwitch.reservedSize,
+          reason: 'reserved 68x48 $stage');
+      expect(GlassSwitch.reservedSize, const Size(68, 48));
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [GlassScope.observer],
+        home: GlassScope(
+          child: Scaffold(
+            body: Builder(
+              builder: (context) => Column(
+                children: [
+                  GlassSwitch(
+                    value: true,
+                    semanticLabel: 'Quick sign-in',
+                    onChanged: (_) {},
+                  ),
+                  ElevatedButton(
+                    onPressed: () => showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      builder: (_) => const SizedBox(
+                        height: 700,
+                        child: Center(child: Text('long sheet')),
+                      ),
+                    ),
+                    child: const Text('open sheet'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (_) =>
+                          const AlertDialog(content: Text('dialog')),
+                    ),
+                    child: const Text('open dialog'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            const Scaffold(body: Text('pushed page')),
+                      ),
+                    ),
+                    child: const Text('push page'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expectNative('before any cover');
+
+    // 1) Long bottom sheet over the switch (language picker case).
+    await tester.tap(find.text('open sheet'));
+    await tester.pumpAndSettle();
+    expect(find.text('long sheet'), findsOneWidget);
+    expectNative('under the long sheet');
+    Navigator.of(tester.element(find.text('long sheet'))).pop();
+    await tester.pumpAndSettle();
+    expectNative('after the sheet closes');
+
+    // 2) Dialog over the switch.
+    await tester.tap(find.text('open dialog'));
+    await tester.pumpAndSettle();
+    expect(find.text('dialog'), findsOneWidget);
+    expectNative('under the dialog');
+    Navigator.of(tester.element(find.text('dialog'))).pop();
+    await tester.pumpAndSettle();
+    expectNative('after the dialog closes');
+
+    // 3) Page pushed over the switch.
+    await tester.tap(find.text('push page'));
+    await tester.pumpAndSettle();
+    expect(find.text('pushed page'), findsOneWidget);
+    expectNative('under the pushed page');
+    Navigator.of(tester.element(find.text('pushed page'))).pop();
+    await tester.pumpAndSettle();
+    expectNative('after returning from the pushed page');
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('SoftActionButton uses the theme font at 13 w600',

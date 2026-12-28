@@ -294,14 +294,14 @@ class _GlassSwitchState extends State<GlassSwitch> {
     // meant for the row or menu item around it, and it must not be an
     // extra VoiceOver stop (the row text carries the name then).
     final disabled = widget.onChanged == null;
-    if (defaultTargetPlatform != TargetPlatform.iOS ||
-        !GlassScope.visible(context)) {
-      // Tests, non-iOS previews, and covered pages (Beyond Track
-      // gate): the Flutter twin clips and covers normally, so no
-      // native switch bleeds over a menu, sheet or pushed page.
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      // Platform only, like Beyond Track's current switch: on iOS
+      // the native UISwitch always stays, covered or not, inside
+      // the 68x48 reservation with ClipRect/clipsToBounds, so its
+      // shape and size never change under a sheet, menu or page.
+      // This Cupertino twin is for non-iOS and tests only.
       _channel = null;
       _lastSent = null;
-      // the native UISwitch, classic before iOS 26 and glass after.
       return IgnorePointer(
         ignoring: disabled,
         child: ExcludeSemantics(
