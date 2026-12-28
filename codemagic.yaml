@@ -29,7 +29,12 @@ workflows:
           dir=ios/Runner/Assets.xcassets/RamadanIcon.appiconset
           for px in 20 29 40 58 60 76 80 87 120 152 167 180 1024; do
             sips -z $px $px /tmp/ramadan-icon.png --out "$dir/Ramadan-$px.png" >/dev/null
+            test -s "$dir/Ramadan-$px.png" || { echo "Ramadan icon $px missing after generation"; exit 1; }
+            w=$(sips -g pixelWidth "$dir/Ramadan-$px.png" | awk '/pixelWidth/{print $2}')
+            h=$(sips -g pixelHeight "$dir/Ramadan-$px.png" | awk '/pixelHeight/{print $2}')
+            test "$w" = "$px" && test "$h" = "$px" || { echo "Ramadan icon $px has wrong size ${w}x${h}"; exit 1; }
           done
+          echo "Ramadan alternate icon: all 13 sizes generated and verified"
       - name: Install packages (locked)
         script: flutter pub get --enforce-lockfile
       - name: Analyze
@@ -75,7 +80,12 @@ workflows:
           dir=ios/Runner/Assets.xcassets/RamadanIcon.appiconset
           for px in 20 29 40 58 60 76 80 87 120 152 167 180 1024; do
             sips -z $px $px /tmp/ramadan-icon.png --out "$dir/Ramadan-$px.png" >/dev/null
+            test -s "$dir/Ramadan-$px.png" || { echo "Ramadan icon $px missing after generation"; exit 1; }
+            w=$(sips -g pixelWidth "$dir/Ramadan-$px.png" | awk '/pixelWidth/{print $2}')
+            h=$(sips -g pixelHeight "$dir/Ramadan-$px.png" | awk '/pixelHeight/{print $2}')
+            test "$w" = "$px" && test "$h" = "$px" || { echo "Ramadan icon $px has wrong size ${w}x${h}"; exit 1; }
           done
+          echo "Ramadan alternate icon: all 13 sizes generated and verified"
       - name: Install packages (locked)
         script: flutter pub get --enforce-lockfile
       - name: Verify build number is unified
@@ -103,6 +113,8 @@ workflows:
           work=$(mktemp -d)
           unzip -q build/ios/ipa/*.ipa -d "$work"
           app="$work/Payload/Runner.app"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIcons:CFBundleAlternateIcons:RamadanIcon' "$app/Info.plist" >/dev/null || { echo "RamadanIcon alternate icon missing from bundle Info.plist"; exit 1; }
+          ls "$app" | grep -q '^RamadanIcon' || { echo "RamadanIcon icon files missing from app bundle"; ls "$app"; exit 1; }
           test -f "$app/notification.wav" || { echo "Custom notification sound is missing from the app bundle"; exit 1; }
           fid=$(/usr/libexec/PlistBuddy -c 'Print :FirebaseMessagingInstallationIdEnabled' "$app/Info.plist")
           test "$fid" = true || { echo "Firebase installation ID registration must be enabled"; exit 1; }
