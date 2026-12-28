@@ -18,6 +18,7 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
+import 'interactive_page_route.dart';
 
 const _blue = Color(0xff0759ea);
 // Reference design (Mohamed's HTML, 2026-12-26): exact palette.
@@ -1307,7 +1308,7 @@ class _BeyondBotPageState extends State<BeyondBotPage>
       final query = rawQuery.map((key, value) => MapEntry(key.toString(), value.toString()));
       final bytes = await widget.session.api.request('reports', query: query);
       if (!mounted) return;
-      await Navigator.of(context).push(MaterialPageRoute(
+      await Navigator.of(context).push(InteractivePageRoute(
         builder: (_) => _BotPdfPreview(
           bytes: Uint8List.fromList(bytes),
           name: pdf['file_name']?.toString() ?? 'Beyond-Attendance.pdf',

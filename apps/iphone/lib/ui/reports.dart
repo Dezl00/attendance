@@ -9,6 +9,7 @@ import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'common.dart';
+import 'interactive_page_route.dart';
 
 const _reportKinds = [
   'attendance',
@@ -444,7 +445,7 @@ class _ReportsState extends State<Reports> {
         if (queries.length == 1) {
           setProgress(1);
           if (!mounted) return;
-          await Navigator.of(context).push(MaterialPageRoute(
+          await Navigator.of(context).push(InteractivePageRoute(
             builder: (_) => _PdfPreview(
                 bytes: Uint8List.fromList(bytes),
                 name: 'Beyond-Attendance-${dayKey(from)}.pdf'),

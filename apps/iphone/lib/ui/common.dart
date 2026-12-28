@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart'
-    show CupertinoPageRoute, CupertinoPicker, FixedExtentScrollController;
+    show CupertinoPicker, FixedExtentScrollController;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart'
     show SpringDescription, SpringSimulation;
@@ -11,6 +11,7 @@ import 'package:native_glass_navbar/native_glass_navbar.dart';
 
 import '../data/api.dart';
 import '../i18n.dart';
+import 'interactive_page_route.dart';
 import 'service_icon.dart';
 
 String latinDigits(String value) => String.fromCharCodes(
@@ -1003,7 +1004,7 @@ class _EmptyStatePainter extends CustomPainter {
 
 Future<T?> showPage<T>(BuildContext context, String title, Widget child) =>
     Navigator.of(context).push<T>(
-      CupertinoPageRoute<T>(
+      InteractivePageRoute<T>(
         builder: (routeContext) => child is OwnPageHeader
             ? child
             : Scaffold(

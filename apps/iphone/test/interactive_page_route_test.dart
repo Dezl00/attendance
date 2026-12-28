@@ -1,3 +1,4 @@
+import 'package:beyond_attendance/ui/common.dart' show showPage;
 import 'package:beyond_attendance/ui/interactive_page_route.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,4 +56,30 @@ void main() {
       expect(x(previous), 0);
     }, skip: true);
   }
+
+  testWidgets('showPage pushes an InteractivePageRoute', (tester) async {
+    ModalRoute<dynamic>? pushed;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showPage<void>(
+              context,
+              'Title',
+              Builder(
+                builder: (pageContext) {
+                  pushed = ModalRoute.of(pageContext);
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(pushed, isA<InteractivePageRoute<void>>());
+  });
 }
