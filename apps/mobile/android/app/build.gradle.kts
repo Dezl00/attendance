@@ -129,40 +129,23 @@ flutter {
     source = "../.."
 }
 
-// Ramadan alternate icon: the 1024 PNG ships as base64 text
-// (src/main/ramadan-icon.png.b64) because the GitHub connector only
-// pushes UTF-8 snapshots. Decode + resize into generated mipmaps
-// before resources merge; the activity-alias points at them.
+// Ramadan alternate icon: resized PNGs ship as base64 text
+// (src/main/ramadan-icons/*.png.b64) because the GitHub connector only
+// pushes UTF-8 snapshots. Decode them into generated mipmaps before
+// resources merge; the activity-alias points at them. No AWT/ImageIO:
+// CI runners lack the X11 libraries AWT needs.
 val ramadanResDir = layout.buildDirectory.dir("generated/ramadan/res").get().asFile
 val generateRamadanIcon by tasks.registering {
-    val source = file("src/main/ramadan-icon.png.b64")
-    inputs.file(source)
+    val sources = fileTree("src/main/ramadan-icons") { include("*.png.b64") }
+    inputs.files(sources)
     outputs.dir(ramadanResDir)
     doLast {
-        val bytes = java.util.Base64.getMimeDecoder()
-            .decode(source.readText())
-        val image = javax.imageio.ImageIO.read(bytes.inputStream())
-            ?: throw GradleException("Ramadan icon PNG could not be decoded")
-        val densities = mapOf(
-            "mipmap-mdpi" to 48, "mipmap-hdpi" to 72,
-            "mipmap-xhdpi" to 96, "mipmap-xxhdpi" to 144,
-            "mipmap-xxxhdpi" to 192
-        )
-        for ((dir, px) in densities) {
+        for (source in sources.files) {
+            val dir = source.name.removeSuffix(".png.b64")
             val outDir = ramadanResDir.resolve(dir)
             outDir.mkdirs()
-            val scaled = java.awt.image.BufferedImage(
-                px, px, java.awt.image.BufferedImage.TYPE_INT_ARGB
-            )
-            val g = scaled.createGraphics()
-            g.setRenderingHint(
-                java.awt.RenderingHints.KEY_INTERPOLATION,
-                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR
-            )
-            g.drawImage(image, 0, 0, px, px, null)
-            g.dispose()
-            javax.imageio.ImageIO.write(
-                scaled, "png", outDir.resolve("ic_launcher_ramadan.png")
+            outDir.resolve("ic_launcher_ramadan.png").writeBytes(
+                java.util.Base64.getMimeDecoder().decode(source.readText())
             )
         }
     }
