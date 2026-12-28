@@ -2428,7 +2428,10 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow>
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final sign = rtl ? 1.0 : -1.0;
     final reduced = _reduced;
-    return LayoutBuilder(
+    // Horizontal swipe row: its pointers must not start the
+    // interactive back swipe.
+    return BackSwipeExclusion(
+      child: LayoutBuilder(
       builder: (context, box) {
         final width = box.maxWidth;
         final offset = _offset.clamp(0.0, width);
@@ -2586,6 +2589,7 @@ class _SwipeDeleteRowState extends State<SwipeDeleteRow>
           ),
         );
       },
+      ),
     );
   }
 }

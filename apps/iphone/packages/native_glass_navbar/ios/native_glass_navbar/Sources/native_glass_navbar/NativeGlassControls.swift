@@ -221,7 +221,12 @@ private final class GlassSwitchView: GlassPlatformView {
     }
     if let tint = uiColor(fromARGB: dict["tintColor"]), tint != lastTint {
       lastTint = tint
-      toggle.onTintColor = tint
+      // The switch tint is iOS system green (#34C759, the colour
+      // in Mohamed's reference image, as in Beyond Track): use
+      // `.systemGreen` itself so it adapts to dark mode like the
+      // system instead of freezing the light-mode value.
+      toggle.onTintColor =
+        (dict["tintColor"] as? NSNumber)?.intValue == 0xff34c759 ? .systemGreen : tint
     }
   }
 }

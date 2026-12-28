@@ -154,7 +154,7 @@ ThemeData appTheme(bool dark, String locale) {
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? const Color(0xff218552)
+            ? const Color(0xff34c759)
             : null,
       ),
       thumbColor: WidgetStateProperty.resolveWith(

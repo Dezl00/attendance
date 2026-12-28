@@ -161,8 +161,13 @@ class _GlassScopeState extends State<GlassScope> with WidgetsBindingObserver {
   );
 }
 
-/// The one switch tint used everywhere in the app.
-const Color glassSwitchTint = Color(0xff218552);
+/// The one switch tint used everywhere in the app: iOS system
+/// green (`.systemGreen`, #34C759 in light mode), the
+/// colour in Mohamed's reference image and the one Beyond Track
+/// uses. The native switch gets `.systemGreen` itself in Swift so
+/// it adapts to dark mode like the system; this value is the
+/// matching colour for the non-iOS twin.
+const Color glassSwitchTint = Color(0xff34c759);
 
 Map<String, dynamic> _baseParams(
   BuildContext context, {
@@ -187,6 +192,31 @@ bool _paramsEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
     if (b[entry.key] != entry.value) return false;
   }
   return true;
+}
+
+/// Exclude just the pointers originating on horizontal controls
+/// from the interactive back swipe (ported from Beyond Track's
+/// `page_motion.dart`). Vertical scrolling, taps and accessibility
+/// actions still go to their usual owners. Lives here, not in the
+/// app, so [GlassSwitch] can wrap itself; the app's page route
+/// reads [isExcluded] when deciding whether an edge drag may
+/// start.
+class BackSwipeExclusion extends StatelessWidget {
+  const BackSwipeExclusion({super.key, required this.child});
+  final Widget child;
+  static final _pointers = <int>{};
+
+  /// Whether [pointer] started on an excluded horizontal control.
+  static bool isExcluded(int pointer) => _pointers.contains(pointer);
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    behavior: HitTestBehavior.translucent,
+    onPointerDown: (e) => _pointers.add(e.pointer),
+    onPointerCancel: (e) => _pointers.remove(e.pointer),
+    onPointerUp: (e) => _pointers.remove(e.pointer),
+    child: child,
+  );
 }
 
 /// A native `UISwitch`.
@@ -302,7 +332,8 @@ class _GlassSwitchState extends State<GlassSwitch> {
       // This Cupertino twin is for non-iOS and tests only.
       _channel = null;
       _lastSent = null;
-      return IgnorePointer(
+      return BackSwipeExclusion(
+        child: IgnorePointer(
         ignoring: disabled,
         child: ExcludeSemantics(
           excluding: disabled,
@@ -324,13 +355,15 @@ class _GlassSwitchState extends State<GlassSwitch> {
             ),
           ),
         ),
+        ),
       );
     }
     final params = _params(context);
     // The native switch keeps its intrinsic size; the platform view
     // reserves the full 68x48 box around it (see [reservedSize]) so
     // the wider iOS 26 switch is never clipped. Never scaled.
-    return IgnorePointer(
+    return BackSwipeExclusion(
+      child: IgnorePointer(
       ignoring: disabled,
       child: ExcludeSemantics(
         excluding: disabled,
@@ -364,6 +397,7 @@ class _GlassSwitchState extends State<GlassSwitch> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

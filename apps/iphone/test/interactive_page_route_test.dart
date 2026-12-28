@@ -82,4 +82,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(pushed, isA<InteractivePageRoute<void>>());
   });
+
+  for (final direction in TextDirection.values) {
+    testWidgets('right-edge swipe returns to previous page in $direction', (
+      tester,
+    ) async {
+      const previous = Key('previous');
+      const current = Key('current');
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          builder: (_, child) =>
+              Directionality(textDirection: direction, child: child!),
+          home: const SizedBox.expand(key: previous),
+        ),
+      );
+      navigator.currentState!.push(
+        InteractivePageRoute<void>(
+          builder: (_) => const SizedBox.expand(key: current),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(current), findsOneWidget);
+
+      final width = tester.getSize(find.byKey(current)).width;
+      // Drag from the right edge (48 wide, both languages) leftwards
+      // past the 35% commit threshold, then release.
+      final gesture = await tester.startGesture(Offset(width - 1, 200));
+      for (var i = 0; i < 10; i++) {
+        await gesture.moveBy(Offset(-width * 0.05, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(current), findsNothing);
+      expect(find.byKey(previous), findsOneWidget);
+      expect(navigator.currentState!.userGestureInProgress, isFalse);
+    });
+  }
 }
