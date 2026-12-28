@@ -1,7 +1,7 @@
 name: beyond_attendance
 description: Beyond Attendance for Android and iOS
 publish_to: none
-version: 1.0.3+52
+version: 1.0.3+53
 environment:
   sdk: ">=3.9.2 <4.0.0"
 dependencies:
