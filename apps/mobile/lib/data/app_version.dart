@@ -1,8 +1,8 @@
 // Single source of truth for the Android build identity inside the app.
-// pubspec.yaml `version: 1.0.3+48` must carry the same build number:
+// pubspec.yaml `version: 1.0.3+49` must carry the same build number:
 // The AAB build uses pubspec and the release check fails
 // when the two disagree, so the force-update gate and the
 // login version always report the build that is actually installed.
 // Bump both together for every Play release.
-const appBuild = 48;
-const appVersion = '1.0.3+48';
+const appBuild = 49;
+const appVersion = '1.0.3+49';
