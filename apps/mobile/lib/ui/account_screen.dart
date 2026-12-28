@@ -454,17 +454,6 @@ class AccountScreen extends StatelessWidget {
                                     ),
                                   ),
                                 ),
-                                if (session.admin) ...[
-                                  const SizedBox(width: 6),
-                                  const Text(
-                                    '★',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 18,
-                                      height: 1,
-                                    ),
-                                  ),
-                                ],
                               ],
                             ),
                             const SizedBox(height: 6),
