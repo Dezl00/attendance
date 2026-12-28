@@ -33,6 +33,12 @@ class RamadanSync with WidgetsBindingObserver {
   bool _checking = false;
   DateTime? _lastCheck;
 
+  /// True while the owner toggles are syncing an optimistic change.
+  /// A resume check must not overwrite the just-applied local state
+  /// with the server's not-yet-updated values.
+  bool _optimisticHold = false;
+  void setOptimisticHold(bool hold) => _optimisticHold = hold;
+
   /// Last known splash flag, read before the first frame so the
   /// splash decision never waits on the network.
   static Future<bool> cachedSplash() async {
@@ -41,6 +47,68 @@ class RamadanSync with WidgetsBindingObserver {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Last known flags from cache, so the owner toggles can show
+  /// their state instantly instead of waiting for the network.
+  static Future<({bool? icon, bool? splash})> cachedFlags() async {
+    try {
+      final icon = await _storage.read(key: _iconKey);
+      final splash = await _storage.read(key: _splashKey);
+      return (
+        icon: icon == null ? null : icon == '1',
+        splash: splash == null ? null : splash == '1',
+      );
+    } catch (_) {
+      return (icon: null, splash: null);
+    }
+  }
+
+  bool? _pendingIcon;
+  bool? _pendingSplash;
+  bool _applying = false;
+
+  /// Apply a flag change on this device right now, without any
+  /// network round trip: the splash cache updates for the next
+  /// cold open and the alternate icon switches immediately.
+  /// Rapid calls coalesce — only the latest queued state applies.
+  Future<void> applyLocal({bool? icon, bool? splash}) async {
+    if (icon != null) _pendingIcon = icon;
+    if (splash != null) _pendingSplash = splash;
+    if (_applying) return;
+    _applying = true;
+    try {
+      while (_pendingIcon != null || _pendingSplash != null) {
+        final nextIcon = _pendingIcon;
+        final nextSplash = _pendingSplash;
+        _pendingIcon = null;
+        _pendingSplash = null;
+        await _applyNow(icon: nextIcon, splash: nextSplash);
+      }
+    } finally {
+      _applying = false;
+    }
+  }
+
+  Future<void> _applyNow({bool? icon, bool? splash}) async {
+    if (splash != null) {
+      try {
+        await _storage.write(key: _splashKey, value: splash ? '1' : '0');
+      } catch (_) {}
+    }
+    if (icon == null) return;
+    String? cachedIcon;
+    try {
+      cachedIcon = await _storage.read(key: _iconKey);
+    } catch (_) {}
+    if (cachedIcon == (icon ? '1' : '0')) return;
+    // Throws when the native switch fails (e.g. the iOS system
+    // prompt is declined); the cache stays untouched so the next
+    // check retries instead of believing a switch that never ran.
+    await _channel.invokeMethod('setRamadanIcon', {'enabled': icon});
+    try {
+      await _storage.write(key: _iconKey, value: icon ? '1' : '0');
+    } catch (_) {}
   }
 
   void start() {
@@ -56,7 +124,7 @@ class RamadanSync with WidgetsBindingObserver {
   }
 
   Future<void> check({bool force = false}) async {
-    if (_checking) return;
+    if (_checking || _optimisticHold) return;
     final now = DateTime.now();
     if (!force &&
         _lastCheck != null &&
@@ -67,6 +135,9 @@ class RamadanSync with WidgetsBindingObserver {
     _lastCheck = now;
     try {
       final data = await Api(apiOrigin).uncachedJson('app/version') as Json;
+      // An optimistic toggle landed while this fetch was in flight;
+      // its background sync owns the state now, not this stale read.
+      if (_optimisticHold) return;
       final icon = data['ramadan_icon'] == true;
       final splash = data['ramadan_splash'] == true;
       String? cachedIcon;
@@ -96,6 +167,115 @@ class RamadanSync with WidgetsBindingObserver {
   }
 }
 
+/// Instant-then-sync state for the owner toggles.
+///
+/// A tap flips the switch and applies locally in the same moment;
+/// the server sync runs in the background and never blocks the UI.
+/// Rapid taps coalesce: while a sync is in flight only the latest
+/// desired state is sent next, so requests never land out of order.
+/// If the sync fails with no newer state queued, the switch and
+/// the local apply revert to the last server-confirmed state and
+/// the error is surfaced — local and server never silently differ.
+// [ramadan-toggle-controller]
+class RamadanToggleController {
+  RamadanToggleController({
+    required this.send,
+    required this.apply,
+    required this.onChanged,
+    required this.onError,
+    this.onSyncingChanged,
+  });
+
+  /// Persist the desired flags on the server.
+  final Future<void> Function(bool? icon, bool? splash) send;
+
+  /// Apply the desired flags on this device immediately.
+  final Future<void> Function(bool? icon, bool? splash) apply;
+
+  /// The visible state changed; rebuild now.
+  final VoidCallback onChanged;
+
+  /// A sync failed and the state was reverted.
+  final void Function(Object error) onError;
+
+  final void Function(bool syncing)? onSyncingChanged;
+
+  bool? icon;
+  bool? splash;
+  bool? _confirmedIcon;
+  bool? _confirmedSplash;
+  bool _syncing = false;
+  bool _touched = false;
+  Completer<void>? _settled;
+
+  bool get syncing => _syncing;
+
+  /// Completes when no sync is in flight. Mainly for tests.
+  Future<void> get settled => _settled?.future ?? Future<void>.value();
+
+  /// Initial state from cache or server. Ignored once the owner
+  /// has tapped, so a late load never overwrites a fresh choice.
+  void seed({bool? icon, bool? splash}) {
+    if (_touched) return;
+    if (icon != null) {
+      this.icon = icon;
+      _confirmedIcon = icon;
+    }
+    if (splash != null) {
+      this.splash = splash;
+      _confirmedSplash = splash;
+    }
+    onChanged();
+  }
+
+  /// Flip instantly, apply locally instantly, sync in background.
+  void set({bool? icon, bool? splash}) {
+    _touched = true;
+    if (icon != null) this.icon = icon;
+    if (splash != null) this.splash = splash;
+    onChanged();
+    unawaited(apply(icon, splash).catchError((_) {}));
+    if (_syncing) return;
+    _syncing = true;
+    _settled = Completer<void>();
+    onSyncingChanged?.call(true);
+    unawaited(_run());
+  }
+
+  Future<void> _run() async {
+    try {
+      while (true) {
+        final sentIcon = icon;
+        final sentSplash = splash;
+        try {
+          await send(sentIcon, sentSplash);
+        } catch (e) {
+          if (icon != sentIcon || splash != sentSplash) {
+            // A newer choice is queued; sync that instead of
+            // reverting over the owner's latest tap.
+            continue;
+          }
+          icon = _confirmedIcon;
+          splash = _confirmedSplash;
+          onChanged();
+          unawaited(apply(icon, splash).catchError((_) {}));
+          onError(e);
+          return;
+        }
+        _confirmedIcon = sentIcon;
+        _confirmedSplash = sentSplash;
+        if (icon == sentIcon && splash == sentSplash) return;
+        // Tapped again mid-sync: loop sends only the latest state.
+      }
+    } finally {
+      _syncing = false;
+      onSyncingChanged?.call(false);
+      _settled?.complete();
+    }
+  }
+}
+// [/ramadan-toggle-controller]
+
 /// Owner-only toggles shown in the account settings section.
 /// The server rejects changes from anyone but the owner.
 class RamadanOwnerToggles extends StatefulWidget {
@@ -107,53 +287,66 @@ class RamadanOwnerToggles extends StatefulWidget {
 }
 
 class _RamadanOwnerTogglesState extends State<RamadanOwnerToggles> {
-  bool? _icon;
-  bool? _splash;
-  bool _busy = false;
+  late final RamadanToggleController _controller;
+  bool _applyFailed = false;
 
   @override
   void initState() {
     super.initState();
+    _controller = RamadanToggleController(
+      send: (icon, splash) async {
+        await widget.session.api.json(
+          'app/ramadan-settings',
+          method: 'PATCH',
+          body: {
+            'ramadan_icon': ?icon,
+            'ramadan_splash': ?splash,
+          },
+        );
+      },
+      apply: (icon, splash) async {
+        try {
+          await RamadanSync.instance.applyLocal(icon: icon, splash: splash);
+        } catch (_) {
+          // Native icon switch failed (e.g. iOS prompt declined):
+          // reconcile from the server once the sync settles, which
+          // retries the switch against the confirmed state.
+          _applyFailed = true;
+          rethrow;
+        }
+      },
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+      onError: (e) {
+        if (mounted) notify(context, issue(context, e));
+      },
+      onSyncingChanged: (syncing) {
+        RamadanSync.instance.setOptimisticHold(syncing);
+        if (!syncing && _applyFailed) {
+          _applyFailed = false;
+          unawaited(RamadanSync.instance.check(force: true));
+        }
+      },
+    );
     _load();
   }
 
   Future<void> _load() async {
+    // Cached state first so the switches are live instantly,
+    // then the server refreshes them in the background.
+    final cached = await RamadanSync.cachedFlags();
+    if (!mounted) return;
+    _controller.seed(icon: cached.icon, splash: cached.splash);
     try {
       final data =
           await widget.session.api.uncachedJson('app/version') as Json;
       if (!mounted) return;
-      setState(() {
-        _icon = data['ramadan_icon'] == true;
-        _splash = data['ramadan_splash'] == true;
-      });
+      _controller.seed(
+        icon: data['ramadan_icon'] == true,
+        splash: data['ramadan_splash'] == true,
+      );
     } catch (_) {}
-  }
-
-  Future<void> _set({bool? icon, bool? splash}) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final data = await widget.session.api.json(
-        'app/ramadan-settings',
-        method: 'PATCH',
-        body: {
-          'ramadan_icon': ?icon,
-          'ramadan_splash': ?splash,
-        },
-      ) as Json;
-      if (!mounted) return;
-      setState(() {
-        _icon = data['ramadan_icon'] == true;
-        _splash = data['ramadan_splash'] == true;
-      });
-      // Apply on this device right away; every other device applies
-      // on its next open/resume.
-      unawaited(RamadanSync.instance.check(force: true));
-    } catch (e) {
-      if (mounted) notify(context, issue(context, e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   @override
@@ -166,16 +359,18 @@ class _RamadanOwnerTogglesState extends State<RamadanOwnerToggles> {
           trailing: GlassSwitch(
             value: value ?? false,
             semanticLabel: title,
-            onChanged: value == null || _busy ? null : onChanged,
+            // Never disabled while syncing: taps are instant and
+            // coalesce into the latest state.
+            onChanged: value == null ? null : onChanged,
           ),
         );
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        row(ar ? 'عرض أيقونة رمضان' : 'Show Ramadan icon', _icon,
-            (v) => _set(icon: v)),
-        row(ar ? 'عرض شاشة رمضان' : 'Show Ramadan screen', _splash,
-            (v) => _set(splash: v)),
+        row(ar ? 'عرض أيقونة رمضان' : 'Show Ramadan icon', _controller.icon,
+            (v) => _controller.set(icon: v)),
+        row(ar ? 'عرض شاشة رمضان' : 'Show Ramadan screen',
+            _controller.splash, (v) => _controller.set(splash: v)),
       ],
     );
   }
