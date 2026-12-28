@@ -67,7 +67,8 @@ class _ReportsState extends State<Reports> {
     super.dispose();
   }
 
-  List<String> get _effectiveTypes => contentTypes.isEmpty
+  List<String> get _effectiveTypes => !widget.session.admin ||
+          contentTypes.isEmpty
       ? const ['attendance']
       : [for (final kind in _reportKinds) if (contentTypes.contains(kind)) kind];
   bool get _allStatusless =>
@@ -97,8 +98,10 @@ class _ReportsState extends State<Reports> {
       };
   List<Map<String, String>> _queries({String? format, int? target}) => [
         for (final type in _effectiveTypes)
-          for (final employeeType
-              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes.cast<String?>())
+          for (final employeeType in !widget.session.admin ||
+                  employeeTypes.isEmpty
+              ? const <String?>[null]
+              : employeeTypes.cast<String?>())
             _queryFor(type, employeeType, format: format, target: target),
       ];
   Future<void> changePeriod(String value) async {
@@ -330,34 +333,36 @@ class _ReportsState extends State<Reports> {
             active: period != 'monthly',
             onTap: choosePeriod,
           ),
-          const SizedBox(width: 8),
-          FilterTabButton(
-            label: t(context, 'Content'),
-            active: contentTypes.isNotEmpty,
-            count: contentTypes.length,
-            onTap: _pickContent,
-          ),
-          const SizedBox(width: 8),
-          FilterTabButton(
-            label: t(context, 'Category'),
-            active: employeeTypes.isNotEmpty,
-            count: employeeTypes.length,
-            onTap: _pickCategory,
-          ),
-          const SizedBox(width: 8),
-          FilterTabButton(
-            label: t(context, 'Project'),
-            active: projectIds.isNotEmpty,
-            count: projectIds.length,
-            onTap: _pickProjects,
-          ),
-          const SizedBox(width: 8),
-          FilterTabButton(
-            label: t(context, 'Report employees'),
-            active: selectedEmployees.isNotEmpty,
-            count: selectedEmployees.length,
-            onTap: _pickEmployees,
-          ),
+          if (widget.session.admin) ...[
+            const SizedBox(width: 8),
+            FilterTabButton(
+              label: t(context, 'Content'),
+              active: contentTypes.isNotEmpty,
+              count: contentTypes.length,
+              onTap: _pickContent,
+            ),
+            const SizedBox(width: 8),
+            FilterTabButton(
+              label: t(context, 'Category'),
+              active: employeeTypes.isNotEmpty,
+              count: employeeTypes.length,
+              onTap: _pickCategory,
+            ),
+            const SizedBox(width: 8),
+            FilterTabButton(
+              label: t(context, 'Project'),
+              active: projectIds.isNotEmpty,
+              count: projectIds.length,
+              onTap: _pickProjects,
+            ),
+            const SizedBox(width: 8),
+            FilterTabButton(
+              label: t(context, 'Report employees'),
+              active: selectedEmployees.isNotEmpty,
+              count: selectedEmployees.length,
+              onTap: _pickEmployees,
+            ),
+          ],
         ]),
       );
 
@@ -372,8 +377,10 @@ class _ReportsState extends State<Reports> {
       final titles = <String>[];
       for (final type in _effectiveTypes) {
         final datas = await Future.wait([
-          for (final employeeType
-              in employeeTypes.isEmpty ? const <String?>[null] : employeeTypes.cast<String?>())
+          for (final employeeType in !widget.session.admin ||
+                  employeeTypes.isEmpty
+              ? const <String?>[null]
+              : employeeTypes.cast<String?>())
             widget.session.api.json('reports',
                 query: _queryFor(type, employeeType, target: target)),
         ]);
