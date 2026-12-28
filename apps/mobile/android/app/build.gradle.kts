@@ -1,4 +1,5 @@
 import java.io.FileInputStream
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -145,7 +146,7 @@ val generateRamadanIcon by tasks.registering {
             val outDir = ramadanResDir.resolve(dir)
             outDir.mkdirs()
             outDir.resolve("ic_launcher_ramadan.png").writeBytes(
-                java.util.Base64.getMimeDecoder().decode(source.readText())
+                Base64.getMimeDecoder().decode(source.readText())
             )
         }
     }
