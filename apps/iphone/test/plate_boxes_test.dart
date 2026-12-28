@@ -5,23 +5,25 @@ import 'package:flutter_test/flutter_test.dart';
 /// One plate case. [cells] is the expected cell sequence in visual
 /// right-to-left order: the letter group first (rightmost), then the
 /// separator (when both groups exist), then the digit group on the
-/// left (Mohamed, 2026-12-27). [letterCount] is how many of the
-/// leading cells are letters.
+/// left (Mohamed, 2026-12-27). Digits read in natural order
+/// left-to-right (5070 shows 5-0-7-0), so in this right-to-left
+/// sequence they appear reversed (Mohamed, 2026-12-28). [letterCount]
+/// is how many of the leading cells are letters.
 typedef _PlateCase = ({String plate, List<String> cells, int letterCount});
 
 const _cases = <_PlateCase>[
   // 3 cells: digits only, letters only (spaced), mixed (spaced).
-  (plate: '123', cells: ['1', '2', '3'], letterCount: 0),
+  (plate: '123', cells: ['3', '2', '1'], letterCount: 0),
   (plate: 'أ ب ت', cells: ['أ', 'ب', 'ت'], letterCount: 3),
-  (plate: '12 أ', cells: ['أ', '1', '2'], letterCount: 1),
+  (plate: '12 أ', cells: ['أ', '2', '1'], letterCount: 1),
   // 5 cells: digits only, letters only, mixed (spaced).
-  (plate: '12345', cells: ['1', '2', '3', '4', '5'], letterCount: 0),
+  (plate: '12345', cells: ['5', '4', '3', '2', '1'], letterCount: 0),
   (plate: 'أبتثج', cells: ['أ', 'ب', 'ت', 'ث', 'ج'], letterCount: 5),
-  (plate: '123 أ ب', cells: ['أ', 'ب', '1', '2', '3'], letterCount: 2),
+  (plate: '123 أ ب', cells: ['أ', 'ب', '3', '2', '1'], letterCount: 2),
   // 7 cells: digits only, letters only (spaced), mixed (spaced).
   (
     plate: '1234567',
-    cells: ['1', '2', '3', '4', '5', '6', '7'],
+    cells: ['7', '6', '5', '4', '3', '2', '1'],
     letterCount: 0,
   ),
   (
@@ -31,13 +33,13 @@ const _cases = <_PlateCase>[
   ),
   (
     plate: '1234 أ ب ت',
-    cells: ['أ', 'ب', 'ت', '1', '2', '3', '4'],
+    cells: ['أ', 'ب', 'ت', '4', '3', '2', '1'],
     letterCount: 3,
   ),
   // 8 cells: digits only, letters only, mixed (spaced).
   (
     plate: '12345678',
-    cells: ['1', '2', '3', '4', '5', '6', '7', '8'],
+    cells: ['8', '7', '6', '5', '4', '3', '2', '1'],
     letterCount: 0,
   ),
   (
@@ -47,14 +49,14 @@ const _cases = <_PlateCase>[
   ),
   (
     plate: '12345 أ ب ت',
-    cells: ['أ', 'ب', 'ت', '1', '2', '3', '4', '5'],
+    cells: ['أ', 'ب', 'ت', '5', '4', '3', '2', '1'],
     letterCount: 3,
   ),
   // 8 cells, interleaved input with spaces: digits are regrouped to the
   // right and digits to the left, whatever order they were typed in.
   (
     plate: 'أ 1 ب 2 ت 3 ث 4',
-    cells: ['أ', 'ب', 'ت', 'ث', '1', '2', '3', '4'],
+    cells: ['أ', 'ب', 'ت', 'ث', '4', '3', '2', '1'],
     letterCount: 4,
   ),
 ];
@@ -216,7 +218,7 @@ void _expectPlate(
     expect(
       rect.center.dx,
       greaterThan(centers[letterCount]),
-      reason: 'separator must sit right of the first digit',
+      reason: 'separator must sit right of the digit group',
     );
   }
 }
@@ -249,6 +251,24 @@ void _expectBothSizes(
 }
 
 void main() {
+  // Mohamed's plates (2026-12-28): digits must read left-to-right in
+  // natural order in Arabic (ambient RTL) and English (ambient LTR).
+  for (final dir in [TextDirection.rtl, TextDirection.ltr]) {
+    testWidgets('digits read naturally left-to-right, ambient $dir',
+        (tester) async {
+      await _pumpPlates(tester,
+          width: 393, plate: 'برق5070', ambientDirection: dir);
+      final texts = _cellTexts(find.byKey(_largeKey));
+      final byX = [
+        for (var i = 0; i < 7; i++)
+          (tester.getCenter(texts.at(i)).dx,
+              tester.widget<Text>(texts.at(i)).data),
+      ]..sort((a, b) => a.$1.compareTo(b.$1));
+      expect(byX.map((e) => e.$2).toList(),
+          ['5', '0', '7', '0', 'ق', 'ر', 'ب']);
+    });
+  }
+
   for (final width in _widths) {
     for (final c in _cases) {
       testWidgets(
@@ -299,7 +319,7 @@ void main() {
       scale: 2.5,
     ),
   ];
-  const mixed8 = ['أ', 'ب', 'ت', '1', '2', '3', '4', '5'];
+  const mixed8 = ['أ', 'ب', 'ت', '5', '4', '3', '2', '1'];
   for (final width in _widths) {
     for (final v in variants) {
       testWidgets('8-cell mixed plate at $width, ${v.name}', (tester) async {

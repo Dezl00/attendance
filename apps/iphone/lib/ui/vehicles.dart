@@ -108,7 +108,11 @@ class PlateBoxes extends StatelessWidget {
       children.add(SizedBox(width:gap));
       children.add(Container(width:1,height:height-(large?16:10),color:Theme.of(c).brightness==Brightness.dark?Theme.of(c).colorScheme.outlineVariant:const Color(0xffd0d5dd)));
     }
-    addGroup(digits);
+    // The row is RTL (letters on the right), so digit boxes added in
+    // natural order would read reversed left-to-right (5070 shown as
+    // 0705). Add them reversed so they read 5-0-7-0 left-to-right in
+    // both Arabic and English; letters keep their current order.
+    addGroup(digits.reversed.toList());
     return Semantics(label:_t('رقم اللوحة','Plate number'),child:Directionality(textDirection:TextDirection.rtl,child:SizedBox(width:large?double.infinity:150,height:height,child:children.isEmpty?const SizedBox.shrink():Row(children:children))));
   }
 }
@@ -276,10 +280,13 @@ class _PlateConfirmInputState extends State<PlateConfirmInput> {
           style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted),
         );
     final children = <Widget>[];
-    void addBoxes(int from, int count) {
+    void addBoxes(int from, int count, {bool reversed = false}) {
+      // Digit boxes are added reversed: the row is RTL, so this makes
+      // them read in natural order left-to-right (like PlateBoxes),
+      // while typing still advances box by box in digit order.
       for (var i = 0; i < count; i++) {
         if (children.isNotEmpty) children.add(const SizedBox(width: 6));
-        children.add(_box(c, from + i));
+        children.add(_box(c, from + (reversed ? count - 1 - i : i)));
       }
     }
 
@@ -294,7 +301,7 @@ class _PlateConfirmInputState extends State<PlateConfirmInput> {
             : const Color(0xffd0d5dd),
       ));
     }
-    addBoxes(_letters.length, _digits.length);
+    addBoxes(_letters.length, _digits.length, reversed: true);
     return Semantics(
       label: _t('رقم اللوحة للتأكيد', 'Plate to confirm'),
       child: Column(
