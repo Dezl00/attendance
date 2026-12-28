@@ -133,6 +133,7 @@ workflows:
         script: |
           set -eu
           test -n "${SHOREBIRD_TOKEN:-}" || { echo "SHOREBIRD_TOKEN is not set in Codemagic"; exit 1; }
+          export PATH="$HOME/.shorebird/bin:$PATH"
           shorebird release ios --flutter-version=3.47.9 --no-confirm -- --export-options-plist="$HOME/export_options.plist"
       - name: Verify push registration in the signed iPhone app
         script: |
@@ -184,4 +185,5 @@ workflows:
           set -eu
           test -n "${SHOREBIRD_TOKEN:-}" || { echo "SHOREBIRD_TOKEN is not set in Codemagic"; exit 1; }
           test -n "${RELEASE_VERSION:-}" || { echo "RELEASE_VERSION is not set"; exit 1; }
+          export PATH="$HOME/.shorebird/bin:$PATH"
           shorebird patch ios --release-version="$RELEASE_VERSION" --no-confirm
