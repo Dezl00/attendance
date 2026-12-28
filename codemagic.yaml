@@ -159,13 +159,40 @@ workflows:
     name: Shorebird iPhone Patch
     instance_type: mac_mini_m2
     working_directory: apps/iphone
+    integrations:
+      app_store_connect: Codemagic
     environment:
       groups:
         - shorebird
       flutter: 3.47.9
       xcode: 26.2
       cocoapods: 1.16.2
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.beyondtrack.attendance
     scripts:
+      - name: Apply distribution profile
+        script: xcode-project use-profiles
+      - name: Generate Ramadan alternate icon
+        script: |
+          set -eu
+          base64 -D -i ios/RamadanIcon.png.b64 -o /tmp/ramadan-icon.png
+          dir=ios/Runner/Assets.xcassets/RamadanIcon.appiconset
+          for px in 20 29 40 58 60 76 80 87 120 152 167 180 1024; do
+            sips -z $px $px /tmp/ramadan-icon.png --out "$dir/Ramadan-$px.png" >/dev/null
+            test -s "$dir/Ramadan-$px.png" || { echo "Ramadan icon $px missing after generation"; exit 1; }
+            w=$(sips -g pixelWidth "$dir/Ramadan-$px.png" | awk '/pixelWidth/{print $2}')
+            h=$(sips -g pixelHeight "$dir/Ramadan-$px.png" | awk '/pixelHeight/{print $2}')
+            test "$w" = "$px" && test "$h" = "$px" || { echo "Ramadan icon $px has wrong size ${w}x${h}"; exit 1; }
+          done
+          for spec in "RamadanIcon@2x.png 120" "RamadanIcon@3x.png 180" "RamadanIcon~ipad.png 152" "RamadanIcon@2x~ipad.png 167" "RamadanIcon1024.png 1024"; do
+            set -- $spec
+            sips -z $2 $2 /tmp/ramadan-icon.png --out "ios/Runner/$1" >/dev/null
+            test -s "ios/Runner/$1" || { echo "Loose Ramadan icon $1 missing after generation"; exit 1; }
+            w=$(sips -g pixelWidth "ios/Runner/$1" | awk '/pixelWidth/{print $2}')
+            test "$w" = "$2" || { echo "Loose Ramadan icon $1 has wrong size $w"; exit 1; }
+          done
+          echo "Ramadan alternate icon: catalog sizes and loose bundle files generated and verified"
       - name: Install Shorebird
         script: |
           set -eu
@@ -178,9 +205,6 @@ workflows:
       - name: Test
         script: flutter test --no-pub
       - name: Publish Shorebird patch
-        # Set RELEASE_VERSION (for example 1.0.2+87) and the secure
-        # SHOREBIRD_TOKEN as Codemagic environment variables when
-        # starting this workflow manually.
         script: |
           set -eu
           test -n "${SHOREBIRD_TOKEN:-}" || { echo "SHOREBIRD_TOKEN is not set in Codemagic"; exit 1; }
