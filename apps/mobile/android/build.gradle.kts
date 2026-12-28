@@ -59,15 +59,27 @@ subprojects {
                     sourceCompatibility = JavaVersion.VERSION_17
                     targetCompatibility = JavaVersion.VERSION_17
                 }
-                val kotlinTasks = tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>()
-                val kotlinTaskNames = tasks.names.filter {
+            }
+            // The loud check runs at projectsEvaluated, not afterEvaluate:
+            // AGP registers the variant KotlinCompile tasks from its own
+            // afterEvaluate/finalize callbacks, so checking in ours raced
+            // them — run #49 saw compileReleaseKotlin, run #50 saw none and
+            // failed configuration before compiling anything.
+            val filePickerProject = this
+            gradle.projectsEvaluated {
+                val kotlinTaskNames = filePickerProject.tasks.names.filter {
                     it.startsWith("compile") && it.endsWith("Kotlin")
                 }
-                if (kotlinTasks.toList().isEmpty() && kotlinTaskNames.isEmpty()) {
+                if (kotlinTaskNames.isEmpty()) {
                     throw GradleException(
                         "file_picker Kotlin patch did not take effect: no KotlinCompile " +
-                            "tasks in :file_picker. The plugin/AGP layout changed; fix or " +
-                            "remove the patch in android/build.gradle.kts before shipping."
+                            "tasks in :file_picker (compile tasks present: " +
+                            filePickerProject.tasks.names
+                                .filter { it.startsWith("compile") }
+                                .sorted()
+                                .joinToString(", ") +
+                            "). The plugin/AGP layout changed; fix or remove the patch " +
+                            "in android/build.gradle.kts before shipping."
                     )
                 }
             }
