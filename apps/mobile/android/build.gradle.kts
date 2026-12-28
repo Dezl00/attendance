@@ -23,7 +23,10 @@ subprojects {
     // defers to built-in Kotlin and registers no KotlinCompile tasks while
     // built-in Kotlin is globally off (Actions run #48). The supported
     // per-module opt-in is AGP's com.android.built-in-kotlin plugin, applied
-    // to this module only, right after its Android library plugin.
+    // to this module only, right after its Android library plugin. That
+    // registers compileReleaseKotlin (run #49), but the module's Java side
+    // still defaults to 1.8, so both sides are pinned to 17 below or Kotlin
+    // fails its JVM-target validation (Java 1.8 vs Kotlin 17).
     // https://github.com/vicajilau/flutter_file_picker/issues/2200
     // https://developer.android.com/build/migrate-to-built-in-kotlin
     //
@@ -42,7 +45,20 @@ subprojects {
             tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
                 compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
             }
+            tasks.withType<org.gradle.api.tasks.compile.JavaCompile>().configureEach {
+                sourceCompatibility = JavaVersion.VERSION_17.toString()
+                targetCompatibility = JavaVersion.VERSION_17.toString()
+            }
             afterEvaluate {
+                // Re-set the extension after file_picker's own script ran:
+                // AGP derives the Java compile task targets from here, and
+                // without this they stay at the 1.8 default (run #49).
+                extensions.findByType(
+                    com.android.build.api.dsl.LibraryExtension::class.java
+                )?.compileOptions?.apply {
+                    sourceCompatibility = JavaVersion.VERSION_17
+                    targetCompatibility = JavaVersion.VERSION_17
+                }
                 val kotlinTasks = tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>()
                 val kotlinTaskNames = tasks.names.filter {
                     it.startsWith("compile") && it.endsWith("Kotlin")
