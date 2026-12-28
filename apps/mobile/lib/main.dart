@@ -512,6 +512,126 @@ class _ForceUpdateGateState extends State<_ForceUpdateGate>
   }
 }
 
+/// Android fallback navigation bar metrics, approved 2026-12-28.
+///
+/// This codebase is Android-only, so these values never reach the
+/// iPhone app or its native Liquid Glass bar.
+const androidNavBarHeight = 64.0;
+const androidNavBarHorizontalMargin = 8.0;
+const androidNavBarBottomMargin = 10.0;
+const androidNavBarCornerRadius = 32.0;
+const androidNavBarIndicatorSize = Size(48, 30);
+const androidNavBarLabelFontSize = 11.0;
+const androidNavBarIconSize = 24.0;
+
+/// The Material navigation bar Android shows instead of the native
+/// iOS Liquid Glass bar.
+///
+/// Material's own selection indicator is fixed at 64x32, so it is
+/// hidden and the selected destination draws the approved 48x30
+/// capsule behind its icon instead.
+class AndroidFallbackNavBar extends StatelessWidget {
+  const AndroidFallbackNavBar({
+    super.key,
+    required this.labels,
+    required this.icons,
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+  });
+
+  final List<String> labels;
+  final List<(IconData, IconData)> icons;
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final selectedColor = dark ? Colors.white : const Color(0xff0759ea);
+    final unselectedColor = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        androidNavBarHorizontalMargin,
+        0,
+        androidNavBarHorizontalMargin,
+        androidNavBarBottomMargin + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(androidNavBarCornerRadius),
+              border: dark
+                  ? Border.all(color: Colors.white.withValues(alpha: 0.08))
+                  : null,
+            ),
+            child: GlassSurface(
+              cornerRadius: androidNavBarCornerRadius,
+              tintColor: dark ? const Color(0xff1e2a3c) : null,
+              child: NavigationBarTheme(
+                data: NavigationBarThemeData(
+                  indicatorColor: Colors.transparent,
+                  iconTheme: WidgetStateProperty.resolveWith(
+                    (states) => IconThemeData(
+                      size: androidNavBarIconSize,
+                      color: states.contains(WidgetState.selected)
+                          ? selectedColor
+                          : unselectedColor,
+                    ),
+                  ),
+                  labelTextStyle: WidgetStateProperty.resolveWith((states) {
+                    final selected = states.contains(WidgetState.selected);
+                    return TextStyle(
+                      fontSize: androidNavBarLabelFontSize,
+                      fontWeight: selected
+                          ? FontWeight.bold
+                          : FontWeight.normal,
+                      color: selected ? selectedColor : unselectedColor,
+                    );
+                  }),
+                ),
+                child: NavigationBar(
+                  height: androidNavBarHeight,
+                  backgroundColor: Colors.transparent,
+                  surfaceTintColor: Colors.transparent,
+                  elevation: 0,
+                  indicatorColor: Colors.transparent,
+                  selectedIndex: selectedIndex,
+                  onDestinationSelected: onDestinationSelected,
+                  destinations: [
+                    for (var i = 0; i < labels.length; i++)
+                      NavigationDestination(
+                        icon: Icon(icons[i].$1, size: androidNavBarIconSize),
+                        selectedIcon: Container(
+                          key: const ValueKey('android-nav-indicator'),
+                          width: androidNavBarIndicatorSize.width,
+                          height: androidNavBarIndicatorSize.height,
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? const Color(0xff2b4a7a)
+                                : const Color(0xffe3efff),
+                            borderRadius: BorderRadius.circular(
+                              androidNavBarIndicatorSize.height / 2,
+                            ),
+                          ),
+                          child: Icon(icons[i].$2, size: androidNavBarIconSize),
+                        ),
+                        label: labels[i],
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.session});
   final Session session;
@@ -718,32 +838,11 @@ class _AppShellState extends State<AppShell> {
       'Reports': (Icons.description_outlined, Icons.description),
       'Vehicles': (Icons.directions_car_outlined, Icons.directions_car),
     };
-    // Same height as the native bar (49 + safe area) on a native
-    // system-material surface; no Flutter-drawn blur.
-    final fallbackBar = SizedBox(
-      height: 49 + MediaQuery.paddingOf(context).bottom,
-      child: GlassSurface(
-        cornerRadius: 40,
-        child: SafeArea(
-          top: false,
-          child: NavigationBar(
-            height: 49,
-            backgroundColor: Colors.transparent,
-            surfaceTintColor: Colors.transparent,
-            elevation: 0,
-            selectedIndex: selected,
-            onDestinationSelected: select,
-            destinations: [
-              for (final title in titles)
-                NavigationDestination(
-                  icon: Icon(fallbackIcons[title]!.$1),
-                  selectedIcon: Icon(fallbackIcons[title]!.$2),
-                  label: t(context, title),
-                ),
-            ],
-          ),
-        ),
-      ),
+    final fallbackBar = AndroidFallbackNavBar(
+      labels: [for (final title in titles) t(context, title)],
+      icons: [for (final title in titles) fallbackIcons[title]!],
+      selectedIndex: selected,
+      onDestinationSelected: select,
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
@@ -902,21 +1001,12 @@ class _AppShellState extends State<AppShell> {
               ),
           ],
         ),
-        bottomNavigationBar: Center(
-          heightFactor: 1,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: NativeGlassNavBar(
-                tabs: glassTabs,
-                currentIndex: selected,
-                onTap: select,
-                tintColor: navSelectedColor,
-                fallback: fallbackBar,
-              ),
-            ),
-          ),
+        bottomNavigationBar: NativeGlassNavBar(
+          tabs: glassTabs,
+          currentIndex: selected,
+          onTap: select,
+          tintColor: navSelectedColor,
+          fallback: fallbackBar,
         ),
       ),
     );
