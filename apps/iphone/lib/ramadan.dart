@@ -220,13 +220,89 @@ class _RamadanSplashScreenState extends State<RamadanSplashScreen>
       backgroundColor: const Color(0xFF060B20),
       body: AnimatedBuilder(
         animation: _controller,
-        builder: (context, _) => CustomPaint(
-          size: Size.infinite,
-          painter: _RamadanPainter(
-            still ? 3.0 : _controller.value * _duration.inMilliseconds / 1000,
-            still,
-          ),
-        ),
+        builder: (context, _) {
+          final t =
+              still ? 3.0 : _controller.value * _duration.inMilliseconds / 1000;
+          // Logo + name move exactly as in BrandSplash (2.5s intro):
+          // mark lifts 22, "Beyond" then "Attendance" fade/rise in.
+          final intro = (t / 2.5).clamp(0.0, 1.0).toDouble();
+          double phase(double start, double end) => still
+              ? 1.0
+              : Curves.easeOutCubic
+                  .transform(((intro - start) / (end - start)).clamp(0.0, 1.0));
+          final lift = phase(.30, .55);
+          final first = phase(.37, .61);
+          final second = phase(.47, .73);
+          final kareem = phase(.60, .85);
+          Widget word(String value, FontWeight weight, double visibility) =>
+              Opacity(
+                opacity: visibility,
+                child: Transform.translate(
+                  offset: Offset(0, 10 * (1 - visibility)),
+                  child: Text(value,
+                      style: TextStyle(
+                          fontFamily: 'IBM Plex Sans',
+                          fontSize: 23,
+                          fontWeight: weight,
+                          color: Colors.white,
+                          decoration: TextDecoration.none)),
+                ),
+              );
+          return Stack(fit: StackFit.expand, children: [
+            CustomPaint(
+              size: Size.infinite,
+              painter: _RamadanPainter(t, still),
+            ),
+            Center(
+              child: SizedBox(
+                height: 264,
+                width: 280,
+                child: Stack(alignment: Alignment.center, children: [
+                  Transform.translate(
+                      offset: Offset(0, -44 - 22 * lift),
+                      child: const SplashMark()),
+                  Positioned(
+                    bottom: 39,
+                    left: 0,
+                    right: 0,
+                    child: Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          word('Beyond', FontWeight.w600, first),
+                          const SizedBox(width: 3),
+                          word('Attendance', FontWeight.w400, second),
+                        ]),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 0,
+                    left: 0,
+                    right: 0,
+                    child: Opacity(
+                      opacity: kareem,
+                      child: Transform.translate(
+                        offset: Offset(0, 10 * (1 - kareem)),
+                        child: const Text(
+                          'رمضان كريم',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontFamily: 'IBM Plex Sans Arabic',
+                              fontSize: 20,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFFFFD36A),
+                              decoration: TextDecoration.none),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ]);
+        },
       ),
     );
   }

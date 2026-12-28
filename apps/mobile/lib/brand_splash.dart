@@ -38,7 +38,7 @@ class _BrandSplashState extends State<BrandSplash> with SingleTickerProviderStat
         style:TextStyle(fontFamily:'IBM Plex Sans',fontSize:23,fontWeight:weight,color:ink,decoration:TextDecoration.none))));
     return Stack(textDirection:TextDirection.ltr,fit:StackFit.expand,children:[
       ExcludeFocus(excluding:!finished,child:ExcludeSemantics(excluding:!finished,child:IgnorePointer(ignoring:!finished,child:widget.child))),
-      if(!finished)AnimatedBuilder(animation:intro,child:const _SplashMark(),builder:(context,mark){
+      if(!finished)AnimatedBuilder(animation:intro,child:const SplashMark(),builder:(context,mark){
         double phase(double start,double end)=>Curves.easeOutCubic.transform(((intro.value-start)/(end-start)).clamp(0.0,1.0));
         final lift=reduced?1.0:phase(.30,.55);
         final first=reduced?1.0:phase(.37,.61);
@@ -71,13 +71,13 @@ class BeyondLogo extends StatelessWidget {
   }
 }
 
-class _SplashMark extends StatefulWidget {
-  const _SplashMark();
+class SplashMark extends StatefulWidget {
+  const SplashMark({super.key});
   @override
-  State<_SplashMark> createState() => _SplashMarkState();
+  State<SplashMark> createState() => _SplashMarkState();
 }
 
-class _SplashMarkState extends State<_SplashMark> with SingleTickerProviderStateMixin {
+class _SplashMarkState extends State<SplashMark> with SingleTickerProviderStateMixin {
   // Both reference rotations return to their starting angle after 45 seconds.
   late final _turn = AnimationController(vsync: this, duration: const Duration(seconds: 45));
 
