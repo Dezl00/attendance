@@ -181,11 +181,16 @@ class _RamadanOwnerTogglesState extends State<RamadanOwnerToggles> {
   }
 }
 
-/// شاشة بداية رمضان: فوانيس وهلال ونجوم ومسجد، مدتها 3 ثواني.
+/// شاشة بداية رمضان: فوانيس وهلال ونجوم ومسجد. بتحل محل شاشة
+/// البداية الأصلية بالكامل وبنفس مدتها (2.5 ثانية)، مش بتتعرض قبلها.
 class RamadanSplashScreen extends StatefulWidget {
-  const RamadanSplashScreen({super.key, required this.onFinished});
+  const RamadanSplashScreen(
+      {super.key, required this.ready, required this.onFinished});
 
-  /// بتتنادى بعد ما الثلاث ثواني يخلصوا.
+  /// Startup resolved (session or error), same gate as BrandSplash.
+  final bool ready;
+
+  /// بتتنادى لما الحركة تخلص والجاهزية توصل، أيهما أخير.
   final VoidCallback onFinished;
 
   @override
@@ -194,17 +199,31 @@ class RamadanSplashScreen extends StatefulWidget {
 
 class _RamadanSplashScreenState extends State<RamadanSplashScreen>
     with SingleTickerProviderStateMixin {
-  static const _duration = Duration(seconds: 3);
+  static const _duration = Duration(milliseconds: 2500);
 
   late final AnimationController _controller =
       AnimationController(vsync: this, duration: _duration);
 
+  bool _announced = false;
+
+  void _announce() {
+    if (_announced || !widget.ready || !_controller.isCompleted) return;
+    _announced = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onFinished();
+    });
+  }
+
   @override
   void initState() {
     super.initState();
-    _controller.forward().whenComplete(() {
-      if (mounted) widget.onFinished();
-    });
+    _controller.forward().whenComplete(_announce);
+  }
+
+  @override
+  void didUpdateWidget(RamadanSplashScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _announce();
   }
 
   @override
@@ -223,7 +242,7 @@ class _RamadanSplashScreenState extends State<RamadanSplashScreen>
         animation: _controller,
         builder: (context, _) {
           final t =
-              still ? 3.0 : _controller.value * _duration.inMilliseconds / 1000;
+              still ? 2.5 : _controller.value * _duration.inMilliseconds / 1000;
           // Logo + name move exactly as in BrandSplash (2.5s intro):
           // mark lifts 22, "Beyond" then "Attendance" fade/rise in.
           final intro = (t / 2.5).clamp(0.0, 1.0).toDouble();

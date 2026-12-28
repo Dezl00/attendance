@@ -22,17 +22,21 @@ import 'ui/account.dart';
 import 'ui/admin.dart';
 import 'ui/leave_notifications.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Bound the decoded-image cache (map tiles, announcement images)
   // instead of Flutter's 100 MB default.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
   PaintingBinding.instance.imageCache.maximumSize = 200;
-  runApp(const Startup());
+  // Decide the splash before the first frame: Ramadan replaces the
+  // brand splash outright, it never plays in front of it.
+  final ramadanSplash = await RamadanSync.cachedSplash();
+  runApp(Startup(ramadanSplash: ramadanSplash));
 }
 
 class Startup extends StatefulWidget {
-  const Startup({super.key});
+  const Startup({super.key, required this.ramadanSplash});
+  final bool ramadanSplash;
   @override
   State<Startup> createState() => _StartupState();
 }
@@ -40,7 +44,7 @@ class Startup extends StatefulWidget {
 class _StartupState extends State<Startup> {
   Session? session;
   Object? error;
-  bool showRamadanSplash = false;
+  bool ramadanSplashFinished = false;
   @override
   void initState() {
     super.initState();
@@ -49,9 +53,6 @@ class _StartupState extends State<Startup> {
 
   Future<void> initialize() async {
     RamadanSync.instance.start();
-    if (await RamadanSync.cachedSplash() && mounted) {
-      setState(() => showRamadanSplash = true);
-    }
     try {
       final local = await LocalStore.open();
       final value = Session(Api(apiOrigin), local);
@@ -76,53 +77,65 @@ class _StartupState extends State<Startup> {
     super.dispose();
   }
 
+  void _splashFinished() {
+    final value = session;
+    // Notification permission is asked in context: only for a
+    // signed-in user, never on the sign-in screen at first run.
+    if (value != null && value.user != null) {
+      unawaited(value.pushNotifications.requestFirstRunPermissions());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (showRamadanSplash) {
+    final ready = session != null || error != null;
+    final child = session != null
+        ? AttendanceApp(session: session!)
+        : MaterialApp(
+            debugShowCheckedModeBanner: false,
+            locale: const Locale('ar'),
+            supportedLocales: const [Locale('ar'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: Scaffold(
+              body: Center(
+                child: error == null
+                    ? const SizedBox()
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'تعذر فتح التخزين المحلي / Local storage unavailable',
+                          ),
+                          TextButton(
+                            onPressed: initialize,
+                            child: const Text('إعادة المحاولة / Retry'),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          );
+    // Exactly one splash: Ramadan when enabled, brand otherwise.
+    // Finishing Ramadan goes straight to the app — the brand splash
+    // must not mount afterwards and replay its own intro.
+    if (widget.ramadanSplash) {
+      if (ramadanSplashFinished) return child;
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         home: RamadanSplashScreen(
+          ready: ready,
           onFinished: () {
-            if (mounted) setState(() => showRamadanSplash = false);
+            if (!mounted) return;
+            setState(() => ramadanSplashFinished = true);
+            _splashFinished();
           },
         ),
       );
     }
     return BrandSplash(
-      ready: session != null || error != null,
-      onFinished: () {
-        final value = session;
-        // Notification permission is asked in context: only for a
-        // signed-in user, never on the sign-in screen at first run.
-        if (value != null && value.user != null)
-          unawaited(value.pushNotifications.requestFirstRunPermissions());
-      },
-      child: session != null
-          ? AttendanceApp(session: session!)
-          : MaterialApp(
-              debugShowCheckedModeBanner: false,
-              locale: const Locale('ar'),
-              supportedLocales: const [Locale('ar'), Locale('en')],
-              localizationsDelegates: GlobalMaterialLocalizations.delegates,
-              home: Scaffold(
-                body: Center(
-                  child: error == null
-                      ? const SizedBox()
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Text(
-                              'تعذر فتح التخزين المحلي / Local storage unavailable',
-                            ),
-                            TextButton(
-                              onPressed: initialize,
-                              child: const Text('إعادة المحاولة / Retry'),
-                            ),
-                          ],
-                        ),
-                ),
-              ),
-            ),
+      ready: ready,
+      onFinished: _splashFinished,
+      child: child,
     );
   }
 }
