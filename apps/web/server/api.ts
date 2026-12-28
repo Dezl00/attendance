@@ -162,7 +162,11 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     // Owner only: these flags change every user's icon and splash.
     requireThat(a.role==="owner",403,"owner_only");
     const v=z.object({ramadan_icon:z.boolean().optional(),ramadan_splash:z.boolean().optional()}).parse(body);
-    await db.query(`INSERT INTO app_settings(id,ramadan_icon,ramadan_splash) VALUES(1,$1,$2)
+    // The proposed row must satisfy NOT NULL before ON CONFLICT is
+    // considered, so an omitted flag (null) has to insert as false;
+    // the DO UPDATE COALESCE still preserves the stored value.
+    await db.query(`INSERT INTO app_settings(id,ramadan_icon,ramadan_splash)
+      VALUES(1,COALESCE($1,false),COALESCE($2,false))
       ON CONFLICT (id) DO UPDATE SET
         ramadan_icon=COALESCE($1,app_settings.ramadan_icon),
         ramadan_splash=COALESCE($2,app_settings.ramadan_splash)`,
