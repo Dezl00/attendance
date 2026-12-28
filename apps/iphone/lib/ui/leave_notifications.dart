@@ -833,6 +833,7 @@ class _NotificationMenuState extends State<NotificationMenu> {
       ),
       tooltip: t(context, 'Notifications'),
       icon: Badge.count(
+        backgroundColor: const Color(0xff16a34a),
         count: session.inbox.unread,
         isLabelVisible: widget.showBadge && session.inbox.unread > 0,
         child: const Icon(Icons.notifications_none_rounded),
