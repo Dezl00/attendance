@@ -615,12 +615,22 @@ class _VehiclesState extends State<Vehicles> {
                     PlateBoxes(car['plate']),
                   ]),
                   const SizedBox(height: 10),
+                  // The assignee follows the same vehicles-scope gate as
+                  // the detail screen: employees (and admins without
+                  // the scope) never see the name. Their row stays
+                  // balanced with the status pill at the start and the
+                  // expand button at the end.
                   Container(padding: const EdgeInsets.only(top: 10), decoration: BoxDecoration(border: Border(top: BorderSide(color: border))), child: Row(children: [
-                    Container(width: 36, height: 36, decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.person_outline, size: 20, color: dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff475467))),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text('${car['assignee_name'] ?? _t('بدون إسناد','Unassigned')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
-                    const SizedBox(width: 8),
-                    _statusPill(c, car),
+                    if (widget.session.hasScope('vehicles')) ...[
+                      Container(width: 36, height: 36, decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.person_outline, size: 20, color: dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff475467))),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text('${car['assignee_name'] ?? _t('بدون إسناد','Unassigned')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+                      const SizedBox(width: 8),
+                      _statusPill(c, car),
+                    ] else ...[
+                      _statusPill(c, car),
+                      const Spacer(),
+                    ],
                     const SizedBox(width: 8),
                     SizedBox(width: 44, height: 44, child: Material(color: soft, borderRadius: BorderRadius.circular(12), child: InkWell(borderRadius: BorderRadius.circular(12), onTap: () => setState(() { final id = '${car['id']}'; if (!expandedCards.remove(id)) expandedCards.add(id); }), child: Icon(expandedCards.contains('${car['id']}') ? Icons.expand_less : Icons.expand_more, size: 18, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054))))),
                   ])),
