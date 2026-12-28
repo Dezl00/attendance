@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'dart:async';
+
 import '../data/api.dart';
 import '../data/session.dart';
 import '../i18n.dart';
 import 'account.dart';
 import 'project_proximity.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+
 import 'common.dart';
 import 'service_icon.dart';
 import 'reports.dart';
@@ -24,48 +31,72 @@ class Admin extends StatelessWidget {
   Widget build(BuildContext context) => Pane(
     onRefresh: session.refresh,
     children: [
+      _AdminActions(session: session),
+      const SizedBox(height: 18),
       _Dashboard(session: session),
-      Text(
-        t(context, 'Quick actions'),
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      const SizedBox(height: 12),
-      Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          FilledButton.icon(
-            onPressed: () => showPage(
-              context,
-              'Leave requests',
-              LeaveReviewsPage(session: session),
-            ),
-            icon: const Icon(Icons.event_note_outlined),
-            label: Text(t(context, 'Leave requests')),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                showPage(context, 'Employees', Directory(session: session)),
-            icon: const Icon(Icons.people_outline),
-            label: Text(t(context, 'Employees')),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                showPage(context, 'Projects', Projects(session: session)),
-            icon: const Icon(Icons.apartment_outlined),
-            label: Text(t(context, 'Projects')),
-          ),
-          FilledButton.tonalIcon(
-            onPressed: () =>
-                showPage(context, 'Reports', Reports(session: session)),
-            icon: const Icon(Icons.bar_chart_rounded),
-            label: Text(t(context, 'Reports')),
-          ),
-        ],
-      ),
-      const SizedBox(height: 20),
     ],
   );
+}
+
+/// Top action row on the Administration page: one flexible row of soft
+/// light-gray buttons without icons, per the approved design.
+class _AdminActions extends StatelessWidget {
+  const _AdminActions({required this.session});
+  final Session session;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final actions = <(String, Widget)>[
+      ('Reports', Reports(session: session)),
+      ('Employees', Directory(session: session)),
+      ('Projects', Projects(session: session)),
+      ('Corrections', Corrections(session: session, all: true)),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final fontSize = constraints.maxWidth < 340 ? 12.0 : 13.0;
+        return Row(
+          children: [
+            for (var i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              Expanded(
+                child: Material(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(14),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () =>
+                        showPage(context, actions[i].$1, actions[i].$2),
+                    child: SizedBox(
+                      height: 48,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Center(
+                          child: Text(
+                            t(context, actions[i].$1),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: fontSize,
+                              fontWeight: FontWeight.w600,
+                              color: dark
+                                  ? theme.colorScheme.onSurface
+                                  : const Color(0xff344054),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
 }
 
 class AdminMore extends StatelessWidget implements OwnPageHeader {
@@ -222,31 +253,9 @@ class _DashboardState extends State<_Dashboard> {
       (sum, row) => sum + ((row['count'] as num?)?.toInt() ?? 0),
     );
     final ar = Localizations.localeOf(c).languageCode == 'ar';
-    final date = riyadh();
-    final dateText = latinDigits(
-      MaterialLocalizations.of(c).formatFullDate(date),
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 18),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  dateText,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Theme.of(c).colorScheme.onSurface,
-                  ),
-                ),
-              ),
-              Text(t(c, 'Today at a glance'), style: TextStyle(fontSize: 13, color: Theme.of(c).colorScheme.onSurfaceVariant)),
-            ],
-          ),
-        ),
         _AdminHero(active: active, present: present, rate: rate),
         const SizedBox(height: 18),
         _AdminSection(
@@ -282,9 +291,7 @@ class _DashboardState extends State<_Dashboard> {
   }
 }
 
-const _dashBlue = Color(0xff0860e8),
-    _dashGreen = Color(0xff18a957),
-    _dashLine = Color(0xffe7eaf0);
+const _dashBlue = Color(0xff0860e8), _dashGreen = Color(0xff18a957);
 
 class _AdminHero extends StatelessWidget {
   const _AdminHero({
@@ -335,7 +342,11 @@ class _AdminHero extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    Text(t(context, 'Attendance rate'), style: const TextStyle(color: Colors.white, fontSize: 12), textAlign: TextAlign.center),
+                    Text(
+                      t(context, 'Attendance rate'),
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                      textAlign: TextAlign.center,
+                    ),
                   ],
                 ),
               ],
@@ -346,9 +357,26 @@ class _AdminHero extends StatelessWidget {
         Expanded(
           child: Row(
             children: [
-              Expanded(child: _HeroMetric(value: active, label: 'Employees', icon: Icons.people_outline_rounded)),
-              Container(width:1,height:82,margin:const EdgeInsets.symmetric(horizontal:5),color:Colors.white.withValues(alpha:.28)),
-              Expanded(child: _HeroMetric(value: present, label: 'Present', icon: Icons.check_circle_outline_rounded)),
+              Expanded(
+                child: _HeroMetric(
+                  value: active,
+                  label: 'Employees',
+                  icon: Icons.people_outline_rounded,
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 82,
+                margin: const EdgeInsets.symmetric(horizontal: 5),
+                color: Colors.white.withValues(alpha: .28),
+              ),
+              Expanded(
+                child: _HeroMetric(
+                  value: present,
+                  label: 'Present',
+                  icon: Icons.check_circle_outline_rounded,
+                ),
+              ),
             ],
           ),
         ),
@@ -373,35 +401,35 @@ class _HeroMetric extends StatelessWidget {
       Icon(icon, color: Colors.white, size: 21),
       const SizedBox(height: 5),
       Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0, end: value.toDouble()),
-              duration: MediaQuery.disableAnimationsOf(context)
-                  ? Duration.zero
-                  : const Duration(milliseconds: 800),
-              builder: (_, n, __) => Text(
-                '${n.round()}',
-                style: const TextStyle(
-                  color: Colors.white,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: value.toDouble()),
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 800),
+            builder: (_, n, __) => Text(
+              '${n.round()}',
+              style: const TextStyle(
+                color: Colors.white,
                 fontSize: 21,
-                  height: 1.1,
-                  fontWeight: FontWeight.w700,
-                ),
+                height: 1.1,
+                fontWeight: FontWeight.w700,
               ),
             ),
-            Text(
-              t(context,label),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: .82),
-                fontSize: 12,
-              ),
+          ),
+          Text(
+            t(context, label),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: .82),
+              fontSize: 12,
             ),
-          ],
-        ),
+          ),
+        ],
+      ),
     ],
   );
 }
@@ -445,7 +473,10 @@ class _AdminSection extends StatelessWidget {
             padding: const EdgeInsets.only(top: 3),
             child: Text(
               subtitle!,
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
             ),
           ),
         const SizedBox(height: 14),
@@ -470,11 +501,24 @@ class _TrendChartState extends State<_TrendChart> {
   double _zoomStart = 1;
   final ScrollController _chartScroll = ScrollController();
   @override
-  void dispose() { _chartScroll.dispose(); super.dispose(); }
+  void dispose() {
+    _chartScroll.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme=Theme.of(context);
-    if (widget.rows.isEmpty) return SizedBox(height:172,child:Center(child:Text(t(context,'No attendance data'),style:TextStyle(color:theme.colorScheme.onSurfaceVariant))));
+    final theme = Theme.of(context);
+    if (widget.rows.isEmpty)
+      return SizedBox(
+        height: 172,
+        child: Center(
+          child: Text(
+            t(context, 'No attendance data'),
+            style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+      );
     final rows = widget.rows
         .skip(widget.rows.length > days ? widget.rows.length - days : 0)
         .toList();
@@ -482,32 +526,216 @@ class _TrendChartState extends State<_TrendChart> {
     final maxValue = rows
         .map((r) => (r['count'] as num?)?.toInt() ?? 0)
         .fold<int>(1, (max, count) => count > max ? count : max);
-    final pointSelected=selected<0?rows.length-1:selected;
-    final chosen=rows[pointSelected];
-    final parsed=DateTime.tryParse(chosen['day']?.toString()??'');
-    final dateLabel=parsed==null?latinDigits(chosen['day']?.toString()??''):latinDigits(MaterialLocalizations.of(context).formatFullDate(parsed));
-    return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Row(textDirection:TextDirection.ltr,children:[
-        Expanded(child:Text(dateLabel,maxLines:1,overflow:TextOverflow.ellipsis,textDirection:TextDirection.ltr,style:theme.textTheme.labelMedium?.copyWith(color:theme.colorScheme.onSurface,fontWeight:FontWeight.w600))),
-        PopupMenuButton<int>(tooltip:t(context,'Filter days'),padding:EdgeInsets.zero,color:theme.colorScheme.surfaceContainerHighest,elevation:0,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12)),onSelected:(value)=>setState((){days=value;selected=-1;zoom=1;_chartScroll.jumpTo(0);}),itemBuilder:(c)=>[
-          PopupMenuItem(value:7,child:Row(children:[Icon(Icons.calendar_today_outlined,size:17,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:9),Expanded(child:Text(t(c,'Last 7 days'))),if(days==7)const Icon(Icons.check,size:17)])),
-          PopupMenuItem(value:30,child:Row(children:[Icon(Icons.calendar_month_outlined,size:17,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:9),Expanded(child:Text(t(c,'Last 30 days'))),if(days==30)const Icon(Icons.check,size:17)])),
-        ],child:Container(height:36,padding:const EdgeInsets.symmetric(horizontal:10),decoration:BoxDecoration(color:theme.colorScheme.surfaceContainerHighest,borderRadius:BorderRadius.circular(10)),child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(Icons.calendar_month_outlined,size:17,color:theme.colorScheme.onSurfaceVariant),const SizedBox(width:6),Text(t(context,days==7?'Last 7 days':'Last 30 days'),style:theme.textTheme.labelSmall),const SizedBox(width:4),Icon(Icons.keyboard_arrow_down,size:17,color:theme.colorScheme.onSurfaceVariant)]))),
-      ]),
-      const SizedBox(height:7),
-      SizedBox(height:164,child:LayoutBuilder(builder:(context,box){
-        final chartWidth=math.max(box.maxWidth,box.maxWidth*zoom).toDouble();
-        return GestureDetector(behavior:HitTestBehavior.opaque,
-          onScaleStart:(_)=>_zoomStart=zoom,
-          onScaleUpdate:(details){if(details.pointerCount>1)setState(()=>zoom=(_zoomStart*details.horizontalScale).clamp(.75,2.8).toDouble());},
-          onTapDown:(d){final x=d.localPosition.dx+(_chartScroll.hasClients?_chartScroll.offset:0);setState(()=>selected=((x/chartWidth*rows.length).floor()).clamp(0,rows.length-1).toInt());},
-          child:SingleChildScrollView(controller:_chartScroll,scrollDirection:Axis.horizontal,physics:const ClampingScrollPhysics(),child:SizedBox(width:chartWidth,child:Column(children:[
-            SizedBox(height:140,width:chartWidth,child:TweenAnimationBuilder<double>(tween:Tween(begin:0,end:1),duration:MediaQuery.disableAnimationsOf(context)?Duration.zero:const Duration(milliseconds:700),curve:Curves.easeOutCubic,builder:(context,progress,_)=>CustomPaint(size:Size(chartWidth,140),painter:_TrendPainter(rows:rows,selected:pointSelected,maxValue:maxValue,progress:progress,gridColor:theme.dividerColor,areaColor:theme.colorScheme.primary.withValues(alpha:theme.brightness==Brightness.dark ? .16 : .10))))),
-            SizedBox(height:20,child:Row(children:[for(var i=0;i<rows.length;i++)Expanded(child:GestureDetector(onTap:()=>setState(()=>selected=i),child:Text((i==0||i==rows.length-1||days==7)?(rows[i]['day'] as String).substring(8):'',maxLines:1,softWrap:false,textAlign:TextAlign.center,style:TextStyle(fontSize:10,color:selected==i?theme.colorScheme.primary:theme.colorScheme.onSurfaceVariant,fontWeight:selected==i?FontWeight.w700:FontWeight.w400))))])),
-          ]))),
-        );
-      })),
-    ]);
+    final pointSelected = selected < 0 ? rows.length - 1 : selected;
+    final chosen = rows[pointSelected];
+    final parsed = DateTime.tryParse(chosen['day']?.toString() ?? '');
+    final dateLabel = parsed == null
+        ? latinDigits(chosen['day']?.toString() ?? '')
+        : latinDigits(MaterialLocalizations.of(context).formatFullDate(parsed));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          textDirection: TextDirection.ltr,
+          children: [
+            Expanded(
+              child: Text(
+                dateLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textDirection: TextDirection.ltr,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            PopupMenuButton<int>(
+              tooltip: t(context, 'Filter days'),
+              padding: EdgeInsets.zero,
+              color: theme.colorScheme.surfaceContainerHighest,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              onSelected: (value) => setState(() {
+                days = value;
+                selected = -1;
+                zoom = 1;
+                _chartScroll.jumpTo(0);
+              }),
+              itemBuilder: (c) => [
+                PopupMenuItem(
+                  value: 7,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.calendar_today_outlined,
+                        size: 17,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(child: Text(t(c, 'Last 7 days'))),
+                      if (days == 7) const Icon(Icons.check, size: 17),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 30,
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.calendar_month_outlined,
+                        size: 17,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(child: Text(t(c, 'Last 30 days'))),
+                      if (days == 30) const Icon(Icons.check, size: 17),
+                    ],
+                  ),
+                ),
+              ],
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.calendar_month_outlined,
+                      size: 17,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      t(context, days == 7 ? 'Last 7 days' : 'Last 30 days'),
+                      style: theme.textTheme.labelSmall,
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      Icons.keyboard_arrow_down,
+                      size: 17,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 7),
+        SizedBox(
+          height: 164,
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final chartWidth = math
+                  .max(box.maxWidth, box.maxWidth * zoom)
+                  .toDouble();
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onScaleStart: (_) => _zoomStart = zoom,
+                onScaleUpdate: (details) {
+                  if (details.pointerCount > 1)
+                    setState(
+                      () => zoom = (_zoomStart * details.horizontalScale)
+                          .clamp(.75, 2.8)
+                          .toDouble(),
+                    );
+                },
+                onTapDown: (d) {
+                  final x =
+                      d.localPosition.dx +
+                      (_chartScroll.hasClients ? _chartScroll.offset : 0);
+                  setState(
+                    () => selected = ((x / chartWidth * rows.length).floor())
+                        .clamp(0, rows.length - 1)
+                        .toInt(),
+                  );
+                },
+                child: SingleChildScrollView(
+                  controller: _chartScroll,
+                  scrollDirection: Axis.horizontal,
+                  physics: const ClampingScrollPhysics(),
+                  child: SizedBox(
+                    width: chartWidth,
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: 140,
+                          width: chartWidth,
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(begin: 0, end: 1),
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 700),
+                            curve: Curves.easeOutCubic,
+                            builder: (context, progress, _) => CustomPaint(
+                              size: Size(chartWidth, 140),
+                              painter: _TrendPainter(
+                                rows: rows,
+                                selected: pointSelected,
+                                maxValue: maxValue,
+                                progress: progress,
+                                gridColor: theme.dividerColor,
+                                areaColor: theme.colorScheme.primary.withValues(
+                                  alpha: theme.brightness == Brightness.dark
+                                      ? .16
+                                      : .10,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        SizedBox(
+                          height: 20,
+                          child: Row(
+                            children: [
+                              for (var i = 0; i < rows.length; i++)
+                                Expanded(
+                                  child: GestureDetector(
+                                    onTap: () => setState(() => selected = i),
+                                    child: Text(
+                                      (i == 0 ||
+                                              i == rows.length - 1 ||
+                                              days == 7)
+                                          ? (rows[i]['day'] as String)
+                                                .substring(8)
+                                          : '',
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: selected == i
+                                            ? theme.colorScheme.primary
+                                            : theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                        fontWeight: selected == i
+                                            ? FontWeight.w700
+                                            : FontWeight.w400,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -569,11 +797,32 @@ class _TrendPainter extends CustomPainter {
     );
     if (selected >= 0 && selected < points.length) {
       final p = points[selected];
-      final text=TextPainter(text:TextSpan(text:'${rows[selected]['count']}',style:const TextStyle(color:Colors.white,fontSize:13,fontWeight:FontWeight.w700)),textDirection:TextDirection.ltr)..layout();
-      final left=(p.dx-text.width-18).clamp(0.0,size.width-text.width-18);
-      final bubble=RRect.fromRectAndRadius(Rect.fromLTWH(left,math.max(0,p.dy-34).toDouble(),text.width+18,25),const Radius.circular(8));
-      canvas.drawRRect(bubble,Paint()..color=_dashBlue);
-      text.paint(canvas,Offset(bubble.left+9,bubble.top+5));
+      final text = TextPainter(
+        text: TextSpan(
+          text: '${rows[selected]['count']}',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final left = (p.dx - text.width - 18).clamp(
+        0.0,
+        size.width - text.width - 18,
+      );
+      final bubble = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          left,
+          math.max(0, p.dy - 34).toDouble(),
+          text.width + 18,
+          25,
+        ),
+        const Radius.circular(8),
+      );
+      canvas.drawRRect(bubble, Paint()..color = _dashBlue);
+      text.paint(canvas, Offset(bubble.left + 9, bubble.top + 5));
       canvas.drawCircle(p, 7, Paint()..color = _dashBlue);
       canvas.drawCircle(p, 3.5, Paint()..color = Colors.white);
     }
@@ -584,7 +833,9 @@ class _TrendPainter extends CustomPainter {
       old.rows != rows ||
       old.selected != selected ||
       old.maxValue != maxValue ||
-      old.progress != progress;
+      old.progress != progress ||
+      old.gridColor != gridColor ||
+      old.areaColor != areaColor;
 }
 
 class _StatusSection extends StatefulWidget {
@@ -605,7 +856,7 @@ class _StatusSectionState extends State<_StatusSection> {
   int selected = -1;
   @override
   Widget build(BuildContext context) {
-    final theme=Theme.of(context);
+    final theme = Theme.of(context);
     final labels = widget.arabic
         ? ['حاضر', 'غائب', 'متأخر']
         : ['Present', 'Absent', 'Late'];
@@ -629,6 +880,7 @@ class _StatusSectionState extends State<_StatusSection> {
                         counts: counts,
                         colors: colors,
                         selected: selected,
+                        trackColor: theme.dividerColor,
                       ),
                     ),
                     Column(
@@ -737,9 +989,15 @@ class _StatusSectionState extends State<_StatusSection> {
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 widget.arabic
-                    ? t(context,'Late check-ins can overlap with present employees; percentages use active employees.')
+                    ? t(
+                        context,
+                        'Late check-ins can overlap with present employees; percentages use active employees.',
+                      )
                     : 'Late check-ins can overlap with present employees; percentages use active employees.',
-                style: TextStyle(fontSize: 10, color: theme.colorScheme.onSurfaceVariant),
+                style: TextStyle(
+                  fontSize: 10,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
         ],
@@ -753,10 +1011,12 @@ class _DonutPainter extends CustomPainter {
     required this.counts,
     required this.colors,
     required this.selected,
+    required this.trackColor,
   });
   final List<int> counts;
   final List<Color> colors;
   final int selected;
+  final Color trackColor;
   @override
   void paint(Canvas canvas, Size size) {
     final total = counts.fold<int>(0, (a, b) => a + b);
@@ -771,7 +1031,7 @@ class _DonutPainter extends CustomPainter {
         -math.pi / 2,
         math.pi * 2,
         false,
-        p..color = _dashLine,
+        p..color = trackColor,
       );
       return;
     }
@@ -794,7 +1054,9 @@ class _DonutPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DonutPainter old) =>
-      old.selected != selected || old.counts != counts;
+      old.selected != selected ||
+      old.counts != counts ||
+      old.trackColor != trackColor;
 }
 
 class _ProjectDistributionRow extends StatefulWidget {
@@ -816,7 +1078,7 @@ class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
   bool selected = false;
   @override
   Widget build(BuildContext context) {
-    final theme=Theme.of(context);
+    final theme = Theme.of(context);
     final count = (widget.row['count'] as num?)?.toInt() ?? 0;
     final percent = widget.total == 0
         ? 0
@@ -835,7 +1097,9 @@ class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
           duration: const Duration(milliseconds: 180),
           padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 5),
           decoration: BoxDecoration(
-            color: selected ? theme.colorScheme.primary.withValues(alpha:.08) : Colors.transparent,
+            color: selected
+                ? theme.colorScheme.primary.withValues(alpha: .08)
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             border: widget.last
                 ? null
@@ -864,7 +1128,9 @@ class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                  color: count == 0 ? theme.colorScheme.onSurfaceVariant : theme.colorScheme.onSurface,
+                    color: count == 0
+                        ? theme.colorScheme.onSurfaceVariant
+                        : theme.colorScheme.onSurface,
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
                   ),
@@ -882,7 +1148,8 @@ class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
                     builder: (_, v, __) => LinearProgressIndicator(
                       value: v,
                       minHeight: 7,
-                  backgroundColor: theme.colorScheme.surfaceContainerHighest,
+                      backgroundColor:
+                          theme.colorScheme.surfaceContainerHighest,
                       color: color,
                     ),
                   ),
@@ -915,7 +1182,9 @@ class _ProjectDistributionRowState extends State<_ProjectDistributionRow> {
                 child: Text(
                   '$percent%',
                   style: TextStyle(
-                    color: count == 0 ? theme.colorScheme.onSurfaceVariant : color,
+                    color: count == 0
+                        ? theme.colorScheme.onSurfaceVariant
+                        : color,
                     fontWeight: FontWeight.w600,
                     fontSize: 11,
                   ),
@@ -942,6 +1211,10 @@ class _ManagementCard extends StatefulWidget {
     this.editable = true,
     this.protected = false,
     this.trackAttendance = false,
+    this.directoryRow = false,
+    this.projectRow = false,
+    this.badge,
+    this.subtitle,
   });
   final Session session;
   final String path, summary;
@@ -949,7 +1222,8 @@ class _ManagementCard extends StatefulWidget {
   final IconData icon;
   final VoidCallback edit, reload;
   final bool editable, protected;
-  final bool trackAttendance;
+  final bool trackAttendance, directoryRow, projectRow;
+  final String? badge, subtitle;
   @override
   State<_ManagementCard> createState() => _ManagementCardState();
 }
@@ -961,7 +1235,10 @@ class _ManagementCardState extends State<_ManagementCard> {
   Future<void>? _activeTail, _attendanceTail;
   int _activeVersion = 0, _attendanceVersion = 0;
 
-  Future<void> _changeEmployeeToggle({bool? active, bool? attendanceEnabled}) async {
+  Future<void> _changeEmployeeToggle({
+    bool? active,
+    bool? attendanceEnabled,
+  }) async {
     final isActive = active != null;
     final value = active ?? attendanceEnabled!;
     final field = isActive ? 'active' : 'attendance_enabled';
@@ -974,67 +1251,123 @@ class _ManagementCardState extends State<_ManagementCard> {
         pendingAttendance = value;
       }
     });
-    final request = (previous ?? Future<void>.value()).catchError((Object _) {}).then((_) async {
-      try {
-        await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{field:value});
-        if (!mounted) return;
-        widget.row[field] = value;
-        if ((isActive ? _activeVersion : _attendanceVersion) == version) {
-          widget.reload();
-        }
-      } catch (e) {
-        if (mounted && (isActive ? _activeVersion : _attendanceVersion) == version) {
-          setState(() {
-            if (isActive) {
-              pendingActive = null;
-            } else {
-              pendingAttendance = null;
+    var succeeded = false;
+    final request = (previous ?? Future<void>.value())
+        .catchError((Object _) {})
+        .then((_) async {
+          try {
+            final saved = await widget.session.api.json(
+              '${widget.path}/${widget.row['id']}',
+              method: 'PATCH',
+              body: {field: value},
+            );
+            if (widget.path == 'employees' && saved is Json) {
+              widget.session.api.updateCachedEmployeeRow(saved);
             }
-          });
-          widget.reload();
-          notify(context, issue(context, e));
-        }
-      }
-    });
+            succeeded = true;
+            if (!mounted) return;
+            widget.row[field] = value;
+            if ((isActive ? _activeVersion : _attendanceVersion) == version) {
+              widget.reload();
+            }
+          } catch (e) {
+            if (mounted &&
+                (isActive ? _activeVersion : _attendanceVersion) == version) {
+              setState(() {
+                if (isActive) {
+                  pendingActive = null;
+                } else {
+                  pendingAttendance = null;
+                }
+              });
+              widget.reload();
+              notify(context, issue(context, e));
+            }
+          }
+        });
     if (isActive) {
       _activeTail = request;
     } else {
       _attendanceTail = request;
     }
     await request;
-    if (mounted && (isActive ? _activeVersion : _attendanceVersion) == version) {
+    if (mounted &&
+        (isActive ? _activeVersion : _attendanceVersion) == version) {
       setState(() {
+        // On failure pending stays null so the switch falls back to the
+        // unchanged row value; only a successful PATCH pins the new value.
         if (isActive) {
-          pendingActive = value;
+          pendingActive = succeeded ? value : null;
           _activeTail = null;
         } else {
-          pendingAttendance = value;
+          pendingAttendance = succeeded ? value : null;
           _attendanceTail = null;
         }
       });
     }
   }
+
   Future<void> change({bool? active, bool? attendanceEnabled}) async {
     if (active != null) {
       if (changingActive) return;
-      setState(() { changingActive = true; pendingActive = active; });
+      setState(() {
+        changingActive = true;
+        pendingActive = active;
+      });
       try {
-        await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{'active':active});
-        if (mounted) { widget.row['active']=active; widget.reload(); }
-      } catch(e) { if(mounted) { setState(()=>pendingActive=null); notify(context,issue(context,e)); } }
-      finally { if(mounted) setState(()=>changingActive=false); }
+        final saved = await widget.session.api.json(
+          '${widget.path}/${widget.row['id']}',
+          method: 'PATCH',
+          body: {'active': active},
+        );
+        if (widget.path == 'employees' && saved is Json) {
+          widget.session.api.updateCachedEmployeeRow(saved);
+        }
+        if (mounted) {
+          widget.row['active'] = active;
+          widget.reload();
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => pendingActive = null);
+          notify(context, issue(context, e));
+        }
+      } finally {
+        if (mounted) setState(() => changingActive = false);
+      }
       return;
     }
     if (attendanceEnabled != null) {
       if (changingAttendance) return;
-      setState(() { changingAttendance = true; pendingAttendance = attendanceEnabled; });
+      setState(() {
+        changingAttendance = true;
+        pendingAttendance = attendanceEnabled;
+      });
       try {
-        await widget.session.api.json('${widget.path}/${widget.row['id']}', method:'PATCH', body:{'attendance_enabled':attendanceEnabled});
-        if (mounted) { widget.row['attendance_enabled']=attendanceEnabled; widget.reload(); }
-      } catch(e) { if(mounted) { setState(()=>pendingAttendance=null); notify(context,issue(context,e)); } }
-      finally { if(mounted) setState(()=>changingAttendance=false); }
+        final saved = await widget.session.api.json(
+          '${widget.path}/${widget.row['id']}',
+          method: 'PATCH',
+          body: {'attendance_enabled': attendanceEnabled},
+        );
+        if (widget.path == 'employees' && saved is Json) {
+          widget.session.api.updateCachedEmployeeRow(saved);
+        }
+        if (mounted) {
+          widget.row['attendance_enabled'] = attendanceEnabled;
+          widget.reload();
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() => pendingAttendance = null);
+          notify(context, issue(context, e));
+        }
+      } finally {
+        if (mounted) setState(() => changingAttendance = false);
+      }
       return;
     }
+    if (busy) return;
+    setState(() => busy = true);
     try {
       if (active == null && attendanceEnabled == null) {
         final confirmed = await showDialog<bool>(
@@ -1056,7 +1389,7 @@ class _ManagementCardState extends State<_ManagementCard> {
         );
         if (confirmed != true || !mounted) return;
       }
-      await widget.session.api.json(
+      final saved = await widget.session.api.json(
         '${widget.path}/${widget.row['id']}',
         method: active == null && attendanceEnabled == null
             ? 'DELETE'
@@ -1067,6 +1400,16 @@ class _ManagementCardState extends State<_ManagementCard> {
             ? {'attendance_enabled': attendanceEnabled}
             : {},
       );
+      if (widget.path == 'employees') {
+        if (active == null && attendanceEnabled == null) {
+          widget.session.api.updateCachedEmployeeRow(
+            widget.row,
+            remove: true,
+          );
+        } else if (saved is Json) {
+          widget.session.api.updateCachedEmployeeRow(saved);
+        }
+      }
       if (mounted) {
         if (active != null) widget.row['active'] = active;
         if (attendanceEnabled != null)
@@ -1087,98 +1430,448 @@ class _ManagementCardState extends State<_ManagementCard> {
 
   @override
   Widget build(BuildContext c) {
-    if(widget.trackAttendance) return _employeeRow(c);
+    if (widget.directoryRow) return _employeeRow(c);
+    if (widget.projectRow) return _projectRow(c);
     return Panel(
-    children: [
-      Row(
-        children: [
-          CircleAvatar(child: Icon(widget.icon, size: 20)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  widget.row['name'],
-                  style: Theme.of(c).textTheme.titleMedium,
-                ),
-                Text(widget.summary, style: Theme.of(c).textTheme.bodySmall),
-              ],
+      children: [
+        Row(
+          children: [
+            CircleAvatar(child: Icon(widget.icon, size: 20)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.row['name'],
+                    style: Theme.of(c).textTheme.titleMedium,
+                  ),
+                  Text(widget.summary, style: Theme.of(c).textTheme.bodySmall),
+                ],
+              ),
             ),
-          ),
-        ],
-      ),
-      const Divider(height: 24),
-      Row(
-        children: [
-          Semantics(
-            label: t(c, 'Login access'),
-            child: Switch(
+          ],
+        ),
+        const Divider(height: 24),
+        Row(
+          children: [
+            GlassSwitch(
               value: pendingActive ?? (widget.row['active'] == true),
+              semanticLabel: t(c, 'Login access'),
               onChanged:
-                  busy || changingActive ||
+                  busy ||
+                      changingActive ||
                       widget.protected ||
                       widget.row['account_ready'] != true
                   ? null
                   : (v) => change(active: v),
             ),
-          ),
-          if (widget.trackAttendance)
-            Semantics(
-              label: t(c, 'Attendance tracking'),
-              child: Switch(
+            if (widget.trackAttendance)
+              GlassSwitch(
                 value:
                     pendingAttendance ??
                     (widget.row['attendance_enabled'] != false),
+                semanticLabel: t(c, 'Attendance tracking'),
                 onChanged: busy || changingAttendance || widget.protected
                     ? null
                     : (v) => change(attendanceEnabled: v),
               ),
+            const Spacer(),
+            IconButton(
+              tooltip: t(c, 'Edit'),
+              onPressed: widget.editable && !busy ? widget.edit : null,
+              icon: ServiceIcon(
+                ServiceSymbol.edit,
+                size: 22,
+                color: widget.editable
+                    ? Theme.of(c).colorScheme.primary
+                    : Theme.of(c).disabledColor,
+              ),
             ),
-          const Spacer(),
-          IconButton(
-            tooltip: t(c, 'Edit'),
-            onPressed: widget.editable && !busy ? widget.edit : null,
-            icon: ServiceIcon(
-              ServiceSymbol.edit,
-              size: 22,
-              color: widget.editable
-                  ? Theme.of(c).colorScheme.primary
-                  : Theme.of(c).disabledColor,
+            IconButton(
+              tooltip: t(c, 'Delete'),
+              onPressed: busy || widget.protected ? null : () => change(),
+              icon: ServiceIcon(
+                ServiceSymbol.delete,
+                size: 22,
+                color: widget.protected
+                    ? Theme.of(c).disabledColor
+                    : Theme.of(c).colorScheme.error,
+              ),
             ),
-          ),
-          IconButton(
-            tooltip: t(c, 'Delete'),
-            onPressed: busy || widget.protected ? null : () => change(),
-            icon: ServiceIcon(
-              ServiceSymbol.delete,
-              size: 22,
-              color: widget.protected
-                  ? Theme.of(c).disabledColor
-                  : Theme.of(c).colorScheme.error,
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _projectRow(BuildContext c) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    final code = widget.row['code']?.toString() ?? '';
+    final region = widget.row['region']?.toString() ?? '';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: Theme.of(c).colorScheme.surface,
+          border: Border.all(color: designBorder(c)),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    widget.row['name']?.toString() ?? '—',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      if (code.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? const Color(0xff102a56)
+                                : designBlueSoft,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                          child: Text(
+                            latinDigits(code),
+                            textDirection: TextDirection.ltr,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: dark
+                                  ? const Color(0xff84adff)
+                                  : designBlueDeep,
+                            ),
+                          ),
+                        ),
+                      if (code.isNotEmpty && region.isNotEmpty)
+                        const SizedBox(width: 6),
+                      if (region.isNotEmpty)
+                        Flexible(
+                          child: Text(
+                            region,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: designMuted(c),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 8),
+            GlassSwitch(
+              value: pendingActive ?? (widget.row['active'] == true),
+              semanticLabel: t(c, 'Enable project'),
+              onChanged: busy || changingActive
+                  ? null
+                  : (v) => change(active: v),
+            ),
+            SizedBox(
+              width: 54,
+              height: 44,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(99),
+                  onTap: widget.editable && !busy ? widget.edit : null,
+                  child: Center(
+                    child: Container(
+                      width: 54,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: designSoft(c),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        t(c, 'Edit'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: dark
+                              ? const Color(0xffc3cad4)
+                              : const Color(0xff475467),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: 34,
+              height: 44,
+              child: IconButton(
+                tooltip: t(c, 'Delete'),
+                padding: EdgeInsets.zero,
+                onPressed: busy || widget.protected ? null : () => change(),
+                icon: Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: dark
+                      ? const Color(0xffc3cad4)
+                      : const Color(0xff475467),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
-    ],
-  );
+    );
   }
 
   Widget _employeeRow(BuildContext c) {
-    final theme=Theme.of(c), attendance=pendingAttendance??(widget.row['attendance_enabled']!=false);
-    Widget action(IconData icon,String tip,VoidCallback? press)=>SizedBox(width:34,height:34,child:Material(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(9),child:InkWell(onTap:press,borderRadius:BorderRadius.circular(9),child:Tooltip(message:tip,child:Icon(icon,size:18,color:const Color(0xff344054))))));
-    return Container(constraints:const BoxConstraints(minHeight:64),padding:const EdgeInsets.symmetric(vertical:7),decoration:BoxDecoration(border:Border(bottom:BorderSide(color:theme.dividerColor.withValues(alpha:.7)))),child:Row(children:[
-      Expanded(child:Row(children:[CircleAvatar(radius:16,backgroundColor:const Color(0xffeef2ff),child:Icon(Icons.person_outline,size:17,color:theme.colorScheme.primary)),const SizedBox(width:8),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,mainAxisAlignment:MainAxisAlignment.center,children:[
-        Text(widget.row['name']?.toString()??'—',maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600,color:const Color(0xff172033))),
-        const SizedBox(height:2),Text(widget.summary,maxLines:1,overflow:TextOverflow.ellipsis,style:theme.textTheme.labelSmall?.copyWith(color:const Color(0xff667085))),
-      ]))])),
-      SizedBox(width:48,child:Center(child:Transform.scale(scale:.86,child:Switch.adaptive(value:pendingActive??(widget.row['active']==true),onChanged:widget.protected||widget.row['account_ready']!=true?null:(v)=>_changeEmployeeToggle(active:v),activeTrackColor:const Color(0xff198754),materialTapTargetSize:MaterialTapTargetSize.shrinkWrap)))),
-      const SizedBox(width:4),action(Icons.edit_outlined,t(c,'Edit'),widget.editable?widget.edit:null),const SizedBox(width:4),
-      PopupMenuButton<String>(tooltip:t(c,'Actions'),padding:EdgeInsets.zero,elevation:0,color:const Color(0xfff3f4f6),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),icon:Container(width:34,height:34,decoration:BoxDecoration(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(9)),child:const Icon(Icons.more_vert,color:Color(0xff344054))),onSelected:(v){if(v=='attendance')_changeEmployeeToggle(attendanceEnabled:!attendance);if(v=='delete')change();},itemBuilder:(context)=>[
-        PopupMenuItem(value:'attendance',child:Row(children:[const Icon(Icons.toggle_on_outlined,size:19),const SizedBox(width:8),Expanded(child:Text(t(c,attendance?'Disable attendance tracking':'Enable attendance tracking'))),Switch(value:attendance,onChanged:null)])),
-        PopupMenuItem(value:'delete',enabled:!widget.protected,child:Row(children:[const Icon(Icons.delete_outline,size:19),const SizedBox(width:8),Text(t(c,'Delete'))])),
-      ]),
-    ]));
+    final theme = Theme.of(c),
+        dark = theme.brightness == Brightness.dark,
+        attendance =
+            pendingAttendance ?? (widget.row['attendance_enabled'] != false);
+    final muted = dark
+        ? theme.colorScheme.onSurfaceVariant
+        : const Color(0xff667085);
+    final soft = dark
+        ? theme.colorScheme.surfaceContainerHighest
+        : const Color(0xfff2f4f7);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: dark
+                ? theme.colorScheme.outlineVariant
+                : const Color(0xffeaecf0),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Latin names lay out LTR (ellipsis at the real end)
+                // while staying aligned to the Arabic start side.
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Directionality(
+                    textDirection:
+                        RegExp(r'[A-Za-z]').hasMatch(
+                              widget.row['name']?.toString() ?? '',
+                            ) &&
+                            !RegExp(r'[\u0600-\u06FF]').hasMatch(
+                              widget.row['name']?.toString() ?? '',
+                            )
+                        ? TextDirection.ltr
+                        : TextDirection.rtl,
+                    child: Text(
+                      widget.row['name']?.toString() ?? '—',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                LayoutBuilder(
+                  builder: (c, box) => Row(
+                    children: [
+                      if (widget.badge != null)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: widget.subtitle == null
+                                ? box.maxWidth
+                                : box.maxWidth * 0.65,
+                          ),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: soft,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              widget.badge!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: dark
+                                    ? theme.colorScheme.onSurfaceVariant
+                                    : const Color(0xff475467),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (widget.badge != null && widget.subtitle != null)
+                        const SizedBox(width: 6),
+                      if (widget.subtitle != null)
+                        Expanded(
+                          child: Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Directionality(
+                              // Phone numbers are LTR so the leading +
+                              // stays first in the Arabic UI.
+                              textDirection:
+                                  RegExp(r'^[+0-9]').hasMatch(widget.subtitle!)
+                                  ? TextDirection.ltr
+                                  : Directionality.of(c),
+                              child: Text(
+                                latinDigits(widget.subtitle!),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11, color: muted),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          GlassSwitch(
+            value: pendingActive ?? (widget.row['active'] == true),
+            semanticLabel: t(c, 'Login access'),
+            onChanged: widget.protected || widget.row['account_ready'] != true
+                ? null
+                : (v) => _changeEmployeeToggle(active: v),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 54,
+            height: 44,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: widget.editable ? widget.edit : null,
+                child: Center(
+                  child: Container(
+                    width: 54,
+                    height: 30,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: soft,
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      t(c, 'Edit'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: widget.editable
+                            ? (dark
+                                  ? theme.colorScheme.onSurfaceVariant
+                                  : const Color(0xff475467))
+                            : theme.disabledColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: t(c, 'More'),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            elevation: 6,
+            color: theme.colorScheme.surface,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: dark
+                    ? theme.colorScheme.outlineVariant
+                    : const Color(0xffeaecf0),
+              ),
+            ),
+            icon: SizedBox(
+              width: 44,
+              height: 44,
+              child: Icon(
+                Icons.more_vert,
+                size: 17,
+                color: dark
+                    ? theme.colorScheme.onSurface
+                    : const Color(0xff344054),
+              ),
+            ),
+            onSelected: (v) {
+              if (v == 'attendance')
+                _changeEmployeeToggle(attendanceEnabled: !attendance);
+              if (v == 'delete') change();
+            },
+            itemBuilder: (context) => [
+              if (widget.trackAttendance)
+                PopupMenuItem(
+                  value: 'attendance',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.toggle_on_outlined, size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          t(
+                            c,
+                            attendance
+                                ? 'Disable attendance tracking'
+                                : 'Enable attendance tracking',
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        attendance
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        size: 20,
+                        color: attendance
+                            ? glassSwitchTint
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              PopupMenuItem(
+                value: 'delete',
+                enabled: !widget.protected && !busy,
+                child: Row(
+                  children: [
+                    const Icon(Icons.delete_outline, size: 19),
+                    const SizedBox(width: 8),
+                    Text(t(c, 'Delete')),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 }
 
@@ -1195,13 +1888,20 @@ class Directory extends StatefulWidget implements OwnPageHeader {
 }
 
 class _DirectoryState extends State<Directory> {
-  int revision = 0;
-  String search = '', job = '';
-  bool withoutLogin = false;
+  final listKey = GlobalKey<RemoteListState>();
+  String search = '';
+  final Set<String> statusFilter = {}, jobFilter = {}, loginFilter = {};
   Session get session => widget.session;
   @override
   Widget build(BuildContext c) {
     final label = widget.administrators ? 'Administrators' : 'Employees';
+    final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
+    final muted = dark
+        ? theme.colorScheme.onSurfaceVariant
+        : const Color(0xff667085);
+    final border = dark
+        ? theme.colorScheme.outlineVariant
+        : const Color(0xffeaecf0);
     void edit([Json? row]) => showPage(
       c,
       row == null
@@ -1211,11 +1911,46 @@ class _DirectoryState extends State<Directory> {
         session: session,
         adminRole: widget.administrators,
         person: row,
-        reload: () {
-          if (mounted) setState(() => revision++);
-        },
+        // The editor already wrote the saved row into the cache;
+        // re-display it locally with no request and no recreation.
+        reload: () => listKey.currentState?.syncFromCache(),
       ),
     );
+    Widget filter(
+      String title,
+      Set<String> selected,
+      List<(String, String)> options,
+    ) {
+      final chosen = options.where((o) => selected.contains(o.$1)).toList();
+      return Expanded(
+        child: FilterTabButton(
+          label: t(c, title),
+          active: chosen.isNotEmpty,
+          count: chosen.length,
+          semanticLabel: chosen.isEmpty
+              ? t(c, title)
+              : '${t(c, title)}: ${chosen.map((o) => o.$2).join(Localizations.localeOf(c).languageCode == 'ar' ? '، ' : ', ')}',
+          onTap: () async {
+            final picked = await showFilterSheet<String>(
+              c,
+              title: title,
+              options: options,
+              selected: selected,
+              multiple: true,
+            );
+            if (picked != null && mounted)
+              setState(() {
+                selected
+                  ..clear()
+                  ..addAll(
+                    picked.length >= options.length ? const <String>{} : picked,
+                  );
+              });
+          },
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: pageHeader(
         c,
@@ -1227,86 +1962,134 @@ class _DirectoryState extends State<Directory> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 960), child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        decoration: InputDecoration(
-                          hintText: t(c, 'Name or phone number'),
-                          prefixIcon: const Icon(Icons.search,size:20),
-                          suffixIcon: search.isEmpty?null:IconButton(icon:const Icon(Icons.close,size:18),onPressed:()=>setState(()=>search='')),
-                          filled:true,fillColor:Colors.white,
-                          contentPadding:const EdgeInsets.symmetric(vertical:10),
-                          border:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:BorderSide(color:Theme.of(c).dividerColor)),
-                          enabledBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:BorderSide(color:Theme.of(c).dividerColor)),
-                          focusedBorder:OutlineInputBorder(borderRadius:BorderRadius.circular(11),borderSide:const BorderSide(color:Color(0xff0860e8))),
-                        ),
-                        onChanged: (s) => setState(() => search = s),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 960),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: SizedBox(
+                  height: 46,
+                  child: TextField(
+                    style: const TextStyle(fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: t(
+                        c,
+                        widget.administrators
+                            ? 'Search an administrator'
+                            : 'Search an employee',
+                      ),
+                      hintStyle: TextStyle(fontSize: 14, color: muted),
+                      prefixIcon: Icon(Icons.search, size: 20, color: muted),
+                      suffixIcon: search.isEmpty
+                          ? null
+                          : IconButton(
+                              icon: const Icon(Icons.close, size: 18),
+                              onPressed: () => setState(() => search = ''),
+                            ),
+                      filled: false,
+                      contentPadding: EdgeInsets.zero,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: BorderSide(color: border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xff0759ea)),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    PopupMenuButton<String>(
-                      tooltip:t(c,'Filters'),padding:EdgeInsets.zero,
-                      elevation:0,color:const Color(0xfff3f4f6),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(10)),
-                      icon:Container(height:48,padding:const EdgeInsets.symmetric(horizontal:12),decoration:BoxDecoration(color:const Color(0xfff3f4f6),borderRadius:BorderRadius.circular(11)),child:Row(mainAxisSize:MainAxisSize.min,children:[const Icon(Icons.filter_list,size:19,color:Color(0xff344054)),const SizedBox(width:5),Text(t(c,'Filters'),style:Theme.of(c).textTheme.labelLarge),if(job.isNotEmpty||withoutLogin) ...[const SizedBox(width:4),Container(width:7,height:7,decoration:const BoxDecoration(color:Color(0xff0860e8),shape:BoxShape.circle))],const Icon(Icons.keyboard_arrow_down,size:18)])),
-                      onSelected:(value)=>setState((){if(value.startsWith('job:'))job=value.substring(4);if(value=='login')withoutLogin=!withoutLogin;}),
-                      itemBuilder:(context)=>[
-                        for(final value in ['','worker','supervisor','engineer','administrative'])
-                          CheckedPopupMenuItem<String>(value:'job:'+value,checked:job==value,child:Text(t(c,value.isEmpty?'All job types':value))),
-                        if(!widget.administrators) CheckedPopupMenuItem<String>(value:'login',checked:withoutLogin,child:Text(t(c,'Accounts without login'))),
-                      ],
-                    ),
-                  ],
-                ))),
-          ),
-          Expanded(
-            child: RemoteList(
-              key: ValueKey(revision),
-              api: session.api,
-              path: 'employees',
-              loadAllPages: true,
-              responsiveCards: false,
-              loadingPlaceholder: Column(children:[for(var i=0;i<4;i++)Container(height:62,padding:const EdgeInsets.symmetric(vertical:8),decoration:const BoxDecoration(border:Border(bottom:BorderSide(color:Color(0xffe5e7eb)))),child:Row(children:[CircleAvatar(radius:16,backgroundColor:Color(0xfff3f4f6)),const SizedBox(width:8),Expanded(child:Column(mainAxisAlignment:MainAxisAlignment.center,crossAxisAlignment:CrossAxisAlignment.start,children:[Container(height:11,width:150,decoration:BoxDecoration(color:Color(0xfff3f4f6),borderRadius:BorderRadius.circular(6))),const SizedBox(height:6),Container(height:9,width:190,decoration:BoxDecoration(color:Color(0xfff3f4f6),borderRadius:BorderRadius.circular(6)))])),const SizedBox(width:48,child:Center(child:SizedBox(width:34,height:16,child:ColoredBox(color:Color(0xfff3f4f6))))),const SizedBox(width:4),const SizedBox(width:34,height:34,child:ColoredBox(color:Color(0xfff3f4f6))),const SizedBox(width:4),const SizedBox(width:48,height:34,child:ColoredBox(color:Color(0xfff3f4f6)))]))]),
-              header: [
-                if(!widget.administrators) Container(height:34,padding:const EdgeInsets.symmetric(horizontal:8),decoration:const BoxDecoration(color:Color(0xfff5f6fa)),child:Row(children:[
-                  Expanded(child:Text(t(c,'Employee'),style:Theme.of(c).textTheme.labelMedium?.copyWith(fontWeight:FontWeight.w600))),
-                  SizedBox(width:48,child:Text(t(c,'Status'),textAlign:TextAlign.center,style:Theme.of(c).textTheme.labelSmall?.copyWith(fontWeight:FontWeight.w600))),
-                    SizedBox(width:86,child:Text(t(c,'Actions'),textAlign:TextAlign.center,style:Theme.of(c).textTheme.labelSmall?.copyWith(fontWeight:FontWeight.w600))),
-                ])),
-              ],
-              matches: (row) =>
-                  (job.isEmpty || row['employee_type'] == job) &&
-                  (!withoutLogin || row['account_ready'] != true) &&
-                  matchesEmployee(row, search),
-              query: {'role': widget.administrators ? 'admin' : 'employee'},
-              builder: (c, row, reload) => _ManagementCard(
-                key: ValueKey(row['id']),
-                session: session,
-                path: 'employees',
-                row: row,
-                summary: [
-                  if (row['employee_type'] != null) t(c, row['employee_type']),
-                  if (row['phone'] != null)
-                    row['phone']
-                  else if (row['account_ready'] != true)
-                    t(c, 'No login account'),
-                ].whereType<String>().join(' · '),
-                icon: widget.administrators
-                    ? Icons.admin_panel_settings_outlined
-                    : Icons.person_outline,
-                protected: row['role'] == 'owner' || row['id'] == session.owner,
-                trackAttendance: !widget.administrators,
-                editable: row['role'] != 'owner' || row['id'] == session.owner,
-                edit: () => edit(row),
-                reload: reload,
+                    onChanged: (s) => setState(() => search = s),
+                  ),
+                ),
               ),
-            ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Row(
+                  children: [
+                    filter('Status', statusFilter, [
+                      ('active', t(c, 'Active')),
+                      ('inactive', t(c, 'Inactive')),
+                    ]),
+                    const SizedBox(width: 8),
+                    filter('Job title', jobFilter, [
+                      for (final v in [
+                        'worker',
+                        'supervisor',
+                        'engineer',
+                        'administrative',
+                      ])
+                        (v, t(c, v)),
+                    ]),
+                    const SizedBox(width: 8),
+                    filter('Login', loginFilter, [
+                      ('has', t(c, 'Has login account')),
+                      ('without', t(c, 'No login')),
+                    ]),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: RemoteList(
+                  key: listKey,
+                  api: session.api,
+                  path: 'employees',
+                  loadAllPages: true,
+                  loadingPlaceholder: const Skeleton(rows: 4),
+                  responsiveCards: false,
+                  listPadding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
+                  matches: (row) =>
+                      (statusFilter.isEmpty ||
+                          statusFilter.contains(
+                            row['active'] == true ? 'active' : 'inactive',
+                          )) &&
+                      (jobFilter.isEmpty ||
+                          row['employee_type'] == null ||
+                          jobFilter.contains('${row['employee_type']}')) &&
+                      (loginFilter.isEmpty ||
+                          loginFilter.contains(
+                            row['account_ready'] == true ? 'has' : 'without',
+                          )) &&
+                      matchesEmployee(row, search),
+                  query: {'role': widget.administrators ? 'admin' : 'employee'},
+                  builder: (c, row, reload) => _ManagementCard(
+                    key: ValueKey(row['id']),
+                    session: session,
+                    path: 'employees',
+                    row: row,
+                    summary: '',
+                    badge: row['employee_type'] != null
+                        ? t(c, row['employee_type'])
+                        : t(c, row['role'] ?? 'employee'),
+                    subtitle:
+                        (row['phone']?.toString().trim().isNotEmpty ?? false)
+                        ? row['phone'].toString()
+                        : (row['account_ready'] != true
+                              ? t(c, 'No login account')
+                              : null),
+                    icon: widget.administrators
+                        ? Icons.admin_panel_settings_outlined
+                        : Icons.person_outline,
+                    protected:
+                        row['role'] == 'owner' || row['id'] == session.owner,
+                    trackAttendance: !widget.administrators,
+                    directoryRow: true,
+                    editable:
+                        row['role'] != 'owner' || row['id'] == session.owner,
+                    edit: () => edit(row),
+                    // Toggle/delete already updated the cache from
+                    // the server response; sync locally, no reload.
+                    reload: () => listKey.currentState?.syncFromCache(),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1349,6 +2132,20 @@ class _PersonEditorState extends State<PersonEditor> {
   // stored bank/identity/passport data.
   bool _detailLoaded = false;
   String? _contractName;
+  void _applyDetail(Map<String, dynamic> detail) {
+    name.text = detail['name']?.toString() ?? name.text;
+    phone.text = detail['phone']?.toString() ?? phone.text;
+    email.text = detail['email']?.toString() ?? '';
+    for (final key in _hrFields.keys) {
+      hr[key]!.text = detail[key]?.toString() ?? '';
+    }
+    type = (detail['employee_type'] as String?) ?? type;
+    role = (detail['role'] as String?) ?? role;
+    active = detail['active'] as bool? ?? active;
+    _contractName = detail['contract_file_name'] as String?;
+    _detailLoaded = true;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -1356,31 +2153,31 @@ class _PersonEditorState extends State<PersonEditor> {
     if (widget.person == null) {
       _detailLoaded = true;
     } else {
+      // Instant from the in-memory detail cache when present, so
+      // the HR fields never pop in after the page opens.
+      final cached = widget.session.api.cached(
+        'employees/${widget.person!['id']}',
+      );
+      if (cached is Map) {
+        _applyDetail(Map<String, dynamic>.from(cached));
+      }
       _loadDetail();
     }
   }
 
   Future<void> _loadDetail() async {
+    final api = widget.session.api;
+    final path = 'employees/${widget.person!['id']}';
+    // Fresh cached detail: no request at all on re-entry.
+    if (_detailLoaded && api.isFresh(path) && !api.isDirty(path)) return;
     try {
-      final data = await widget.session.api
-          .json('employees/${widget.person!['id']}');
+      final data = _detailLoaded
+          ? await api.refresh(path)
+          : await api.json(path);
       if (!mounted) return;
-      final detail = Map<String, dynamic>.from(data as Map);
-      setState(() {
-        name.text = detail['name']?.toString() ?? name.text;
-        phone.text = detail['phone']?.toString() ?? phone.text;
-        email.text = detail['email']?.toString() ?? '';
-        for (final key in _hrFields.keys) {
-          hr[key]!.text = detail[key]?.toString() ?? '';
-        }
-        type = (detail['employee_type'] as String?) ?? type;
-        role = (detail['role'] as String?) ?? role;
-        active = detail['active'] as bool? ?? active;
-        _contractName = detail['contract_file_name'] as String?;
-        _detailLoaded = true;
-      });
+      setState(() => _applyDetail(Map<String, dynamic>.from(data as Map)));
     } catch (e) {
-      if (mounted) notify(context, issue(context, e));
+      if (mounted && !_detailLoaded) notify(context, issue(context, e));
     }
   }
 
@@ -1418,11 +2215,12 @@ class _PersonEditorState extends State<PersonEditor> {
       },
     };
     if (password.text.isNotEmpty) body['password'] = password.text;
-    await widget.session.api.json(
+    final saved = await widget.session.api.json(
       widget.person == null ? 'employees' : 'employees/${widget.person!['id']}',
       method: widget.person == null ? 'POST' : 'PATCH',
       body: body,
     );
+    if (saved is Json) widget.session.api.updateCachedEmployeeRow(saved);
     widget.reload();
     if (c.mounted) Navigator.pop(c);
   }
@@ -1450,12 +2248,11 @@ class _PersonEditorState extends State<PersonEditor> {
     final mime = switch (file.extension?.toLowerCase()) {
       'pdf' => 'application/pdf',
       'doc' => 'application/msword',
-      'docx' =>
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       _ => '',
     };
     if (mime.isEmpty) return;
-    await widget.session.api.json(
+    final saved = await widget.session.api.json(
       'employees/${widget.person!['id']}/contract',
       method: 'POST',
       body: {
@@ -1464,6 +2261,13 @@ class _PersonEditorState extends State<PersonEditor> {
         'file_data': 'data:$mime;base64,${base64Encode(bytes)}',
       },
     );
+    if (saved is Json && saved['file_name'] != null) {
+      widget.session.api.updateCachedEmployeeRow({
+        'id': widget.person!['id'],
+        'contract_file_name': saved['file_name'],
+      });
+      if (mounted) setState(() => _contractName = '${saved['file_name']}');
+    }
     if (mounted) {
       widget.reload();
       notify(context, t(context, 'Saved'));
@@ -1495,7 +2299,12 @@ class _PersonEditorState extends State<PersonEditor> {
           ),
       ],
     ),
-    body: Pane(
+    body: widget.person != null && !_detailLoaded
+        ? const Padding(
+            padding: EdgeInsets.all(16),
+            child: Skeleton(rows: 3),
+          )
+        : Pane(
       children: [
         Form(
           key: form,
@@ -1525,9 +2334,8 @@ class _PersonEditorState extends State<PersonEditor> {
                 validator: (value) =>
                     (widget.person?['account_ready'] == false &&
                             (value ?? '').trim().isEmpty) ||
-                        RegExp(
-                          r'^\+?[0-9 ()-]{8,34}$',
-                        ).hasMatch((value ?? '').trim())
+                        RegExp(r'^\+?[0-9 ()-]{8,34}$')
+                            .hasMatch((value ?? '').trim())
                     ? null
                     : t(c, 'Required'),
               ),
@@ -1565,10 +2373,9 @@ class _PersonEditorState extends State<PersonEditor> {
                     ? null
                     : (x) => setState(() => role = x!),
               ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
+              GlassSwitchTile(
                 value: active,
-                title: Text(t(c, 'Active')),
+                title: t(c, 'Active'),
                 onChanged:
                     widget.person != null &&
                         (widget.person!['id'] == widget.session.owner ||
@@ -1589,10 +2396,7 @@ class _PersonEditorState extends State<PersonEditor> {
                 OutlinedButton.icon(
                   onPressed: attachContract,
                   icon: const Icon(Icons.attach_file),
-                  label: Text(
-                    _contractName ??
-                        t(c, 'Attach contract'),
-                  ),
+                  label: Text(_contractName ?? t(c, 'Attach contract')),
                 ),
             ],
           ),
@@ -1664,8 +2468,8 @@ class _ProjectsState extends State<Projects> {
         key: ValueKey(revision),
         api: session.api,
         path: 'projects?all=1',
-        responsiveCards: true,
         paginate: false,
+        listPadding: const EdgeInsets.all(16),
         builder: (c, row, reload) => _ManagementCard(
           key: ValueKey(row['id']),
           session: session,
@@ -1675,6 +2479,7 @@ class _ProjectsState extends State<Projects> {
           icon: Icons.apartment_outlined,
           edit: () => edit(row),
           reload: reload,
+          projectRow: true,
         ),
       ),
     );
@@ -1935,10 +2740,9 @@ class _ProjectEditorState extends State<ProjectEditor> {
                 textDirection: TextDirection.ltr,
               ),
               field(c, description, 'Description', required: false, lines: 3),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
+              GlassSwitchTile(
                 value: active,
-                title: Text(t(c, 'Active')),
+                title: t(c, 'Active'),
                 onChanged: (x) => setState(() => active = x),
               ),
             ],
@@ -1994,6 +2798,8 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
           body: RemoteList(
             api: widget.session.api,
             path: 'employees',
+            loadAllPages: true,
+            loadingPlaceholder: const Skeleton(rows: 4),
             responsiveCards: true,
             query: const {'role': 'employee'},
             builder: (ctx, row, _) => Panel(
@@ -2102,10 +2908,9 @@ class _PolicyEditorState extends State<PolicyEditor> {
                   ('warnings', 'Warnings'),
                   ('deductions', 'Deductions'),
                 ])
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
+                  GlassSwitchTile(
                     value: p[item.$1] as bool,
-                    title: Text(t(c, item.$2)),
+                    title: t(c, item.$2),
                     onChanged: (x) => setState(() => p[item.$1] = x),
                   ),
                 TextFormField(
@@ -2141,8 +2946,191 @@ class _PolicyEditorState extends State<PolicyEditor> {
               ],
             ),
           ),
+          _BotSettingsCard(session: widget.session),
         ],
       ),
+    );
+  }
+}
+
+/// Beyond Bot settings (dialect + voice), saved on the server for this
+/// admin account and applied to text replies and Gemini voice.
+class _BotSettingsCard extends StatefulWidget {
+  const _BotSettingsCard({required this.session});
+  final Session session;
+  @override
+  State<_BotSettingsCard> createState() => _BotSettingsCardState();
+}
+
+class _BotSettingsCardState extends State<_BotSettingsCard> {
+  String _dialect = 'egyptian';
+  String _voice = 'female';
+  // Apply first, sync later: the tab flips in the same frame and the
+  // local choice is authoritative; the server copy catches up quietly.
+  static const _store = FlutterSecureStorage();
+  bool _pending = false;
+  bool _syncing = false;
+  Timer? _retry;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      final dialect = await _store.read(key: 'bot_dialect');
+      final voice = await _store.read(key: 'bot_voice');
+      _pending = await _store.read(key: 'bot_settings_pending') == '1';
+      if (mounted &&
+          (dialect == 'egyptian' || dialect == 'saudi' || dialect == 'fusha')) {
+        setState(() => _dialect = dialect!);
+      }
+      if (mounted && (voice == 'male' || voice == 'female')) {
+        setState(() => _voice = voice!);
+      }
+    } catch (_) {}
+    if (_pending) {
+      unawaited(_sync());
+      return;
+    }
+    try {
+      final data = await widget.session.api.json(
+        'beyond-bot',
+        method: 'POST',
+        body: {'kind': 'settings'},
+      );
+      final settings = data is Map ? data['settings'] : null;
+      if (mounted && settings is Map && !_pending) {
+        setState(() {
+          _dialect = settings['dialect']?.toString() ?? _dialect;
+          _voice = settings['voice']?.toString() ?? _voice;
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _applyLocally() {
+    _pending = true;
+    unawaited(() async {
+      try {
+        await _store.write(key: 'bot_dialect', value: _dialect);
+        await _store.write(key: 'bot_voice', value: _voice);
+        await _store.write(key: 'bot_settings_pending', value: '1');
+      } catch (_) {}
+    }());
+    unawaited(_sync());
+  }
+
+  Future<void> _sync() async {
+    if (_syncing || !_pending) return;
+    _syncing = true;
+    final dialect = _dialect;
+    final voice = _voice;
+    try {
+      await widget.session.api.json(
+        'beyond-bot',
+        method: 'POST',
+        body: {'kind': 'save_settings', 'dialect': dialect, 'voice': voice},
+      );
+      if (_dialect == dialect && _voice == voice) {
+        _pending = false;
+        try {
+          await _store.write(key: 'bot_settings_pending', value: '0');
+        } catch (_) {}
+      }
+    } catch (_) {
+      _retry?.cancel();
+      _retry = Timer(const Duration(seconds: 30), () => unawaited(_sync()));
+    } finally {
+      _syncing = false;
+      if (_pending && _retry?.isActive != true) unawaited(_sync());
+    }
+  }
+
+  Widget _choices(
+    List<(String, String)> options,
+    String value,
+    ValueChanged<String> onPick,
+  ) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final option in options)
+          ChoiceChip(
+            label: Text(
+              t(context, option.$2),
+              style: TextStyle(
+                fontSize: 14,
+                color: value == option.$1 ? Colors.white : null,
+              ),
+            ),
+            selected: value == option.$1,
+            selectedColor: const Color(0xff0759ea),
+            checkmarkColor: Colors.white,
+            side: BorderSide(
+              color: value == option.$1
+                  ? const Color(0xff0759ea)
+                  : Theme.of(context).colorScheme.outlineVariant,
+            ),
+            onSelected: (_) {
+              setState(() => onPick(option.$1));
+              _applyLocally();
+            },
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    return Panel(
+      children: [
+        Text(
+          t(c, 'Smart assistant'),
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 14),
+        Text(t(c, 'Assistant dialect'), style: const TextStyle(fontSize: 14)),
+        const SizedBox(height: 8),
+        _choices(
+          const [
+            ('egyptian', 'Egyptian'),
+            ('saudi', 'Saudi'),
+            ('fusha', 'Fusha'),
+          ],
+          _dialect,
+          (value) => _dialect = value,
+        ),
+        const SizedBox(height: 16),
+        Text(t(c, 'Assistant voice'), style: const TextStyle(fontSize: 14)),
+        const SizedBox(height: 8),
+        _choices(
+          const [('male', 'Male voice'), ('female', 'Female voice')],
+          _voice,
+          (value) => _voice = value,
+        ),
+        const SizedBox(height: 12),
+        Text(
+          t(
+            c,
+            'Assistant settings apply to new replies and to listening to any older reply in the current voice.',
+          ),
+          style: TextStyle(
+            fontSize: 12.5,
+            height: 1.5,
+            color: Theme.of(c).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }

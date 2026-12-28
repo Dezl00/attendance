@@ -2,6 +2,7 @@ import '../i18n.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:file_picker/file_picker.dart';
 import 'package:uuid/uuid.dart';
 import '../data/api.dart';
@@ -46,6 +47,18 @@ Color _color(String? s) => switch (s) {
   _ => Colors.grey,
 };
 
+/// Status text/dot color: brighter variants in dark mode, where the
+/// light-mode colors fall below readable contrast on dark soft fills.
+Color _colorFor(BuildContext c, String? s) {
+  if (Theme.of(c).brightness != Brightness.dark) return _color(s);
+  return switch (s) {
+    'ok' => const Color(0xff32d583),
+    'near' => const Color(0xfffdb022),
+    'late' => const Color(0xfff97066),
+    _ => const Color(0xff98a2b3),
+  };
+}
+
 Color _softColor(BuildContext c, String? s) {
   final dark = Theme.of(c).brightness == Brightness.dark;
   return switch (s) {
@@ -72,37 +85,286 @@ String _num(Object? v) {
   return buffer.toString();
 }
 
-Widget _plateBoxes(BuildContext c, Object? plate, {bool small = false}) {
-  final chars = '${plate ?? ''}'.replaceAll(RegExp(r'\s+'), '').split('');
-  return Directionality(
-    textDirection: TextDirection.ltr,
-    child: Wrap(
-      spacing: 3,
-      children: [
-        for (final ch in chars)
-          Container(
-            width: small ? 19 : 26,
-            height: small ? 26 : 32,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
-              borderRadius: BorderRadius.circular(6),
+
+class PlateBoxes extends StatelessWidget {
+  const PlateBoxes(this.plate,{super.key,this.large=false});
+  final Object? plate;
+  final bool large;
+  @override
+  Widget build(BuildContext c) {
+    final chars='${plate ?? ''}'.replaceAll(RegExp(r'\s+'),'').split('').where((e)=>e.isNotEmpty).toList();
+    bool digit(String e)=>RegExp(r'[0-9٠-٩۰-۹]').hasMatch(e);
+    final digits=chars.where(digit).toList(), letters=chars.where((e)=>!digit(e)).toList();
+    final height=large?46.0:24.0, gap=large?6.0:2.0;
+    Widget box(String ch)=>Expanded(child:Container(
+      height:height,alignment:Alignment.center,
+      decoration:BoxDecoration(color:Theme.of(c).colorScheme.surface,border:Border.all(color:Theme.of(c).brightness==Brightness.dark?Theme.of(c).colorScheme.outlineVariant:const Color(0xffd0d5dd)),borderRadius:BorderRadius.circular(large?12:5)),
+      child:Padding(padding:const EdgeInsets.symmetric(horizontal:2),child:FittedBox(fit:BoxFit.scaleDown,child:Text(ch,maxLines:1,softWrap:false,style:TextStyle(fontSize:large?18:11,fontWeight:FontWeight.w700,height:1)))),
+    ));
+    final children=<Widget>[];
+    void addGroup(List<String> group){for(final ch in group){if(children.isNotEmpty)children.add(SizedBox(width:gap));children.add(box(ch));}}
+    addGroup(letters);
+    if(digits.isNotEmpty&&letters.isNotEmpty){
+      children.add(SizedBox(width:gap));
+      children.add(Container(width:1,height:height-(large?16:10),color:Theme.of(c).brightness==Brightness.dark?Theme.of(c).colorScheme.outlineVariant:const Color(0xffd0d5dd)));
+    }
+    addGroup(digits);
+    return Semantics(label:_t('رقم اللوحة','Plate number'),child:Directionality(textDirection:TextDirection.rtl,child:SizedBox(width:large?double.infinity:150,height:height,child:children.isEmpty?const SizedBox.shrink():Row(children:children))));
+  }
+}
+
+/// Delete-confirmation plate entry: one empty box per letter and per
+/// digit of the actual plate, letters group on the right and digits
+/// on the left like the plate display. A letter box refuses digits
+/// and a digit box refuses letters, typing advances to the next box,
+/// backspace on an empty box returns to the previous one, and
+/// [onChanged] reports the assembled value plus whether it matches
+/// the plate exactly.
+class PlateConfirmInput extends StatefulWidget {
+  const PlateConfirmInput({
+    super.key,
+    required this.plate,
+    required this.onChanged,
+  });
+  final String plate;
+  final void Function(String value, bool matches) onChanged;
+  @override
+  State<PlateConfirmInput> createState() => _PlateConfirmInputState();
+}
+
+class _PlateConfirmInputState extends State<PlateConfirmInput> {
+  late final List<String> _letters;
+  late final List<String> _digits;
+  late final List<TextEditingController> _controllers;
+  late final List<FocusNode> _nodes;
+  late final List<String> _values;
+
+  static bool _isDigit(String e) => RegExp(r'[0-9٠-٩۰-۹]').hasMatch(e);
+  static String _latinDigit(String e) {
+    const arabic = '٠١٢٣٤٥٦٧٨٩', eastern = '۰۱۲۳۴۵۶۷۸۹';
+    if (arabic.contains(e)) return '${arabic.indexOf(e)}';
+    if (eastern.contains(e)) return '${eastern.indexOf(e)}';
+    return e;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final chars = widget.plate
+        .replaceAll(RegExp(r'\s+'), '')
+        .split('')
+        .where((e) => e.isNotEmpty)
+        .toList();
+    _letters = chars.where((e) => !_isDigit(e)).toList();
+    _digits = chars.where(_isDigit).map(_latinDigit).toList();
+    final count = _letters.length + _digits.length;
+    _controllers = List.generate(count, (_) => TextEditingController());
+    _nodes = List.generate(count, (_) => FocusNode());
+    _values = List.filled(count, '');
+  }
+
+  @override
+  void dispose() {
+    for (final c in _controllers) c.dispose();
+    for (final n in _nodes) n.dispose();
+    super.dispose();
+  }
+
+  bool _letterBox(int index) => index < _letters.length;
+
+  void _report() {
+    final value = _values.join();
+    final target = [..._letters, ..._digits].join();
+    widget.onChanged(
+        value, value.toUpperCase() == target.toUpperCase());
+  }
+
+  void _onChanged(int index, String raw) {
+    final letter = _letterBox(index);
+    // Keep only the first character of the box's own kind; anything
+    // else (a digit in a letter box, a letter in a digit box) is
+    // refused and the box stays as it was.
+    String? accepted;
+    for (final ch in raw.split('')) {
+      if (letter ? !_isDigit(ch) : _isDigit(ch)) {
+        accepted = letter ? ch : _latinDigit(ch);
+        break;
+      }
+    }
+    final controller = _controllers[index];
+    if (accepted == null) {
+      if (raw.isEmpty && _values[index].isNotEmpty) {
+        _values[index] = '';
+        controller.clear();
+        _report();
+      } else if (raw.isNotEmpty) {
+        // Refused character: restore the last accepted value.
+        controller.value = TextEditingValue(
+          text: _values[index],
+          selection:
+              TextSelection.collapsed(offset: _values[index].length),
+        );
+      }
+      return;
+    }
+    _values[index] = accepted;
+    controller.value = TextEditingValue(
+      text: accepted,
+      selection: const TextSelection.collapsed(offset: 1),
+    );
+    _report();
+    if (index + 1 < _nodes.length) _nodes[index + 1].requestFocus();
+  }
+
+  Widget _box(BuildContext c, int index) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    final letter = _letterBox(index);
+    return Expanded(
+      child: TextField(
+        key: ValueKey('plate-box-$index'),
+        controller: _controllers[index],
+        focusNode: _nodes[index],
+        textAlign: TextAlign.center,
+        maxLength: 1,
+        buildCounter: (_, {required currentLength, required isFocused, maxLength}) =>
+            null,
+        keyboardType: letter ? TextInputType.text : TextInputType.number,
+        textCapitalization:
+            letter ? TextCapitalization.characters : TextCapitalization.none,
+        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        decoration: InputDecoration(
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 12),
+          filled: true,
+          fillColor: dark
+              ? Theme.of(c).colorScheme.surfaceContainer
+              : const Color(0xfff8f9fb),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: dark
+                  ? Theme.of(c).colorScheme.outlineVariant
+                  : const Color(0xffd0d5dd),
             ),
-            child: Text(ch, style: TextStyle(fontSize: small ? 12 : 15, fontWeight: FontWeight.w600)),
           ),
-      ],
-    ),
-  );
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(
+              color: dark
+                  ? Theme.of(c).colorScheme.outlineVariant
+                  : const Color(0xffd0d5dd),
+            ),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Color(0xff0759ea), width: 1.6),
+          ),
+        ),
+        onChanged: (v) => _onChanged(index, v),
+        onTapOutside: (_) {},
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final muted = Theme.of(c).brightness == Brightness.dark
+        ? Theme.of(c).colorScheme.onSurfaceVariant
+        : const Color(0xff667085);
+    Widget groupLabel(String text) => Text(
+          text,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: muted),
+        );
+    final children = <Widget>[];
+    void addBoxes(int from, int count) {
+      for (var i = 0; i < count; i++) {
+        if (children.isNotEmpty) children.add(const SizedBox(width: 6));
+        children.add(_box(c, from + i));
+      }
+    }
+
+    addBoxes(0, _letters.length);
+    if (_letters.isNotEmpty && _digits.isNotEmpty) {
+      children.add(const SizedBox(width: 6));
+      children.add(Container(
+        width: 1,
+        height: 34,
+        color: Theme.of(c).brightness == Brightness.dark
+            ? Theme.of(c).colorScheme.outlineVariant
+            : const Color(0xffd0d5dd),
+      ));
+    }
+    addBoxes(_letters.length, _digits.length);
+    return Semantics(
+      label: _t('رقم اللوحة للتأكيد', 'Plate to confirm'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Group labels follow the plate layout: letters on the
+          // right, digits on the left, in both languages.
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: Row(
+              children: [
+                if (_letters.isNotEmpty)
+                  Expanded(
+                    flex: _letters.length,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: groupLabel(_t('الحروف', 'Letters')),
+                    ),
+                  ),
+                if (_digits.isNotEmpty)
+                  Expanded(
+                    flex: _digits.length,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: groupLabel(_t('الأرقام', 'Digits')),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Directionality(
+            textDirection: TextDirection.rtl,
+            child: Focus(
+              canRequestFocus: false,
+              onKeyEvent: (node, event) {
+                // Backspace in an empty box returns to the previous
+                // box and clears it.
+                if (event.logicalKey != LogicalKeyboardKey.backspace)
+                  return KeyEventResult.ignored;
+                final index = _nodes.indexWhere((n) => n.hasFocus);
+                if (index > 0 && _values[index].isEmpty) {
+                  _values[index - 1] = '';
+                  _controllers[index - 1].clear();
+                  _nodes[index - 1].requestFocus();
+                  _report();
+                  return KeyEventResult.handled;
+                }
+                return KeyEventResult.ignored;
+              },
+              child: Row(children: children),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 Widget _statusPill(BuildContext c, Json car) {
   final archived = car['archived_at'] != null;
   final key = archived ? 'archived' : '${car['state']}';
-  return Container(
-    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-    decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
-    child: Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key),
-        style: TextStyle(color: _color(key), fontSize: 12, fontWeight: FontWeight.w600)),
+  return ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(c).width * 0.45),
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(color: _softColor(c, key), borderRadius: BorderRadius.circular(999)),
+      child: Row(mainAxisSize:MainAxisSize.min,children:[Container(width:6,height:6,decoration:BoxDecoration(color:_colorFor(c,key),shape:BoxShape.circle)),const SizedBox(width:6),Flexible(child:Text(archived ? _t('مؤرشفة', 'Archived') : (_states[key] ?? key), maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: TextStyle(color: _colorFor(c,key), fontSize: 12, fontWeight: FontWeight.w600)))]),
+    ),
   );
 }
 
@@ -150,375 +412,255 @@ class _VehiclesState extends State<Vehicles> {
   Timer? searchTimer;
   final searchController = TextEditingController();
   late Future<dynamic> list;
-  Future<dynamic> load() => widget.session.api.json(
-    'vehicles',
-    query: {
-      'page': '$page',
-      'state': state,
-      'insurance': insurance,
-      'oil': oil,
-      'archived': archived ? 'archived' : 'active',
-      'q': term,
-    },
-  );
+  bool _refreshing = false;
+  Map<String, String> get _query => {
+    'page': '$page',
+    'state': state,
+    'insurance': insurance,
+    'oil': oil,
+    'archived': archived ? 'archived' : 'active',
+    'q': term,
+  };
+  String get _queryKey => _query.entries.map((e) => '${e.key}=${e.value}').join('&');
+  // Cache-first: show saved vehicles instantly, refresh in the
+  // background only when stale, never blank the page with a loader.
+  Future<dynamic> load({bool force = false}) async {
+    final api = widget.session.api;
+    final query = _query;
+    final key = _queryKey;
+    if (!force) {
+      var cached = api.cached('vehicles', query: query);
+      if (cached == null) {
+        await api.restoreCache('vehicles', query: query);
+        cached = api.cached('vehicles', query: query);
+      }
+      if (cached != null) {
+        if (!api.isFresh('vehicles', query: query)) {
+          unawaited(
+            api
+                .refresh('vehicles', query: query)
+                .then((value) {
+                  if (mounted && _queryKey == key)
+                    setState(() => list = Future.value(value));
+                })
+                .catchError((Object _) {}),
+          );
+        }
+        return cached;
+      }
+    }
+    return api.refresh('vehicles', query: query);
+  }
   @override
   void initState() {
     super.initState();
     list = load();
   }
 
-  void reload() => setState(() => list = load());
+  void reload({bool force = false}) {
+    if (force) _refreshing = true;
+    final future = load(force: force);
+    setState(() => list = future);
+    future.whenComplete(() {
+      if (mounted && _refreshing) setState(() => _refreshing = false);
+    }).ignore();
+  }
   @override
   void dispose() {
     searchTimer?.cancel();
     searchController.dispose();
     super.dispose();
   }
+  final Set<String> expandedCards = {};
   @override
-  Widget build(BuildContext context) => FutureBuilder<dynamic>(
+  Widget build(BuildContext context) {
+    return FutureBuilder<dynamic>(
     future: list,
     builder: (c, s) {
-      if (s.connectionState != ConnectionState.done)
-        return const Center(child: CircularProgressIndicator());
-      if (s.hasError)
-        return Center(
-          child: TextButton(onPressed: reload, child: Text(issue(c, s.error!))),
+      if (!s.hasData && s.connectionState != ConnectionState.done)
+        return const Padding(
+          padding: EdgeInsets.all(16),
+          child: Skeleton(rows: 3),
         );
+      if (s.hasError)
+        return Center(child: TextButton(onPressed: reload, child: Text(issue(c, s.error!))));
       final data = s.data as Json, rows = (data['rows'] as List).cast<Json>();
-      final assignedTotal = (data['counts'] as Map? ?? const {})
-          .values
-          .fold<int>(0, (sum, n) => sum + ((n as num?)?.toInt() ?? 0));
+      final assignedTotal = (data['counts'] as Map? ?? const {}).values.fold<int>(0, (sum, n) => sum + ((n as num?)?.toInt() ?? 0));
       if (!widget.session.admin && assignedTotal == 1 && rows.length == 1)
         return VehicleDetail(session: widget.session, initial: rows.single);
-      return RefreshIndicator(
-        onRefresh: () async {
-          reload();
-          await list;
+      final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
+      final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
+      final soft = dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xfff2f4f7);
+      final cardSoft = dark ? theme.colorScheme.surfaceContainer : const Color(0xfff8f9fb);
+      final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
+      void apply(void Function() change) => setState(() { page = 1; change(); list = load(); });
+      Future<void> addVehicle() async {
+        if (await showPage<bool>(c, _t('إضافة سيارة', 'Add vehicle'), VehicleForm(session: widget.session, kind: 'new')) == true && mounted) reload(force: true);
+      }
+      Widget filter(String title, String value, Map<String,String> choices, ValueChanged<String> changed, {String? shortLabel}) => Expanded(child: FilterTabButton(
+        label: shortLabel ?? title,
+        active: value != 'all',
+        height: 46,
+        fontSize: 13,
+        fontWeight: FontWeight.w400,
+        semanticLabel: '$title: ${choices[value] ?? _t('الكل','All')}',
+        onTap: () async {
+          final picked = await showFilterSheet<String>(c, title: title, options: [for (final e in choices.entries) (e.key, e.value)], selected: {value});
+          if (picked != null && mounted) apply(() => changed(picked.isEmpty ? 'all' : picked.first));
         },
+      ));
+      Widget stat(String k) {
+        final selected = k == 'archived' ? archived : (!archived && state == k);
+        final late = k == 'late';
+        // Brighter dark-mode variants: the light-mode near/late colors are
+        // too dark on the dark card backgrounds.
+        final accent = !dark ? null : k == 'near' ? const Color(0xfffdb022) : k == 'late' ? const Color(0xfff97066) : null;
+        return Expanded(child: Material(
+          color: late ? _softColor(c,k) : cardSoft,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(borderRadius: BorderRadius.circular(16), onTap: () => apply(() {
+            if (k == 'archived') { archived = !archived; } else { archived = false; state = state == k ? 'all' : k; }
+          }), child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(16), border: selected ? Border.all(color: _colorFor(c,k), width: 1.4) : null),
+            child: Column(children: [
+              Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}', maxLines: 1, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: late ? (accent ?? _color(k)) : null)),
+              Text(k == 'archived' ? _t('المؤرشفة','Archived') : _states[k]!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: late ? FontWeight.w600 : FontWeight.w400, color: accent ?? (late ? _color(k) : (dark ? muted : const Color(0xff475467))))),
+            ]),
+          )),
+        ));
+      }
+      Widget metric(String label, String value, bool danger) => Expanded(child: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(color: danger ? _softColor(c,'late') : cardSoft, borderRadius: BorderRadius.circular(14)),
+        child: Column(children: [
+          Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: danger ? _colorFor(c,'late') : muted)),
+          Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: danger ? _colorFor(c,'late') : null)),
+        ]),
+      ));
+      return RefreshIndicator(
+        onRefresh: () async { reload(force: true); await list; },
         child: ListView(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.paddingOf(c).bottom),
+          padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
           children: [
             if (!widget.session.api.hasNetworkLink)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(Localizations.localeOf(c).languageCode == 'ar' ? 'لا يوجد اتصال — دي آخر بيانات محفوظة وممكن تكون قديمة' : 'No connection — showing last saved data, which may be outdated',
-                    textAlign: TextAlign.center),
-              ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (widget.session.admin)
-                  IconButton(
-                    tooltip: _t('إضافة سيارة', 'Add vehicle'),
-                    icon: const Icon(Icons.add),
-                    onPressed: () async {
-                      if (await showPage<bool>(
-                                c,
-                                _t('إضافة سيارة', 'Add vehicle'),
-                                VehicleForm(
-                                  session: widget.session,
-                                  kind: 'new',
-                                ),
-                              ) ==
-                              true &&
-                          mounted)
-                        reload();
-                    },
-                  ),
-              ],
-            ),
-            if (widget.session.admin)
-              Row(
-                children: [
-                  for (final k in ['ok', 'near', 'late', 'archived'])
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(end: 6),
-                        child: Material(
-                          color: _softColor(c, k),
-                          borderRadius: BorderRadius.circular(14),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(14),
-                            onTap: () => setState(() {
-                              page = 1;
-                              if (k == 'archived') {
-                                archived = !archived;
-                              } else {
-                                archived = false;
-                                state = state == k ? 'all' : k;
-                              }
-                              list = load();
-                            }),
-                            child: Container(
-                              height: 56,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(14),
-                                border: (k == 'archived' ? archived : (!archived && state == k))
-                                    ? Border.all(color: _color(k), width: 1.6)
-                                    : null,
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(k == 'archived' ? _t('المؤرشفة', 'Archived') : _states[k]!,
-                                      maxLines: 1,
-                                      style: TextStyle(color: _color(k), fontSize: 12)),
-                                  Text('${k == 'archived' ? (data['archived_count'] ?? 0) : (data['counts'][k] ?? 0)}',
-                                      style: TextStyle(color: _color(k), fontWeight: FontWeight.w700, fontSize: 16)),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: searchController,
-              onChanged: (value) {
-                searchTimer?.cancel();
-                searchTimer = Timer(const Duration(milliseconds: 300), () {
-                  if (mounted)
-                    setState(() {
-                      term = value.trim();
-                      page = 1;
-                      list = load();
-                    });
-                });
-              },
-              decoration: InputDecoration(
-                hintText: _t('ابحث باللوحة أو السيارة أو الموظف…', 'Search by plate, vehicle or employee…'),
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: term.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: _t('مسح البحث', 'Clear search'),
-                        icon: const Icon(Icons.close),
-                        onPressed: () => setState(() {
-                          searchController.clear();
-                          term = '';
-                          page = 1;
-                          list = load();
-                        }),
-                      ),
-                filled: false,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(999)),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(999),
-                  borderSide: BorderSide(color: Theme.of(c).colorScheme.outlineVariant),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
+              Padding(padding: const EdgeInsets.only(bottom: 12), child: Text(_t('لا يوجد اتصال — دي آخر بيانات محفوظة وممكن تكون قديمة','No connection — showing last saved data, which may be outdated'), textAlign: TextAlign.center)),
             if (widget.session.admin) ...[
-              const SizedBox(height: 12),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = (constraints.maxWidth - 12) / 3;
-                  Widget menu(
-                    String title,
-                    String value,
-                    IconData icon,
-                    Map<String, String> choices,
-                    ValueChanged<String> changed,
-                  ) => SizedBox(
-                    width: width,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                        PopupMenuButton<String>(
-                          tooltip: title,
-                          initialValue: value,
-                          elevation: 0,
-                          color: Theme.of(context).colorScheme.surface,
-                          surfaceTintColor: Colors.transparent,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          onSelected: changed,
-                          itemBuilder: (context) => [
-                            for (final option in choices.entries)
-                              PopupMenuItem(
-                                value: option.key,
-                                child: Text(option.value),
-                              ),
-                          ],
-                          child: Container(
-                            height: 42,
-                            padding: const EdgeInsets.symmetric(horizontal: 7),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(icon, size: 17),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    choices[value] ?? _t('الكل', 'All'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context).textTheme.labelSmall,
-                                  ),
-                                ),
-                                const Icon(Icons.expand_more, size: 16),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-
-                  void apply(void Function() change) {
-                    setState(() {
-                      page = 1;
-                      change();
-                      list = load();
-                    });
-                  }
-
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      menu(
-                        _t('حالة السيارة', 'Vehicle status'),
-                        state,
-                        Icons.directions_car_outlined,
-                        {
-                          'all': _t('الكل', 'All'),
-                          'ok': _t('سليم', 'OK'),
-                          'near': _t('قرب', 'Near'),
-                          'late': _t('متأخر', 'Late'),
-                        },
-                        (value) => apply(() => state = value),
-                      ),
-                      SizedBox(width: 6),
-                      menu(
-                        _t('التأمين', 'Insurance'),
-                        insurance,
-                        Icons.verified_user_outlined,
-                        {
-                          'all': _t('الكل', 'All'),
-                          'expired': _t('منتهي', 'Expired'),
-                          'near': _t('قارب', 'Near'),
-                          'valid': _t('ساري', 'Valid'),
-                        },
-                        (value) => apply(() => insurance = value),
-                      ),
-                      SizedBox(width: 6),
-                      menu(
-                        _t('تغيير الزيت', 'Oil change'),
-                        oil,
-                        Icons.oil_barrel_outlined,
-                        {
-                          'all': _t('الكل', 'All'),
-                          'unknown': _t('غير محدد', 'Not set'),
-                          'late': _t('متأخر', 'Late'),
-                          'near': _t('قارب', 'Near'),
-                          'ok': _t('سليم', 'OK'),
-                        },
-                        (value) => apply(() => oil = value),
-                      ),
-                    ],
-                  );
-                },
-              ),
+              Row(children: [stat('ok'), const SizedBox(width: 8), stat('near'), const SizedBox(width: 8), stat('late'), const SizedBox(width: 8), stat('archived')]),
+              const SizedBox(height: 14),
             ],
-            for (final car in rows)
-              InkWell(
+            Row(children: [
+              Expanded(child: SizedBox(height: 48, child: TextField(
+                controller: searchController,
+                onChanged: (value) {
+                  searchTimer?.cancel();
+                  searchTimer = Timer(const Duration(milliseconds: 300), () {
+                    if (mounted) setState(() { term = value.trim(); page = 1; list = load(); });
+                  });
+                },
+                style: const TextStyle(fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: _t('ابحث باللوحة أو السيارة أو الموظف','Search by plate, vehicle or employee'),
+                  hintStyle: TextStyle(fontSize: 13, color: muted),
+                  prefixIcon: Icon(Icons.search, size: 20, color: muted),
+                  suffixIcon: term.isEmpty ? null : IconButton(tooltip: _t('مسح البحث','Clear search'), icon: const Icon(Icons.close, size: 18), onPressed: () => setState(() { searchController.clear(); term = ''; page = 1; list = load(); })),
+                  filled: false,
+                  contentPadding: EdgeInsets.zero,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: border)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: border)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: Color(0xff0759ea))),
+                ),
+              ))),
+              if (widget.session.admin) ...[
+                const SizedBox(width: 8),
+                SizedBox(height: 48, child: FilledButton(onPressed: addVehicle, style: FilledButton.styleFrom(backgroundColor: const Color(0xff0759ea), foregroundColor: Colors.white, elevation: 0, padding: const EdgeInsets.symmetric(horizontal: 20), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))), child: Text(_t('إضافة','Add'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)))),
+              ],
+            ]),
+            if (widget.session.admin) ...[
+              const SizedBox(height: 14),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                filter(_t('حالة السيارة','Vehicle status'), state, {'all':_t('الكل','All'),'ok':_t('سليم','OK'),'near':_t('قرب','Near'),'late':_t('متأخر','Late')}, (v) => state = v, shortLabel: _t('حالة السيارة','Status'),),
+                const SizedBox(width: 8),
+                filter(_t('التأمين','Insurance'), insurance, {'all':_t('الكل','All'),'expired':_t('منتهي','Expired'),'near':_t('قارب','Near'),'valid':_t('ساري','Valid')}, (v) => insurance = v,),
+                const SizedBox(width: 8),
+                filter(_t('تغيير الزيت','Oil change'), oil, {'all':_t('الكل','All'),'unknown':_t('غير محدد','Not set'),'late':_t('متأخر','Late'),'near':_t('قارب','Near'),'ok':_t('سليم','OK')}, (v) => oil = v, ),
+              ]),
+            ],
+            const SizedBox(height: 14),
+            if (_refreshing || s.connectionState != ConnectionState.done)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 14),
+                child: Skeleton(rows: 1),
+              ),
+            for (final car in rows) ...[
+              Material(color: theme.colorScheme.surface, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: border)), child: InkWell(
+                borderRadius: BorderRadius.circular(18),
                 onTap: () async {
-                  await showPage(
-                    c,
-                    widget.session.admin ? '${car['make']} ${car['model']}' : _t('سيارتي', 'My vehicle'),
-                    VehicleDetail(session: widget.session, initial: car),
-                  );
+                  await showPage(c, widget.session.admin ? '${car['make']} ${car['model']}' : _t('سيارتي','My vehicle'), VehicleDetail(session: widget.session, initial: car, ownHeader: true));
                   if (mounted) reload();
                 },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  decoration: BoxDecoration(
-                    border: Border(bottom: BorderSide(color: Theme.of(c).colorScheme.outlineVariant)),
-                  ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('${car['make']} ${car['model']}',
-                                style: const TextStyle(fontWeight: FontWeight.w700)),
-                            const SizedBox(height: 5),
-                            _plateBoxes(c, car['plate'], small: true),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        flex: 3,
-                        child: Text('${car['assignee_name'] ?? _t('بدون إسناد', 'Unassigned')}',
-                            maxLines: 2, overflow: TextOverflow.ellipsis),
-                      ),
+                child: Padding(padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12), child: Column(children: [
+                  Row(children: [
+                    Expanded(child: Text('${car['make']} ${car['model']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+                    const SizedBox(width: 8),
+                    PlateBoxes(car['plate']),
+                  ]),
+                  const SizedBox(height: 10),
+                  // The assignee follows the same vehicles-scope gate as
+                  // the detail screen: employees (and admins without
+                  // the scope) never see the name. Their row stays
+                  // balanced with the status pill at the start and the
+                  // expand button at the end.
+                  Container(padding: const EdgeInsets.only(top: 10), decoration: BoxDecoration(border: Border(top: BorderSide(color: border))), child: Row(children: [
+                    if (widget.session.hasScope('vehicles')) ...[
+                      Container(width: 36, height: 36, decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.person_outline, size: 20, color: dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff475467))),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text('${car['assignee_name'] ?? _t('بدون إسناد','Unassigned')}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500))),
+                      const SizedBox(width: 8),
                       _statusPill(c, car),
-                      const SizedBox(
-                        width: 44,
-                        height: 44,
-                        child: Icon(Icons.expand_more),
-                      ),
+                    ] else ...[
+                      _statusPill(c, car),
+                      const Spacer(),
                     ],
-                  ),
-                ),
-              ),
+                    const SizedBox(width: 8),
+                    SizedBox(width: 44, height: 44, child: Material(color: soft, borderRadius: BorderRadius.circular(12), child: InkWell(borderRadius: BorderRadius.circular(12), onTap: () => setState(() { final id = '${car['id']}'; if (!expandedCards.remove(id)) expandedCards.add(id); }), child: Icon(expandedCards.contains('${car['id']}') ? Icons.expand_less : Icons.expand_more, size: 18, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054))))),
+                  ])),
+                  if (expandedCards.contains('${car['id']}')) ...[
+                    const SizedBox(height: 10),
+                    Row(children: [
+                      metric(_t('العداد الحالي','Current odometer'), '${_num(car['km'])} ${_t('كم','km')}', false),
+                      const SizedBox(width: 8),
+                      metric(_t('تغيير الزيت القادم','Next oil change'), car['oil_km'] == null ? _t('غير محدد','Not set') : '${_num((car['oil_km'] as num) + (car['oil_interval'] as num))} ${_t('كم','km')}', car['state'] == 'late'),
+                    ]),
+                  ],
+                ])),
+              )),
+              const SizedBox(height: 14),
+            ],
             if (rows.isEmpty)
-              Center(child: Padding(padding: EdgeInsets.all(24), child: Text(widget.session.admin ? _t('لا توجد سيارات مطابقة', 'No matching vehicles') : _t('لا توجد سيارة مسندة إليك', 'No vehicle assigned to you')))),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                if (page > 1)
-                  TextButton(
-                    onPressed: () {
-                      page--;
-                      reload();
-                    },
-                    child: Text(_t('السابق', 'Previous')),
-                  ),
-                if (data['more'] == true)
-                  TextButton(
-                    onPressed: () {
-                      page++;
-                      reload();
-                    },
-                    child: Text(_t('التالي', 'Next')),
-                  ),
-              ],
-            ),
+              Center(child: Padding(padding: const EdgeInsets.all(24), child: Text(widget.session.admin ? _t('لا توجد سيارات مطابقة','No matching vehicles') : _t('لا توجد سيارة مسندة إليك','No vehicle assigned to you')))),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+              if (page > 1) TextButton(onPressed: () { page--; reload(); }, child: Text(_t('السابق','Previous'))),
+              if (data['more'] == true) TextButton(onPressed: () { page++; reload(); }, child: Text(_t('التالي','Next'))),
+            ]),
           ],
         ),
       );
     },
-  );
+    );
+  }
 }
 
-class VehicleDetail extends StatefulWidget {
+class VehicleDetail extends StatefulWidget implements OwnPageHeader {
   const VehicleDetail({
     super.key,
     required this.session,
     required this.initial,
+    this.ownHeader = false,
   });
   final Session session;
   final Json initial;
+  final bool ownHeader;
   @override
   State<VehicleDetail> createState() => _VehicleDetailState();
 }
@@ -526,6 +668,7 @@ class VehicleDetail extends StatefulWidget {
 class _VehicleDetailState extends State<VehicleDetail> {
   late Json car;
   late Future<dynamic> events;
+  bool _updating = false;
   int page = 1;
   final Set<String> expanded = {};
   Future<dynamic> load() => widget.session.api.json(
@@ -560,16 +703,22 @@ class _VehicleDetailState extends State<VehicleDetail> {
       VehicleForm(session: widget.session, kind: kind, car: car, event: event),
     );
     if (result != true || !mounted) return;
+    setState(() => _updating = true);
     try {
       final updated = await widget.session.api.refresh(
         "vehicles/${car['id']}",
       );
+      widget.session.api.updateCachedVehicleRow(
+        Map<String, dynamic>.from(updated as Map),
+      );
       if (mounted)
         setState(() {
-          car = updated;
+          car = Map<String, dynamic>.from(updated);
           events = load();
+          _updating = false;
         });
     } catch (_) {
+      if (mounted) setState(() => _updating = false);
       if (mounted) Navigator.pop(context);
     }
   }
@@ -578,82 +727,77 @@ class _VehicleDetailState extends State<VehicleDetail> {
     // VIN/insurance rows follow the server: vehicles-scope managers
     // only; an admin without the scope sees the employee view.
     final admin = widget.session.hasScope('vehicles');
-    final cells = <(String, String)>[
-      if (admin) ...[
-        (_t('المسند إليه', 'Assignee'), '${car['assignee_name'] ?? _t('بدون إسناد', 'Unassigned')}'),
-        (_t('رقم الهيكل', 'VIN'), '${car['vin'] ?? '—'}'),
-        (_t('التأمين', 'Insurance'), '${car['insurer'] ?? '—'}'),
-        (_t('انتهاء التأمين', 'Insurance expiry'), '${car['insurance_end'] ?? '—'}'),
-      ],
-      (_t('العداد الحالي', 'Current odometer'), '${_num(car['km'])} ${_t('كم', 'km')}'),
-      (
-        _t('تغيير الزيت القادم', 'Next oil change'),
-        car['oil_km'] == null
-            ? _t('غير محدد', 'Not set')
-            : '${_num((car['oil_km'] as num) + (car['oil_interval'] as num))} ${_t('كم', 'km')}'
-      ),
-      (_t('موعد قراءة العداد', 'Odometer reading due'), '${car['reading_due'] ?? '—'}'),
-    ];
-    Widget cell((String, String) item) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(item.$1, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-                  style: Theme.of(c).textTheme.labelSmall),
-              const SizedBox(height: 3),
-              Text(item.$2, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w600)),
-            ],
-          ),
-        );
-    final rows = <List<(String, String)>>[];
-    if (admin) {
-      for (var i = 0; i < cells.length; i += 2)
-        rows.add(cells.sublist(i, i + 2 > cells.length ? cells.length : i + 2));
-    } else {
-      rows.add(cells);
+    final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
+    final muted = dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff667085);
+    final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
+    final nextOil = car['oil_km'] == null ? null : (car['oil_km'] as num) + (car['oil_interval'] as num);
+    final overdue = nextOil != null && car['km'] is num && (car['km'] as num) > nextOil;
+    Widget metric(String label, String value, {bool danger = false, String? note}) => Expanded(child: Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: danger ? _softColor(c,'late') : (dark ? theme.colorScheme.surfaceContainer : const Color(0xfff8f9fb)), borderRadius: BorderRadius.circular(16)),
+      child: Column(children: [
+        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: danger ? (dark ? _colorFor(c,'late') : const Color(0xff912018)) : muted)),
+        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: danger ? _colorFor(c,'late') : null)),
+        if (note != null) Text(note, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? _colorFor(c,'late') : const Color(0xff912018))),
+      ]),
+    ));
+    String? insuranceBadge() {
+      final end = DateTime.tryParse('${car['insurance_end'] ?? ''}');
+      if (end == null) return null;
+      final now = DateTime.now();
+      final days = DateTime(end.year,end.month,end.day).difference(DateTime(now.year,now.month,now.day)).inDays;
+      if (days < 0) return _t('منتهي منذ ${-days} يوم','Expired ${-days} days ago');
+      if (days == 0) return _t('ينتهي اليوم','Expires today');
+      return _t('بعد $days أيام','In $days days');
     }
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: Theme.of(c).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        children: [
-          for (var r = 0; r < rows.length; r++)
+    final badge = insuranceBadge();
+    final rows = <(String,String,String?)>[
+      if (admin) ...[
+        (_t('المسند إليه','Assignee'), '${car['assignee_name'] ?? _t('بدون إسناد','Unassigned')}', null),
+        (_t('رقم الهيكل','VIN'), '${car['vin'] ?? '—'}', null),
+        (_t('التأمين','Insurance'), '${car['insurer'] ?? '—'}', null),
+        (_t('انتهاء التأمين','Insurance expiry'), '${car['insurance_end'] ?? '—'}', badge),
+      ],
+      (_t('لون السيارة','Vehicle color'), '${car['color'] ?? '—'}', null),
+      (_t('موعد قراءة العداد','Odometer reading due'), '${car['reading_due'] ?? '—'}', null),
+    ];
+    return Column(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        metric(_t('العداد الحالي','Current odometer'), '${_num(car['km'])} ${_t('كم','km')}'),
+        const SizedBox(width: 8),
+        metric(_t('تغيير الزيت القادم','Next oil change'), nextOil == null ? _t('غير محدد','Not set') : '${_num(nextOil)} ${_t('كم','km')}', danger: overdue, note: overdue ? _t('تجاوزه بـ ${_num((car['km'] as num) - nextOil)} كم','Overdue by ${_num((car['km'] as num) - nextOil)} km') : null),
+      ]),
+      const SizedBox(height: 10),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(border: Border.all(color: border), borderRadius: BorderRadius.circular(18)),
+        child: Column(children: [
+          for (var i = 0; i < rows.length; i++)
             Container(
-              decoration: BoxDecoration(
-                border: r == 0
-                    ? null
-                    : Border(top: BorderSide(color: Theme.of(c).colorScheme.outlineVariant)),
-              ),
-              child: IntrinsicHeight(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (var i = 0; i < rows[r].length; i++) ...[
-                      if (i > 0)
-                        VerticalDivider(
-                            width: 1, color: Theme.of(c).colorScheme.outlineVariant),
-                      Expanded(child: cell(rows[r][i])),
-                    ],
-                    if (admin && rows[r].length == 1) const Expanded(child: SizedBox()),
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              decoration: BoxDecoration(border: i == rows.length - 1 ? null : Border(bottom: BorderSide(color: border))),
+              child: LayoutBuilder(builder: (c, box) => Row(children: [
+                ConstrainedBox(constraints: BoxConstraints(maxWidth: box.maxWidth * 0.45), child: Text(rows[i].$1, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: muted))),
+                const SizedBox(width: 12),
+                Expanded(child: LayoutBuilder(builder: (c, valueBox) => Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  if (rows[i].$3 != null) ...[
+                    Flexible(child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2), decoration: BoxDecoration(color: dark ? const Color(0xff3d2f14) : const Color(0xfffffaeb), borderRadius: BorderRadius.circular(99)), child: Text(rows[i].$3!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: dark ? const Color(0xfffdb022) : const Color(0xff93370d))))),
+                    const SizedBox(width: 8),
                   ],
-                ),
-              ),
+                  ConstrainedBox(constraints: BoxConstraints(maxWidth: rows[i].$3 == null ? valueBox.maxWidth : valueBox.maxWidth * 0.6), child: Text(rows[i].$2, maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.end, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
+                ]))),
+              ])),
             ),
-        ],
+        ]),
       ),
-    );
+    ]);
   }
 
   Widget _history(BuildContext c) => FutureBuilder<dynamic>(
         future: events,
         builder: (ctx, s) {
-          if (s.hasError) return Text(issue(c, s.error!));
-          if (!s.hasData) return const LinearProgressIndicator();
+          if (s.hasError && !s.hasData) return Text(issue(c, s.error!));
+          if (!s.hasData) return const Skeleton(rows: 2);
           final rows = (s.data as List).cast<Json>();
           if (rows.isEmpty) return Padding(
             padding: EdgeInsets.all(16),
@@ -696,7 +840,7 @@ class _VehicleDetailState extends State<VehicleDetail> {
                             ),
                             child: Text(r['status'] == 'open' ? _t('مفتوح', 'Open') : _t('تم', 'Done'),
                                 style: TextStyle(
-                                    color: _color(r['status'] == 'open' ? 'near' : 'ok'),
+                                    color: _colorFor(c, r['status'] == 'open' ? 'near' : 'ok'),
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600)),
                           ),
@@ -706,7 +850,9 @@ class _VehicleDetailState extends State<VehicleDetail> {
                         for (final file in (r['files'] as List? ?? const []))
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
-                          child: Align(
+                          child: Builder(builder: (c) {
+                            prefetchAppAttachment(widget.session.api, "vehicles/${car['id']}/files/$file");
+                            return Align(
                             alignment: Alignment.centerLeft,
                             child: SizedBox(
                               height: 34,
@@ -727,7 +873,8 @@ class _VehicleDetailState extends State<VehicleDetail> {
                                 child: Text(_t('عرض المرفق', 'View attachment'), style: TextStyle(fontSize: 12)),
                               ),
                             ),
-                          ),
+                            );
+                          }),
                         ),
                       Text(
                         [
@@ -781,166 +928,110 @@ class _VehicleDetailState extends State<VehicleDetail> {
         },
       );
 
+  int tab = 0;
   @override
   Widget build(BuildContext c) {
     final admin = widget.session.admin;
+    final theme = Theme.of(c), dark = theme.brightness == Brightness.dark;
+    final soft = dark ? theme.colorScheme.surfaceContainerHighest : const Color(0xfff2f4f7);
+    final border = dark ? theme.colorScheme.outlineVariant : const Color(0xffeaecf0);
     final today = DateTime.now().toIso8601String().split('T').first;
     final readingLate = !admin && '${car['reading_due'] ?? ''}'.compareTo(today) <= 0;
     final actions = admin
-        ? ['reading', 'maintenance', 'fault', 'accident', 'oil', 'assignment', 'settings']
-        : ['maintenance', 'fault', 'accident', 'oil'];
-    final dataTab = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _dataCells(c),
-        if (admin && car['contract_name'] != null)
-          TextButton(
-            onPressed: () => openAppAttachment(
-              c,
-              widget.session.api,
-              "vehicles/${car['id']}/contract",
-              car['contract_name'],
-            ),
-            child: Text(_t('عرض العقد', 'View contract')),
-          ),
-      ],
-    );
-    return ListView(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, 24 + MediaQuery.paddingOf(c).bottom),
+        ? ['reading','maintenance','fault','accident','oil','assignment']
+        : ['reading','maintenance','fault','accident','oil'];
+    final icons = <String,IconData>{
+      'reading': Icons.speed_outlined,
+      'maintenance': Icons.build_outlined,
+      'fault': Icons.warning_amber_outlined,
+      'accident': Icons.car_crash_outlined,
+      'oil': Icons.water_drop_outlined,
+      'assignment': Icons.person_add_alt_outlined,
+    };
+    Widget grayIcon(IconData icon, String tip, VoidCallback press) => SizedBox(width: 44, height: 44, child: Material(color: soft, borderRadius: BorderRadius.circular(12), child: InkWell(borderRadius: BorderRadius.circular(12), onTap: press, child: Tooltip(message: tip, child: Icon(icon, size: 20, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054))))));
+    final body = ListView(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, 130 + MediaQuery.paddingOf(c).bottom),
       children: [
         if (readingLate)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(13),
-            margin: const EdgeInsets.only(bottom: 14),
-            decoration: BoxDecoration(
-              color: _softColor(c, 'late'),
-              borderRadius: BorderRadius.circular(14),
+          Container(width: double.infinity, padding: const EdgeInsets.all(13), margin: const EdgeInsets.only(bottom: 14), decoration: BoxDecoration(color: _softColor(c,'late'), borderRadius: BorderRadius.circular(14)), child: Text('${_t('قراءة العداد مستحقة — كان موعدها','Odometer reading due — was due')} ${car['reading_due']}', style: TextStyle(color: _colorFor(c,'late'), fontWeight: FontWeight.w700))),
+        Row(children: [
+          Expanded(child: Text("${car['make']} ${car['model']}", maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700))),
+          const SizedBox(width: 8),
+          _statusPill(c, car),
+        ]),
+        const SizedBox(height: 12),
+        PlateBoxes(car['plate'], large: true),
+        if (admin) ...[
+          const SizedBox(height: 12),
+          Row(children: [
+            Expanded(child: SizedBox(height: 44, child: FilledButton.tonalIcon(
+              onPressed: () => form('edit'),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: Text(_t('تعديل','Edit'), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+              style: FilledButton.styleFrom(backgroundColor: soft, foregroundColor: dark ? theme.colorScheme.onSurface : const Color(0xff344054), elevation: 0, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+            ))),
+            const SizedBox(width: 8),
+            grayIcon(Icons.delete_outline, _t('حذف السيارة','Delete vehicle'), () => form('delete')),
+            const SizedBox(width: 8),
+            PopupMenuButton<String>(
+              tooltip: _t('المزيد','More'),
+              elevation: 0,
+              color: theme.colorScheme.surface,
+              surfaceTintColor: Colors.transparent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              onSelected: (kind) => form(kind),
+              itemBuilder: (context) => [
+                PopupMenuItem(value: 'mileage', child: Text(_t('تصحيح العداد','Correct odometer'))),
+                PopupMenuItem(value: 'archive', child: Text(car['archived_at'] != null ? _t('إلغاء الأرشفة','Unarchive') : _t('أرشفة السيارة','Archive vehicle'))),
+              ],
+              child: Container(width: 44, height: 44, decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(12)), child: Icon(Icons.more_horiz, size: 20, color: dark ? theme.colorScheme.onSurface : const Color(0xff344054))),
             ),
-            child: Text(
-              '${_t('قراءة العداد مستحقة — كان موعدها', 'Odometer reading due — was due')} ${car['reading_due']}',
-              style: TextStyle(color: _color('late'), fontWeight: FontWeight.w700),
-            ),
-          ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text("${car['make']} ${car['model']}",
-                              maxLines: 1,
-                              softWrap: false,
-                              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _plateBoxes(c, car['plate'], small: true),
-                      const SizedBox(width: 6),
-                      _statusPill(c, car),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            if (admin) ...[
-              IconButton(
-                tooltip: _t('تعديل بيانات السيارة', 'Edit vehicle'),
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: () => form('edit'),
-              ),
-              IconButton(
-                tooltip: _t('حذف السيارة', 'Delete vehicle'),
-                icon: Icon(Icons.delete_outline, color: _color('late')),
-                onPressed: () => form('delete'),
-              ),
-              PopupMenuButton<String>(
-                tooltip: _t('المزيد', 'More'),
-                icon: const Icon(Icons.more_horiz),
-                elevation: 0,
-                color: Theme.of(c).colorScheme.surface,
-                surfaceTintColor: Colors.transparent,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                onSelected: (kind) => form(kind),
-                itemBuilder: (context) => [
-                  PopupMenuItem(value: 'mileage', child: Text(_t('تصحيح العداد', 'Correct odometer'))),
-                  PopupMenuItem(
-                    value: 'archive',
-                    child: Text(car['archived_at'] != null ? _t('إلغاء الأرشفة', 'Unarchive') : _t('أرشفة السيارة', 'Archive vehicle')),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
+          ]),
+        ],
         const SizedBox(height: 16),
-        if (!admin) ...[
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: () => form('reading'),
-              icon: Icon(Icons.speed),
-              label: Text(_t('إدخال قراءة العداد', 'Enter odometer reading')),
-              style: FilledButton.styleFrom(
-                elevation: 0,
-                minimumSize: const Size(0, 52),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-        ],
-        if (admin)
-          SizedBox(
-            height: 46,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: actions.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, i) => _grayButton(c, _actions[actions[i]]!, () => form(actions[i])),
-            ),
-          )
-        else
-          Row(
-            children: [
-              for (var i = 0; i < actions.length; i++) ...[
-                if (i > 0) const SizedBox(width: 6),
-                Expanded(
-                    child: _grayButton(c, _actions[actions[i]]!, () => form(actions[i]))),
-              ],
-            ],
-          ),
-        const SizedBox(height: 18),
-        if (admin)
-          DefaultTabController(
-            length: 2,
-            child: Column(
-              children: [
-                TabBar(tabs: [Tab(text: _t('البيانات', 'Details')), Tab(text: _t('السجل', 'History'))]),
-                SizedBox(
-                  height: 520,
-                  child: TabBarView(children: [
-                    SingleChildScrollView(padding: const EdgeInsets.only(top: 14), child: dataTab),
-                    SingleChildScrollView(child: _history(c)),
-                  ]),
-                ),
-              ],
-            ),
-          )
-        else ...[
-          dataTab,
-          SizedBox(height: 18),
-          Text(_t('طلباتي وسجل السيارة', 'My requests and vehicle history'), style: Theme.of(c).textTheme.titleMedium),
+        LayoutBuilder(builder: (context, box) {
+          final tileWidth = (box.maxWidth - 16) / 3;
+          return Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final action in actions)
+              SizedBox(width: tileWidth, height: 80, child: Material(
+                color: theme.colorScheme.surface,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border)),
+                child: InkWell(borderRadius: BorderRadius.circular(16), onTap: () => form(action), child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Container(width: 36, height: 36, decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(12)), child: Icon(icons[action], size: 20, color: dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff475467))),
+                  const SizedBox(height: 6),
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 4), child: Text(action == 'assignment' ? _t('إسناد','Assign') : _actions[action]!, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500))),
+                ])),
+              )),
+          ]);
+        }),
+        const SizedBox(height: 16),
+        Container(padding: const EdgeInsets.all(4), decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(14)), child: Row(children: [
+          for (final item in [(0,_t('البيانات','Details')),(1,_t('السجل','History'))])
+            Expanded(child: SizedBox(height: 35, child: FilledButton(
+              onPressed: () => setState(() => tab = item.$1),
+              style: FilledButton.styleFrom(backgroundColor: tab == item.$1 ? const Color(0xff0759ea) : Colors.transparent, foregroundColor: tab == item.$1 ? Colors.white : (dark ? theme.colorScheme.onSurfaceVariant : const Color(0xff475467)), elevation: 0, padding: EdgeInsets.zero, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11))),
+              child: Text(item.$2, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+            ))),
+        ])),
+        const SizedBox(height: 16),
+        if (_updating) const Skeleton(rows: 1),
+        if (tab == 0) ...[
+          _dataCells(c),
+          if (admin && car['contract_name'] != null)
+            Builder(builder: (c) {
+              prefetchAppAttachment(widget.session.api, "vehicles/${car['id']}/contract");
+              return Align(alignment: AlignmentDirectional.centerStart, child: TextButton(onPressed: () => openAppAttachment(c, widget.session.api, "vehicles/${car['id']}/contract", car['contract_name']), child: Text(_t('عرض العقد','View contract'))));
+            }),
+        ] else
           _history(c),
-        ],
       ],
+    );
+    if (!widget.ownHeader) return body;
+    return Scaffold(
+      appBar: pageHeader(c, admin ? '${car['make']} ${car['model']}' : _t('سيارتي','My vehicle'), actions: [
+        if (admin) Padding(padding: const EdgeInsets.all(6), child: SizedBox(width: 44, height: 44, child: IconButton(tooltip: _t('إعدادات السيارة','Vehicle settings'), onPressed: () => form('settings'), icon: const Icon(Icons.settings_outlined, color: Colors.white)))),
+      ]),
+      body: SafeArea(child: body),
     );
   }
 }
@@ -970,6 +1061,7 @@ class _VehicleFormState extends State<VehicleForm> {
   bool saving = false;
   late String category;
   String? assignee;
+  bool _confirmMatches = false;
   String assigneeLabel = _t('بدون إسناد', 'Unassigned');
   @override
   void initState() {
@@ -1120,6 +1212,7 @@ class _VehicleFormState extends State<VehicleForm> {
         if (kind == 'edit') ...[
           field('make', _t('نوع السيارة', 'Make'), initial: widget.car?['make']),
           field('model', _t('الموديل', 'Model'), initial: widget.car?['model']),
+          field('color', _t('لون السيارة', 'Vehicle color'), required: false, initial: widget.car?['color']),
           field('plate', _t('رقم اللوحة', 'Plate number'), initial: widget.car?['plate']),
           field('vin', _t('رقم الهيكل', 'VIN'), initial: widget.car?['vin']),
         ],
@@ -1128,9 +1221,17 @@ class _VehicleFormState extends State<VehicleForm> {
           field('oil_km', _t('عداد آخر تغيير زيت', 'Odometer at last oil change'), number: true, required: false, initial: widget.car?['oil_km']),
         ],
         if (kind == 'delete') ...[
-          Text(_t('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة للتأكيد.', 'Permanent deletion cannot be undone; history and attachments will be deleted. Type the plate to confirm.')),
+          Text(_t('حذف نهائي لا يمكن التراجع عنه، وسيُحذف سجل السيارة ومرفقاتها. اكتب رقم اللوحة في المربعات للتأكيد.', 'Permanent deletion cannot be undone; history and attachments will be deleted. Type the plate in the boxes to confirm.')),
+          SizedBox(height: 12),
+          PlateConfirmInput(
+            plate: '${widget.car?['plate'] ?? ''}',
+            onChanged: (value, matches) {
+              values['confirm_plate'] = value;
+              if (matches != _confirmMatches)
+                setState(() => _confirmMatches = matches);
+            },
+          ),
           SizedBox(height: 10),
-          field('confirm_plate', _t('رقم اللوحة للتأكيد', 'Plate to confirm')),
         ],
         if (kind == 'archive')
           Text(widget.car?['archived_at'] != null
@@ -1139,6 +1240,7 @@ class _VehicleFormState extends State<VehicleForm> {
         if (kind == 'new') ...[
           field('make', _t('نوع السيارة', 'Make')),
           field('model', _t('الموديل', 'Model')),
+          field('color', _t('لون السيارة', 'Vehicle color'), required: false),
           field('plate', _t('رقم اللوحة', 'Plate number')),
           field('vin', _t('رقم الهيكل', 'VIN')),
           field('km', _t('العداد الحالي', 'Current odometer'), number: true),
@@ -1230,7 +1332,7 @@ class _VehicleFormState extends State<VehicleForm> {
             ),
           ),
         FilledButton(
-          onPressed: saving ? null : submit,
+          onPressed: saving || (kind == 'delete' && !_confirmMatches) ? null : submit,
           child: Text(saving ? (Localizations.localeOf(c).languageCode == 'ar' ? 'جارٍ الحفظ…' : 'Saving…') : (Localizations.localeOf(c).languageCode == 'ar' ? 'حفظ' : 'Save')),
         ),
       ],

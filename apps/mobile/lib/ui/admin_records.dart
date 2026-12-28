@@ -20,6 +20,9 @@ Future<Json?> pickRow(
       api: session.api,
       path: path,
       query: query,
+      loadAllPages: path == 'employees',
+      loadingPlaceholder:
+          path == 'employees' ? const Skeleton(rows: 4) : null,
       builder: (c, row, _) => ListTile(
         title: Text(caption(row)),
         onTap: () => Navigator.pop(c, row),

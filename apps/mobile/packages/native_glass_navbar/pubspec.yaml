@@ -1,0 +1,12 @@
+name: native_glass_navbar
+description: "Android Dart implementation of the Beyond Attendance glass controls (Cupertino switch twin, blur surface, fallback nav bar)."
+version: 1.2.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.2
+  flutter: ">=3.3.0"
+
+dependencies:
+  flutter:
+    sdk: flutter

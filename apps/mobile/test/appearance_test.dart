@@ -1,6 +1,7 @@
 import 'package:beyond_attendance/main.dart';
 import 'package:beyond_attendance/brand_splash.dart';
 import 'package:beyond_attendance/ui/common.dart';
+import 'package:beyond_attendance/ui/interactive_page_route.dart' show InteractivePageMotion;
 import 'package:beyond_attendance/ui/project_proximity.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:beyond_attendance/ui/service_icon.dart';
@@ -14,6 +15,16 @@ void main() {
     expect(dark.primary, light.primary);
     expect(dark.error, light.error);
     expect(dark.surface, isNot(light.surface));
+  });
+
+  test('app theme carries InteractivePageMotion on iOS and Android', () {
+    for (final dark in [false, true]) {
+      for (final locale in ['ar', 'en']) {
+        final builders = appTheme(dark, locale).pageTransitionsTheme.builders;
+        expect(builders[TargetPlatform.iOS], isA<InteractivePageMotion>());
+        expect(builders[TargetPlatform.android], isA<InteractivePageMotion>());
+      }
+    }
   });
 
   testWidgets('startup lifts the logo at 750 ms and reveals the two words in order',(tester)async{

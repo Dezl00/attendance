@@ -3,14 +3,17 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'brand_splash.dart';
 import 'data/api.dart';
+import 'data/app_version.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'data/local_store.dart';
 import 'data/session.dart';
 import 'data/push_notifications.dart';
 import 'i18n.dart';
 import 'ui/common.dart';
-import 'ui/service_icon.dart';
+import 'ui/interactive_page_route.dart' show InteractivePageMotion;
 import 'ui/theme_reveal.dart';
 import 'ui/employee.dart';
 import 'ui/reports.dart';
@@ -149,10 +152,21 @@ ThemeData appTheme(bool dark, String locale) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: colors,
+    // Beyond Track page motion for every route, including the home
+    // route underneath: without this the home page keeps the default
+    // direction-aware transition and moves against the pushed page,
+    // exposing a black strip between them.
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        ...const PageTransitionsTheme().builders,
+        TargetPlatform.android: const InteractivePageMotion(),
+        TargetPlatform.iOS: const InteractivePageMotion(),
+      },
+    ),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)
-            ? const Color(0xff218552)
+            ? const Color(0xff34c759)
             : null,
       ),
       thumbColor: WidgetStateProperty.resolveWith(
@@ -236,6 +250,7 @@ class AttendanceApp extends StatelessWidget {
       title: 'Beyond Attendance',
       locale: Locale(session.locale),
       scaffoldMessengerKey: pushMessengerKey,
+      navigatorObservers: [GlassScope.observer],
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: appTheme(false, session.locale),
@@ -253,7 +268,7 @@ class AttendanceApp extends StatelessWidget {
         // get a centered readable column instead of stretched rows.
         final scaler = media.textScaler.clamp(
             minScaleFactor: 0.85, maxScaleFactor: 1.3);
-        Widget content = child!;
+        Widget content = GlassScope(child: child!);
         if (media.size.width > 720 && !session.admin) {
           content = Center(
             child: ConstrainedBox(
@@ -271,7 +286,7 @@ class AttendanceApp extends StatelessWidget {
             children: [
               content,
               _ForceUpdateGate(session: session),
-              if (!session.online || session.api.staleSince != null)
+              if (!session.online)
                 Positioned(
                   top: 8,
                   left: 16,
@@ -293,13 +308,13 @@ class AttendanceApp extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  session.online ? Icons.history_rounded : Icons.wifi_off_rounded,
+                                  Icons.wifi_off_rounded,
                                   size: 17,
                                   color: Color(0xffad3030),
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  t(context, session.online ? 'Showing saved data' : 'Offline'),
+                                  t(context, 'Offline'),
                                   style: const TextStyle(
                                     color: Color(0xffad3030),
                                     fontSize: 12,
@@ -336,27 +351,86 @@ class _ForceUpdateGate extends StatefulWidget {
   State<_ForceUpdateGate> createState() => _ForceUpdateGateState();
 }
 
-class _ForceUpdateGateState extends State<_ForceUpdateGate> {
-  static const _build = 45;
+class _ForceUpdateGateState extends State<_ForceUpdateGate>
+    with WidgetsBindingObserver {
+  // The last minimum the server told us is remembered on device, so a
+  // known forced update still blocks offline. A failed check never
+  // fails open for good: it retries every minute and on every resume
+  // until the server answers, then rechecks every 6 hours.
+  static const _cacheKey = 'beyond:min-android-build';
+  final _storage = const FlutterSecureStorage();
+  bool _blocked = false;
   String? storeUrl;
+  Timer? _retry;
+  DateTime? _lastCheck;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _restore();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _check();
+  }
+
+  Future<void> _restore() async {
+    try {
+      final cached = await _storage.read(key: _cacheKey);
+      if (cached != null) {
+        final parts = cached.split('|');
+        _apply(int.tryParse(parts.first) ?? 0,
+            parts.length > 1 ? parts.sublist(1).join('|') : '');
+      }
+    } catch (_) {}
     _check();
   }
 
+  void _apply(int min, String url) {
+    if (!mounted) return;
+    final validUrl = url.startsWith('https://') ? url : null;
+    setState(() {
+      _blocked = min > appBuild;
+      storeUrl = validUrl;
+    });
+  }
+
   Future<void> _check() async {
+    final now = DateTime.now();
+    if (_lastCheck != null && now.difference(_lastCheck!).inSeconds < 30) {
+      return;
+    }
+    _lastCheck = now;
+    _retry?.cancel();
     try {
-      final data = await widget.session.api.uncachedJson('app/version') as Json;
+      final data =
+          await widget.session.api.uncachedJson('app/version') as Json;
       final min = (data['min_android_build'] as num?)?.toInt() ?? 0;
-      if (min > _build && mounted)
-        setState(() => storeUrl = '${data['android_store_url'] ?? ''}');
-    } catch (_) {}
+      final url = '${data['android_store_url'] ?? ''}';
+      _apply(min, url);
+      try {
+        await _storage.write(key: _cacheKey, value: '$min|$url');
+      } catch (_) {}
+      _retry = Timer(const Duration(hours: 6), _check);
+    } catch (_) {
+      // Offline or server error: keep the last known answer (blocked
+      // stays blocked) and keep retrying instead of opening forever.
+      _retry = Timer(const Duration(minutes: 1), _check);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (storeUrl == null) return const SizedBox.shrink();
+    if (!_blocked) return const SizedBox.shrink();
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Positioned.fill(
       child: PopScope(
@@ -383,20 +457,22 @@ class _ForceUpdateGateState extends State<_ForceUpdateGate> {
                     textAlign: TextAlign.center,
                     style: const TextStyle(fontSize: 16, height: 1.6),
                   ),
-                  const SizedBox(height: 36),
-                  FilledButton(
-                    onPressed: () => const MethodChannel('beyond/open_url')
-                        .invokeMethod('open', {'url': storeUrl}),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: Colors.black,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      minimumSize: const Size(0, 58),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                  if (storeUrl != null) ...[
+                    const SizedBox(height: 36),
+                    FilledButton(
+                      onPressed: () => const MethodChannel('beyond/open_url')
+                          .invokeMethod('open', {'url': storeUrl}),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        minimumSize: const Size(0, 58),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                      ),
+                      child: Text(ar ? 'تنزيل من Google Play' : 'Download from Google Play',
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
                     ),
-                    child: Text(ar ? 'تنزيل من Google Play' : 'Download from Google Play',
-                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -516,32 +592,16 @@ class _AppShellState extends State<AppShell> {
   @override
   Widget build(BuildContext context) {
     final s = widget.session;
+    final isShellRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final titles = s.admin
         ? [
             'Attendance',
             'Administration',
             'Employees',
-            'Vehicles',
             'More',
             'Account',
           ]
         : ['Attendance', 'History', 'Reports', 'Account'];
-    final icons = s.admin
-        ? [
-            Icons.fingerprint_rounded,
-            Icons.admin_panel_settings_outlined,
-            Icons.people_outline,
-            Icons.directions_car_outlined,
-            Icons.more_horiz,
-            Icons.person_outline,
-          ]
-        : [
-            Icons.fingerprint_rounded,
-            Icons.history_rounded,
-            Icons.description_outlined,
-            Icons.person_outline,
-          ];
-    final isShellRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
     final pages = <Widget>[
       if (s.admin) ...[
         Home(session: s, active: selected == 0 && isShellRouteCurrent),
@@ -554,15 +614,12 @@ class _AppShellState extends State<AppShell> {
       if (!s.admin) Reports(session: s),
       Account(session: s),
     ];
-    final cars = s.admin || s.user?['has_vehicles'] == true;
-    if (s.admin) {
-      pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
-    } else if (cars) {
+    final cars = s.user?['has_vehicles'] == true;
+    if (!s.admin && cars) {
       titles.insert(3, 'Vehicles');
-      icons.insert(3, Icons.directions_car_outlined);
       pages.insert(3, Vehicles(key: ValueKey(s.owner), session: s));
     }
-    final accountIndex = s.admin ? 5 : (cars ? 4 : 3);
+    final accountIndex = s.admin ? 4 : (cars ? 4 : 3);
     if (selected >= pages.length) {
       selected = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -571,13 +628,15 @@ class _AppShellState extends State<AppShell> {
     }
 
     void changed(int index) {
+      if (selected == index) return;
       setState(() {
         selected = index;
       });
     }
 
     void select(int index) {
-      if (!pager.hasClients) return;
+      if (!pager.hasClients || index == selected) return;
+      setState(() => selected = index);
       pager.jumpToPage(index);
     }
 
@@ -587,11 +646,76 @@ class _AppShellState extends State<AppShell> {
       child: NotificationMenu(session: s),
     );
     final accountPage = selected == accountIndex;
-    final mainHeader = selected == 0;
-    final compactHeader = !mainHeader &&
-        !accountPage &&
-        pages[selected] is! OwnPageHeader;
+    final mainHeader = selected == 0 && !accountPage;
+    final compactHeader =
+        selected != 0 && !mainHeader && !accountPage && pages[selected] is! OwnPageHeader;
     final lightStatusBar = Theme.of(context).brightness == Brightness.dark;
+    final navSelectedColor = dashboardBlue;
+    final glassTabs = [
+      for (final title in titles)
+        NativeGlassNavBarItem(
+          label: t(context, title),
+          symbol: switch (title) {
+            'Attendance' => 'clock',
+            'Administration' => 'gearshape',
+            'Employees' => 'person.3',
+            'Vehicles' || 'السيارات' => 'car',
+            'More' => 'ellipsis.circle',
+            'Account' => 'person.crop.circle',
+            'History' => 'arrow.counterclockwise.circle',
+            'Reports' => 'doc.text',
+            _ => 'square.grid.2x2',
+          },
+          selectedSymbol: switch (title) {
+            'Attendance' => 'clock.fill',
+            'Administration' => 'gearshape.fill',
+            'Employees' => 'person.3.fill',
+            'Vehicles' || 'السيارات' => 'car.fill',
+            'More' => 'ellipsis.circle.fill',
+            'Account' => 'person.crop.circle.fill',
+            'History' => 'arrow.counterclockwise.circle.fill',
+            'Reports' => 'doc.text.fill',
+            _ => 'square.grid.2x2.fill',
+          },
+        ),
+    ];
+    const fallbackIcons = {
+      'Attendance': (Icons.watch_later_outlined, Icons.watch_later),
+      'Administration': (Icons.admin_panel_settings_outlined, Icons.admin_panel_settings),
+      'Employees': (Icons.group_outlined, Icons.group),
+      'More': (Icons.pending_outlined, Icons.pending),
+      'Account': (Icons.person_outline, Icons.person),
+      'History': (Icons.restore_page_outlined, Icons.restore_page),
+      'Reports': (Icons.description_outlined, Icons.description),
+      'Vehicles': (Icons.directions_car_outlined, Icons.directions_car),
+    };
+    // Same height as the native bar (49 + safe area) on a native
+    // system-material surface; no Flutter-drawn blur.
+    final fallbackBar = SizedBox(
+      height: 49 + MediaQuery.paddingOf(context).bottom,
+      child: GlassSurface(
+        cornerRadius: 40,
+        child: SafeArea(
+          top: false,
+          child: NavigationBar(
+            height: 49,
+            backgroundColor: Colors.transparent,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            selectedIndex: selected,
+            onDestinationSelected: select,
+            destinations: [
+              for (final title in titles)
+                NavigationDestination(
+                  icon: Icon(fallbackIcons[title]!.$1),
+                  selectedIcon: Icon(fallbackIcons[title]!.$2),
+                  label: t(context, title),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
           (accountPage && !lightStatusBar
@@ -604,47 +728,92 @@ class _AppShellState extends State<AppShell> {
           children: [
             Column(
               children: [
-                if (mainHeader)
-                  SizedBox(height: MediaQuery.paddingOf(context).top + 38),
-                if (compactHeader)
-                  SizedBox(
-                    height: 64 + MediaQuery.paddingOf(context).top,
-                    child: pageHeader(
-                      context,
-                      titles[selected],
-                      actions: [
-                        if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
-                          HeaderAddButton(
-                            label: 'Request correction',
-                            onPressed: () => showFormDialog(context, 'Request correction', CorrectionForm(session: s, day: dayKey(riyadh()))),
+            if (mainHeader)
+              SizedBox(height: MediaQuery.paddingOf(context).top + 38),
+            if (compactHeader)
+              SizedBox(
+                height: 64 + MediaQuery.paddingOf(context).top,
+                child: pageHeader(
+                  context,
+                  titles[selected],
+                  actions: [
+                    if (s.admin && titles[selected] == 'Administration')
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 16),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth:
+                                  MediaQuery.sizeOf(context).width * 0.52,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                latinDigits(
+                                  MaterialLocalizations.of(
+                                    context,
+                                  ).formatFullDate(riyadh()),
+                                ),
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize:
+                                      MediaQuery.sizeOf(context).width < 340
+                                      ? 12
+                                      : 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
                           ),
-                      ],
-                    ),
-                  ),
-                Expanded(
-                  child: SafeArea(
-                    top: accountPage,
-                    bottom: false,
-                    child: PageView.builder(
-                      controller: pager,
-                      physics: const NeverScrollableScrollPhysics(),
-                      onPageChanged: changed,
-                      itemCount: pages.length,
-                      itemBuilder: (context, i) => _RetainedTab(
-                        key: ValueKey(titles[i]),
-                        child: TickerMode(enabled: i == selected, child: pages[i]),
+                        ),
                       ),
+                    if (!s.admin && selected != 2 && titles[selected] != 'السيارات' && titles[selected] != 'Vehicles')
+                      HeaderAddButton(
+                        label: 'Request correction',
+                        onPressed: () => showFormDialog(
+                          context,
+                          'Request correction',
+                          CorrectionForm(session: s, day: dayKey(riyadh())),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: SafeArea(
+                top: accountPage,
+                // The scroll views consume the bar inset after their last item.
+                bottom: false,
+                child: PageView.builder(
+                  controller: pager,
+                  physics: const NeverScrollableScrollPhysics(),
+                  onPageChanged: changed,
+                  itemCount: pages.length,
+                  itemBuilder: (context, i) => _RetainedTab(
+                    key: ValueKey(titles[i]),
+                    child: TickerMode(
+                      enabled: i == selected && isShellRouteCurrent,
+                      child: pages[i],
                     ),
                   ),
                 ),
+              ),
+            ),
               ],
             ),
             if (mainHeader)
-              Positioned(top: 0, left: 0, right: 0, child: Container(
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: Container(
                 width: double.infinity,
                 decoration: const BoxDecoration(
                   color: dashboardBlue,
-                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(34)),
+                  borderRadius: BorderRadius.vertical(
+                    bottom: Radius.circular(34),
+                  ),
                 ),
                 child: SafeArea(
                   bottom: false,
@@ -652,7 +821,10 @@ class _AppShellState extends State<AppShell> {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 540),
                       child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
                         child: Row(
                           children: [
                             IconButton.filled(
@@ -670,8 +842,23 @@ class _AppShellState extends State<AppShell> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(_headerDate(ar), style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w300)),
-                                  Text(s.user?['name'] ?? '', overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w400)),
+                                  Text(
+                                    _headerDate(ar),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w300,
+                                    ),
+                                  ),
+                                  Text(
+                                    s.user?['name'] ?? '',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w400,
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -682,80 +869,22 @@ class _AppShellState extends State<AppShell> {
                     ),
                   ),
                 ),
-              )),
+              ),
+              ),
           ],
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Center(
-            heightFactor: 1,
-            child: Container(
-              constraints: const BoxConstraints(maxWidth: 540),
-              margin: const EdgeInsets.fromLTRB(13, 4, 13, 8),
-              padding: const EdgeInsets.all(5),
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surface.withValues(alpha: .97),
-                border: Border.all(color: dashboardBorder),
-                borderRadius: BorderRadius.circular(27),
-              ),
-              child: Row(
-                children: [
-                  for (var i = 0; i < titles.length; i++)
-                    Expanded(
-                      child: Semantics(
-                        selected: selected == i,
-                        button: true,
-                        child: Material(
-                          color: selected == i
-                              ? dashboardBlue
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(20),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(20),
-                            onTap: () => select(i),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 9),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (s.admin && titles[i] == 'More')
-                                    ServiceIcon(
-                                      ServiceSymbol.more,
-                                      size: 24,
-                                      color: selected == i
-                                          ? Colors.white
-                                          : Theme.of(
-                                              context,
-                                            ).colorScheme.onSurface,
-                                    )
-                                  else
-                                    Icon(
-                                      icons[i],
-                                      color: selected == i
-                                          ? Colors.white
-                                          : null,
-                                    ),
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      t(context, titles[i]),
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w400,
-                                        color: selected == i
-                                            ? Colors.white
-                                            : null,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+        bottomNavigationBar: Center(
+          heightFactor: 1,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: NativeGlassNavBar(
+                tabs: glassTabs,
+                currentIndex: selected,
+                onTap: select,
+                tintColor: navSelectedColor,
+                fallback: fallbackBar,
               ),
             ),
           ),
@@ -865,7 +994,7 @@ class _LoginState extends State<Login> {
                           ? t(context, 'Required')
                           : null,
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 12),
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final side = (constraints.maxWidth * .15)

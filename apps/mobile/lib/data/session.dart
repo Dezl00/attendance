@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 import 'api.dart';
+import 'app_version.dart';
 import 'device_model.dart';
 import 'local_store.dart';
 import 'inbox.dart';
@@ -49,8 +50,6 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   // Granular admin scopes from the server. The owner holds all of them.
   // A cached profile from before scopes existed has no key yet and is
   // treated as full until the next refresh replaces it.
-  // (Same implementation as apps/iphone; it was missing here, which
-  // broke the Android compile when vehicles.dart started calling it.)
   bool hasScope(String scope) {
     if (user == null) return false;
     if (user!['role'] == 'owner') return true;
@@ -70,7 +69,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   bool quickAvailable=false;
   bool quickPromptPending=false;
   Future<bool> _hasDeviceSecurity() async {
-    if (!Platform.isAndroid) return Platform.isIOS;
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
     try {
       return await const MethodChannel('beyond/device_security').invokeMethod<bool>('available') ?? false;
     } on PlatformException { return false; } on MissingPluginException { return false; }
@@ -186,7 +185,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _loadLocal() async {
-    api.cacheOwner=owner;api.readCache=local.read;api.writeCache=local.save;
+    api.cacheOwner=owner;api.readCache=local.read;api.writeCache=local.save;api.deleteCache=local.deleteCacheKey;
     final id = owner!;
     today = await local.read(id,'today');
     projects = ((await local.read(id,'projects')) as List?)?.cast<Json>() ?? [];
@@ -197,6 +196,8 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
       for(final path in ['leaves','complaints','salaries','corrections'])
         api.restoreCache(path,query:admin?allPage:firstPage),
       if(admin)api.restoreCache('policy'),
+      if(admin)api.restoreCache('employees',query:{'role':'employee','page':'1'}),
+      if(admin)api.restoreCache('employees',query:{'role':'admin','page':'1'}),
       api.restoreCache('attendance/history',query:firstPage),
       api.restoreCache('notifications',query:{'inbox':'1','page':'1'}),
       api.restoreCache('notifications'),
@@ -206,7 +207,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
   }
   Future<void> login(String phone,String password,{bool offerQuickLogin=true}) async {
     final data = await api.json('auth/mobile',method:'POST',body:{
-      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':'1.0.2+14',
+      'phone':phone,'password':password,'label':deviceModel??Platform.operatingSystem,'version':appVersion,
     }) as Json;
     await _acceptLogin(data,offerQuickLogin);
   }
@@ -233,7 +234,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     pushNotifications.onReceived=()=>unawaited(inbox.load(force:true));
     await pushNotifications.register(id!, (token) async {
       if (owner != id || api.token == null || mustChange) throw const Failure('login_required');
-      await api.json('push/token',method:'POST',body:{'token':token,'platform':'android'});
+      await api.json('push/token',method:'POST',body:{'token':token,'platform':Platform.isIOS ? 'ios' : 'android'});
     });
   }
   Future<void> _expire() async {

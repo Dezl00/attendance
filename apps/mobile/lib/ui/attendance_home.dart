@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:native_glass_navbar/native_glass_navbar.dart'
+    show BackSwipeExclusion;
 
 /// Design tokens for the attendance home screen (iPhone).
 abstract final class HomeColors {
@@ -182,7 +184,10 @@ class _SlideToConfirmState extends State<SlideToConfirm>
   @override
   Widget build(BuildContext context) {
     final showChevrons = widget.enabled && !widget.lockedCheck;
-    return Semantics(
+    // Slide knob: its pointers must not start the interactive
+    // back swipe.
+    return BackSwipeExclusion(
+      child: Semantics(
       button: true,
       enabled: _interactive,
       label: widget.label,
@@ -356,6 +361,7 @@ class _SlideToConfirmState extends State<SlideToConfirm>
             ),
           );
         },
+      ),
       ),
     );
   }

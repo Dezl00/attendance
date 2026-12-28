@@ -36,8 +36,10 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active != widget.active) {
       _syncTimers();
-      if (_visible && (_fix == null ||
-          DateTime.now().difference(_fix!.timestamp) > const Duration(seconds: 60))) {
+      if (_visible &&
+          (_fix == null ||
+              DateTime.now().difference(_fix!.timestamp) >
+                  const Duration(seconds: 60))) {
         _locate();
       }
     }
@@ -109,7 +111,6 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     return '${(minutes ~/ 60).toString().padLeft(2, '0')}:${(minutes % 60).toString().padLeft(2, '0')}';
   }
 
-
   Future<bool> _register(String kind, DateTime? start) async {
     if (_busy) return false;
     setState(() => _busy = true);
@@ -135,7 +136,9 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
         context,
         result['status'] == 'rejected'
             ? issue(context, Failure(result['reason']))
-            : (ar ? 'تم الحفظ وسيُرسل عند عودة الاتصال' : 'Saved, will send when connection returns'),
+            : (ar
+                  ? 'تم الحفظ وسيُرسل عند عودة الاتصال'
+                  : 'Saved, will send when connection returns'),
         error: result['status'] == 'rejected',
       );
       return result['status'] != 'rejected';
@@ -157,26 +160,43 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
 
     final day = dayKey(riyadh());
     final cached = s.today?['record'] as Json?;
-    final record = cached?['work_day'] == day || cached?['out_at'] == null ? cached : null;
+    final record = cached?['work_day'] == day || cached?['out_at'] == null
+        ? cached
+        : null;
     final recordedStart = DateTime.tryParse(record?['in_at'] ?? '');
-    final outstanding = s.queue.where((r) {
-      final captured = DateTime.tryParse(r['client_at'] ?? '');
-      return ['pending', 'review'].contains(r['status']) &&
-          captured != null &&
-          (dayKey(riyadh(captured)) == day ||
-              (recordedStart != null && record?['out_at'] == null && !captured.isBefore(recordedStart)));
-    }).toList()
-      ..sort((a, b) => DateTime.parse(b['client_at']).compareTo(DateTime.parse(a['client_at'])));
+    final outstanding =
+        s.queue.where((r) {
+          final captured = DateTime.tryParse(r['client_at'] ?? '');
+          return ['pending', 'review'].contains(r['status']) &&
+              captured != null &&
+              (dayKey(riyadh(captured)) == day ||
+                  (recordedStart != null &&
+                      record?['out_at'] == null &&
+                      !captured.isBefore(recordedStart)));
+        }).toList()..sort(
+          (a, b) =>
+              DateTime.parse(b['client_at'])
+                  .compareTo(DateTime.parse(a['client_at'])),
+        );
     final pending = outstanding.firstOrNull;
     final localIn = outstanding.where((r) => r['kind'] == 'in').firstOrNull;
-    final start = recordedStart ?? DateTime.tryParse(localIn?['client_at'] ?? '');
+    final start =
+        recordedStart ?? DateTime.tryParse(localIn?['client_at'] ?? '');
     final localOut = outstanding
-        .where((r) => r['kind'] == 'out' && (start == null || !DateTime.parse(r['client_at']).isBefore(start)))
+        .where(
+          (r) =>
+              r['kind'] == 'out' &&
+              (start == null ||
+                  !DateTime.parse(r['client_at']).isBefore(start)),
+        )
         .firstOrNull;
-    final end = DateTime.tryParse(record?['out_at'] ?? localOut?['client_at'] ?? '');
+    final end = DateTime.tryParse(
+      record?['out_at'] ?? localOut?['client_at'] ?? '',
+    );
     final done = end != null || pending?['kind'] == 'out';
     final kind = start != null || pending?['kind'] == 'in' ? 'out' : 'in';
-    final canRegister = s.user?['attendance_enabled'] != false ||
+    final canRegister =
+        s.user?['attendance_enabled'] != false ||
         (kind == 'out' && !done && recordedStart != null);
 
     Json? site;
@@ -201,76 +221,94 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     }
     site ??= sites.firstOrNull;
     final radius = (site?['radius'] as num?)?.toDouble() ?? 0;
-    final inside = (distance != null && distance <= radius) || s.user?['mobile_attendance'] == true;
+    final inside =
+        (distance != null && distance <= radius) ||
+        s.user?['mobile_attendance'] == true;
 
     final state = done
         ? _HomeState.completed
         : start != null || pending?['kind'] == 'in'
-            ? _HomeState.working
-            : inside
-                ? _HomeState.beforeCheckIn
-                : _HomeState.outsideZone;
-    final zoneColor = state == _HomeState.outsideZone ? HomeColors.warning : HomeColors.primaryBright;
+        ? _HomeState.working
+        : inside
+        ? _HomeState.beforeCheckIn
+        : _HomeState.outsideZone;
+    final zoneColor = state == _HomeState.outsideZone
+        ? HomeColors.warning
+        : HomeColors.primaryBright;
 
     final (chipText, chipBg, chipFg) = switch (state) {
       _HomeState.completed => (
-          ar ? 'اكتمل دوام اليوم' : 'Workday completed',
-          dark ? colors.primaryContainer : HomeColors.primaryTint,
-          dark ? colors.onPrimaryContainer : HomeColors.primary,
-        ),
+        ar ? 'اكتمل دوام اليوم' : 'Workday completed',
+        dark ? colors.primaryContainer : HomeColors.primaryTint,
+        dark ? colors.onPrimaryContainer : HomeColors.primary,
+      ),
       _HomeState.outsideZone => (
-          _locating
-              ? (ar ? 'جارٍ تحديد الموقع' : 'Locating…')
-              : (ar ? 'أنت خارج نطاق العمل' : 'You are outside the work zone'),
-          dark ? const Color(0xff3d1d1c) : const Color(0xfffbe7e6),
-          dark ? const Color(0xffffb4ab) : const Color(0xffb3261e),
-        ),
+        _locating
+            ? (ar ? 'جارٍ تحديد الموقع' : 'Locating…')
+            : (ar ? 'أنت خارج نطاق العمل' : 'You are outside the work zone'),
+        dark ? const Color(0xff3d1d1c) : const Color(0xfffbe7e6),
+        dark ? const Color(0xffffb4ab) : const Color(0xffb3261e),
+      ),
       _ => (
-          ar ? 'أنت داخل نطاق العمل' : 'You are inside the work zone',
-          dark ? const Color(0xff17352a) : const Color(0xffe4f3ec),
-          dark ? const Color(0xff7cd6a5) : const Color(0xff196c47),
-        ),
+        ar ? 'أنت داخل نطاق العمل' : 'You are inside the work zone',
+        dark ? const Color(0xff17352a) : const Color(0xffe4f3ec),
+        dark ? const Color(0xff7cd6a5) : const Color(0xff196c47),
+      ),
     };
 
-    final slideEnabled = canRegister &&
+    final slideEnabled =
+        canRegister &&
         sites.isNotEmpty &&
         s.today != null &&
         (state == _HomeState.beforeCheckIn || state == _HomeState.working);
-    final (slideLabel, trackColor, labelColor, knobColor, lockedCheck) = switch (state) {
+    final (
+      slideLabel,
+      trackColor,
+      labelColor,
+      knobColor,
+      lockedCheck,
+    ) = switch (state) {
       _HomeState.beforeCheckIn => (
-          ar ? 'اسحب لتسجيل الحضور' : 'Slide to check in',
-          HomeColors.primary,
-          Colors.white,
-          Colors.white,
-          false,
-        ),
+        ar ? 'اسحب لتسجيل الحضور' : 'Slide to check in',
+        HomeColors.primary,
+        Colors.white,
+        Colors.white,
+        false,
+      ),
       _HomeState.working => (
-          ar ? 'اسحب لتسجيل الانصراف' : 'Slide to check out',
-          HomeColors.navy,
-          Colors.white,
-          HomeColors.knobBlue,
-          false,
-        ),
+        ar ? 'اسحب لتسجيل الانصراف' : 'Slide to check out',
+        HomeColors.navy,
+        Colors.white,
+        HomeColors.knobBlue,
+        false,
+      ),
       _HomeState.completed => (
-          ar ? 'تم تسجيل الانصراف' : 'Check-out recorded',
-          dark ? colors.primaryContainer : HomeColors.primaryTint,
-          dark ? colors.onPrimaryContainer : HomeColors.primary,
-          Colors.white,
-          true,
-        ),
+        ar ? 'تم تسجيل الانصراف' : 'Check-out recorded',
+        dark ? colors.primaryContainer : HomeColors.primaryTint,
+        dark ? colors.onPrimaryContainer : HomeColors.primary,
+        Colors.white,
+        true,
+      ),
       _HomeState.outsideZone => (
-          ar ? 'اقترب من موقع العمل' : 'Move closer to the work site',
-          dark ? colors.surfaceContainerHighest : HomeColors.disabledBg,
-          HomeColors.textMuted,
-          Colors.white,
-          false,
-        ),
+        ar ? 'اقترب من موقع العمل' : 'Move closer to the work site',
+        dark ? colors.surfaceContainerHighest : HomeColors.disabledBg,
+        HomeColors.textMuted,
+        Colors.white,
+        false,
+      ),
     };
 
     final actions = [
-      (ar ? 'جدول الأسبوع' : 'Weekly schedule', weeklyIcon, () => weekly(context, sites)),
-      (ar ? 'طلب إجازة' : 'Request leave', leaveIcon,
-          () => showPage(context, 'Request leave', LeaveRequestPage(session: s))),
+      (
+        ar ? 'جدول الأسبوع' : 'Weekly schedule',
+        weeklyIcon,
+        () => weekly(context, sites),
+      ),
+      (
+        ar ? 'طلب إجازة' : 'Request leave',
+        leaveIcon,
+        () => showPage(context, 'Request leave', LeaveRequestPage(session: s)),
+      ),
       (
         ar ? 'ساعات العمل' : 'Working hours',
         hoursIcon,
@@ -280,53 +318,50 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
           RemoteList(
             api: s.api,
             path: 'attendance/history',
-            builder: (c, r, _) => Panel(
-              children: [
-                Text(r['work_day'] ?? '—', textDirection: TextDirection.ltr),
-                detail(c, 'Check in', stamp(r['in_at'])),
-                detail(c, 'Check out', stamp(r['out_at'])),
-                detail(c, 'Net minutes', r['net_minutes']),
-              ],
-            ),
+            listPadding: const EdgeInsets.all(16),
+            builder: (c, r, _) => _WorkingHoursCard(row: r),
           ),
         ),
       ),
-      (ar ? 'طلبات التصحيح' : 'Corrections', correctionsIcon,
-          () => showPage(context, 'Corrections', Corrections(session: s))),
+      (
+        ar ? 'طلبات التصحيح' : 'Corrections',
+        correctionsIcon,
+        () => showPage(context, 'Corrections', Corrections(session: s)),
+      ),
     ];
 
     Widget valueBox(String label, String value) => Expanded(
-          child: Container(
-            decoration: BoxDecoration(
-              color: dark ? colors.surfaceContainerHighest : HomeColors.surfaceGrey,
-              borderRadius: BorderRadius.circular(16),
+      child: Container(
+        decoration: BoxDecoration(
+          color: dark ? colors.surfaceContainerHighest : HomeColors.surfaceGrey,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        padding: const EdgeInsets.all(8),
+        child: Column(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                color: dark ? colors.onSurfaceVariant : HomeColors.textMuted,
+              ),
             ),
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: dark ? colors.onSurfaceVariant : HomeColors.textMuted,
-                  ),
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                value,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: dark ? colors.onSurface : HomeColors.navy,
                 ),
-                const SizedBox(height: 2),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    value,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: dark ? colors.onSurface : HomeColors.navy,
-                    ),
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
-        );
+          ],
+        ),
+      ),
+    );
 
     final screenHeight = MediaQuery.sizeOf(context).height;
     final mapHeight = math.min(760.0, screenHeight * 0.86);
@@ -342,7 +377,12 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
           height: mapHeight + 36,
           child: ColoredBox(
             color: HomeColors.mapBg,
-            child: RepaintBoundary(child: ZoneMap(site: site, fix: _fix, homeStyle: true, zoneColor: zoneColor)),
+            child: ZoneMap(
+              site: site,
+              fix: _fix,
+              homeStyle: true,
+              zoneColor: zoneColor,
+            ),
           ),
         ),
         Align(
@@ -351,26 +391,49 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
             width: double.infinity,
             decoration: BoxDecoration(
               color: dark ? colors.surface : Colors.white,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(32)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(32),
+              ),
             ),
-            padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 8),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              16,
+              16,
+              MediaQuery.paddingOf(context).bottom + 40,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  decoration: BoxDecoration(color: chipBg, borderRadius: BorderRadius.circular(20)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: chipBg,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
                   child: Text(
                     chipText,
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: chipFg),
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: chipFg,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    valueBox(ar ? 'الحضور' : 'Check in', _clock(context, start)),
+                    valueBox(
+                      ar ? 'الحضور' : 'Check in',
+                      _clock(context, start),
+                    ),
                     const SizedBox(width: 8),
-                    valueBox(ar ? 'الانصراف' : 'Check out', _clock(context, end)),
+                    valueBox(
+                      ar ? 'الانصراف' : 'Check out',
+                      _clock(context, end),
+                    ),
                     const SizedBox(width: 8),
                     valueBox(ar ? 'المدة' : 'Duration', _duration(start, end)),
                   ],
@@ -401,10 +464,15 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
                             onTap: actions[i].$3,
                             child: Container(
                               height: 108,
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
                                 border: Border.all(
-                                  color: dark ? colors.outlineVariant : const Color(0xffd5dff1),
+                                  color: dark
+                                      ? colors.outlineVariant
+                                      : const Color(0xffd5dff1),
                                   width: 1.4,
                                 ),
                                 borderRadius: BorderRadius.circular(18),
@@ -412,22 +480,28 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  Image.memory(actions[i].$2, height: 54, fit: BoxFit.contain),
+                                  Image.memory(
+                                    actions[i].$2,
+                                    height: 54,
+                                    fit: BoxFit.contain,
+                                  ),
                                   const SizedBox(height: 6),
                                   SizedBox(
                                     // English labels reserve two lines on every
                                     // tile so all four stay visually balanced.
                                     height: ar ? null : 28,
                                     child: Text(
-                                    actions[i].$1,
-                                    textAlign: TextAlign.center,
-                                    maxLines: 2,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      height: 1.15,
-                                      fontWeight: FontWeight.w600,
-                                      color: dark ? colors.onSurface : HomeColors.navy,
-                                    ),
+                                      actions[i].$1,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 2,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        height: 1.15,
+                                        fontWeight: FontWeight.w600,
+                                        color: dark
+                                            ? colors.onSurface
+                                            : HomeColors.navy,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -446,6 +520,133 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
               ],
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Working-hours card from the attached Hours design: weekday beside
+/// the date, soft-blue net-minutes badge, check-in/out cells.
+class _WorkingHoursCard extends StatelessWidget {
+  const _WorkingHoursCard({required this.row});
+  final Json row;
+
+  String _time(BuildContext context, dynamic value) {
+    if (value == null) return '—';
+    final parsed = DateTime.tryParse(value.toString());
+    if (parsed == null) return latinDigits(value.toString());
+    final d = riyadh(parsed), hour = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return latinDigits(
+      '$hour:${d.minute.toString().padLeft(2, '0')} ${ar ? (d.hour < 12 ? 'ص' : 'م') : (d.hour < 12 ? 'AM' : 'PM')}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final day = DateTime.tryParse(row['work_day']?.toString() ?? '');
+    final weekdays = ar
+        ? [
+            'الاثنين',
+            'الثلاثاء',
+            'الأربعاء',
+            'الخميس',
+            'الجمعة',
+            'السبت',
+            'الأحد',
+          ]
+        : [
+            'Monday',
+            'Tuesday',
+            'Wednesday',
+            'Thursday',
+            'Friday',
+            'Saturday',
+            'Sunday',
+          ];
+    Widget cell(String label, dynamic value) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: designCell(context),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Text(
+              t(context, label),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: designMuted(context)),
+            ),
+            Text(
+              _time(context, value),
+              textDirection: TextDirection.ltr,
+              style: const TextStyle(fontSize: 15),
+            ),
+          ],
+        ),
+      ),
+    );
+    return DesignCard(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  if (day != null) ...[
+                    Flexible(
+                      child: Text(
+                        weekdays[day.weekday - 1],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 14),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    latinDigits(row['work_day']?.toString() ?? '—'),
+                    textDirection: TextDirection.ltr,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: dark
+                          ? const Color(0xffc3cad4)
+                          : const Color(0xff475467),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+              decoration: BoxDecoration(
+                color: dark ? const Color(0xff102a56) : designBlueSoft,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                '${t(context, 'Net')} ${latinDigits('${row['net_minutes'] ?? 0}')} ${t(context, 'minutes')}',
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: dark ? const Color(0xff84adff) : designBlueDeep,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            cell('Check in', row['in_at']),
+            const SizedBox(width: 8),
+            cell('Check out', row['out_at']),
+          ],
         ),
       ],
     );

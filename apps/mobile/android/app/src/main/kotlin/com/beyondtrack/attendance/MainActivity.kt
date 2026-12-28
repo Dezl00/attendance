@@ -20,6 +20,7 @@ class MainActivity : FlutterActivity() {
     private var cancellation: CancellationSignal? = null
     private var notificationSoundPool: SoundPool? = null
     private var notificationSoundId = 0
+    private var botAudio: BotAudio? = null
 
     private fun finishAuth(success: Boolean) {
         pendingAuth?.success(success)
@@ -67,15 +68,37 @@ class MainActivity : FlutterActivity() {
         if (requestCode == 7021) finishAuth(resultCode == RESULT_OK)
     }
 
+    override fun onPause() {
+        super.onPause()
+        // Call / leaving the app / screen off: BotAudio stops the mic,
+        // Live session, and playback and tells Dart (interrupted event).
+        botAudio?.onPause()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        if (botAudio?.onRequestPermissionsResult(requestCode, permissions, grantResults) == true) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
     override fun onDestroy() {
         cancellation?.cancel()
         finishAuth(false)
+        botAudio?.dispose()
+        botAudio = null
         notificationSoundPool?.release()
         notificationSoundPool = null
         super.onDestroy()
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        botAudio?.dispose()
+        botAudio = BotAudio(this).also {
+            it.register(flutterEngine.dartExecutor.binaryMessenger)
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/device_security")
             .setMethodCallHandler { call, result ->
                 if (call.method == "available") {
