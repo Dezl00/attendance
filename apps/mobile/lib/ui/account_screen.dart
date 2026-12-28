@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../data/session.dart';
 import '../i18n.dart';
+import '../ramadan.dart';
 import 'account.dart';
 import 'common.dart';
 import 'theme_reveal.dart';
@@ -582,6 +583,10 @@ class AccountScreen extends StatelessWidget {
                     onTap: () => _appearance(context),
                   ),
                 ]),
+                if (user['role'] == 'owner') ...[
+                  const SizedBox(height: 16),
+                  card([RamadanOwnerToggles(session: session)]),
+                ],
                 const SizedBox(height: 16),
                 card([
                   row(

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 import 'brand_splash.dart';
+import 'ramadan.dart';
 import 'data/api.dart';
 import 'data/app_version.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -39,6 +40,7 @@ class Startup extends StatefulWidget {
 class _StartupState extends State<Startup> {
   Session? session;
   Object? error;
+  bool showRamadanSplash = false;
   @override
   void initState() {
     super.initState();
@@ -46,6 +48,10 @@ class _StartupState extends State<Startup> {
   }
 
   Future<void> initialize() async {
+    RamadanSync.instance.start();
+    if (await RamadanSync.cachedSplash() && mounted) {
+      setState(() => showRamadanSplash = true);
+    }
     try {
       final local = await LocalStore.open();
       final value = Session(Api(apiOrigin), local);
@@ -72,6 +78,16 @@ class _StartupState extends State<Startup> {
 
   @override
   Widget build(BuildContext context) {
+    if (showRamadanSplash) {
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        home: RamadanSplashScreen(
+          onFinished: () {
+            if (mounted) setState(() => showRamadanSplash = false);
+          },
+        ),
+      );
+    }
     return BrandSplash(
       ready: session != null || error != null,
       onFinished: () {

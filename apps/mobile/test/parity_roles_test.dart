@@ -18,8 +18,8 @@ void main() {
   test('Android build number is unified', () {
     final pubspec = File('pubspec.yaml').readAsStringSync();
     final version = File('lib/data/app_version.dart').readAsStringSync();
-    expect(pubspec, contains('version: 1.0.3+46'));
-    expect(version, contains('const appBuild = 46;'));
-    expect(version, contains("const appVersion = '1.0.3+46';"));
+    expect(pubspec, contains('version: 1.0.3+47'));
+    expect(version, contains('const appBuild = 47;'));
+    expect(version, contains("const appVersion = '1.0.3+47';"));
   });
 }

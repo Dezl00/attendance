@@ -9,7 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.app.KeyguardManager
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
 import io.flutter.embedding.engine.FlutterEngine
@@ -123,6 +125,37 @@ class MainActivity : FlutterActivity() {
                         } catch (e: RuntimeException) {
                             result.error("url_open_failed", "Could not open URL", null)
                         }
+                    }
+                } else result.notImplemented()
+            }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "beyond/app_icon")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "setRamadanIcon") {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    try {
+                        val pm = packageManager
+                        val alias = ComponentName(this, "$packageName.RamadanIconAlias")
+                        val main = ComponentName(this, "$packageName.MainActivity")
+                        val aliasOn = pm.getComponentEnabledSetting(alias) ==
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        if (aliasOn != enabled) {
+                            // Enable the target first so the launcher
+                            // never has zero entries, then disable the
+                            // other. DONT_KILL_APP keeps us running.
+                            pm.setComponentEnabledSetting(
+                                if (enabled) alias else main,
+                                PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                                PackageManager.DONT_KILL_APP
+                            )
+                            pm.setComponentEnabledSetting(
+                                if (enabled) main else alias,
+                                PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                PackageManager.DONT_KILL_APP
+                            )
+                        }
+                        result.success(true)
+                    } catch (e: RuntimeException) {
+                        result.error("alternate_icon_failed", e.message, null)
                     }
                 } else result.notImplemented()
             }

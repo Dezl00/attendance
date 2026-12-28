@@ -24,6 +24,31 @@ export function Account(){
   const {user}=useSession();
   return user.role==="employee"||user.change_required?<AccountContent/>:<AdminLayout><AccountContent/></AdminLayout>;
 }
+
+function RamadanSettings(){
+  const {locale}=useWorkspace();
+  const [flags,setFlags]=useState<{ramadan_icon:boolean,ramadan_splash:boolean}|null>(null);
+  const [busy,setBusy]=useState(false),[error,setError]=useState("");
+  useEffect(()=>{let active=true;
+    api("app/version").then(d=>{if(active)setFlags({ramadan_icon:d.ramadan_icon===true,ramadan_splash:d.ramadan_splash===true});}).catch(()=>{});
+    return()=>{active=false;};},[]);
+  async function set(key:"ramadan_icon"|"ramadan_splash",value:boolean){
+    setBusy(true);setError("");
+    try{const d=await api("app/ramadan-settings","PATCH",{[key]:value});
+      setFlags({ramadan_icon:d.ramadan_icon===true,ramadan_splash:d.ramadan_splash===true});}
+    catch(e){setError((e as Error).message);}finally{setBusy(false);}
+  }
+  const ar=locale==="ar";
+  return <section className="card"><h2>{ar?"رمضان":"Ramadan"}</h2><Notice code={error}/>
+    {([["ramadan_icon",ar?"عرض أيقونة رمضان":"Show Ramadan icon"],
+       ["ramadan_splash",ar?"عرض شاشة رمضان":"Show Ramadan screen"]] as const).map(([key,label])=>
+      <label key={key} className="switch-row"><span>{label}</span>
+        <input type="checkbox" role="switch" disabled={!flags||busy}
+          checked={flags?.[key]??false}
+          onChange={e=>set(key,e.target.checked)}/></label>)}
+  </section>;
+}
+
 function AccountContent(){
   const requested=useSearchParams().get("section")??"settings";
   const {user,updateUser,online}=useSession(),{tr,locale}=useWorkspace();
@@ -69,6 +94,7 @@ function AccountContent(){
       <div className="form-grid"><label>{tr("language")}<SearchSelect key={user.locale} name="locale" defaultValue={user.locale}><option value="ar">العربية</option><option value="en">English</option></SearchSelect></label>
       <label>{tr("theme")}<SearchSelect key={user.theme} name="theme" defaultValue={user.theme}>{["system","light","dark"].map(k=><option key={k} value={k}>{tr(k)}</option>)}</SearchSelect></label></div>
       <div><button className="primary" disabled={busy||!online}>{tr("save")}</button></div></form></section>}
+    {user.role==="owner"&&section==="appearance"&&<RamadanSettings/>}
     <section hidden={section!=="security"} className="card"><h2>{tr("update_password")}</h2><form className="form" onSubmit={password}><div className="form-grid">
       <label>{tr("old")}<input name="old" type="password" autoComplete="current-password" required maxLength={128}/></label>
       <label>{tr("new_password")}<input name="password" type="password" autoComplete="new-password" required minLength={10} maxLength={128}/></label></div>

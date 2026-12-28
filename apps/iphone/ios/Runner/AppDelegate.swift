@@ -55,6 +55,33 @@ import UIKit
     let messenger = engineBridge.applicationRegistrar.messenger()
     let channel = FlutterMethodChannel(name: "beyond/device_security", binaryMessenger: messenger)
     let urlChannel = FlutterMethodChannel(name: "beyond/open_url", binaryMessenger: messenger)
+    let iconChannel = FlutterMethodChannel(name: "beyond/app_icon", binaryMessenger: messenger)
+    iconChannel.setMethodCallHandler { call, result in
+      guard call.method == "setRamadanIcon" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let enabled = (call.arguments as? [String: Any])?["enabled"] as? Bool ?? false
+      let target: String? = enabled ? "RamadanIcon" : nil
+      // Already on the requested icon: no system prompt again.
+      guard UIApplication.shared.alternateIconName != target else {
+        result(true)
+        return
+      }
+      guard UIApplication.shared.supportsAlternateIcons else {
+        result(FlutterError(code: "alternate_icon_unsupported", message: nil, details: nil))
+        return
+      }
+      // iOS shows its one confirmation alert here; that is a system
+      // requirement and cannot be skipped.
+      UIApplication.shared.setAlternateIconName(target) { error in
+        if let error {
+          result(FlutterError(code: "alternate_icon_failed", message: error.localizedDescription, details: nil))
+        } else {
+          result(true)
+        }
+      }
+    }
     let botChannel = FlutterMethodChannel(name: "beyond/bot_audio", binaryMessenger: messenger)
     let botEvents = FlutterEventChannel(name: "beyond/bot_audio_events", binaryMessenger: messenger)
     botEvents.setStreamHandler(self)

@@ -22,6 +22,14 @@ workflows:
       xcode: 26.2
       cocoapods: 1.16.2
     scripts:
+      - name: Generate Ramadan alternate icon
+        script: |
+          set -eu
+          base64 -D -i ios/RamadanIcon.png.b64 -o /tmp/ramadan-icon.png
+          dir=ios/Runner/Assets.xcassets/RamadanIcon.appiconset
+          for px in 20 29 40 58 60 76 80 87 120 152 167 180 1024; do
+            sips -z $px $px /tmp/ramadan-icon.png --out "$dir/Ramadan-$px.png" >/dev/null
+          done
       - name: Install packages (locked)
         script: flutter pub get --enforce-lockfile
       - name: Analyze
@@ -60,6 +68,14 @@ workflows:
     scripts:
       - name: Apply distribution profile
         script: xcode-project use-profiles
+      - name: Generate Ramadan alternate icon
+        script: |
+          set -eu
+          base64 -D -i ios/RamadanIcon.png.b64 -o /tmp/ramadan-icon.png
+          dir=ios/Runner/Assets.xcassets/RamadanIcon.appiconset
+          for px in 20 29 40 58 60 76 80 87 120 152 167 180 1024; do
+            sips -z $px $px /tmp/ramadan-icon.png --out "$dir/Ramadan-$px.png" >/dev/null
+          done
       - name: Install packages (locked)
         script: flutter pub get --enforce-lockfile
       - name: Verify build number is unified

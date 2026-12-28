@@ -135,16 +135,40 @@ const hasUpload=(parts:string[],body:any)=>{
     || parts[0]==="vehicles"&&parts[2]==="events"&&Array.isArray(body?.files)&&body.files.length>0;
 };
 
+
+async function ramadanSettings(db:DB){
+  try{
+    const row=await one(db,"SELECT ramadan_icon,ramadan_splash FROM app_settings WHERE id=1",[]);
+    return {ramadan_icon:row?.ramadan_icon===true,ramadan_splash:row?.ramadan_splash===true};
+  }catch{return {ramadan_icon:false,ramadan_splash:false};}
+}
+async function appVersion(db:DB){
+  return {
+    min_android_build: Number(process.env.MIN_ANDROID_BUILD ?? 45) || 0,
+    min_ios_build: Number(process.env.MIN_IOS_BUILD ?? 0) || 0,
+    android_store_url: process.env.ANDROID_STORE_URL ?? "https://play.google.com/store/apps/details?id=com.beyondtrack.attendance",
+    ios_store_url: process.env.IOS_STORE_URL ?? "https://apps.apple.com/app/id0000000000",
+    ...(await ramadanSettings(db)),
+  };
+}
+
 async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:PreparedUploads={}):Promise<Response> {
   const [section,id,action]=parts,route=parts.join("/"),url=new URL(req.url),get=req.method==="GET",post=req.method==="POST",patch=req.method==="PATCH",del=req.method==="DELETE";
   const ok=(v:unknown={ok:true})=>json(v);
   if(route==="app/version" && get) {
-    return ok({
-      min_android_build: Number(process.env.MIN_ANDROID_BUILD ?? 45) || 0,
-      min_ios_build: Number(process.env.MIN_IOS_BUILD ?? 0) || 0,
-      android_store_url: process.env.ANDROID_STORE_URL ?? "https://play.google.com/store/apps/details?id=com.beyondtrack.attendance",
-      ios_store_url: process.env.IOS_STORE_URL ?? "https://apps.apple.com/app/id0000000000",
-    });
+    return ok(await appVersion(db));
+  }
+  if(route==="app/ramadan-settings" && patch) {
+    // Owner only: these flags change every user's icon and splash.
+    requireThat(a.role==="owner",403,"owner_only");
+    const v=z.object({ramadan_icon:z.boolean().optional(),ramadan_splash:z.boolean().optional()}).parse(body);
+    await db.query(`INSERT INTO app_settings(id,ramadan_icon,ramadan_splash) VALUES(1,$1,$2)
+      ON CONFLICT (id) DO UPDATE SET
+        ramadan_icon=COALESCE($1,app_settings.ramadan_icon),
+        ramadan_splash=COALESCE($2,app_settings.ramadan_splash)`,
+      [v.ramadan_icon??null,v.ramadan_splash??null]);
+    await audit(db,a.id,"ramadan_settings",JSON.stringify(v));
+    return ok(await ramadanSettings(db));
   }
   if(route==="openapi" && get) {
     // The full API specification is admin-only; the public
@@ -602,12 +626,7 @@ export async function dispatch(req:Request,parts:string[]) {
     // Public: the force-update gate must answer before login too, or a
     // logged-out old build could never be told to update.
     if(req.method==="GET" && path==="app/version"){
-      return json({
-        min_android_build: Number(process.env.MIN_ANDROID_BUILD ?? 45) || 0,
-        min_ios_build: Number(process.env.MIN_IOS_BUILD ?? 0) || 0,
-        android_store_url: process.env.ANDROID_STORE_URL ?? "https://play.google.com/store/apps/details?id=com.beyondtrack.attendance",
-        ios_store_url: process.env.IOS_STORE_URL ?? "https://apps.apple.com/app/id0000000000",
-      });
+      return json(await appVersion(await store()));
     }
     // Migrations run before every other route (cached after the first
     // call in a process), so authenticate never queries a table a

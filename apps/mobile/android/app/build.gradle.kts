@@ -128,3 +128,50 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+// Ramadan alternate icon: the 1024 PNG ships as base64 text
+// (src/main/ramadan-icon.png.b64) because the GitHub connector only
+// pushes UTF-8 snapshots. Decode + resize into generated mipmaps
+// before resources merge; the activity-alias points at them.
+val ramadanResDir = layout.buildDirectory.dir("generated/ramadan/res")
+val generateRamadanIcon by tasks.registering {
+    val source = file("src/main/ramadan-icon.png.b64")
+    inputs.file(source)
+    outputs.dir(ramadanResDir)
+    doLast {
+        val bytes = java.util.Base64.getMimeDecoder()
+            .decode(source.readText())
+        val image = javax.imageio.ImageIO.read(bytes.inputStream())
+            ?: throw GradleException("Ramadan icon PNG could not be decoded")
+        val densities = mapOf(
+            "mipmap-mdpi" to 48, "mipmap-hdpi" to 72,
+            "mipmap-xhdpi" to 96, "mipmap-xxhdpi" to 144,
+            "mipmap-xxxhdpi" to 192
+        )
+        for ((dir, px) in densities) {
+            val outDir = ramadanResDir.get().asFile.resolve(dir)
+            outDir.mkdirs()
+            val scaled = java.awt.image.BufferedImage(
+                px, px, java.awt.image.BufferedImage.TYPE_INT_ARGB
+            )
+            val g = scaled.createGraphics()
+            g.setRenderingHint(
+                java.awt.RenderingHints.KEY_INTERPOLATION,
+                java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR
+            )
+            g.drawImage(image, 0, 0, px, px, null)
+            g.dispose()
+            javax.imageio.ImageIO.write(
+                scaled, "png", outDir.resolve("ic_launcher_ramadan.png")
+            )
+        }
+    }
+}
+android {
+    sourceSets {
+        getByName("main") {
+            res.srcDir(ramadanResDir)
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(generateRamadanIcon) }
