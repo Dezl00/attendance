@@ -19,6 +19,11 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		B7A700000000000000000001 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = B7A700000000000000000002 /* InfoPlist.strings */; };
+		C2A700000000000000000001 /* RamadanIcon@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = C1A700000000000000000001 /* RamadanIcon@2x.png */; };
+		C2A700000000000000000002 /* RamadanIcon@3x.png in Resources */ = {isa = PBXBuildFile; fileRef = C1A700000000000000000002 /* RamadanIcon@3x.png */; };
+		C2A700000000000000000003 /* RamadanIcon~ipad.png in Resources */ = {isa = PBXBuildFile; fileRef = C1A700000000000000000003 /* RamadanIcon~ipad.png */; };
+		C2A700000000000000000004 /* RamadanIcon@2x~ipad.png in Resources */ = {isa = PBXBuildFile; fileRef = C1A700000000000000000004 /* RamadanIcon@2x~ipad.png */; };
+		C2A700000000000000000005 /* RamadanIcon1024.png in Resources */ = {isa = PBXBuildFile; fileRef = C1A700000000000000000005 /* RamadanIcon1024.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -66,6 +71,11 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B7A700000000000000000003 /* ar */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ar; path = ar.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		B7A700000000000000000004 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
+		C1A700000000000000000001 /* RamadanIcon@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "RamadanIcon@2x.png"; sourceTree = "<group>"; };
+		C1A700000000000000000002 /* RamadanIcon@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "RamadanIcon@3x.png"; sourceTree = "<group>"; };
+		C1A700000000000000000003 /* RamadanIcon~ipad.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "RamadanIcon~ipad.png"; sourceTree = "<group>"; };
+		C1A700000000000000000004 /* RamadanIcon@2x~ipad.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "RamadanIcon@2x~ipad.png"; sourceTree = "<group>"; };
+		C1A700000000000000000005 /* RamadanIcon1024.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "RamadanIcon1024.png"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -123,6 +133,11 @@
 			isa = PBXGroup;
 			children = (
 				A4FE73D00000000000000002 /* notification.wav */,
+				C1A700000000000000000001 /* RamadanIcon@2x.png */,
+				C1A700000000000000000002 /* RamadanIcon@3x.png */,
+				C1A700000000000000000003 /* RamadanIcon~ipad.png */,
+				C1A700000000000000000004 /* RamadanIcon@2x~ipad.png */,
+				C1A700000000000000000005 /* RamadanIcon1024.png */,
 				97C146FA1CF9000F007C117D /* Main.storyboard */,
 				97C146FD1CF9000F007C117D /* Assets.xcassets */,
 				97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */,
@@ -242,6 +257,11 @@
 			buildActionMask = 2147483647;
 			files = (
 				A4FE73D00000000000000001 /* notification.wav in Resources */,
+				C2A700000000000000000001 /* RamadanIcon@2x.png in Resources */,
+				C2A700000000000000000002 /* RamadanIcon@3x.png in Resources */,
+				C2A700000000000000000003 /* RamadanIcon~ipad.png in Resources */,
+				C2A700000000000000000004 /* RamadanIcon@2x~ipad.png in Resources */,
+				C2A700000000000000000005 /* RamadanIcon1024.png in Resources */,
 				B7A700000000000000000001 /* InfoPlist.strings in Resources */,
 				97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */,
 				3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */,
@@ -403,8 +423,6 @@
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = RamadanIcon;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
@@ -587,8 +605,6 @@
 			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = RamadanIcon;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;
@@ -612,8 +628,6 @@
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = RamadanIcon;
-				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				ENABLE_BITCODE = NO;

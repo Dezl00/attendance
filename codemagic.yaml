@@ -34,7 +34,14 @@ workflows:
             h=$(sips -g pixelHeight "$dir/Ramadan-$px.png" | awk '/pixelHeight/{print $2}')
             test "$w" = "$px" && test "$h" = "$px" || { echo "Ramadan icon $px has wrong size ${w}x${h}"; exit 1; }
           done
-          echo "Ramadan alternate icon: all 13 sizes generated and verified"
+          for spec in "RamadanIcon@2x.png 120" "RamadanIcon@3x.png 180" "RamadanIcon~ipad.png 152" "RamadanIcon@2x~ipad.png 167" "RamadanIcon1024.png 1024"; do
+            set -- $spec
+            sips -z $2 $2 /tmp/ramadan-icon.png --out "ios/Runner/$1" >/dev/null
+            test -s "ios/Runner/$1" || { echo "Loose Ramadan icon $1 missing after generation"; exit 1; }
+            w=$(sips -g pixelWidth "ios/Runner/$1" | awk '/pixelWidth/{print $2}')
+            test "$w" = "$2" || { echo "Loose Ramadan icon $1 has wrong size $w"; exit 1; }
+          done
+          echo "Ramadan alternate icon: catalog sizes and loose bundle files generated and verified"
       - name: Install packages (locked)
         script: flutter pub get --enforce-lockfile
       - name: Analyze
@@ -85,7 +92,14 @@ workflows:
             h=$(sips -g pixelHeight "$dir/Ramadan-$px.png" | awk '/pixelHeight/{print $2}')
             test "$w" = "$px" && test "$h" = "$px" || { echo "Ramadan icon $px has wrong size ${w}x${h}"; exit 1; }
           done
-          echo "Ramadan alternate icon: all 13 sizes generated and verified"
+          for spec in "RamadanIcon@2x.png 120" "RamadanIcon@3x.png 180" "RamadanIcon~ipad.png 152" "RamadanIcon@2x~ipad.png 167" "RamadanIcon1024.png 1024"; do
+            set -- $spec
+            sips -z $2 $2 /tmp/ramadan-icon.png --out "ios/Runner/$1" >/dev/null
+            test -s "ios/Runner/$1" || { echo "Loose Ramadan icon $1 missing after generation"; exit 1; }
+            w=$(sips -g pixelWidth "ios/Runner/$1" | awk '/pixelWidth/{print $2}')
+            test "$w" = "$2" || { echo "Loose Ramadan icon $1 has wrong size $w"; exit 1; }
+          done
+          echo "Ramadan alternate icon: catalog sizes and loose bundle files generated and verified"
       - name: Install packages (locked)
         script: flutter pub get --enforce-lockfile
       - name: Verify build number is unified
