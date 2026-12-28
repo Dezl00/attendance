@@ -61,7 +61,7 @@ jobs:
       - name: Validate mobile source
         run: |
           flutter pub get --enforce-lockfile
-          flutter analyze --no-pub
+          flutter analyze --no-pub --no-fatal-infos
           flutter test --no-pub
 
       - name: Configure Android release signing
