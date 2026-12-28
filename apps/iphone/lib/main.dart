@@ -13,6 +13,7 @@ import 'data/session.dart';
 import 'data/push_notifications.dart';
 import 'i18n.dart';
 import 'ui/common.dart';
+import 'ui/interactive_page_route.dart' show InteractivePageMotion;
 import 'ui/theme_reveal.dart';
 import 'ui/employee.dart';
 import 'ui/reports.dart';
@@ -151,6 +152,17 @@ ThemeData appTheme(bool dark, String locale) {
   return ThemeData(
     useMaterial3: true,
     colorScheme: colors,
+    // Beyond Track page motion for every route, including the home
+    // route underneath: without this the home page keeps the default
+    // direction-aware transition and moves against the pushed page,
+    // exposing a black strip between them.
+    pageTransitionsTheme: PageTransitionsTheme(
+      builders: {
+        ...const PageTransitionsTheme().builders,
+        TargetPlatform.android: const InteractivePageMotion(),
+        TargetPlatform.iOS: const InteractivePageMotion(),
+      },
+    ),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.selected)

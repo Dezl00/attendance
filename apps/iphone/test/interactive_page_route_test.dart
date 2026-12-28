@@ -122,4 +122,63 @@ void main() {
       expect(navigator.currentState!.userGestureInProgress, isFalse);
     });
   }
+
+  // Regression: the home route underneath must move with the same
+  // fixed-direction motion as the pushed page in both languages.
+  // Before the theme carried InteractivePageMotion, the home page
+  // kept the default direction-aware transition, moved against the
+  // pushed page, and exposed a black strip between them.
+  for (final direction in TextDirection.values) {
+    testWidgets('push moves both pages together, no gap, in $direction', (
+      tester,
+    ) async {
+      const previous = Key('previous');
+      const current = Key('current');
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: ThemeData(
+            pageTransitionsTheme: PageTransitionsTheme(
+              builders: {
+                ...const PageTransitionsTheme().builders,
+                TargetPlatform.android: const InteractivePageMotion(),
+                TargetPlatform.iOS: const InteractivePageMotion(),
+              },
+            ),
+          ),
+          builder: (_, child) =>
+              Directionality(textDirection: direction, child: child!),
+          home: const SizedBox.expand(key: previous),
+        ),
+      );
+      navigator.currentState!.push(
+        InteractivePageRoute<void>(
+          builder: (_) => const SizedBox.expand(key: current),
+        ),
+      );
+      // Mid-transition sample.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      final width = tester.getSize(find.byKey(current)).width;
+      final frontX = tester.getTopLeft(find.byKey(current)).dx;
+      final backX = tester.getTopLeft(find.byKey(previous)).dx;
+      // Fixed physical direction in both languages: the pushed page
+      // enters from the left (negative offset shrinking to 0) and the
+      // page underneath parallaxes the same way, never against it.
+      expect(frontX, lessThan(0));
+      expect(frontX, greaterThan(-width));
+      // Underneath page parallaxes in the same physical direction
+      // (to the right), never against the pushed page.
+      expect(backX, greaterThan(0));
+      expect(backX, lessThan(width));
+      // No empty strip: the pages overlap, so their union covers
+      // the whole screen width with no black band between them.
+      expect(backX, lessThan(frontX + width));
+      expect(backX + width, greaterThanOrEqualTo(width));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byKey(current)).dx, 0);
+    });
+  }
+
 }
