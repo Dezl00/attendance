@@ -19,9 +19,13 @@ void main() {
     required String locale,
     int selected = 4,
     ValueChanged<int>? onSelect,
+    double bottomInset = 0,
+    List<String>? barLabels,
+    List<(IconData, IconData)>? barIcons,
   }) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
+    tester.view.padding = FakeViewPadding(bottom: bottomInset);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
@@ -31,8 +35,8 @@ void main() {
           child: Scaffold(
             body: const SizedBox.expand(),
             bottomNavigationBar: AndroidFallbackNavBar(
-              labels: labels,
-              icons: icons,
+              labels: barLabels ?? labels,
+              icons: barIcons ?? icons,
               selectedIndex: selected,
               onDestinationSelected: onSelect ?? (_) {},
             ),
@@ -56,9 +60,11 @@ void main() {
             tester.widget<NavigationBar>(bar).indicatorColor,
             Colors.transparent,
           );
-          // 8 horizontal margin on a 360-wide screen, 10 bottom margin.
+          // 8 horizontal margin on a 360-wide screen, 4 bottom margin,
+          // and the bar itself is exactly the designed 64 high.
           expect(tester.getSize(bar).width, 360 - 16);
-          expect(800 - tester.getBottomLeft(bar).dy, 10);
+          expect(tester.getSize(bar).height, 64);
+          expect(800 - tester.getBottomLeft(bar).dy, 4);
 
           final capsule = find.byKey(const ValueKey('android-nav-indicator'));
           expect(capsule, findsOneWidget);
@@ -97,6 +103,59 @@ void main() {
     }
   }
 
+
+  // With a 48 system bottom inset (3-button navigation) the inset is
+  // counted once, outside the bar: the bar stays 64 high with its
+  // content centred, sitting 4 above the system buttons. Before the
+  // fix Material added the inset inside the bar too, making it
+  // 64 + 48 = 112 high with empty space under the labels.
+  for (final dark in [false, true]) {
+    for (final locale in ['ar', 'en']) {
+      for (final admin in [false, true]) {
+        testWidgets(
+          'system inset counted once (${dark ? 'dark' : 'light'}, $locale, '
+          '${admin ? 'admin' : 'employee'})',
+          (tester) async {
+            const adminLabels = [
+              'Attendance',
+              'Administration',
+              'Employees',
+              'More',
+              'Account',
+            ];
+            const adminIcons = <(IconData, IconData)>[
+              (Icons.watch_later_outlined, Icons.watch_later),
+              (Icons.admin_panel_settings_outlined,
+                  Icons.admin_panel_settings),
+              (Icons.group_outlined, Icons.group),
+              (Icons.pending_outlined, Icons.pending),
+              (Icons.person_outline, Icons.person),
+            ];
+            await pumpBar(
+              tester,
+              dark: dark,
+              locale: locale,
+              bottomInset: 48,
+              barLabels: admin ? adminLabels : labels,
+              barIcons: admin ? adminIcons : icons,
+            );
+            final bar = find.byType(NavigationBar);
+            expect(tester.getSize(bar).height, 64);
+            // 4 margin above the 48 system inset.
+            expect(800 - tester.getBottomLeft(bar).dy, 52);
+            // Content is centred in the 64 bar, not stuck to the top:
+            // the selected label sits in the lower half but well above
+            // the bar's bottom edge.
+            final labelCentre = tester.getCenter(find.text('Account'));
+            final barRect = tester.getRect(bar);
+            expect(labelCentre.dy, greaterThan(barRect.center.dy));
+            expect(barRect.bottom - labelCentre.dy, lessThan(20));
+          },
+        );
+      }
+    }
+  }
+
   testWidgets('tapping a destination still selects it', (tester) async {
     int? tapped;
     await pumpBar(
@@ -112,7 +171,7 @@ void main() {
   test('approved constants stay pinned', () {
     expect(androidNavBarHeight, 64);
     expect(androidNavBarHorizontalMargin, 8);
-    expect(androidNavBarBottomMargin, 10);
+    expect(androidNavBarBottomMargin, 4);
     expect(androidNavBarCornerRadius, 32);
     expect(androidNavBarIndicatorSize, const Size(48, 30));
     expect(androidNavBarLabelFontSize, 11);

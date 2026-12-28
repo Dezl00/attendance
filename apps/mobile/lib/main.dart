@@ -518,7 +518,7 @@ class _ForceUpdateGateState extends State<_ForceUpdateGate>
 /// iPhone app or its native Liquid Glass bar.
 const androidNavBarHeight = 64.0;
 const androidNavBarHorizontalMargin = 8.0;
-const androidNavBarBottomMargin = 10.0;
+const androidNavBarBottomMargin = 4.0;
 const androidNavBarCornerRadius = 32.0;
 const androidNavBarIndicatorSize = Size(48, 30);
 const androidNavBarLabelFontSize = 11.0;
@@ -593,7 +593,14 @@ class AndroidFallbackNavBar extends StatelessWidget {
                     );
                   }),
                 ),
-                child: NavigationBar(
+                // Material adds the system bottom inset inside its own
+                // height; the outer padding already adds it once, so
+                // strip it here or the bar grows by the inset with the
+                // content stuck to the top and empty space below.
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeBottom: true,
+                  child: NavigationBar(
                   height: androidNavBarHeight,
                   backgroundColor: Colors.transparent,
                   surfaceTintColor: Colors.transparent,
@@ -622,6 +629,7 @@ class AndroidFallbackNavBar extends StatelessWidget {
                         label: labels[i],
                       ),
                   ],
+                  ),
                 ),
               ),
             ),

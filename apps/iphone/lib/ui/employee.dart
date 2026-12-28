@@ -12,6 +12,7 @@ import 'home_icons.dart';
 import 'common.dart';
 import 'project_proximity.dart';
 import 'leave_notifications.dart';
+import 'zone_badge.dart';
 
 part 'dashboard_home.part.dart';
 

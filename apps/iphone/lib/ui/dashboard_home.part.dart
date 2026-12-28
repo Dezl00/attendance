@@ -220,36 +220,52 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
       }
     }
     site ??= sites.firstOrNull;
-    final radius = (site?['radius'] as num?)?.toDouble() ?? 0;
-    final inside =
-        (distance != null && distance <= radius) ||
-        s.user?['mobile_attendance'] == true;
-
-    final state = done
-        ? _HomeState.completed
-        : start != null || pending?['kind'] == 'in'
-        ? _HomeState.working
-        : inside
-        ? _HomeState.beforeCheckIn
-        : _HomeState.outsideZone;
-    final zoneColor = state == _HomeState.outsideZone
+    // The chip and slide follow the real position, like the server:
+    // inside ANY active project, or anywhere only for an employee
+    // holding the permission. Working state never masks the zone.
+    final zone = decideZone(
+      done: done,
+      working: start != null || pending?['kind'] == 'in',
+      locating: _locating,
+      latitude: _fix?.latitude,
+      longitude: _fix?.longitude,
+      sites: sites,
+      role: s.user?['role']?.toString(),
+      mobileAttendance: s.user?['mobile_attendance'] == true,
+    );
+    final state = switch (zone.slide) {
+      ZoneSlide.completed => _HomeState.completed,
+      ZoneSlide.checkOut => _HomeState.working,
+      ZoneSlide.checkIn => _HomeState.beforeCheckIn,
+      _ => _HomeState.outsideZone,
+    };
+    final zoneColor = zone.badge == ZoneBadge.outside ||
+            zone.badge == ZoneBadge.locating
         ? HomeColors.warning
         : HomeColors.primaryBright;
 
-    final (chipText, chipBg, chipFg) = switch (state) {
-      _HomeState.completed => (
+    final (chipText, chipBg, chipFg) = switch (zone.badge) {
+      ZoneBadge.completed => (
         ar ? 'اكتمل دوام اليوم' : 'Workday completed',
         dark ? colors.primaryContainer : HomeColors.primaryTint,
         dark ? colors.onPrimaryContainer : HomeColors.primary,
       ),
-      _HomeState.outsideZone => (
-        _locating
-            ? (ar ? 'جارٍ تحديد الموقع' : 'Locating…')
-            : (ar ? 'أنت خارج نطاق العمل' : 'You are outside the work zone'),
+      ZoneBadge.outside => (
+        ar ? 'أنت خارج نطاق العمل' : 'You are outside the work zone',
         dark ? const Color(0xff3d1d1c) : const Color(0xfffbe7e6),
         dark ? const Color(0xffffb4ab) : const Color(0xffb3261e),
       ),
-      _ => (
+      ZoneBadge.locating => (
+        ar ? 'جارٍ تحديد الموقع' : 'Locating…',
+        dark ? const Color(0xff3d1d1c) : const Color(0xfffbe7e6),
+        dark ? const Color(0xffffb4ab) : const Color(0xffb3261e),
+      ),
+      ZoneBadge.anywhere => (
+        ar ? 'الحضور متاح من أي مكان' : 'Attendance available anywhere',
+        dark ? const Color(0xff17304d) : const Color(0xffe3efff),
+        dark ? const Color(0xffa8ceff) : const Color(0xff0759ea),
+      ),
+      ZoneBadge.inside => (
         ar ? 'أنت داخل نطاق العمل' : 'You are inside the work zone',
         dark ? const Color(0xff17352a) : const Color(0xffe4f3ec),
         dark ? const Color(0xff7cd6a5) : const Color(0xff196c47),
@@ -257,40 +273,48 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     };
 
     final slideEnabled =
-        canRegister &&
-        sites.isNotEmpty &&
-        s.today != null &&
-        (state == _HomeState.beforeCheckIn || state == _HomeState.working);
+        canRegister && sites.isNotEmpty && s.today != null && zone.slideEnabled;
     final (
       slideLabel,
       trackColor,
       labelColor,
       knobColor,
       lockedCheck,
-    ) = switch (state) {
-      _HomeState.beforeCheckIn => (
+    ) = switch (zone.slide) {
+      ZoneSlide.checkIn => (
         ar ? 'اسحب لتسجيل الحضور' : 'Slide to check in',
         HomeColors.primary,
         Colors.white,
         Colors.white,
         false,
       ),
-      _HomeState.working => (
+      ZoneSlide.checkOut => (
         ar ? 'اسحب لتسجيل الانصراف' : 'Slide to check out',
         HomeColors.navy,
         Colors.white,
         HomeColors.knobBlue,
         false,
       ),
-      _HomeState.completed => (
+      ZoneSlide.completed => (
         ar ? 'تم تسجيل الانصراف' : 'Check-out recorded',
         dark ? colors.primaryContainer : HomeColors.primaryTint,
         dark ? colors.onPrimaryContainer : HomeColors.primary,
         Colors.white,
         true,
       ),
-      _HomeState.outsideZone => (
-        ar ? 'اقترب من موقع العمل' : 'Move closer to the work site',
+      ZoneSlide.moveCloserToCheckIn => (
+        ar
+            ? 'اقترب من موقع العمل لتسجيل الحضور'
+            : 'Move closer to the work site to check in',
+        dark ? colors.surfaceContainerHighest : HomeColors.disabledBg,
+        HomeColors.textMuted,
+        Colors.white,
+        false,
+      ),
+      ZoneSlide.moveCloserToCheckOut => (
+        ar
+            ? 'اقترب من موقع العمل لتسجيل الانصراف'
+            : 'Move closer to the work site to check out',
         dark ? colors.surfaceContainerHighest : HomeColors.disabledBg,
         HomeColors.textMuted,
         Colors.white,
