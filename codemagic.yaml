@@ -117,10 +117,21 @@ workflows:
         script: flutter analyze --no-pub --no-fatal-infos
       - name: Test
         script: flutter test --no-pub
-      - name: Build signed IPA
+      - name: Install Shorebird
+        script: |
+          set -eu
+          curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
+          echo "$HOME/.shorebird/bin" >> "$CM_ENV"
+      - name: Build signed Shorebird IPA
         # No --build-number override: the IPA carries the pubspec build,
         # which is the same number the app reports and the gate compares.
-        script: flutter build ipa --release --no-pub --export-options-plist="$HOME/export_options.plist"
+        # SHOREBIRD_TOKEN must be set as a secure Codemagic environment
+        # variable for this workflow; without it the build fails here
+        # instead of silently producing a non-patchable IPA.
+        script: |
+          set -eu
+          test -n "${SHOREBIRD_TOKEN:-}" || { echo "SHOREBIRD_TOKEN is not set in Codemagic"; exit 1; }
+          shorebird release ios --flutter-version=3.47.9 --no-confirm -- --export-options-plist="$HOME/export_options.plist"
       - name: Verify push registration in the signed iPhone app
         script: |
           set -eu
@@ -141,3 +152,32 @@ workflows:
       app_store_connect:
         auth: integration
         submit_to_testflight: true
+  shorebird-ios-patch:
+    name: Shorebird iPhone Patch
+    instance_type: mac_mini_m2
+    working_directory: apps/iphone
+    environment:
+      flutter: 3.47.9
+      xcode: 26.2
+      cocoapods: 1.16.2
+    scripts:
+      - name: Install Shorebird
+        script: |
+          set -eu
+          curl --proto '=https' --tlsv1.2 https://raw.githubusercontent.com/shorebirdtech/install/main/install.sh -sSf | bash
+          echo "$HOME/.shorebird/bin" >> "$CM_ENV"
+      - name: Install packages (locked)
+        script: flutter pub get --enforce-lockfile
+      - name: Analyze
+        script: flutter analyze --no-pub --no-fatal-infos
+      - name: Test
+        script: flutter test --no-pub
+      - name: Publish Shorebird patch
+        # Set RELEASE_VERSION (for example 1.0.2+87) and the secure
+        # SHOREBIRD_TOKEN as Codemagic environment variables when
+        # starting this workflow manually.
+        script: |
+          set -eu
+          test -n "${SHOREBIRD_TOKEN:-}" || { echo "SHOREBIRD_TOKEN is not set in Codemagic"; exit 1; }
+          test -n "${RELEASE_VERSION:-}" || { echo "RELEASE_VERSION is not set"; exit 1; }
+          shorebird patch ios --release-version="$RELEASE_VERSION" --no-confirm
