@@ -149,7 +149,7 @@ void main() {
     expect(api.calls, 2);
   });
 
-  testWidgets('saved cache shows instantly, labels itself, refreshes behind', (
+  testWidgets('saved cache shows instantly without a saved-data badge, refreshes behind', (
     tester,
   ) async {
     final disk = <String, dynamic>{};
@@ -169,7 +169,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Employee 01'), findsOneWidget);
-    expect(find.text('Showing saved data'), findsOneWidget);
+    expect(find.text('Showing saved data'), findsNothing);
     api.gate!.complete();
     api.gate = null;
     await tester.pumpAndSettle();

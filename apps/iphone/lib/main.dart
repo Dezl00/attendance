@@ -286,7 +286,7 @@ class AttendanceApp extends StatelessWidget {
             children: [
               content,
               _ForceUpdateGate(session: session),
-              if (!session.online || session.api.staleSince != null)
+              if (!session.online)
                 Positioned(
                   top: 8,
                   left: 16,
@@ -308,13 +308,13 @@ class AttendanceApp extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(
-                                  session.online ? Icons.history_rounded : Icons.wifi_off_rounded,
+                                  Icons.wifi_off_rounded,
                                   size: 17,
                                   color: Color(0xffad3030),
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  t(context, session.online ? 'Showing saved data' : 'Offline'),
+                                  t(context, 'Offline'),
                                   style: const TextStyle(
                                     color: Color(0xffad3030),
                                     fontSize: 12,

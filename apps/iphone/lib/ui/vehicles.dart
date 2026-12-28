@@ -587,15 +587,6 @@ class _VehiclesState extends State<Vehicles> {
               ]),
             ],
             const SizedBox(height: 14),
-            if (widget.session.api.staleSince != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  _t('تظهر بيانات محفوظة', 'Showing saved data'),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12, color: muted),
-                ),
-              ),
             if (_refreshing || s.connectionState != ConnectionState.done)
               const Padding(
                 padding: EdgeInsets.only(bottom: 14),

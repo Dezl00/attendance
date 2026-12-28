@@ -110,7 +110,6 @@ class _DevicesState extends State<Devices> {
   bool? pendingAllow;
   Json? data;
   Object? error;
-  bool showingSaved = false;
   String get path => widget.employee == null
       ? 'me/devices'
       : 'employees/${widget.employee}/devices';
@@ -124,8 +123,8 @@ class _DevicesState extends State<Devices> {
   /// Cache-first like employees/vehicles: saved devices & sessions
   /// show instantly in one frame, a fresh cache (< 2 minutes)
   /// makes no request on re-entry, an older cache refreshes in the
-  /// background and swaps in once, data older than 15 minutes is
-  /// labelled saved, and the skeleton only appears with no cache.
+  /// background and swaps in once, and the skeleton only appears
+  /// with no cache.
   Future<void> load({bool force = false}) async {
     final api = widget.session.api;
     try {
@@ -137,12 +136,9 @@ class _DevicesState extends State<Devices> {
           cached = api.cached(path);
         }
         if (cached is Map) {
-          final age = api.cacheAge(path);
           setState(() {
             data = Map<String, dynamic>.from(cached);
             error = null;
-            showingSaved =
-                age != null && age >= const Duration(minutes: 15);
           });
           if (!api.isDirty(path) && api.isFresh(path)) return;
           // Background refresh; the cached page stays on screen.
@@ -150,7 +146,6 @@ class _DevicesState extends State<Devices> {
             if (mounted)
               setState(() {
                 data = Map<String, dynamic>.from(result as Map);
-                showingSaved = false;
                 error = null;
               });
           }).catchError((Object _) {});
@@ -162,7 +157,6 @@ class _DevicesState extends State<Devices> {
         setState(() {
           data = result;
           error = null;
-          showingSaved = false;
         });
     } catch (e) {
       if (mounted && data == null) setState(() => error = e);
@@ -520,15 +514,6 @@ class _DevicesState extends State<Devices> {
                     ],
                     if (error != null)
                       Hint(error!, retry: () => load(force: true)),
-                    if (showingSaved && data != null)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          t(context, 'Showing saved data'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 12, color: muted),
-                        ),
-                      ),
                     if (data == null && error == null)
                       const Skeleton(rows: 4),
                     if (data != null) ...[

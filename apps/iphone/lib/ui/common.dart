@@ -1574,7 +1574,6 @@ class RemoteListState extends State<RemoteList> {
   int page = 1;
   bool more = true;
   bool refreshQueued = false;
-  bool showingSaved = false;
   String selectedStatus = 'all';
   @override
   void initState() {
@@ -1661,9 +1660,8 @@ class RemoteListState extends State<RemoteList> {
   /// Cache-first for complete lists (employees): the whole cached
   /// set shows instantly in one frame, a fresh cache (< 2 minutes)
   /// makes no request at all on re-entry, an older cache refreshes
-  /// in the background and swaps in once, data older than
-  /// 15 minutes is labelled saved, and the skeleton only appears
-  /// when there is no cache at all.
+  /// in the background and swaps in once, and the skeleton only
+  /// appears when there is no cache at all.
   Future<void> _loadAll({bool force = false}) async {
     final api = widget.api;
     final firstQuery = {...widget.query, 'page': '1'};
@@ -1671,16 +1669,12 @@ class RemoteListState extends State<RemoteList> {
     if (!mounted) return;
     if (cached != null) {
       _displayAll(cached);
-      final age = api.cacheAge(widget.path, query: firstQuery);
-      final saved = age != null && age >= const Duration(minutes: 15);
-      if (saved != showingSaved) setState(() => showingSaved = saved);
       final fresh = !force &&
           !api.isDirty(widget.path, query: firstQuery) &&
           api.isFresh(widget.path, query: firstQuery);
       if (fresh) return;
       final refresh = _fetchAllPages().then((all) {
         _displayAll(all);
-        if (mounted && showingSaved) setState(() => showingSaved = false);
       }).catchError((Object e) {
         if (mounted && force) setState(() => error = e);
       });
@@ -1691,7 +1685,6 @@ class RemoteListState extends State<RemoteList> {
     // skeleton (loadingPlaceholder) covers this first load only.
     final all = await _fetchAllPages();
     _displayAll(all);
-    if (mounted && showingSaved) setState(() => showingSaved = false);
   }
 
   Future<void> load({bool append = false, bool force = false}) async {
@@ -1767,20 +1760,6 @@ class RemoteListState extends State<RemoteList> {
       ...widget.header,
       if (rows == null && loading && widget.loadingPlaceholder != null)
         widget.loadingPlaceholder!,
-      if (showingSaved && rows != null)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Text(
-            t(context, 'Showing saved data'),
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              color: Theme.of(context).brightness == Brightness.dark
-                  ? Theme.of(context).colorScheme.onSurfaceVariant
-                  : const Color(0xff667085),
-            ),
-          ),
-        ),
       if (widget.statusFilter)
         Padding(
           padding: const EdgeInsets.only(bottom: 12),
