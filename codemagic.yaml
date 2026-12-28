@@ -184,6 +184,8 @@ workflows:
         script: |
           set -eu
           test -n "${SHOREBIRD_TOKEN:-}" || { echo "SHOREBIRD_TOKEN is not set in Codemagic"; exit 1; }
-          test -n "${RELEASE_VERSION:-}" || { echo "RELEASE_VERSION is not set"; exit 1; }
+          RELEASE_VERSION="${RELEASE_VERSION:-$(grep '^version:' pubspec.yaml | awk '{print $2}')}"
+          test -n "$RELEASE_VERSION" || { echo "RELEASE_VERSION is not set"; exit 1; }
+          echo "Patching release $RELEASE_VERSION"
           export PATH="$HOME/.shorebird/bin:$PATH"
           shorebird patch ios --release-version="$RELEASE_VERSION" --no-confirm
