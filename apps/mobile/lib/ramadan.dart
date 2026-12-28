@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:native_glass_navbar/native_glass_navbar.dart';
 
+import 'brand_splash.dart';
 import 'data/api.dart';
 import 'data/session.dart';
 import 'i18n.dart';

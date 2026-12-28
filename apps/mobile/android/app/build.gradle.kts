@@ -133,7 +133,7 @@ flutter {
 // (src/main/ramadan-icon.png.b64) because the GitHub connector only
 // pushes UTF-8 snapshots. Decode + resize into generated mipmaps
 // before resources merge; the activity-alias points at them.
-val ramadanResDir = layout.buildDirectory.dir("generated/ramadan/res")
+val ramadanResDir = layout.buildDirectory.dir("generated/ramadan/res").get().asFile
 val generateRamadanIcon by tasks.registering {
     val source = file("src/main/ramadan-icon.png.b64")
     inputs.file(source)
@@ -149,7 +149,7 @@ val generateRamadanIcon by tasks.registering {
             "mipmap-xxxhdpi" to 192
         )
         for ((dir, px) in densities) {
-            val outDir = ramadanResDir.get().asFile.resolve(dir)
+            val outDir = ramadanResDir.resolve(dir)
             outDir.mkdirs()
             val scaled = java.awt.image.BufferedImage(
                 px, px, java.awt.image.BufferedImage.TYPE_INT_ARGB
@@ -175,3 +175,7 @@ android {
     }
 }
 tasks.named("preBuild") { dependsOn(generateRamadanIcon) }
+// Resource merging must not run before the generated mipmaps exist,
+// otherwise AAPT fails on @mipmap/ic_launcher_ramadan.
+tasks.matching { it.name.startsWith("merge") && it.name.contains("Resources") }
+    .configureEach { dependsOn(generateRamadanIcon) }
