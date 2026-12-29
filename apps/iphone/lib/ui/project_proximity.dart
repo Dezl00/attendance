@@ -301,11 +301,11 @@ class _ZoneMapState extends State<ZoneMap>{
               child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
             PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
           ],
-          if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:150,child:Material(
+          if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:126,child:Material(
             color:Colors.white,borderRadius:BorderRadius.circular(12),
             child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
               if(widget.fullScreen){Navigator.of(context).pop();}
-              else{showDialog<void>(context:context,builder:(c)=>Dialog.fullscreen(child:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true)));}
+              else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true))));}
             },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
           )),
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
