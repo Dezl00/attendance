@@ -169,12 +169,15 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea)});
+  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false});
   final Json? site;
   final Position? fix;
   final bool showSiteLabel;
   final bool homeStyle;
   final Color zoneColor;
+  final String? personName;
+  final bool expandable;
+  final bool fullScreen;
   final void Function(double latitude,double longitude)? onPick;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
@@ -283,11 +286,12 @@ class _ZoneMapState extends State<ZoneMap>{
           if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
             child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
 
-          if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?20:15),top:userPoint.dy-(widget.homeStyle?20:15),
-            child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?Container(
-              width:40,height:40,
-              decoration:BoxDecoration(color:widget.zoneColor,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:6)),
-            ):Container(
+          if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
+            Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-46,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true))),
+          if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
+            Positioned(left:userPoint.dx,top:userPoint.dy-58,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first))),
+          if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
+            child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
               width:30,height:30,alignment:Alignment.center,
               decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
               child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
@@ -297,6 +301,13 @@ class _ZoneMapState extends State<ZoneMap>{
               child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
             PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
           ],
+          if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:12,child:Material(
+            color:Colors.white,borderRadius:BorderRadius.circular(12),
+            child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
+              if(widget.fullScreen){Navigator.of(context).pop();}
+              else{showDialog<void>(context:context,builder:(c)=>Dialog.fullscreen(child:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true)));}
+            },child:SizedBox(width:42,height:42,child:Icon(widget.fullScreen?Icons.close:Icons.fullscreen,color:const Color(0xff12233d),size:22))),
+          )),
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
       );
@@ -363,4 +374,65 @@ class _DashedCirclePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashedCirclePainter old) => old.color != color;
+}
+
+
+/// Modern map pin: teardrop with a white centre, no shadow.
+class _PinPainter extends CustomPainter {
+  const _PinPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width / 2, size.height)
+      ..cubicTo(size.width * .18, size.height * .72, 0, size.height * .55, 0, size.height * .36)
+      ..arcToPoint(Offset(size.width, size.height * .36),
+          radius: Radius.circular(size.width / 2), clockwise: true)
+      ..cubicTo(size.width, size.height * .55, size.width * .82, size.height * .72, size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+    canvas.drawCircle(Offset(size.width / 2, size.height * .36), size.width * .19, Paint()..color = Colors.white);
+  }
+  @override
+  bool shouldRepaint(_PinPainter old) => old.color != color;
+}
+
+/// Simple modern text bubble with a small downward arrow, no shadow.
+class _MapBubble extends StatelessWidget {
+  const _MapBubble({required this.text, this.dark = false});
+  final String text;
+  final bool dark;
+  @override
+  Widget build(BuildContext context) {
+    final bg = dark ? const Color(0xff12233d) : Colors.white;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: dark ? bg : const Color(0xffe2e8f0)),
+        ),
+        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: dark ? Colors.white : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700)),
+      ),
+      CustomPaint(size: const Size(12, 6), painter: _BubbleArrowPainter(bg)),
+    ]);
+  }
+}
+
+class _BubbleArrowPainter extends CustomPainter {
+  const _BubbleArrowPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+  @override
+  bool shouldRepaint(_BubbleArrowPainter old) => old.color != color;
 }

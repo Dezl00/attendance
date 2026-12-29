@@ -241,7 +241,7 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     };
     final zoneColor = zone.badge == ZoneBadge.outside ||
             zone.badge == ZoneBadge.locating
-        ? HomeColors.warning
+        ? const Color(0xffdc2626)
         : HomeColors.primaryBright;
 
     final (chipText, chipBg, chipFg) = switch (zone.badge) {
@@ -406,6 +406,8 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
               fix: _fix,
               homeStyle: true,
               zoneColor: zoneColor,
+              personName: widget.session.user?['name']?.toString(),
+              expandable: true,
             ),
           ),
         ),
