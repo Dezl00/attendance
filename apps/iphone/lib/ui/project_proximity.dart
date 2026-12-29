@@ -277,6 +277,14 @@ class _ZoneMapState extends State<ZoneMap>{
         onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
         child:Stack(clipBehavior:Clip.hardEdge,children:[
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
+          // Parent-zoom tiles underneath, scaled up, so panning/zooming
+          // never shows blank gaps while sharper tiles load.
+          for(var x=(firstX/2).floor();x<=(lastX/2).floor();x++)for(var y=math.max(0,(firstY/2).floor());y<=math.min((count/2).ceil()-1,(lastY/2).floor());y++)Positioned(
+            left:x*tileSize*2-origin.dx,top:y*tileSize*2-origin.dy,width:tileSize*2,height:tileSize*2,
+            child:Image.network('https://tile.openstreetmap.org/${zoom-1}/${x%(count~/2)}/$y.png',cacheWidth:256,fit:BoxFit.cover,filterQuality:FilterQuality.low,gaplessPlayback:true,
+              headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
+              errorBuilder:(_,__,___)=>const SizedBox.shrink()),
+          ),
           for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
             left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
             child:Image.network('https://tile.openstreetmap.org/$zoom/${x%count}/$y.png',cacheWidth:256,fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
