@@ -1,0 +1,56 @@
+/* Admin console: white and grey surfaces. Colour is reserved for status badges
+   (--good, --warn, --bad are left untouched). Employee screens are not affected. */
+html:root:has(.admin-layout){
+  --blue:#111827; --teal:#374151; --amber:#6b7280; --purple:#9ca3af;
+  --brand:#111827; --brand-text:#111827; --brand-soft:#f3f4f6; --nav-active:#f3f4f6;
+}
+html:root[data-theme=dark]:has(.admin-layout){
+  --blue:#f3f4f6; --teal:#d1d5db; --amber:#9ca3af; --purple:#6b7280;
+  --brand:#f3f4f6; --brand-text:#f3f4f6; --brand-soft:#1f2937; --nav-active:#1f2937;
+}
+@media(prefers-color-scheme:dark){
+  html:root[data-theme=system]:has(.admin-layout){
+    --blue:#f3f4f6; --teal:#d1d5db; --amber:#9ca3af; --purple:#6b7280;
+    --brand:#f3f4f6; --brand-text:#f3f4f6; --brand-soft:#1f2937; --nav-active:#1f2937;
+  }
+}
+/* The shell re-declares brand tokens from --blue, so it follows the values above. */
+
+/* Icons in summary cards are neutral outlines. */
+body .admin-layout .dash-metrics>a>i,body .admin-layout .contract-stat .contract-stat-icon{
+  color:var(--muted)!important; background:var(--surface); border:var(--rule); border-radius:10px
+}
+/* Switches are not badges. */
+body .admin-layout .admin-page .people-toggle[aria-checked=true],
+body .admin-layout .admin-page .people-toggle[aria-checked=true]:hover:not(:disabled),
+body .admin-layout .admin-page .admin-checkbox input:checked{background:var(--blue)}
+/* Report figures share one ink colour. */
+body .admin-layout .rp-metrics button strong{color:var(--text)}
+
+/* Soft pill badges. */
+body .admin-layout :is(.contract-status,.leave-status,.status,.badge){
+  border:0; border-radius:999px; padding:4px 12px; font-size:12px; font-weight:600
+}
+
+@media(min-width:861px){
+  /* Summary figures become separate bordered cards. */
+  body .admin-layout :is(.dash-metrics,.contract-stats,.fleet-stats){border:0; gap:16px; background:transparent}
+  body .admin-layout .dash-metrics>a,
+  body .admin-layout .contract-stats>.contract-stat,
+  body .admin-layout .fleet-stats>button{border:var(--rule); border-radius:14px; padding:16px 20px}
+  /* Tables sit in a rounded frame with a quiet header. */
+  body .admin-layout .admin-page>.admin-card:has(>.admin-table-scroll),
+  body .admin-layout .admin-page>.contract-table-card,
+  body .admin-layout .people-table-wrap{border:var(--rule); border-radius:14px; overflow:hidden}
+  body .admin-layout :is(.admin-table,.people-table,.fleet table) th{background:var(--soft)}
+}
+body .admin-layout .people-toggle[aria-checked=true] span{background:var(--surface)}
+
+/* Vehicle summary tiles: neutral cards, the status colour moves to the count badge. */
+body .admin-layout .fleet .fleet-stats>button[data-state]{background:var(--surface);color:var(--text);border:var(--rule)}
+body .admin-layout .fleet .fleet-stats>button[data-state]:hover{background:var(--soft)}
+body .admin-layout .fleet .fleet-stats>button[aria-pressed=true]{border-color:var(--text);outline:0}
+body .admin-layout .fleet .fleet-stats>button[data-state] b{border-radius:999px;min-width:44px;padding:2px 12px;text-align:center;font-size:16px}
+body .admin-layout .fleet .fleet-stats>button[data-state=ok] b{background:var(--fleet-ok-bg);color:var(--fleet-ok)}
+body .admin-layout .fleet .fleet-stats>button[data-state=near] b{background:var(--fleet-near-bg);color:var(--fleet-near)}
+body .admin-layout .fleet .fleet-stats>button[data-state=late] b{background:var(--fleet-late-bg);color:var(--fleet-late)}
