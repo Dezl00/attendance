@@ -306,7 +306,7 @@ class _ZoneMapState extends State<ZoneMap>{
             child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
               if(widget.fullScreen){Navigator.of(context).pop();}
               else{showDialog<void>(context:context,builder:(c)=>Dialog.fullscreen(child:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true)));}
-            },child:SizedBox(width:42,height:42,child:Icon(widget.fullScreen?Icons.close:Icons.fullscreen,color:const Color(0xff12233d),size:22))),
+            },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
           )),
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
         ]),
@@ -435,4 +435,31 @@ class _BubbleArrowPainter extends CustomPainter {
   }
   @override
   bool shouldRepaint(_BubbleArrowPainter old) => old.color != color;
+}
+
+
+/// Expand / close glyph drawn by hand so no new icon font asset is added.
+class _ExpandIconPainter extends CustomPainter {
+  const _ExpandIconPainter({required this.close});
+  final bool close;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xff12233d)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    if (close) {
+      canvas.drawLine(const Offset(4, 4), Offset(size.width - 4, size.height - 4), paint);
+      canvas.drawLine(Offset(size.width - 4, 4), Offset(4, size.height - 4), paint);
+      return;
+    }
+    const arm = 6.0;
+    for (final (x, y, dx, dy) in [(2.0, 2.0, 1.0, 1.0), (size.width - 2, 2.0, -1.0, 1.0), (2.0, size.height - 2, 1.0, -1.0), (size.width - 2, size.height - 2, -1.0, -1.0)]) {
+      canvas.drawLine(Offset(x, y + dy * arm), Offset(x, y), paint);
+      canvas.drawLine(Offset(x, y), Offset(x + dx * arm, y), paint);
+    }
+  }
+  @override
+  bool shouldRepaint(_ExpandIconPainter old) => old.close != close;
 }
