@@ -1575,6 +1575,14 @@ class RemoteListState extends State<RemoteList> {
   bool more = true;
   bool refreshQueued = false;
   String selectedStatus = 'all';
+
+  // Rows filtered out by search/filters are parked offstage instead
+  // of being destroyed, so their native switches (UiKitView) are not
+  // recreated — and do not redraw with a jump — when they return in
+  // the next search result. Capped; oldest parked rows are dropped.
+  final _builtRowIds = <Object>{};
+  final _rowKeys = <Object, GlobalKey>{};
+  static const _maxParkedRows = 60;
   @override
   void initState() {
     super.initState();
@@ -1796,7 +1804,31 @@ class RemoteListState extends State<RemoteList> {
         : shownList.length;
     final showMore =
         widget.paginate && !widget.loadAllPages && more && rows != null;
-    return Pane.builder(
+    final shownIds = <Object>{
+      for (final row in shownList)
+        if (row['id'] != null) row['id'] as Object,
+    };
+    final parked = <Json>[
+      for (final row in rows ?? const <Json>[])
+        if (row['id'] != null &&
+            !shownIds.contains(row['id']) &&
+            _builtRowIds.contains(row['id']))
+          row,
+    ];
+    if (parked.length > _maxParkedRows) {
+      parked.removeRange(0, parked.length - _maxParkedRows);
+    }
+    Widget keyedRow(Json row, VoidCallback reload) {
+      final id = row['id'];
+      if (id == null) return widget.builder(context, row, reload);
+      _builtRowIds.add(id as Object);
+      return KeyedSubtree(
+        key: _rowKeys.putIfAbsent(id, GlobalKey.new),
+        child: widget.builder(context, row, reload),
+      );
+    }
+
+    final pane = Pane.builder(
       padding: widget.listPadding,
       emptyTitle: rows != null && shownList.isEmpty
           ? t(context, widget.emptyTitle)
@@ -1821,12 +1853,21 @@ class RemoteListState extends State<RemoteList> {
             ],
           );
         }
-        return widget.builder(
-          context,
-          shownList[rowIndex],
-          () => load(force: true),
-        );
+        return keyedRow(shownList[rowIndex], () => load(force: true));
       },
+    );
+    if (parked.isEmpty) return pane;
+    return Stack(
+      children: [
+        pane,
+        Offstage(
+          child: Column(
+            children: [
+              for (final row in parked) keyedRow(row, () => load(force: true)),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
