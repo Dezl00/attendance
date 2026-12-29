@@ -313,7 +313,7 @@ class _ZoneMapState extends State<ZoneMap>{
         if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
           Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
-          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first)))),
+          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,blue:true)))),
         if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
           child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
             width:30,height:30,alignment:Alignment.center,
@@ -325,12 +325,25 @@ class _ZoneMapState extends State<ZoneMap>{
             child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
           PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
         ],
-        if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:126,child:Material(
+        if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?46:114,child:Material(
           color:Colors.white,borderRadius:BorderRadius.circular(12),
           child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
             if(widget.fullScreen){Navigator.of(context).pop();}
             else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true))));}
           },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
+        )),
+        if((widget.expandable||widget.fullScreen)&&fix!=null)PositionedDirectional(start:12,top:widget.fullScreen?96:164,child:Material(
+          color:Colors.white,borderRadius:BorderRadius.circular(12),
+          child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
+            final controller=_controller;if(controller==null)return;
+            _interacted=true;_programmatic=true;
+            // Gentle zoom: only up to 15.5, never a big jump, and never
+            // zoom back out if the user is already closer than that.
+            final zoom=camera.zoom<15.5?15.5:camera.zoom;
+            controller.animateCamera(CameraUpdate.newCameraPosition(
+              CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:zoom),
+            )).whenComplete(()=>_programmatic=false);
+          },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(22,22),painter:_LocateIconPainter())))),
         )),
       ]);
     }));
@@ -421,22 +434,23 @@ class _PinPainter extends CustomPainter {
 
 /// Simple modern text bubble with a small downward arrow, no shadow.
 class _MapBubble extends StatelessWidget {
-  const _MapBubble({required this.text, this.dark = false});
+  const _MapBubble({required this.text, this.dark = false, this.blue = false});
   final String text;
   final bool dark;
+  final bool blue;
   @override
   Widget build(BuildContext context) {
-    final bg = dark ? const Color(0xff12233d) : Colors.white;
+    // Person bubble: solid header blue in both light and dark mode.
+    final bg = blue ? const Color(0xff0759ea) : (dark ? const Color(0xff12233d) : Colors.white);
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: dark ? bg : const Color(0xffe2e8f0)),
         ),
         child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: dark ? Colors.white : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700)),
+            style: TextStyle(color: (dark||blue) ? Colors.white : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700)),
       ),
       CustomPaint(size: const Size(12, 6), painter: _BubbleArrowPainter(bg)),
     ]);
@@ -484,4 +498,30 @@ class _ExpandIconPainter extends CustomPainter {
   }
   @override
   bool shouldRepaint(_ExpandIconPainter old) => old.close != close;
+}
+
+
+/// Locate-me glyph (ring, centre dot, ticks) drawn by hand so no new
+/// icon font asset is added.
+class _LocateIconPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final ring = Paint()
+      ..color = const Color(0xff0759ea)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2;
+    canvas.drawCircle(center, size.width * .30, ring);
+    canvas.drawCircle(center, 3.2, Paint()..color = const Color(0xff0759ea));
+    final tick = Paint()
+      ..color = const Color(0xff0759ea)
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(center.dx, 1), Offset(center.dx, 5), tick);
+    canvas.drawLine(Offset(center.dx, size.height - 5), Offset(center.dx, size.height - 1), tick);
+    canvas.drawLine(Offset(1, center.dy), Offset(5, center.dy), tick);
+    canvas.drawLine(Offset(size.width - 5, center.dy), Offset(size.width - 1, center.dy), tick);
+  }
+  @override
+  bool shouldRepaint(_LocateIconPainter old) => false;
 }
