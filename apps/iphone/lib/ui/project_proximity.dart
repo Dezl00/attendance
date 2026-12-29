@@ -1,4 +1,7 @@
 import 'dart:math' as math;
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:sqflite/sqflite.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/api.dart';
@@ -259,10 +262,10 @@ class _ZoneMapState extends State<ZoneMap>{
       final count=1<<zoom;
       final tileSize=scale/count;
       final origin=camera.center*scale-Offset(size.width/2,size.height/2);
-      final firstX=(origin.dx/tileSize).floor();
-      final lastX=((origin.dx+size.width)/tileSize).floor();
-      final firstY=math.max(0,(origin.dy/tileSize).floor()).toInt();
-      final lastY=math.min(count-1,((origin.dy+size.height)/tileSize).floor()).toInt();
+      final firstX=(origin.dx/tileSize).floor()-2;
+      final lastX=((origin.dx+size.width)/tileSize).floor()+2;
+      final firstY=math.max(0,(origin.dy/tileSize).floor()-2).toInt();
+      final lastY=math.min(count-1,((origin.dy+size.height)/tileSize).floor()+2).toInt();
       Offset pixel(double latitude,double longitude)=>_world(latitude,longitude)*scale-origin;
       final siteLat=(site?['latitude'] as num?)?.toDouble(),siteLon=(site?['longitude'] as num?)?.toDouble();
       final sitePoint=siteLat==null||siteLon==null?null:pixel(siteLat,siteLon);
@@ -280,21 +283,22 @@ class _ZoneMapState extends State<ZoneMap>{
         onScaleStart:(details)=>_scaleStart(details,size),
         onScaleUpdate:(details)=>_scaleUpdate(details,size),
         onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
-        child:Stack(clipBehavior:Clip.hardEdge,children:[
+        child:ColorFiltered(colorFilter:const ColorFilter.matrix(<double>[
+          0.62,0.30,0.10,0,58,
+          0.18,0.72,0.12,0,62,
+          0.10,0.28,0.86,0,78,
+          0,0,0,1,0,
+        ]),child:Stack(clipBehavior:Clip.hardEdge,children:[
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           // Parent-zoom tiles underneath, scaled up, so panning/zooming
           // never shows blank gaps while sharper tiles load.
           for(var x=(firstX/2).floor();x<=(lastX/2).floor();x++)for(var y=math.max(0,(firstY/2).floor());y<=math.min((count/2).ceil()-1,(lastY/2).floor());y++)Positioned(
             left:x*tileSize*2-origin.dx,top:y*tileSize*2-origin.dy,width:tileSize*2,height:tileSize*2,
-            child:Image.network('https://tile.openstreetmap.org/${zoom-1}/${x%(count~/2)}/$y.png',cacheWidth:256,fit:BoxFit.cover,filterQuality:FilterQuality.low,gaplessPlayback:true,
-              headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
-              errorBuilder:(_,__,___)=>const SizedBox.shrink()),
+            child:_TileImage(url:'https://tile.openstreetmap.org/${zoom-1}/${x%(count~/2)}/$y.png')),
           ),
           for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
             left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
-            child:Image.network('https://tile.openstreetmap.org/$zoom/${x%count}/$y.png',cacheWidth:256,fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
-              headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
-              errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
+            child:_TileImage(url:'https://tile.openstreetmap.org/$zoom/${x%count}/$y.png')),
           ),
           if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
             child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
@@ -322,7 +326,7 @@ class _ZoneMapState extends State<ZoneMap>{
             },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
           )),
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
-        ]),
+        ])),
       );
     }));
   }
@@ -475,4 +479,91 @@ class _ExpandIconPainter extends CustomPainter {
   }
   @override
   bool shouldRepaint(_ExpandIconPainter old) => old.close != close;
+}
+
+
+/// Map tile with a persistent on-disk cache (SQLite) plus an in-memory
+/// LRU, so tiles load once and panning/zooming stays smooth offline too.
+class _TileImage extends StatefulWidget {
+  const _TileImage({required this.url});
+  final String url;
+  @override
+  State<_TileImage> createState() => _TileImageState();
+}
+
+class _TileImageState extends State<_TileImage> {
+  static final _memory = <String, Uint8List>{};
+  static Database? _db;
+  static Future<Database> _database() async {
+    if (_db != null) return _db!;
+    _db = await openDatabase('map_tiles.db', version: 1,
+        onCreate: (db, _) => db.execute(
+            'CREATE TABLE tiles(url TEXT PRIMARY KEY, bytes BLOB, at INTEGER)'));
+    return _db!;
+  }
+
+  Uint8List? _bytes;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_TileImage old) {
+    super.didUpdateWidget(old);
+    if (old.url != widget.url) _load();
+  }
+
+  Future<void> _load() async {
+    final url = widget.url;
+    final hit = _memory[url];
+    if (hit != null) {
+      if (mounted) setState(() => _bytes = hit);
+      return;
+    }
+    try {
+      final db = await _database();
+      final rows = await db.query('tiles', where: 'url = ?', whereArgs: [url], limit: 1);
+      if (rows.isNotEmpty) {
+        final bytes = rows.first['bytes'] as Uint8List;
+        _remember(url, bytes);
+        if (mounted && widget.url == url) setState(() => _bytes = bytes);
+        return;
+      }
+      final client = HttpClient();
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set(HttpHeaders.userAgentHeader, 'com.beyondtrack.attendance/1.0');
+      final response = await request.close();
+      final builder = BytesBuilder();
+      await for (final chunk in response) {
+        builder.add(chunk);
+      }
+      client.close();
+      final bytes = builder.toBytes();
+      if (response.statusCode == 200 && bytes.isNotEmpty) {
+        _remember(url, bytes);
+        await db.insert('tiles',
+            {'url': url, 'bytes': bytes, 'at': DateTime.now().millisecondsSinceEpoch},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+        // Keep the cache bounded: drop the oldest beyond 4000 tiles.
+        await db.execute(
+            'DELETE FROM tiles WHERE url IN (SELECT url FROM tiles ORDER BY at DESC LIMIT -1 OFFSET 4000)');
+        if (mounted && widget.url == url) setState(() => _bytes = bytes);
+      }
+    } catch (_) {}
+  }
+
+  static void _remember(String url, Uint8List bytes) {
+    _memory[url] = bytes;
+    if (_memory.length > 600) _memory.remove(_memory.keys.first);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bytes = _bytes ?? _memory[widget.url];
+    if (bytes == null) return const SizedBox.expand();
+    return Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true,
+        filterQuality: FilterQuality.high);
+  }
 }
