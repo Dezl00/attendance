@@ -283,12 +283,8 @@ class _ZoneMapState extends State<ZoneMap>{
         onScaleStart:(details)=>_scaleStart(details,size),
         onScaleUpdate:(details)=>_scaleUpdate(details,size),
         onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
-        child:ColorFiltered(colorFilter:const ColorFilter.matrix(<double>[
-          0.78,0.18,0.06,0,26,
-          0.10,0.84,0.08,0,30,
-          0.06,0.20,0.92,0,42,
-          0,0,0,1,0,
-        ]),child:Stack(clipBehavior:Clip.hardEdge,children:[
+        child:Stack(clipBehavior:Clip.hardEdge,children:[
+
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
           // Parent-zoom tiles underneath, scaled up, so panning/zooming
           // never shows blank gaps while sharper tiles load.
@@ -324,7 +320,7 @@ class _ZoneMapState extends State<ZoneMap>{
             },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
           )),
           const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
-        ])),
+        ]),
       );
     }));
   }
