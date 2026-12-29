@@ -2,7 +2,7 @@ import {assertOpen} from "./work-rules";
 import { audit, one, type DB } from "./db";
 import { hours } from "./attendance";
 
-const autoCheckoutGraceHours = 5;
+const autoCheckoutGraceHours = 6;
 
 export async function autoCheckout(db:DB,now=new Date()) {
   return (db as DB & {transaction?:<T>(work:(tx:DB)=>Promise<T>)=>Promise<T>}).transaction
