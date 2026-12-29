@@ -284,9 +284,9 @@ class _ZoneMapState extends State<ZoneMap>{
         onScaleUpdate:(details)=>_scaleUpdate(details,size),
         onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
         child:ColorFiltered(colorFilter:const ColorFilter.matrix(<double>[
-          0.62,0.30,0.10,0,58,
-          0.18,0.72,0.12,0,62,
-          0.10,0.28,0.86,0,78,
+          0.78,0.18,0.06,0,26,
+          0.10,0.84,0.08,0,30,
+          0.06,0.20,0.92,0,42,
           0,0,0,1,0,
         ]),child:Stack(clipBehavior:Clip.hardEdge,children:[
           Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
