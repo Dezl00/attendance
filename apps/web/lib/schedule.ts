@@ -48,9 +48,10 @@ export function attendanceRemindersOpen(now = new Date()) {
   return inWindows(riyadhMinuteOfDay(now), attendanceReminderWindows);
 }
 
-// Auto-checkout only: 15:00-23:30 (covers a 17:00 shift end + 6h grace).
+// Auto-checkout only: 21:00-21:30 and 23:00-23:30. The two shifts
+// end 15:00 and 17:00, +6h grace = 21:00 and 23:00 due times.
 export function autoCheckoutOpen(now = new Date()) {
-  return inWindows(riyadhMinuteOfDay(now), [[15 * 60, 23 * 60 + 30]]);
+  return inWindows(riyadhMinuteOfDay(now), [[21 * 60, 21 * 60 + 30], [23 * 60, 23 * 60 + 30]]);
 }
 
 export function dateOf(day: string) { return new Date(day + "T00:00:00Z"); }
