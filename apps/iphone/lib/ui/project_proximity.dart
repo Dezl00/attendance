@@ -295,11 +295,9 @@ class _ZoneMapState extends State<ZoneMap>{
           for(var x=(firstX/2).floor();x<=(lastX/2).floor();x++)for(var y=math.max(0,(firstY/2).floor());y<=math.min((count/2).ceil()-1,(lastY/2).floor());y++)Positioned(
             left:x*tileSize*2-origin.dx,top:y*tileSize*2-origin.dy,width:tileSize*2,height:tileSize*2,
             child:_TileImage(url:'https://tile.openstreetmap.org/${zoom-1}/${x%(count~/2)}/$y.png')),
-          ),
           for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
             left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
             child:_TileImage(url:'https://tile.openstreetmap.org/$zoom/${x%count}/$y.png')),
-          ),
           if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
             child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
 
