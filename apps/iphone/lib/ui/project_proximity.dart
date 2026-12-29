@@ -287,7 +287,7 @@ class _ZoneMapState extends State<ZoneMap>{
             child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
 
           if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
-            Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-46,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true))),
+            Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true))),
           if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
             Positioned(left:userPoint.dx,top:userPoint.dy-58,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first))),
           if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
@@ -301,7 +301,7 @@ class _ZoneMapState extends State<ZoneMap>{
               child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
             PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
           ],
-          if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:12,child:Material(
+          if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:150,child:Material(
             color:Colors.white,borderRadius:BorderRadius.circular(12),
             child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
               if(widget.fullScreen){Navigator.of(context).pop();}
