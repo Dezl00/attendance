@@ -190,6 +190,7 @@ class _ZoneMapState extends State<ZoneMap>{
   bool _interacted=false;
   Offset _center=Offset.zero,_startCenter=Offset.zero,_startFocal=Offset.zero;
   double _zoom=16,_startZoom=16;
+  int? _tileZoom;
   Offset _world(double lat,double lon){
     final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
     final sine=math.sin(radians);
@@ -250,7 +251,11 @@ class _ZoneMapState extends State<ZoneMap>{
       final size=Size(box.maxWidth,box.maxHeight);
       final camera=_camera(size);
       final scale=256*math.pow(2,camera.zoom).toDouble();
-      final zoom=(camera.zoom.floor()+1).clamp(3,19).toInt();
+      var zoom=(camera.zoom.floor()+1).clamp(3,19).toInt();
+      // Keep one tile level during a gesture so layers do not rebuild
+      // and jump; switch only after zooming well past the level.
+      if(_tileZoom!=null && (camera.zoom+1-_tileZoom!).abs()<1.6)zoom=_tileZoom!;
+      _tileZoom=zoom;
       final count=1<<zoom;
       final tileSize=scale/count;
       final origin=camera.center*scale-Offset(size.width/2,size.height/2);
