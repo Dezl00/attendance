@@ -1,7 +1,5 @@
 import 'dart:math' as math;
-import 'dart:io';
-import 'dart:typed_data';
-import 'package:sqflite/sqflite.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/api.dart';
@@ -184,22 +182,29 @@ class ZoneMap extends StatefulWidget {
   final void Function(double latitude,double longitude)? onPick;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
-class _ZoneMapCamera{
-  const _ZoneMapCamera(this.center,this.zoom);
-  final Offset center;
-  final double zoom;
-}
+
+/// MapLibre vector map (OpenFreeMap styles) with the app's own overlays:
+/// pin, name bubbles, dashed geofence circle and expand button are Flutter
+/// widgets projected with the same Web-Mercator math MapLibre renders with,
+/// so they track pan/zoom frame by frame. Positron in light theme, Fiord
+/// in dark theme.
 class _ZoneMapState extends State<ZoneMap>{
+  MapLibreMapController? _controller;
+  CameraPosition? _camera;
+  Size? _size;
   bool _interacted=false;
-  Offset _center=Offset.zero,_startCenter=Offset.zero,_startFocal=Offset.zero;
-  double _zoom=16,_startZoom=16;
-  int? _tileZoom;
+  bool _programmatic=false;
+
   Offset _world(double lat,double lon){
     final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
     final sine=math.sin(radians);
     return Offset((lon+180)/360,(1-math.log((1+sine)/(1-sine))/(2*math.pi))/2);
   }
-  _ZoneMapCamera _fit(Size size){
+  double _latOf(double worldY){
+    final n=math.pi*(1-2*worldY.clamp(0,1));
+    return math.atan((math.exp(n)-math.exp(-n))/2)*180/math.pi;
+  }
+  CameraPosition _fit(Size size){
     final site=widget.site;
     final fix=widget.fix;
     final siteLat=(site?['latitude'] as num?)?.toDouble();
@@ -208,7 +213,9 @@ class _ZoneMapState extends State<ZoneMap>{
       if(siteLat!=null&&siteLon!=null)_world(siteLat,siteLon),
       if(fix!=null)_world(fix.latitude,fix.longitude),
     ];
-    if(points.isEmpty)return _ZoneMapCamera(const Offset(.5,.5),13);
+    if(points.isEmpty){
+      return const CameraPosition(target:LatLng(24.7136,46.6753),zoom:12);
+    }
     final latitude=siteLat??fix?.latitude??24.7136;
     final radius=(site?['radius'] as num?)?.toDouble()??0;
     final radiusWorld=radius/(40075016.686*math.cos(latitude*math.pi/180));
@@ -222,50 +229,57 @@ class _ZoneMapState extends State<ZoneMap>{
     final maxY=points.map((p)=>p.dy).reduce((a,b)=>math.max(a,b).toDouble());
     final spanX=math.max(maxX-minX,radiusWorld*2).clamp(.00001,1.0).toDouble();
     final spanY=math.max(maxY-minY,radiusWorld*2).clamp(.00001,1.0).toDouble();
-    final width=(size.width*.76)/(256*spanX),height=(size.height*.68)/(256*spanY);
-    final zoom=(math.log(math.min(width,height))/math.ln2).clamp(3.0,18.0).toDouble();
-    return _ZoneMapCamera(Offset((minX+maxX)/2,(minY+maxY)/2),zoom);
+    // MapLibre zoom counts a 512px world at zoom 0.
+    final width=(size.width*.76)/(512*spanX),height=(size.height*.68)/(512*spanY);
+    final zoom=(math.log(math.min(width,height))/math.ln2).clamp(2.0,18.0).toDouble();
+    return CameraPosition(
+      target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
+      zoom:zoom,
+    );
   }
-  _ZoneMapCamera? _editorCamera;
-  _ZoneMapCamera _camera(Size size){
-    if(_interacted)return _ZoneMapCamera(_center,_zoom);
-    if(widget.onPick!=null)return _editorCamera??=_fit(size);
-    return _fit(size);
+  void _refit(){
+    final size=_size;
+    if(size==null||size.isEmpty)return;
+    final target=_fit(size);
+    _camera=target;
+    final controller=_controller;
+    if(controller!=null){
+      _programmatic=true;
+      controller.moveCamera(CameraUpdate.newCameraPosition(target))
+          .whenComplete(()=>_programmatic=false);
+    }
   }
-  void _scaleStart(ScaleStartDetails details,Size size){
-    final camera=_camera(size);
-    _interacted=true;_startCenter=camera.center;_startZoom=camera.zoom;_startFocal=details.localFocalPoint;
-    _center=camera.center;_zoom=camera.zoom;
-  }
-  void _scaleUpdate(ScaleUpdateDetails details,Size size){
-    final zoom=(_startZoom+math.log(details.scale)/math.ln2).clamp(3.0,18.0).toDouble();
-    final initialScale=256*math.pow(2,_startZoom).toDouble(),scale=256*math.pow(2,zoom).toDouble();
-    final focalWorld=_startCenter+Offset((_startFocal.dx-size.width/2)/initialScale,(_startFocal.dy-size.height/2)/initialScale);
-    final center=focalWorld-Offset((details.localFocalPoint.dx-size.width/2)/scale,(details.localFocalPoint.dy-size.height/2)/scale);
-    setState((){_center=center;_zoom=zoom;});
+  @override
+  void didUpdateWidget(ZoneMap old){
+    super.didUpdateWidget(old);
+    // Until the user pans/zooms, keep the site and the person framed,
+    // exactly like the previous hand-drawn map did.
+    if(!_interacted&&(old.site!=widget.site||old.fix!=widget.fix)){
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if(mounted&&!_interacted)setState(_refit);
+      });
+    }
   }
   @override
   Widget build(BuildContext context) {
-    if(widget.site==null&&widget.fix==null&&!widget.homeStyle)
+    if(widget.site==null&&widget.fix==null&&!widget.homeStyle){
       return const Center(child: Icon(Icons.location_searching));
+    }
     final site=widget.site,fix=widget.fix;
     final ar=Localizations.localeOf(context).languageCode=='ar';
+    final dark=Theme.of(context).brightness==Brightness.dark;
+    final style=dark
+        ? 'https://tiles.openfreemap.org/styles/fiord'
+        : 'https://tiles.openfreemap.org/styles/positron';
+    // The mini preview inside a tappable card must not eat the card's tap.
+    final interactive=widget.homeStyle||widget.showSiteLabel||widget.onPick!=null;
     return ClipRRect(borderRadius:BorderRadius.circular(widget.homeStyle?0:12),child:LayoutBuilder(builder:(context,box){
       final size=Size(box.maxWidth,box.maxHeight);
-      final camera=_camera(size);
-      final scale=256*math.pow(2,camera.zoom).toDouble();
-      var zoom=(camera.zoom.floor()+1).clamp(3,19).toInt();
-      // Keep one tile level during a gesture so layers do not rebuild
-      // and jump; switch only after zooming well past the level.
-      if(_tileZoom!=null && (camera.zoom+1-_tileZoom!).abs()<1.6)zoom=_tileZoom!;
-      _tileZoom=zoom;
-      final count=1<<zoom;
-      final tileSize=scale/count;
-      final origin=camera.center*scale-Offset(size.width/2,size.height/2);
-      final firstX=(origin.dx/tileSize).floor()-2;
-      final lastX=((origin.dx+size.width)/tileSize).floor()+2;
-      final firstY=math.max(0,(origin.dy/tileSize).floor()-2).toInt();
-      final lastY=math.min(count-1,((origin.dy+size.height)/tileSize).floor()+2).toInt();
+      _size=size;
+      final camera=_camera??=_fit(size);
+      final scale=512*math.pow(2,camera.zoom).toDouble();
+      final origin=_world(camera.target.latitude,camera.target.longitude)*scale
+          -Offset(size.width/2,size.height/2);
       Offset pixel(double latitude,double longitude)=>_world(latitude,longitude)*scale-origin;
       final siteLat=(site?['latitude'] as num?)?.toDouble(),siteLon=(site?['longitude'] as num?)?.toDouble();
       final sitePoint=siteLat==null||siteLon==null?null:pixel(siteLat,siteLon);
@@ -273,55 +287,52 @@ class _ZoneMapState extends State<ZoneMap>{
       final radius=(site?['radius'] as num?)?.toDouble()??0;
       final radiusPixels=siteLat==null?0.0:radius*scale/(40075016.686*math.cos(siteLat*math.pi/180));
       final diameter=(radius*2).round();
-      return GestureDetector(
-        behavior:HitTestBehavior.opaque,
-        onTapUp:widget.onPick==null?null:(details){
-          final world=(origin+details.localPosition)/scale;
-          final n=math.pi*(1-2*world.dy.clamp(0,1));
-          widget.onPick!(math.atan((math.exp(n)-math.exp(-n))/2)*180/math.pi,(world.dx*360)%360-180);
-        },
-        onScaleStart:(details)=>_scaleStart(details,size),
-        onScaleUpdate:(details)=>_scaleUpdate(details,size),
-        onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
-        child:Stack(clipBehavior:Clip.hardEdge,children:[
-
-          Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
-          // Parent-zoom tiles underneath, scaled up, so panning/zooming
-          // never shows blank gaps while sharper tiles load.
-          for(var x=(firstX/2).floor();x<=(lastX/2).floor();x++)for(var y=math.max(0,(firstY/2).floor());y<=math.min((count/2).ceil()-1,(lastY/2).floor());y++)Positioned(
-            left:x*tileSize*2-origin.dx,top:y*tileSize*2-origin.dy,width:tileSize*2,height:tileSize*2,
-            child:_TileImage(url:'https://tile.openstreetmap.org/${zoom-1}/${x%(count~/2)}/$y.png')),
-          for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
-            left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
-            child:_TileImage(url:'https://tile.openstreetmap.org/$zoom/${x%count}/$y.png')),
-          if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-            child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
-
-          if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
-            Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true))),
-          if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
-            Positioned(left:userPoint.dx,top:userPoint.dy-58,child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first))),
-          if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
-            child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
-              width:30,height:30,alignment:Alignment.center,
-              decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
-              child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
-            ))),
-          if(widget.showSiteLabel && sitePoint!=null)...[
-            PositionedDirectional(start:8,top:8,end:8,child:Align(alignment:AlignmentDirectional.centerStart,
-              child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
-            PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
-          ],
-          if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:126,child:Material(
-            color:Colors.white,borderRadius:BorderRadius.circular(12),
-            child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
-              if(widget.fullScreen){Navigator.of(context).pop();}
-              else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true))));}
-            },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
-          )),
-          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
-        ]),
-      );
+      return Stack(clipBehavior:Clip.hardEdge,children:[
+        Positioned.fill(child:MapLibreMap(
+          key:ValueKey(style),
+          styleString:style,
+          initialCameraPosition:camera,
+          trackCameraPosition:true,
+          compassEnabled:false,
+          rotateGesturesEnabled:false,
+          tiltGesturesEnabled:false,
+          scrollGesturesEnabled:interactive,
+          zoomGesturesEnabled:interactive,
+          dragEnabled:interactive,
+          minMaxZoomPreference:const MinMaxZoomPreference(2,18),
+          onMapCreated:(controller)=>_controller=controller,
+          onCameraMove:(position){
+            if(!_programmatic)_interacted=true;
+            if(mounted)setState(()=>_camera=position);
+          },
+          onMapClick:widget.onPick==null?null:(_,latLng)=>
+              widget.onPick!(latLng.latitude,latLng.longitude),
+        )),
+        if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
+          child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
+        if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
+          Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
+        if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
+          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first)))),
+        if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
+          child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
+            width:30,height:30,alignment:Alignment.center,
+            decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
+            child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
+          )))),
+        if(widget.showSiteLabel && sitePoint!=null)...[
+          PositionedDirectional(start:8,top:8,end:8,child:Align(alignment:AlignmentDirectional.centerStart,
+            child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
+          PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
+        ],
+        if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?54:126,child:Material(
+          color:Colors.white,borderRadius:BorderRadius.circular(12),
+          child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
+            if(widget.fullScreen){Navigator.of(context).pop();}
+            else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true))));}
+          },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
+        )),
+      ]);
     }));
   }
 }
@@ -473,91 +484,4 @@ class _ExpandIconPainter extends CustomPainter {
   }
   @override
   bool shouldRepaint(_ExpandIconPainter old) => old.close != close;
-}
-
-
-/// Map tile with a persistent on-disk cache (SQLite) plus an in-memory
-/// LRU, so tiles load once and panning/zooming stays smooth offline too.
-class _TileImage extends StatefulWidget {
-  const _TileImage({required this.url});
-  final String url;
-  @override
-  State<_TileImage> createState() => _TileImageState();
-}
-
-class _TileImageState extends State<_TileImage> {
-  static final _memory = <String, Uint8List>{};
-  static Database? _db;
-  static Future<Database> _database() async {
-    if (_db != null) return _db!;
-    _db = await openDatabase('map_tiles.db', version: 1,
-        onCreate: (db, _) => db.execute(
-            'CREATE TABLE tiles(url TEXT PRIMARY KEY, bytes BLOB, at INTEGER)'));
-    return _db!;
-  }
-
-  Uint8List? _bytes;
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void didUpdateWidget(_TileImage old) {
-    super.didUpdateWidget(old);
-    if (old.url != widget.url) _load();
-  }
-
-  Future<void> _load() async {
-    final url = widget.url;
-    final hit = _memory[url];
-    if (hit != null) {
-      if (mounted) setState(() => _bytes = hit);
-      return;
-    }
-    try {
-      final db = await _database();
-      final rows = await db.query('tiles', where: 'url = ?', whereArgs: [url], limit: 1);
-      if (rows.isNotEmpty) {
-        final bytes = rows.first['bytes'] as Uint8List;
-        _remember(url, bytes);
-        if (mounted && widget.url == url) setState(() => _bytes = bytes);
-        return;
-      }
-      final client = HttpClient();
-      final request = await client.getUrl(Uri.parse(url));
-      request.headers.set(HttpHeaders.userAgentHeader, 'com.beyondtrack.attendance/1.0');
-      final response = await request.close();
-      final builder = BytesBuilder();
-      await for (final chunk in response) {
-        builder.add(chunk);
-      }
-      client.close();
-      final bytes = builder.toBytes();
-      if (response.statusCode == 200 && bytes.isNotEmpty) {
-        _remember(url, bytes);
-        await db.insert('tiles',
-            {'url': url, 'bytes': bytes, 'at': DateTime.now().millisecondsSinceEpoch},
-            conflictAlgorithm: ConflictAlgorithm.replace);
-        // Keep the cache bounded: drop the oldest beyond 4000 tiles.
-        await db.execute(
-            'DELETE FROM tiles WHERE url IN (SELECT url FROM tiles ORDER BY at DESC LIMIT -1 OFFSET 4000)');
-        if (mounted && widget.url == url) setState(() => _bytes = bytes);
-      }
-    } catch (_) {}
-  }
-
-  static void _remember(String url, Uint8List bytes) {
-    _memory[url] = bytes;
-    if (_memory.length > 600) _memory.remove(_memory.keys.first);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bytes = _bytes ?? _memory[widget.url];
-    if (bytes == null) return const SizedBox.expand();
-    return Image.memory(bytes, fit: BoxFit.cover, gaplessPlayback: true,
-        filterQuality: FilterQuality.high);
-  }
 }
