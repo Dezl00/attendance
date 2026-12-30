@@ -1,6 +1,7 @@
 import '../i18n.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:file_picker/file_picker.dart';
@@ -10,6 +11,8 @@ import '../data/session.dart';
 import 'attachment_source.dart';
 import 'attachment_viewer.dart';
 import 'common.dart';
+import 'interactive_page_route.dart';
+import 'reports.dart' show PdfPreview;
 
 Map<String, String> get _states => {
   'ok': _t('سليم', 'OK'),
@@ -403,7 +406,7 @@ String _when12(Object? value) {
   return '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')} · ${hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')} $period';
 }
 
-class Vehicles extends StatefulWidget {
+class Vehicles extends StatefulWidget implements OwnPageHeader {
   const Vehicles({super.key, required this.session});
   final Session session;
   @override
@@ -421,6 +424,7 @@ class _VehiclesState extends State<Vehicles> {
   final searchController = TextEditingController();
   late Future<dynamic> list;
   bool _refreshing = false;
+  bool _printing = false;
   Map<String, String> get _query => {
     'page': '$page',
     'state': state,
@@ -480,9 +484,66 @@ class _VehiclesState extends State<Vehicles> {
     super.dispose();
   }
   final Set<String> expandedCards = {};
+  Future<void> printPdf() async {
+    if (_printing) return;
+    setState(() => _printing = true);
+    try {
+      final bytes = await widget.session.api.requestWithProgress('vehicles',
+          query: {
+            ..._query,
+            'format': 'pdf',
+            'locale': widget.session.locale,
+          }..remove('page'),
+          onProgress: (_, __) {});
+      if (!mounted) return;
+      await Navigator.of(context).push(InteractivePageRoute(
+        builder: (_) => PdfPreview(
+            bytes: Uint8List.fromList(bytes), name: 'vehicles.pdf'),
+      ));
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    } finally {
+      if (mounted) setState(() => _printing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<dynamic>(
+    return Scaffold(
+      appBar: pageHeader(context, 'Vehicles', actions: [
+        if (_printing)
+          const Padding(
+            padding: EdgeInsetsDirectional.only(end: 20),
+            child: Center(
+              child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2)),
+            ),
+          )
+        else
+          Padding(
+            padding: const EdgeInsetsDirectional.only(end: 12),
+            child: Center(
+              child: TextButton.icon(
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xffe7f1ff),
+                  foregroundColor: const Color(0xff124984),
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  shape: const StadiumBorder(),
+                ),
+                onPressed: printPdf,
+                icon: const Icon(Icons.print_outlined, size: 17),
+                label: Text(t(context, 'Print PDF'),
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ),
+      ]),
+      body: SafeArea(
+        child: FutureBuilder<dynamic>(
     future: list,
     builder: (c, s) {
       if (!s.hasData && s.connectionState != ConnectionState.done)
@@ -655,6 +716,8 @@ class _VehiclesState extends State<Vehicles> {
         ),
       );
     },
+        ),
+      ),
     );
   }
 }

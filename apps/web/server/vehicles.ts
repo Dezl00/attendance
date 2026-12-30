@@ -5,6 +5,7 @@ import { audit, likePattern, one, requireThat, type DB } from "./db";
 import { sendUserNotification } from "./notifications";
 import { serveAttachment, scheduleAttachmentCleanup, storeAttachment, MAX_ATTACHMENT_DATA_CHARS } from "./attachments";
 import { riyadhDay } from "../lib/schedule";
+import { renderReportFile,type ReportDocument } from "./report-files";
 
 const label=z.string().trim().min(1).max(160);
 const mileage=z.number().int().min(0).max(100000000);
@@ -51,6 +52,33 @@ export async function vehicleApi(db:DB,a:Auth,req:Request,parts:string[],body:un
     const q=(url.searchParams.get("q")||"").trim().slice(0,80).replace(/[\\%_]/g,ch=>"\\"+ch);
     const scope="($1::boolean OR assignee=$2)";
     const rows=await db.query(`SELECT id,make,model,color,plate,CASE WHEN $1 THEN vin END vin,CASE WHEN $1 THEN assignee END assignee,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $1 THEN insurer END insurer,CASE WHEN $1 THEN insurance_end::text END insurance_end,oil_interval,oil_notice,CASE WHEN $1 THEN insurance_notice END insurance_notice,oil_km,km,reading_due::text,state,CASE WHEN $1 THEN contract_name END contract_name,archived_at::text FROM vehicle_status WHERE ${scope} AND ($8='all' OR ($8='archived')=(archived_at IS NOT NULL)) AND ($9='' OR plate ILIKE '%'||$9||'%' ESCAPE '\\' OR make ILIKE '%'||$9||'%' ESCAPE '\\' OR model ILIKE '%'||$9||'%' ESCAPE '\\' OR color ILIKE '%'||$9||'%' ESCAPE '\\' OR EXISTS(SELECT 1 FROM users u WHERE u.id=assignee AND u.name ILIKE '%'||$9||'%' ESCAPE '\\')) AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 31 OFFSET $7`,[manager,a.id,state,insurance,oil,riyadhDay(),(page-1)*30,archived,q]);
+    if(url.searchParams.get("format")==="pdf"){
+      const locale=url.searchParams.get("locale")==="en"?"en":"ar",ar=locale==="ar";
+      const all=await db.query(`SELECT make,model,color,plate,CASE WHEN $1 THEN vin END vin,(SELECT name FROM users WHERE id=assignee) assignee_name,CASE WHEN $1 THEN insurer END insurer,CASE WHEN $1 THEN insurance_end::text END insurance_end,oil_interval,oil_km,km,state,archived_at::text FROM vehicle_status WHERE ${scope} AND ($8='all' OR ($8='archived')=(archived_at IS NOT NULL)) AND ($9='' OR plate ILIKE '%'||$9||'%' ESCAPE '\\' OR make ILIKE '%'||$9||'%' ESCAPE '\\' OR model ILIKE '%'||$9||'%' ESCAPE '\\' OR color ILIKE '%'||$9||'%' ESCAPE '\\' OR EXISTS(SELECT 1 FROM users u WHERE u.id=assignee AND u.name ILIKE '%'||$9||'%' ESCAPE '\\')) AND ($3='all' OR state=$3) AND ($4='all' OR CASE WHEN insurance_end<$6::date THEN 'expired' WHEN insurance_end<=$6::date+insurance_notice THEN 'near' ELSE 'valid' END=$4) AND ($5='all' OR CASE WHEN oil_km IS NULL THEN 'unknown' WHEN oil_km+oil_interval<=km THEN 'late' WHEN oil_km+oil_interval-km<=oil_notice THEN 'near' ELSE 'ok' END=$5) ORDER BY plate,id LIMIT 500`,[manager,a.id,state,insurance,oil,riyadhDay(),0,archived,q]);
+      const issuer=await one(db,"SELECT name FROM users WHERE id=$1",[a.id]);
+      const states:Record<string,[string,string]>={ok:["سليم","OK"],near:["قرب","Near"],late:["متأخر","Late"],unknown:["تحتاج بيانات","Needs data"]};
+      const doc:ReportDocument={title:ar?"تقرير السيارات":"Vehicles report",locale,range:riyadhDay(),
+        generatedAt:new Date().toISOString(),issuer:issuer?.name?.trim().split(/\s+/u).slice(0,2).join(" "),
+        details:[[ar?"نوع التقرير":"Report type",ar?"تقرير السيارات":"Vehicles report"],
+          [ar?"عدد السيارات":"Vehicles",String(all.rows.length)],[ar?"التاريخ":"Date",riyadhDay()]],
+        keys:["plate","vehicle","vin","assignee","km","oil","insurer","insurance_end","state"],
+        columns:ar?["اللوحة","السيارة","رقم الهيكل VIN","المسند إليه","العداد","تغيير الزيت","شركة التأمين","انتهاء التأمين","الحالة"]
+          :["Plate","Vehicle","VIN","Assignee","Odometer","Oil change","Insurer","Insurance end","Status"],
+        rows:all.rows.map((r:any)=>{
+          const remaining=r.oil_km==null?null:r.oil_km+r.oil_interval-r.km;
+          return [r.plate,[r.make,r.model,r.color].filter(Boolean).join(" "),
+            r.vin&&!String(r.vin).startsWith("غير مسجل")?r.vin:null,
+            r.assignee_name??null,r.km,
+            remaining==null?null:remaining>=0?(ar?"باقي ":"")+remaining+(ar?" كم":" km left")
+              :(ar?"متأخر ":"")+(-remaining)+(ar?" كم":" km overdue"),
+            r.insurer&&r.insurer!=="غير مسجل"?r.insurer:null,
+            r.insurance_end&&r.insurance_end!=="2099-12-31"?r.insurance_end:null,
+            r.archived_at?(ar?"مؤرشفة":"Archived"):(states[r.state]??[r.state,r.state])[ar?0:1]];
+        })};
+      const bytes=await renderReportFile(doc,"pdf");
+      return new Response(bytes as BodyInit,{headers:{"Content-Type":"application/pdf",
+        "Content-Disposition":'attachment; filename="vehicles.pdf"',"Cache-Control":"private, no-store"}});
+    }
     const counts=await db.query(`SELECT state,count(*)::int n FROM vehicle_status WHERE ${scope} AND archived_at IS NULL GROUP BY state`,[manager,a.id]);
     const archivedCount=await db.query(`SELECT count(*)::int n FROM vehicle_status WHERE ${scope} AND archived_at IS NOT NULL`,[manager,a.id]);
     return ok({rows:rows.rows.slice(0,30),more:rows.rows.length>30,counts:Object.fromEntries(counts.rows.map(r=>[r.state,r.n])),archived_count:archivedCount.rows[0].n});
