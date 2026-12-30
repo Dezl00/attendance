@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/api.dart';
@@ -172,30 +173,55 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea)});
+  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false});
   final Json? site;
   final Position? fix;
   final bool showSiteLabel;
   final bool homeStyle;
   final Color zoneColor;
+  final String? personName;
+  final bool expandable;
+  final bool fullScreen;
   final void Function(double latitude,double longitude)? onPick;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
-class _ZoneMapCamera{
-  const _ZoneMapCamera(this.center,this.zoom);
-  final Offset center;
-  final double zoom;
-}
+
+/// MapLibre vector map (OpenFreeMap styles) with the app's own overlays:
+/// pin, name bubbles, dashed geofence circle and expand button are Flutter
+/// widgets projected with the same Web-Mercator math MapLibre renders with,
+/// so they track pan/zoom frame by frame. Positron in light theme, Fiord
+/// in dark theme.
 class _ZoneMapState extends State<ZoneMap>{
+  MapLibreMapController? _controller;
+  CameraPosition? _camera;
+  Size? _size;
   bool _interacted=false;
-  Offset _center=Offset.zero,_startCenter=Offset.zero,_startFocal=Offset.zero;
-  double _zoom=16,_startZoom=16;
+
   Offset _world(double lat,double lon){
     final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
     final sine=math.sin(radians);
     return Offset((lon+180)/360,(1-math.log((1+sine)/(1-sine))/(2*math.pi))/2);
   }
-  _ZoneMapCamera _fit(Size size){
+  double _latOf(double worldY){
+    final n=math.pi*(1-2*worldY.clamp(0,1));
+    return math.atan((math.exp(n)-math.exp(-n))/2)*180/math.pi;
+  }
+  // On the home screen the map widget extends under the header and the
+  // bottom card, so its geometric centre sits low in the visible strip.
+  // Shift the camera target south by 11% of the widget height (the
+  // home map is min(760, 0.86*screenHeight)+36 tall on Android too)
+  // so the pin centres in the visible
+  // strip between header and card. Fullscreen is untouched.
+  CameraPosition _shifted(CameraPosition camera,Size size){
+    if(!widget.homeStyle||widget.fullScreen)return camera;
+    final dyWorld=(size.height*.11)/(512*math.pow(2,camera.zoom));
+    final world=_world(camera.target.latitude,camera.target.longitude);
+    return CameraPosition(
+      target:LatLng(_latOf(world.dy+dyWorld),camera.target.longitude),
+      zoom:camera.zoom,
+    );
+  }
+  CameraPosition _fit(Size size){
     final site=widget.site;
     final fix=widget.fix;
     final siteLat=(site?['latitude'] as num?)?.toDouble();
@@ -204,7 +230,9 @@ class _ZoneMapState extends State<ZoneMap>{
       if(siteLat!=null&&siteLon!=null)_world(siteLat,siteLon),
       if(fix!=null)_world(fix.latitude,fix.longitude),
     ];
-    if(points.isEmpty)return _ZoneMapCamera(const Offset(.5,.5),13);
+    if(points.isEmpty){
+      return _shifted(const CameraPosition(target:LatLng(24.7136,46.6753),zoom:12),size);
+    }
     final latitude=siteLat??fix?.latitude??24.7136;
     final radius=(site?['radius'] as num?)?.toDouble()??0;
     final radiusWorld=radius/(40075016.686*math.cos(latitude*math.pi/180));
@@ -218,46 +246,68 @@ class _ZoneMapState extends State<ZoneMap>{
     final maxY=points.map((p)=>p.dy).reduce((a,b)=>math.max(a,b).toDouble());
     final spanX=math.max(maxX-minX,radiusWorld*2).clamp(.00001,1.0).toDouble();
     final spanY=math.max(maxY-minY,radiusWorld*2).clamp(.00001,1.0).toDouble();
-    final width=(size.width*.76)/(256*spanX),height=(size.height*.68)/(256*spanY);
-    final zoom=(math.log(math.min(width,height))/math.ln2).clamp(3.0,18.0).toDouble();
-    return _ZoneMapCamera(Offset((minX+maxX)/2,(minY+maxY)/2),zoom);
+    // MapLibre zoom counts a 512px world at zoom 0.
+    final width=(size.width*.56)/(512*spanX),height=(size.height*.46)/(512*spanY);
+    final fitZoom=(math.log(math.min(width,height))/math.ln2).clamp(2.0,18.0).toDouble();
+    // Opening scene is the person's location, moderately zoomed out so
+    // the pin and name bubble are visible. When the project is close,
+    // frame person + whole circle; when it is far, stay on the person
+    // instead of shrinking both into a wide shot.
+    if(fix!=null){
+      if(fitZoom<14.5){
+        return _shifted(CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:14.8),size);
+      }
+      return _shifted(CameraPosition(
+        target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
+        zoom:math.min(fitZoom,15.2),
+      ),size);
+    }
+    return _shifted(CameraPosition(
+      target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
+      zoom:fitZoom,
+    ),size);
   }
-  _ZoneMapCamera? _editorCamera;
-  _ZoneMapCamera _camera(Size size){
-    if(_interacted)return _ZoneMapCamera(_center,_zoom);
-    if(widget.onPick!=null)return _editorCamera??=_fit(size);
-    return _fit(size);
+  void _refit(){
+    final size=_size;
+    if(size==null||size.isEmpty)return;
+    final target=_fit(size);
+    _camera=target;
+    final controller=_controller;
+    if(controller!=null){
+      controller.moveCamera(CameraUpdate.newCameraPosition(target));
+    }
   }
-  void _scaleStart(ScaleStartDetails details,Size size){
-    final camera=_camera(size);
-    _interacted=true;_startCenter=camera.center;_startZoom=camera.zoom;_startFocal=details.localFocalPoint;
-    _center=camera.center;_zoom=camera.zoom;
-  }
-  void _scaleUpdate(ScaleUpdateDetails details,Size size){
-    final zoom=(_startZoom+math.log(details.scale)/math.ln2).clamp(3.0,18.0).toDouble();
-    final initialScale=256*math.pow(2,_startZoom).toDouble(),scale=256*math.pow(2,zoom).toDouble();
-    final focalWorld=_startCenter+Offset((_startFocal.dx-size.width/2)/initialScale,(_startFocal.dy-size.height/2)/initialScale);
-    final center=focalWorld-Offset((details.localFocalPoint.dx-size.width/2)/scale,(details.localFocalPoint.dy-size.height/2)/scale);
-    setState((){_center=center;_zoom=zoom;});
+  @override
+  void didUpdateWidget(ZoneMap old){
+    super.didUpdateWidget(old);
+    // Until the user pans/zooms, keep the site and the person framed,
+    // exactly like the previous hand-drawn map did.
+    if(!_interacted&&(old.site!=widget.site||old.fix!=widget.fix)){
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if(mounted&&!_interacted)setState(_refit);
+      });
+    }
   }
   @override
   Widget build(BuildContext context) {
-    if(widget.site==null&&widget.fix==null&&!widget.homeStyle)
+    if(widget.site==null&&widget.fix==null&&!widget.homeStyle){
       return const Center(child: Icon(Icons.location_searching));
+    }
     final site=widget.site,fix=widget.fix;
     final ar=Localizations.localeOf(context).languageCode=='ar';
+    final dark=Theme.of(context).brightness==Brightness.dark;
+    final style=dark
+        ? 'https://be-gro.vercel.app/map-styles/fiord.json'
+        : 'https://be-gro.vercel.app/map-styles/positron.json';
+    // The mini preview inside a tappable card must not eat the card's tap.
+    final interactive=widget.homeStyle||widget.showSiteLabel||widget.onPick!=null;
     return ClipRRect(borderRadius:BorderRadius.circular(widget.homeStyle?0:12),child:LayoutBuilder(builder:(context,box){
       final size=Size(box.maxWidth,box.maxHeight);
-      final camera=_camera(size);
-      final scale=256*math.pow(2,camera.zoom).toDouble();
-      final zoom=(camera.zoom.floor()+1).clamp(3,19).toInt();
-      final count=1<<zoom;
-      final tileSize=scale/count;
-      final origin=camera.center*scale-Offset(size.width/2,size.height/2);
-      final firstX=(origin.dx/tileSize).floor();
-      final lastX=((origin.dx+size.width)/tileSize).floor();
-      final firstY=math.max(0,(origin.dy/tileSize).floor()).toInt();
-      final lastY=math.min(count-1,((origin.dy+size.height)/tileSize).floor()).toInt();
+      _size=size;
+      final camera=_camera??=_fit(size);
+      final scale=512*math.pow(2,camera.zoom).toDouble();
+      final origin=_world(camera.target.latitude,camera.target.longitude)*scale
+          -Offset(size.width/2,size.height/2);
       Offset pixel(double latitude,double longitude)=>_world(latitude,longitude)*scale-origin;
       final siteLat=(site?['latitude'] as num?)?.toDouble(),siteLon=(site?['longitude'] as num?)?.toDouble();
       final sitePoint=siteLat==null||siteLon==null?null:pixel(siteLat,siteLon);
@@ -265,44 +315,67 @@ class _ZoneMapState extends State<ZoneMap>{
       final radius=(site?['radius'] as num?)?.toDouble()??0;
       final radiusPixels=siteLat==null?0.0:radius*scale/(40075016.686*math.cos(siteLat*math.pi/180));
       final diameter=(radius*2).round();
-      return GestureDetector(
-        behavior:HitTestBehavior.opaque,
-        onTapUp:widget.onPick==null?null:(details){
-          final world=(origin+details.localPosition)/scale;
-          final n=math.pi*(1-2*world.dy.clamp(0,1));
-          widget.onPick!(math.atan((math.exp(n)-math.exp(-n))/2)*180/math.pi,(world.dx*360)%360-180);
-        },
-        onScaleStart:(details)=>_scaleStart(details,size),
-        onScaleUpdate:(details)=>_scaleUpdate(details,size),
-        onDoubleTap:(){final current=_camera(size);setState((){_interacted=true;_center=current.center;_zoom=(current.zoom+.8).clamp(3.0,18.0).toDouble();});},
-        child:Stack(clipBehavior:Clip.hardEdge,children:[
-          Positioned.fill(child:ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
-          for(var x=firstX;x<=lastX;x++)for(var y=firstY;y<=lastY;y++)Positioned(
-            left:x*tileSize-origin.dx,top:y*tileSize-origin.dy,width:tileSize,height:tileSize,
-            child:Image.network('https://tile.openstreetmap.org/$zoom/${x%count}/$y.png',cacheWidth:256,fit:BoxFit.cover,filterQuality:FilterQuality.high,gaplessPlayback:true,
-              headers:const {'User-Agent':'com.beyondtrack.attendance/1.0'},
-              errorBuilder:(_,__,___)=>ColoredBox(color:Theme.of(context).colorScheme.surfaceContainerHighest)),
-          ),
-          if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-            child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73)))),
-
-          if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?20:15),top:userPoint.dy-(widget.homeStyle?20:15),
-            child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?Container(
-              width:40,height:40,
-              decoration:BoxDecoration(color:widget.zoneColor,shape:BoxShape.circle,border:Border.all(color:Colors.white,width:6)),
-            ):Container(
-              width:30,height:30,alignment:Alignment.center,
-              decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
-              child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
-            ))),
-          if(widget.showSiteLabel && sitePoint!=null)...[
-            PositionedDirectional(start:8,top:8,end:8,child:Align(alignment:AlignmentDirectional.centerStart,
-              child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
-            PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
-          ],
-          const Positioned(left:5,bottom:4,child:DecoratedBox(decoration:BoxDecoration(color:Color(0xeeffffff),borderRadius:BorderRadius.all(Radius.circular(4))),child:Padding(padding:EdgeInsets.symmetric(horizontal:5,vertical:2),child:Text('© OpenStreetMap ',style:TextStyle(color:Colors.black87,fontSize:9))))),
-        ]),
-      );
+      return Stack(clipBehavior:Clip.hardEdge,children:[
+        Positioned.fill(child:MapLibreMap(
+          key:ValueKey(style),
+          styleString:style,
+          initialCameraPosition:camera,
+          trackCameraPosition:true,
+          compassEnabled:false,
+          rotateGesturesEnabled:false,
+          tiltGesturesEnabled:false,
+          scrollGesturesEnabled:interactive,
+          zoomGesturesEnabled:interactive,
+          dragEnabled:interactive,
+          minMaxZoomPreference:const MinMaxZoomPreference(2,18),
+          onMapCreated:(controller)=>_controller=controller,
+          onCameraMoveStarted:(reason){
+            if(reason==CameraMoveReason.gesture)_interacted=true;
+          },
+          onCameraMove:(position){
+            if(mounted)setState(()=>_camera=position);
+          },
+          onMapClick:widget.onPick==null?null:(_,latLng)=>
+              widget.onPick!(latLng.latitude,latLng.longitude),
+        )),
+        if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
+          child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
+        if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
+          Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
+        if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
+          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
+        if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
+          child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
+            width:30,height:30,alignment:Alignment.center,
+            decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
+            child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
+          )))),
+        if(widget.showSiteLabel && sitePoint!=null)...[
+          PositionedDirectional(start:8,top:8,end:8,child:Align(alignment:AlignmentDirectional.centerStart,
+            child:_MapLabel(icon:ServiceSymbol.pin,text:site?['name']?.toString()??(ar?'موقع العمل':'Work site')))),
+          PositionedDirectional(end:8,bottom:22,child:_MapLabel(icon:ServiceSymbol.diameter,text:ar?'قطر النطاق $diameter م':'Zone diameter $diameter m')),
+        ],
+        if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?46:114,child:Material(
+          color:Colors.white,borderRadius:BorderRadius.circular(12),
+          child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
+            if(widget.fullScreen){Navigator.of(context).pop();}
+            else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true))));}
+          },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
+        )),
+        if((widget.expandable||widget.fullScreen)&&fix!=null)PositionedDirectional(start:12,top:widget.fullScreen?96:164,child:Material(
+          color:Colors.white,borderRadius:BorderRadius.circular(12),
+          child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
+            final controller=_controller;if(controller==null)return;
+            _interacted=true;
+            // Gentle zoom: only up to 15.5, never a big jump, and never
+            // zoom back out if the user is already closer than that.
+            final zoom=camera.zoom<15.5?15.5:camera.zoom;
+            controller.animateCamera(CameraUpdate.newCameraPosition(
+              _shifted(CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:zoom),_size??size),
+            ));
+          },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(22,22),painter:_LocateIconPainter())))),
+        )),
+      ]);
     }));
   }
 }
@@ -366,4 +439,119 @@ class _DashedCirclePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DashedCirclePainter old) => old.color != color;
+}
+
+
+/// Modern map pin: teardrop with a white centre, no shadow.
+class _PinPainter extends CustomPainter {
+  const _PinPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width / 2, size.height)
+      ..cubicTo(size.width * .18, size.height * .72, 0, size.height * .55, 0, size.height * .36)
+      ..arcToPoint(Offset(size.width, size.height * .36),
+          radius: Radius.circular(size.width / 2), clockwise: true)
+      ..cubicTo(size.width, size.height * .55, size.width * .82, size.height * .72, size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+    canvas.drawCircle(Offset(size.width / 2, size.height * .36), size.width * .19, Paint()..color = Colors.white);
+  }
+  @override
+  bool shouldRepaint(_PinPainter old) => old.color != color;
+}
+
+/// Simple modern text bubble with a small downward arrow, no shadow.
+class _MapBubble extends StatelessWidget {
+  const _MapBubble({required this.text, this.dark = false});
+  final String text;
+  final bool dark;
+  @override
+  Widget build(BuildContext context) {
+    // Person and project bubbles share the same dark fill in both modes.
+    final bg = dark ? const Color(0xff12233d) : Colors.white;
+    final darkMode = Theme.of(context).brightness==Brightness.dark;
+    return Column(mainAxisSize: MainAxisSize.min, children: [
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: dark ? (darkMode ? const Color(0xffe8eef7) : Colors.white) : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700, shadows: const [])),
+      ),
+      CustomPaint(size: const Size(12, 6), painter: _BubbleArrowPainter(bg)),
+    ]);
+  }
+}
+
+class _BubbleArrowPainter extends CustomPainter {
+  const _BubbleArrowPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+  @override
+  bool shouldRepaint(_BubbleArrowPainter old) => old.color != color;
+}
+
+
+/// Expand / close glyph drawn by hand so no new icon font asset is added.
+class _ExpandIconPainter extends CustomPainter {
+  const _ExpandIconPainter({required this.close});
+  final bool close;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xff12233d)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.4
+      ..strokeCap = StrokeCap.round;
+    if (close) {
+      canvas.drawLine(const Offset(4, 4), Offset(size.width - 4, size.height - 4), paint);
+      canvas.drawLine(Offset(size.width - 4, 4), Offset(4, size.height - 4), paint);
+      return;
+    }
+    const arm = 6.0;
+    for (final (x, y, dx, dy) in [(2.0, 2.0, 1.0, 1.0), (size.width - 2, 2.0, -1.0, 1.0), (2.0, size.height - 2, 1.0, -1.0), (size.width - 2, size.height - 2, -1.0, -1.0)]) {
+      canvas.drawLine(Offset(x, y + dy * arm), Offset(x, y), paint);
+      canvas.drawLine(Offset(x, y), Offset(x + dx * arm, y), paint);
+    }
+  }
+  @override
+  bool shouldRepaint(_ExpandIconPainter old) => old.close != close;
+}
+
+
+/// Locate-me glyph (ring, centre dot, ticks) drawn by hand so no new
+/// icon font asset is added.
+class _LocateIconPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final ring = Paint()
+      ..color = const Color(0xff0759ea)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.2;
+    canvas.drawCircle(center, size.width * .30, ring);
+    canvas.drawCircle(center, 3.2, Paint()..color = const Color(0xff0759ea));
+    final tick = Paint()
+      ..color = const Color(0xff0759ea)
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(center.dx, 1), Offset(center.dx, 5), tick);
+    canvas.drawLine(Offset(center.dx, size.height - 5), Offset(center.dx, size.height - 1), tick);
+    canvas.drawLine(Offset(1, center.dy), Offset(5, center.dy), tick);
+    canvas.drawLine(Offset(size.width - 5, center.dy), Offset(size.width - 1, center.dy), tick);
+  }
+  @override
+  bool shouldRepaint(_LocateIconPainter old) => false;
 }
