@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:maplibre_gl/maplibre_gl.dart';
+import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import '../data/api.dart';
@@ -23,6 +25,16 @@ class _ProximityState extends State<ProjectProximity> {
   }
   Future<void> open() async {
     var reading = widget.session.locate();
+    StreamSubscription<Position>? live;
+    void Function(void Function())? refreshSheet;
+    // After the first fix, keep the sheet's pin and distance live
+    // while it is open; cancelled when the sheet closes.
+    reading.then((_) {
+      live = widget.session.positionStream().listen((fix) {
+        if (fix.isMocked) return;
+        refreshSheet?.call(() => reading = Future.value(fix));
+      }, onError: (_) {});
+    }, onError: (_) {});
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -37,7 +49,9 @@ class _ProximityState extends State<ProjectProximity> {
         width: MediaQuery.sizeOf(context).width,
       ),
       builder: (c) => StatefulBuilder(
-        builder: (c, refresh) => FutureBuilder<Position>(
+        builder: (c, refresh) {
+          refreshSheet = refresh;
+          return FutureBuilder<Position>(
           future: reading,
           builder: (c, result) {
             final ar = Localizations.localeOf(c).languageCode == 'ar',
@@ -114,9 +128,11 @@ class _ProximityState extends State<ProjectProximity> {
               ),
             );
           },
-        ),
+          );
+        },
       ),
     );
+    await live?.cancel();
     try {
       final current = await reading;
       if (mounted) setState(() => fix = current);
@@ -170,9 +186,13 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false});
+  const ZoneMap({super.key, this.site, this.fix,this.fixListenable,this.zoneColorListenable,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false});
   final Json? site;
   final Position? fix;
+  // When given, the pin follows these live fixes (home + fullscreen)
+  // and the pin/circle colour follows the live zone colour.
+  final ValueListenable<Position?>? fixListenable;
+  final ValueListenable<Color>? zoneColorListenable;
   final bool showSiteLabel;
   final bool homeStyle;
   final Color zoneColor;
@@ -193,6 +213,62 @@ class _ZoneMapState extends State<ZoneMap>{
   CameraPosition? _camera;
   Size? _size;
   bool _interacted=false;
+  Position? _liveFix;
+  Color? _liveZoneColor;
+  bool _framed=false;
+
+  Position? get _effectiveFix => _liveFix ?? widget.fix;
+  Color get _effectiveZoneColor => _liveZoneColor ?? widget.zoneColor;
+
+  @override
+  void initState(){
+    super.initState();
+    _liveFix = widget.fixListenable?.value;
+    _liveZoneColor = widget.zoneColorListenable?.value;
+    _framed = _effectiveFix != null;
+    widget.fixListenable?.addListener(_onLiveFix);
+    widget.zoneColorListenable?.addListener(_onLiveZoneColor);
+  }
+
+  @override
+  void dispose(){
+    widget.fixListenable?.removeListener(_onLiveFix);
+    widget.zoneColorListenable?.removeListener(_onLiveZoneColor);
+    super.dispose();
+  }
+
+  void _onLiveZoneColor(){
+    if(!mounted)return;
+    setState(()=>_liveZoneColor = widget.zoneColorListenable?.value);
+  }
+
+  void _onLiveFix(){
+    final fix = widget.fixListenable?.value;
+    if(!mounted||fix==null)return;
+    setState(()=>_liveFix = fix);
+    _followOrFrame();
+  }
+
+  // First fix frames the opening scene; later fixes glide the camera
+  // after the person at the current zoom, until a manual pan/zoom.
+  void _followOrFrame(){
+    if(_interacted)return;
+    if(!_framed){
+      _framed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if(mounted&&!_interacted)setState(_refit);
+      });
+      return;
+    }
+    final size=_size, fix=_effectiveFix, camera=_camera;
+    if(size==null||size.isEmpty||fix==null||camera==null)return;
+    final target=_shifted(
+      CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:camera.zoom),
+      size,
+    );
+    _camera=target;
+    _controller?.animateCamera(CameraUpdate.newCameraPosition(target));
+  }
 
   Offset _world(double lat,double lon){
     final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
@@ -219,7 +295,7 @@ class _ZoneMapState extends State<ZoneMap>{
   }
   CameraPosition _fit(Size size){
     final site=widget.site;
-    final fix=widget.fix;
+    final fix=_effectiveFix;
     final siteLat=(site?['latitude'] as num?)?.toDouble();
     final siteLon=(site?['longitude'] as num?)?.toDouble();
     final points=<Offset>[
@@ -276,20 +352,29 @@ class _ZoneMapState extends State<ZoneMap>{
   @override
   void didUpdateWidget(ZoneMap old){
     super.didUpdateWidget(old);
-    // Until the user pans/zooms, keep the site and the person framed,
-    // exactly like the previous hand-drawn map did.
-    if(!_interacted&&(old.site!=widget.site||old.fix!=widget.fix)){
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if(mounted&&!_interacted)setState(_refit);
-      });
+    if(old.fixListenable!=widget.fixListenable){
+      old.fixListenable?.removeListener(_onLiveFix);
+      widget.fixListenable?.addListener(_onLiveFix);
+      _liveFix = widget.fixListenable?.value;
+    }
+    if(old.zoneColorListenable!=widget.zoneColorListenable){
+      old.zoneColorListenable?.removeListener(_onLiveZoneColor);
+      widget.zoneColorListenable?.addListener(_onLiveZoneColor);
+      _liveZoneColor = widget.zoneColorListenable?.value;
+    }
+    // Live fixes arrive through the listener; plain fix/site changes
+    // (sheet, admin pick) frame once, then follow gently.
+    if(widget.fixListenable==null&&!_interacted&&(old.site!=widget.site||old.fix!=widget.fix)){
+      if(old.fix==null&&widget.fix!=null)_framed=false;
+      _followOrFrame();
     }
   }
   @override
   Widget build(BuildContext context) {
-    if(widget.site==null&&widget.fix==null&&!widget.homeStyle){
+    if(widget.site==null&&_effectiveFix==null&&!widget.homeStyle){
       return const Center(child: Icon(Icons.location_searching));
     }
-    final site=widget.site,fix=widget.fix;
+    final site=widget.site,fix=_effectiveFix;
     final ar=Localizations.localeOf(context).languageCode=='ar';
     final dark=Theme.of(context).brightness==Brightness.dark;
     final style=dark
@@ -335,13 +420,13 @@ class _ZoneMapState extends State<ZoneMap>{
               widget.onPick!(latLng.latitude,latLng.longitude),
         )),
         if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-          child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(widget.zoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
+          child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(_effectiveZoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
         if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
           Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
           Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
         if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
-          child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
+          child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(_effectiveZoneColor)):Container(
             width:30,height:30,alignment:Alignment.center,
             decoration:BoxDecoration(color:const Color(0xff2164b8),shape:BoxShape.circle,border:Border.all(color:Colors.white,width:2)),
             child:const ServiceIcon(ServiceSymbol.person,color:Colors.white,size:23),
@@ -355,14 +440,14 @@ class _ZoneMapState extends State<ZoneMap>{
           color:Colors.white,borderRadius:BorderRadius.circular(12),
           child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
             if(widget.fullScreen){Navigator.of(context).pop();}
-            else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:widget.fix,homeStyle:true,zoneColor:widget.zoneColor,personName:widget.personName,fullScreen:true))));}
+            else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:_effectiveFix,fixListenable:widget.fixListenable,zoneColorListenable:widget.zoneColorListenable,homeStyle:true,zoneColor:_effectiveZoneColor,personName:widget.personName,fullScreen:true))));}
           },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
         )),
         if((widget.expandable||widget.fullScreen)&&fix!=null)PositionedDirectional(start:12,top:widget.fullScreen?96:164,child:Material(
           color:Colors.white,borderRadius:BorderRadius.circular(12),
           child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
             final controller=_controller;if(controller==null)return;
-            _interacted=true;
+            _interacted=false;
             // Gentle zoom: only up to 15.5, never a big jump, and never
             // zoom back out if the user is already closer than that.
             final zoom=camera.zoom<15.5?15.5:camera.zoom;

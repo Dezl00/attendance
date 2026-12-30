@@ -399,12 +399,31 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     if (submitted) await refresh();
   }
 
-  Future<Position> locate() async {
+  Future<void> _ensureLocationPermission() async {
     if (!await Geolocator.isLocationServiceEnabled()) throw const Failure('location_disabled');
     var permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied) permission = await Geolocator.requestPermission();
     if (permission == LocationPermission.deniedForever) throw const Failure('location_permanent');
     if (permission == LocationPermission.denied) throw const Failure('location_denied');
+  }
+
+  /// Live position while the caller keeps the subscription: a new fix
+  /// every 5 metres of movement, so the home pin, zone badge and slide
+  /// track the person walking instead of freezing at the opening fix.
+  /// Callers cancel when their screen is covered or backgrounded, so
+  /// GPS never runs unseen.
+  Stream<Position> positionStream() async* {
+    await _ensureLocationPermission();
+    yield* Geolocator.getPositionStream(
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 5,
+      ),
+    );
+  }
+
+  Future<Position> locate() async {
+    await _ensureLocationPermission();
     try {
       return await Geolocator.getCurrentPosition(locationSettings:const LocationSettings(accuracy:LocationAccuracy.high,timeLimit:Duration(seconds:20)));
     } on TimeoutException { throw const Failure('location_timeout'); }

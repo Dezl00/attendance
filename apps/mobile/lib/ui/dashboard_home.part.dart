@@ -19,7 +19,11 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
   bool _locating = true;
   bool _busy = false;
   Timer? _ticker;
-  Timer? _relocate;
+  StreamSubscription<Position>? _positionSub;
+  // Mirrors _fix and the zone colour so the fullscreen map, pushed as
+  // a separate route, keeps moving and recolouring with the person.
+  final _fixNotifier = ValueNotifier<Position?>(null);
+  final _zoneColorNotifier = ValueNotifier<Color>(HomeColors.primaryBright);
   bool _foreground = true;
   bool get _visible => widget.active && _foreground;
 
@@ -28,7 +32,6 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _syncTimers();
-    if (_visible) _locate();
   }
 
   @override
@@ -56,10 +59,13 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
 
   void _syncTimers() {
     _ticker?.cancel();
-    _relocate?.cancel();
     _ticker = null;
-    _relocate = null;
-    if (!_visible) return;
+    if (!_visible) {
+      _positionSub?.cancel();
+      _positionSub = null;
+      return;
+    }
+    _watchPosition();
     // The clock and duration show minutes, so tick on the minute
     // boundary instead of rebuilding every second.
     final now = DateTime.now();
@@ -70,26 +76,45 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
         if (mounted) setState(() {});
       });
     });
-    _relocate = Timer.periodic(const Duration(minutes: 2), (_) => _locate());
+  }
+
+  // Live fixes while Home is the visible tab in the foreground: the
+  // pin, bubble, zone badge and slide update as the person walks
+  // (every 5 metres), instead of the old one-shot fix refreshed only
+  // every two minutes. Cancelled the moment Home is covered.
+  void _watchPosition() {
+    if (_positionSub != null) return;
+    _positionSub = widget.session.positionStream().listen(
+      (fix) {
+        if (!mounted || !_visible || fix.isMocked) return;
+        setState(() => _applyFix(fix));
+      },
+      onError: (_) {
+        if (mounted) setState(() => _locating = false);
+      },
+    );
+  }
+
+  void _applyFix(Position fix) {
+    _fix = fix;
+    _locating = false;
+    _fixNotifier.value = fix;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
-    _relocate?.cancel();
+    _positionSub?.cancel();
+    _fixNotifier.dispose();
+    _zoneColorNotifier.dispose();
     super.dispose();
   }
 
   Future<void> _locate() async {
     try {
       final fix = await widget.session.locate();
-      if (mounted) {
-        setState(() {
-          _fix = fix;
-          _locating = false;
-        });
-      }
+      if (mounted) setState(() => _applyFix(fix));
     } catch (_) {
       if (mounted) setState(() => _locating = false);
     }
@@ -243,6 +268,11 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
             zone.badge == ZoneBadge.locating
         ? const Color(0xffdc2626)
         : HomeColors.primaryBright;
+    if (_zoneColorNotifier.value != zoneColor) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _zoneColorNotifier.value = zoneColor;
+      });
+    }
 
     final (chipText, chipBg, chipFg) = switch (zone.badge) {
       ZoneBadge.completed => (
@@ -404,6 +434,8 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
             child: ZoneMap(
               site: site,
               fix: _fix,
+              fixListenable: _fixNotifier,
+              zoneColorListenable: _zoneColorNotifier,
               homeStyle: true,
               zoneColor: zoneColor,
               personName: widget.session.user?['name']?.toString(),
