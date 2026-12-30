@@ -230,7 +230,7 @@ class _ZoneMapState extends State<ZoneMap>{
     final spanX=math.max(maxX-minX,radiusWorld*2).clamp(.00001,1.0).toDouble();
     final spanY=math.max(maxY-minY,radiusWorld*2).clamp(.00001,1.0).toDouble();
     // MapLibre zoom counts a 512px world at zoom 0.
-    final width=(size.width*.76)/(512*spanX),height=(size.height*.68)/(512*spanY);
+    final width=(size.width*.56)/(512*spanX),height=(size.height*.46)/(512*spanY);
     final zoom=(math.log(math.min(width,height))/math.ln2).clamp(2.0,18.0).toDouble();
     return CameraPosition(
       target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
@@ -269,8 +269,8 @@ class _ZoneMapState extends State<ZoneMap>{
     final ar=Localizations.localeOf(context).languageCode=='ar';
     final dark=Theme.of(context).brightness==Brightness.dark;
     final style=dark
-        ? 'https://tiles.openfreemap.org/styles/fiord'
-        : 'https://tiles.openfreemap.org/styles/positron';
+        ? 'https://be-gro.vercel.app/map-styles/fiord.json'
+        : 'https://be-gro.vercel.app/map-styles/positron.json';
     // The mini preview inside a tappable card must not eat the card's tap.
     final interactive=widget.homeStyle||widget.showSiteLabel||widget.onPick!=null;
     return ClipRRect(borderRadius:BorderRadius.circular(widget.homeStyle?0:12),child:LayoutBuilder(builder:(context,box){
