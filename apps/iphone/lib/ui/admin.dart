@@ -1232,21 +1232,38 @@ class _ManagementCardState extends State<_ManagementCard> {
   bool changingActive = false, changingAttendance = false, busy = false;
   bool? pendingActive;
   bool? pendingAttendance;
-  Future<void>? _activeTail, _attendanceTail;
-  int _activeVersion = 0, _attendanceVersion = 0;
+  bool? pendingMobile;
+  Future<void>? _activeTail, _attendanceTail, _mobileTail;
+  int _activeVersion = 0, _attendanceVersion = 0, _mobileVersion = 0;
 
   Future<void> _changeEmployeeToggle({
     bool? active,
     bool? attendanceEnabled,
+    bool? mobileAttendance,
   }) async {
     final isActive = active != null;
-    final value = active ?? attendanceEnabled!;
-    final field = isActive ? 'active' : 'attendance_enabled';
-    final version = isActive ? ++_activeVersion : ++_attendanceVersion;
-    final previous = isActive ? _activeTail : _attendanceTail;
+    final isMobile = mobileAttendance != null;
+    final value = active ?? attendanceEnabled ?? mobileAttendance!;
+    final field = isActive
+        ? 'active'
+        : isMobile
+        ? 'mobile_attendance'
+        : 'attendance_enabled';
+    final version = isActive
+        ? ++_activeVersion
+        : isMobile
+        ? ++_mobileVersion
+        : ++_attendanceVersion;
+    final previous = isActive
+        ? _activeTail
+        : isMobile
+        ? _mobileTail
+        : _attendanceTail;
     setState(() {
       if (isActive) {
         pendingActive = value;
+      } else if (isMobile) {
+        pendingMobile = value;
       } else {
         pendingAttendance = value;
       }
@@ -1267,15 +1284,17 @@ class _ManagementCardState extends State<_ManagementCard> {
             succeeded = true;
             if (!mounted) return;
             widget.row[field] = value;
-            if ((isActive ? _activeVersion : _attendanceVersion) == version) {
+            if ((isActive ? _activeVersion : isMobile ? _mobileVersion : _attendanceVersion) == version) {
               widget.reload();
             }
           } catch (e) {
             if (mounted &&
-                (isActive ? _activeVersion : _attendanceVersion) == version) {
+                (isActive ? _activeVersion : isMobile ? _mobileVersion : _attendanceVersion) == version) {
               setState(() {
                 if (isActive) {
                   pendingActive = null;
+                } else if (isMobile) {
+                  pendingMobile = null;
                 } else {
                   pendingAttendance = null;
                 }
@@ -1287,18 +1306,23 @@ class _ManagementCardState extends State<_ManagementCard> {
         });
     if (isActive) {
       _activeTail = request;
+    } else if (isMobile) {
+      _mobileTail = request;
     } else {
       _attendanceTail = request;
     }
     await request;
     if (mounted &&
-        (isActive ? _activeVersion : _attendanceVersion) == version) {
+        (isActive ? _activeVersion : isMobile ? _mobileVersion : _attendanceVersion) == version) {
       setState(() {
         // On failure pending stays null so the switch falls back to the
         // unchanged row value; only a successful PATCH pins the new value.
         if (isActive) {
           pendingActive = succeeded ? value : null;
           _activeTail = null;
+        } else if (isMobile) {
+          pendingMobile = succeeded ? value : null;
+          _mobileTail = null;
         } else {
           pendingAttendance = succeeded ? value : null;
           _attendanceTail = null;
@@ -1799,15 +1823,15 @@ class _ManagementCardState extends State<_ManagementCard> {
             tooltip: t(c, 'More'),
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            elevation: 6,
+            elevation: 0,
             color: theme.colorScheme.surface,
             surfaceTintColor: Colors.transparent,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
               side: BorderSide(
                 color: dark
-                    ? theme.colorScheme.outlineVariant
-                    : const Color(0xffeaecf0),
+                    ? theme.colorScheme.outline
+                    : const Color(0xffd0d5dd),
               ),
             ),
             icon: SizedBox(
@@ -1824,6 +1848,12 @@ class _ManagementCardState extends State<_ManagementCard> {
             onSelected: (v) {
               if (v == 'attendance')
                 _changeEmployeeToggle(attendanceEnabled: !attendance);
+              if (v == 'mobile')
+                _changeEmployeeToggle(
+                  mobileAttendance:
+                      !(pendingMobile ??
+                          widget.row['mobile_attendance'] == true),
+                );
               if (v == 'delete') change();
             },
             itemBuilder: (context) => [
@@ -1850,6 +1880,39 @@ class _ManagementCardState extends State<_ManagementCard> {
                             : Icons.circle_outlined,
                         size: 20,
                         color: attendance
+                            ? glassSwitchTint
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
+                ),
+              if (widget.row['role'] == 'employee')
+                PopupMenuItem(
+                  value: 'mobile',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.toggle_on_outlined, size: 19),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          t(
+                            c,
+                            (pendingMobile ??
+                                    widget.row['mobile_attendance'] == true)
+                                ? 'Disable attendance from anywhere'
+                                : 'Enable attendance from anywhere',
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        (pendingMobile ??
+                                widget.row['mobile_attendance'] == true)
+                            ? Icons.check_circle
+                            : Icons.circle_outlined,
+                        size: 20,
+                        color:
+                            (pendingMobile ??
+                                widget.row['mobile_attendance'] == true)
                             ? glassSwitchTint
                             : theme.colorScheme.onSurfaceVariant,
                       ),

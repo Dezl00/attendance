@@ -33,6 +33,8 @@ const arabic = <String, String>{
   'No login account': 'لا يوجد حساب دخول',
   'Phone required for login': 'يُنشأ حساب الدخول بعد إضافة رقم هاتف فريد',
   'Attendance tracking': 'تسجيل الحضور',
+  'Enable attendance from anywhere': 'تفعيل الحضور من أي مكان',
+  'Disable attendance from anywhere': 'تعطيل الحضور من أي مكان',
   'Accounts without login': 'بدون حساب دخول',
   'Login access': 'حالة الدخول',
   'Actions': 'الإجراءات',
