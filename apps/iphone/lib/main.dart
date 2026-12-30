@@ -315,6 +315,46 @@ class AttendanceApp extends StatelessWidget {
             children: [
               content,
               _ForceUpdateGate(session: session),
+              // Keyboard action bar: a Done button riding directly
+              // above the keyboard so it can always be dismissed.
+              if (media.viewInsets.bottom > 0)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: media.viewInsets.bottom,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: Container(
+                      height: 44,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            color: Theme.of(context).dividerColor,
+                          ),
+                        ),
+                      ),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          TextButton(
+                            onPressed: () =>
+                                FocusManager.instance.primaryFocus
+                                    ?.unfocus(),
+                            child: Text(
+                              session.locale == 'ar' ? 'تم' : 'Done',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               if (!session.online)
                 Positioned(
                   top: 8,
