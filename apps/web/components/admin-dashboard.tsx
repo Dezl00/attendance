@@ -22,40 +22,69 @@ type Tone="good"|"warn"|"bad"|"plain";
 const percent=(part:number,all:number)=>all?Math.round(100*part/all):0;
 const Badge=({tone,children}:{tone:Tone;children:ReactNode})=><span className={"home-badge tone-"+tone}>{children}</span>;
 
-function Legend({ar,average}:{ar:boolean;average?:boolean}){
+function Legend({ar}:{ar:boolean}){
   return <ul className="home-legend">
     <li><i className="seg-on"/>{ar?"في الموعد":"On time"}</li>
     <li><i className="seg-late"/>{ar?"متأخر":"Late"}</li>
     <li><i className="seg-missing"/>{ar?"لم يسجل / إجازة":"Not registered / leave"}</li>
-    {average&&<li><i className="avg-key"/>{ar?"المتوسط":"Average"}</li>}
   </ul>;
 }
 
+const series=[["on_time","on"],["late","late"],["missing","missing"]] as const;
+// Horizontal tangents keep the curve from overshooting the real values.
+const curve=(points:[number,number][])=>points.map(([x,y],i)=>{
+  if(!i)return `M${x},${y}`;
+  const [px,py]=points[i-1],half=(x-px)/2;
+  return `C${px+half},${py} ${x-half},${y} ${x},${y}`;
+}).join(" ");
+
 function Chart({days}:{days:Home["days"]}){
   const {locale}=useWorkspace(),ar=locale==="ar";
-  const total=(d:Split)=>d.on_time+d.late+d.missing;
-  const working=days.filter(d=>total(d)>0);
-  const average=working.length?Math.round(working.reduce((n,d)=>n+d.on_time+d.late,0)/working.length):0;
-  const level=working.length?working.reduce((n,d)=>n+(d.on_time+d.late)/total(d),0)/working.length:0;
+  const [focus,setFocus]=useState<number|null>(null);
+  // Days off are left out so the lines do not drop to zero on them.
+  const data=days.filter(d=>d.on_time+d.late+d.missing>0);
+  const average=data.length?Math.round(data.reduce((n,d)=>n+d.on_time+d.late,0)/data.length):0;
   const today=days[days.length-1];
-  const describe=(d:Home["days"][number])=>{
-    const date=format(dateOf(d.day),locale,{day:"numeric",month:"long"});
-    if(!total(d))return date+" · "+(ar?"عطلة":"Day off");
-    return ar?`${date}: في الموعد ${d.on_time}، متأخر ${d.late}، لم يسجل أو إجازة ${d.missing}`:`${date}: ${d.on_time} on time, ${d.late} late, ${d.missing} not registered or on leave`;
+  const max=Math.max(4,Math.ceil(Math.max(0,...data.flatMap(d=>[d.on_time,d.late,d.missing]))/4)*4);
+  const index=Math.min(focus??data.length-1,data.length-1),item=data[index];
+  // Position in percent. The oldest day is on the reading-start side.
+  const x=(i:number)=>{const at=data.length>1?100*i/(data.length-1):50;return ar?100-at:at;};
+  const y=(value:number)=>100-100*value/max;
+  const points=(key:keyof Split)=>{
+    const list=data.map((d,i):[number,number]=>[x(i)*6,y(d[key])*1.8]);
+    return ar?list.reverse():list;
   };
+  const date=(day:string)=>format(dateOf(day),locale,{day:"numeric",month:"short"});
+  const describe=(d:Home["days"][number])=>ar?`${date(d.day)}: في الموعد ${d.on_time}، متأخر ${d.late}، لم يسجل أو إجازة ${d.missing}`:`${date(d.day)}: ${d.on_time} on time, ${d.late} late, ${d.missing} not registered or on leave`;
+  const move=(step:number)=>setFocus(Math.max(0,Math.min(data.length-1,index+step)));
   return <section className="dash-panel home-trend">
     <header><h2>{ar?"حركة الحضور · آخر 14 يومًا":"Attendance · last 14 days"}</h2></header>
     <div className="home-average"><strong>{average}</strong><span>{ar?"متوسط الحضور اليومي":"Daily average"}</span>{today&&<Badge tone="good">{(ar?"اليوم ":"Today ")+(today.on_time+today.late)}</Badge>}</div>
-    <div className="home-bars">
-      {working.length>0&&<div className="home-average-line" style={{bottom:`calc(26px + ${level*150}px)`}}/>}
-      {days.map((d,i)=><div key={d.day} className={"home-col"+(i===days.length-1?" is-today":"")} title={describe(d)} role="img" aria-label={describe(d)}>
-        <div className="home-pill">{total(d)>0&&<>
-          <i className="seg-missing" style={{flexGrow:d.missing}}/><i className="seg-late" style={{flexGrow:d.late}}/><i className="seg-on" style={{flexGrow:d.on_time}}/>
-        </>}</div>
-        <small>{Number(d.day.slice(8))}</small>
-      </div>)}
-    </div>
-    <Legend ar={ar} average/>
+    {!item?<p className="home-empty">{ar?"لا توجد بيانات":"No data"}</p>:<>
+      <p className="home-readout"><strong>{date(item.day)}</strong>
+        <span><i className="seg-on"/>{item.on_time}</span><span><i className="seg-late"/>{item.late}</span><span><i className="seg-missing"/>{item.missing}</span></p>
+      <div className="home-plot" dir="ltr" role="slider" tabIndex={0} aria-label={ar?"اختيار اليوم":"Select day"} aria-valuemin={1} aria-valuemax={data.length} aria-valuenow={index+1} aria-valuetext={describe(item)}
+        onKeyDown={e=>{
+          const newer=ar?"ArrowLeft":"ArrowRight",older=ar?"ArrowRight":"ArrowLeft";
+          if(![newer,older,"Home","End"].includes(e.key))return;
+          e.preventDefault();
+          if(e.key==="Home")setFocus(0);else if(e.key==="End")setFocus(data.length-1);else move(e.key===newer?1:-1);
+        }}
+        onPointerDown={e=>e.currentTarget.focus()}
+        onPointerMove={e=>{const r=e.currentTarget.getBoundingClientRect(),at=(e.clientX-r.left)/r.width;setFocus(Math.max(0,Math.min(data.length-1,Math.round((ar?1-at:at)*(data.length-1)))));}}
+        onPointerLeave={e=>{if(e.pointerType==="mouse")setFocus(null);}}>
+        {[0,1,2,3,4].map(i=><span className="home-rule" key={i} style={{bottom:i*25+"%"}}><span>{max*i/4}</span></span>)}
+        <span className="home-cursor" style={{left:x(index)+"%"}}/>
+        <svg viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id="home-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#22c55e" stopOpacity=".22"/><stop offset="1" stopColor="#22c55e" stopOpacity="0"/></linearGradient></defs>
+          {data.length>1&&<path d={`${curve(points("on_time"))} L600,180 L0,180 Z`} fill="url(#home-fill)"/>}
+          {series.map(([key,tone])=><path key={key} className={"line-"+tone} d={curve(points(key))}/>)}
+        </svg>
+        {series.map(([key,tone])=><i key={key} className={"home-dot seg-"+tone} style={{left:x(index)+"%",top:y(item[key])+"%"}}/>)}
+      </div>
+      <div className="home-dates"><span>{date(data[0].day)}</span>{data.length>2&&<span>{date(data[Math.floor((data.length-1)/2)].day)}</span>}<span>{date(data[data.length-1].day)}</span></div>
+    </>}
+    <Legend ar={ar}/>
   </section>;
 }
 
