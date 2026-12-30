@@ -242,13 +242,13 @@ async function toPdf(report: ReportDocument) {
   const headerLines = Math.max(...headers.map(cell => cell.length));
   let y = 0;
 
-  function paintRow(lines: string[][], offset: number, length: number, heading: boolean, rowIndex: number) {
+  function paintRow(lines: string[][], offset: number, length: number, heading: boolean, rowIndex: number, total=false) {
     const paddingY=heading&&plan.compact?3:padY;
     const height = length * rowLeading + 2 * paddingY;
-    if (heading || rowIndex % 2 === 1) {
-      pdf.rect(margin, y, width, height).fill(heading ? "#e9e9e9" : stripe);
+    if (heading || total || rowIndex % 2 === 1) {
+      pdf.rect(margin, y, width, height).fill(heading||total ? "#e9e9e9" : stripe);
     }
-    pdf.font(heading ? "heading" : "body").fontSize(fontSize);
+    pdf.font(heading||total ? "heading" : "body").fontSize(fontSize);
     let edge = rtl ? margin + width : margin;
     lines.forEach((cell, index) => {
       const w = widths[index];
@@ -373,7 +373,7 @@ async function toPdf(report: ReportDocument) {
       // A long note may span pages. Keep its final line with the employee subtotal.
       if(total&&remaining<=fit&&y+fullHeight>bottom) fit=Math.max(1,remaining-1);
       const lines = Math.min(fit,remaining);
-      paintRow(cells,offset,lines,false,index);
+      paintRow(cells,offset,lines,false,index,["الإجمالي","Total"].includes(String(row[0])));
       offset+=lines;
     }
     if(total){

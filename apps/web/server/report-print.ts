@@ -89,7 +89,7 @@ export function printContext(f:ReportFilter, locale:Locale, issuer:string, selec
         const total=days.get(id)?.size??0;
         for(const row of items)ordered.push(row);
         if(!oneDay)subtotals.push({after:ordered.length,days:total,name:single?undefined:items[0].name,
-          overtime:items.reduce((sum,r)=>sum+Number(r.extra??0),0)});
+          overtime:kind==="employee"?undefined:items.reduce((sum,r)=>sum+Number(r.extra??0),0)});
       }
       list=ordered;
     }

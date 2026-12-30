@@ -25,7 +25,7 @@ const names:Record<string,[string,string]>={
   late_count:["مرات التأخير","Late arrivals"],absences:["أيام الغياب","Absent days"],streak:["أطول غياب متتالٍ","Longest absence streak"],people:["الموظفون","Employees"],
   ordinary:["إجازة عادية","Ordinary leave"],sick:["إجازة مرضية","Sick leave"],manual_leave:["إجازة استثنائية","Manual leave"],leave_type:["نوع الإجازة","Leave type"],holiday:["العطلة","Holiday"],
   source:["المصدر","Source"],auto:["تلقائي","Automatic"],corrected:["تصحيح","Corrected"],offline:["دون اتصال","Offline"],online:["مباشر","Online"],outside:["خارج المشاريع","Off site"],
-  overtime_total:["إجمالي الإضافي المسجل","Total recorded OT"],approved_ot:["إضافي معتمد","Approved OT"],pending:["إضافي معلّق","Pending OT"],rejected_ot:["إضافي مرفوض","Rejected OT"],
+  overtime_total:["إجمالي الإضافي المسجل","Total recorded OT"],work_total:["إجمالي ساعات العمل","Total working hours"],grand_total:["الإجمالي","Total"],approved_ot:["إضافي معتمد","Approved OT"],pending:["إضافي معلّق","Pending OT"],rejected_ot:["إضافي مرفوض","Rejected OT"],
   missing:["انصراف ناقص","Missing exit"],auto_closed:["انصراف تلقائي","Auto check-out"],open:["بالموقع","On site"],waiting:["لم يحضر بعد","Not arrived"],
   shift_start:["بداية الدوام","Shift start"],shift_end:["نهاية الدوام","Shift end"],before_in:["الحضور السابق","Previous in"],before_out:["الانصراف السابق","Previous out"],
   after_in:["الحضور الجديد","New in"],after_out:["الانصراف الجديد","New out"],requested_in:["الحضور المطلوب","Requested in"],requested_out:["الانصراف المطلوب","Requested out"],
@@ -36,5 +36,5 @@ const names:Record<string,[string,string]>={
   incomplete:["بلا انصراف","No check-out"],balance:["فرق الصافي عن المخطط","Net vs plan"],unassigned:["غير مكلّف","Unassigned"],
 };
 export const reportLabel=(key:string,locale:string)=>names[key]?.[locale==="ar"?0:1]??key;
-export const durationKeys=["net","actual","charged","early","extra","approved_ot","pending","rejected_ot","planned","raw","balance"];
+export const durationKeys=["net","actual","charged","early","extra","work_total","approved_ot","pending","rejected_ot","planned","raw","balance"];
 export function duration(value:number){return (value<0?"−":"")+String(Math.floor(Math.abs(value)/60)).padStart(2,"0")+":"+String(Math.abs(value)%60).padStart(2,"0");}

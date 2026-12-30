@@ -49,7 +49,7 @@ const columns:Record<string,string[]>={
   overtime:["name","day","in_at","out_at","extra","approved_ot","pending","rejected_ot","in_project","out_project"],
   leaves:["name","day","leave_type","holiday","assignment","status"],
   missing_checkout:["name","day","in_at","shift_end","out_at","missing","auto_closed","in_project","out_project"],
-  employee:[...detail,"planned","raw","pending","rejected_ot","leave_type","holiday","shift_start","shift_end","policy","corrected","auto_closed"],
+  employee:[...detail.slice(0,13),"work_total",...detail.slice(13),"planned","raw","pending","rejected_ot","leave_type","holiday","shift_start","shift_end","policy","corrected","auto_closed"],
   corrections:["name","day","status","before_in","before_out","requested_in","requested_out","after_in","after_out","reason","response"],
   anomalies:["name","day","status","kind","reason","project","offline"]
 };
@@ -163,7 +163,10 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
   if(f.format!=="json")requireThat(rows.length<=20000,422,"narrow_range");
   const fmt=new Intl.DateTimeFormat(locale==="ar"?"ar-EG-u-nu-latn":"en-US",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit",hourCycle:"h12"});
   function cell(row:Fact,k:string):string|number|null{
-    const v=k==="approved_ot"?row.approved_ot??row.approved:k==="rejected_ot"?row.rejected_ot??row.rejected:row[k];
+    // Total working hours for the day: net shift hours plus recorded
+    // overtime (late minutes are not deducted from overtime).
+    const v=k==="work_total"?(row.net??0)+(row.extra??0):
+      k==="approved_ot"?row.approved_ot??row.approved:k==="rejected_ot"?row.rejected_ot??row.rejected:row[k];
     if(v==null)return null;
     if(f.layout==="mobile"&&k==="extra")return Math.round(v/60*100)/100;
     if(durationKeys.includes(k))return duration(v);
@@ -210,8 +213,18 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
       if(detailPrint&&k==="total")return detailPrint.attendanceDays(row.user_id);
       return cell(row,k);
     }
+    const bodyRows=portion.map(row=>visible.map(k=>value(row,k)));
+    // Employee report: totals sit in the last cell of the overtime and
+    // total-working-hours columns, over the whole period (not the page).
+    if(kind==="employee"&&input.length&&(print||f.page*f.size>=list.length)){
+      const extraTotal=input.reduce((sum,r)=>sum+Number(r.extra??0),0);
+      const workTotal=input.reduce((sum,r)=>sum+Number(r.net??0)+Number(r.extra??0),0);
+      bodyRows.push(visible.map((k,i)=>i===0?label("grand_total"):
+        k==="extra"?cell({extra:extraTotal} as Fact,k):
+        k==="work_total"?cell({net:workTotal,extra:0} as Fact,k):null));
+    }
     return {title:printed?.title??label(kind),locale,range,generatedAt,...printed?.meta,columns:visible.map(header),keys:visible,available:keys,total:list.length,
-      rows:portion.map(row=>visible.map(k=>value(row,k))),ids:portion.map(row=>row.user_id),signature:f.signature==="true"};
+      rows:bodyRows,ids:portion.map(row=>row.user_id),signature:f.signature==="true"};
   }
   const doc=document(f.type,rows,true);
   function executive(input:Fact[],values:Fact):ReportDocument{

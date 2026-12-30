@@ -643,13 +643,16 @@ class _ReportsState extends State<Reports> {
                               i < reports[section]['columns'].length;
                               i++)
                             if (_visibleColumn(reports[section], i))
-                              DataCell(_cell(reports[section], i, row[i])),
+                              DataCell(_cell(reports[section], i, row[i],
+                                  row.isNotEmpty &&
+                                      const {'الإجمالي', 'Total'}
+                                          .contains(row.first))),
                         ],
                       ),
                   ],
                 ),
               ),
-            if (const {'employee', 'hours', 'attendance'}
+            if (const {'hours', 'attendance'}
                     .contains(reportTitles[section]) &&
                 (reports[section]['rows'] as List).isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -710,11 +713,15 @@ class _ReportsState extends State<Reports> {
     return true;
   }
 
-  Widget _cell(Json report, int i, Object? value) {
+  Widget _cell(Json report, int i, Object? value, [bool totalRow = false]) {
     final keys = report['keys'] as List?;
     final key = keys != null && i < keys.length ? '${keys[i]}' : '';
     final text = latinDigits(value?.toString() ?? '—');
-    if (key != 'status') return Text(text);
+    if (key != 'status')
+      return Text(text,
+          style: totalRow
+              ? const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)
+              : null);
     final dark = Theme.of(context).brightness == Brightness.dark;
     // Brighter text variants in dark mode for readable contrast.
     final colors = switch (text) {
