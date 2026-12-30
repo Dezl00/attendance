@@ -4,7 +4,7 @@ import { placeName } from "./geocode";
 export type Fact=Record<string,any>;
 
 // Closed days come exclusively from their original snapshots, including days without a punch.
-export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[]):Promise<Fact[]> {
+export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[],resolvePlaces=true):Promise<Fact[]> {
   const values=[from,to,people.length?people:null];
   const rows=await db.query(`WITH days AS (
     SELECT $1::date+n AS day FROM generate_series(0,$2::date-$1::date) n
@@ -46,7 +46,7 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[])
   // (bounded) and only for this response: a report GET never writes.
   // New events persist their place name at check-in time instead.
   const missing:{row:Fact;side:"in"|"out";lat:number;lng:number}[]=[];
-  for(const r of rows.rows){
+  for(const r of resolvePlaces?rows.rows:[]){
     for(const side of ["in","out"] as const){
       const id=r[side+"_event_id"],lat=r[side+"_lat"],lng=r[side+"_lng"];
       if(missing.length>=10||!id||r[side+"_place"]||r[side==="in"?"pin":"pout"]||lat==null||lng==null)continue;

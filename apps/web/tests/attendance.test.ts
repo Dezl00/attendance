@@ -110,6 +110,13 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.ok("total_events" in full.stats);
     delete full.stats.total_events;
     assert.deepEqual(overview,full);
+    const home=await get("dashboard?view=home");
+    assert.equal(home.days.length,14);
+    assert.equal(home.stats.checked_in,overview.stats.checked_in);
+    const current=home.days[13];
+    assert.equal(current.on_time+current.late,home.stats.checked_in);
+    assert.equal(home.projects.reduce((n:number,p:any)=>n+p.on_time+p.late,0),home.stats.checked_in);
+    assert.ok(home.requests&&home.contracts&&home.vehicles&&Array.isArray(home.urgent));
     const filters=await get("planning?view=filters");
     assert.deepEqual(Object.keys(filters).sort(),["employees","sites"]);
     assert.equal(filters.employees.find((u:any)=>u.id===alice.id).department,alice.department);

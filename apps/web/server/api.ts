@@ -10,6 +10,7 @@ import { hours, currentPolicy, correctionInput, eventInput, reviewCorrection, su
 import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, savePerson, saveProject } from "./management";
 import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
+import { homeOverview } from "./home";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
@@ -231,7 +232,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     const v=prefs.parse(body);await db.query("UPDATE users SET locale=$2,theme=$3 WHERE id=$1",[a.id,v.locale,v.theme]);return ok(v);
   }
   if(route==="me/devices" && get)return ok(await devices(db,a,a.id));
-  if(route==="dashboard" && get)return ok(await dashboard(db,a,url.searchParams.get("view")==="overview"));
+  if(route==="dashboard" && get){const view=url.searchParams.get("view");return ok(view==="home"?await homeOverview(db,a):await dashboard(db,a,view==="overview"));}
   if(route==="contracts" && get){
     requireScope(a,"people");
     const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")??1);

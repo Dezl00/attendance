@@ -1,0 +1,81 @@
+import { riyadhDay } from "../lib/schedule";
+import { contractOverview } from "./contracts";
+import type { DB } from "./db";
+import { dailyFacts } from "./facts";
+import { hasScope, type Auth } from "./identity";
+import { dashboard } from "./management";
+
+const shiftDay=(day:string,by:number)=>new Date(Date.parse(day+"T00:00:00Z")+by*86_400_000).toISOString().slice(0,10);
+type Split={on_time:number;late:number;missing:number};
+const empty=():Split=>({on_time:0,late:0,missing:0});
+function add(split:Split,status:string){
+  if(status==="present")split.on_time++;
+  else if(status==="late")split.late++;
+  // Days off are not counted; everything else is a person without a check-in.
+  else if(status!=="off")split.missing++;
+}
+type Urgent={kind:"contract"|"insurance"|"oil";id:string;title:string;days:number|null;overdue:boolean};
+
+// Everything the admin home page shows. Each block is returned only to
+// an admin who holds the scope of the page it summarises.
+export async function homeOverview(db:DB,a:Auth){
+  const base=await dashboard(db,a,true),today=riyadhDay();
+  const counted=new Set((await db.query<{id:string}>("SELECT id FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active")).rows.map(r=>r.id));
+  const facts=(await dailyFacts(db,shiftDay(today,-13),today,[],false)).filter(f=>counted.has(f.user_id));
+  const days=Array.from({length:14},(_,i)=>({day:shiftDay(today,i-13),...empty()}));
+  const byDay=new Map(days.map(d=>[d.day,d]));
+  const byProject=new Map<string,Split>(base.projects.map((p:any)=>[String(p.name),empty()]));
+  for(const f of facts){
+    const day=byDay.get(f.day);if(day)add(day,f.status);
+    if(f.day!==today||f.status==="off")continue;
+    const name=String(f.project??"");
+    if(!byProject.has(name))byProject.set(name,empty());
+    add(byProject.get(name)!,f.status);
+  }
+  const projects=[...byProject].map(([name,split])=>({name,...split}))
+    .sort((x,y)=>(y.on_time+y.late)-(x.on_time+x.late)||(y.missing-x.missing)||x.name.localeCompare(y.name));
+
+  const urgent:Urgent[]=[];
+  let urgentTotal=0;
+  let contracts:{active:number;soon:number;expired:number}|null=null;
+  if(hasScope(a,"people")){
+    for(const status of ["expired","soon"]){
+      const found=await contractOverview(db,{query:"",profession:"",status,offset:0,today});
+      contracts=found.counts;
+      urgentTotal+=found.counts[status as "expired"|"soon"];
+      for(const person of found.rows)urgent.push({kind:"contract",id:person.id,title:person.name,days:person.days_remaining,overdue:status==="expired"});
+    }
+  }
+  let vehicles:{ok:number;near:number;late:number;unknown:number}|null=null;
+  if(hasScope(a,"vehicles")){
+    vehicles={ok:0,near:0,late:0,unknown:0};
+    const cars=(await db.query<Record<string,any>>("SELECT id,plate,make,model,state,insurance_end::text,insurance_notice,km,oil_km,oil_interval,oil_notice FROM vehicle_status WHERE archived_at IS NULL")).rows;
+    for(const car of cars){
+      if(car.state in vehicles)vehicles[car.state as keyof typeof vehicles]++;
+      const title=[car.make,car.model,car.plate].join(" ");
+      const left=Math.round((Date.parse(car.insurance_end)-Date.parse(today))/86_400_000);
+      if(left<=car.insurance_notice){urgent.push({kind:"insurance",id:car.id,title,days:left,overdue:left<0});urgentTotal++;}
+      if(car.oil_km!=null){
+        const remaining=car.oil_km+car.oil_interval-car.km;
+        if(remaining<=car.oil_notice){urgent.push({kind:"oil",id:car.id,title,days:null,overdue:remaining<=0});urgentTotal++;}
+      }
+    }
+  }
+  // Overdue first, then the closest date.
+  urgent.sort((x,y)=>Number(y.overdue)-Number(x.overdue)||(x.days??0)-(y.days??0));
+
+  let requests:{total:number;rows:Record<string,any>[]}|null=null;
+  if(hasScope(a,"reviews")){
+    const rows=(await db.query<Record<string,any>>(`SELECT * FROM (
+        SELECT 'corrections' AS type,c.id,c.user_id,u.name,c.work_day::text AS start_day,NULL::text AS end_day,c.requested_in,c.requested_out,c.reason,NULL::text AS kind,false AS attachment,c.created_at
+          FROM corrections c JOIN users u ON u.id=c.user_id WHERE c.status='review'
+        UNION ALL
+        SELECT 'leaves',l.id,l.user_id,u.name,l.start_day::text,l.end_day::text,NULL,NULL,l.reason,l.kind,l.attachment_name IS NOT NULL,l.created_at
+          FROM leave_requests l JOIN users u ON u.id=l.user_id WHERE l.status='review'
+      ) pending ORDER BY created_at,id LIMIT 5`)).rows;
+    const count=(await db.query<{n:number}>("SELECT ((SELECT count(*) FROM corrections WHERE status='review')+(SELECT count(*) FROM leave_requests WHERE status='review'))::int n")).rows[0];
+    requests={total:count.n,rows};
+  }
+  return {stats:base.stats,days,projects,urgent:urgent.slice(0,6),urgent_total:urgentTotal,contracts,vehicles,requests,
+    can_notify:hasScope(a,"notifications")};
+}

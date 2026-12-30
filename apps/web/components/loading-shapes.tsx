@@ -15,7 +15,7 @@ export function LoadingShapes({variant}:{variant?:string}){
       <div className="dash-metrics">{repeat(4).map(i=><div key={i}><i/><span><i/><i/></span></div>)}</div>
       <div className="dash-grid">
         <section className="dash-panel"><i/><div className="shape-chart">{[38,56,78,50,65,85,72,88,62,54,74,92].map((h,i)=><i key={i} style={{height:h+"%"}}/>)}</div></section>
-        <section className="dash-panel"><i/><i className="shape-ring"/><i/></section>
+        <section className="dash-panel"><i/><i/><i/></section>
       </div>
     </>:kind==="form"||kind==="profile"?<div className="shape-fields">{repeat(kind==="profile"?9:6).map(i=><div key={i}><i/><i/></div>)}</div>:
       repeat(kind==="list"?3:6).map(i=><div key={i} className="shape-row">
