@@ -48,8 +48,9 @@ class _ReportsState extends State<Reports> {
   Object? error;
   bool loading = false;
   bool printing = false;
-  double printProgress = 0;
-  Timer? _printTimer;
+  // Null while the server is still generating (no bytes yet):
+  // the spinner is indeterminate and no fake percent is shown.
+  double? printProgress;
   int page = 1;
   int requestId = 0;
   @override
@@ -63,7 +64,6 @@ class _ReportsState extends State<Reports> {
 
   @override
   void dispose() {
-    _printTimer?.cancel();
     super.dispose();
   }
 
@@ -413,30 +413,22 @@ class _ReportsState extends State<Reports> {
   Future<void> printReport() async {
     if (printing) return;
     final queries = _queries(format: 'pdf');
-    final totalRows = reports.fold<int>(
-        0, (sum, r) => sum + ((r['total'] as num?)?.toInt() ?? 0));
     setState(() {
       printing = true;
-      printProgress = 0.05;
+      printProgress = null;
     });
-    void setProgress(double value) {
+    void setProgress(double? value) {
       if (!mounted) return;
-      final next = value.clamp(0.0, 1.0);
-      if (next > printProgress) setState(() => printProgress = next);
+      final next = value?.clamp(0.0, 1.0);
+      if (next == null || printProgress == null || next > printProgress!)
+        setState(() => printProgress = next);
     }
 
-    // Honest staged progress: 5% start, an asymptotic climb toward
-    // 60% while the server generates (slower for more rows), real
-    // downloaded bytes from 60% to 95%, 100% only when it appears.
-    final climb = totalRows <= 200 ? 0.16 : totalRows <= 2000 ? 0.08 : 0.04;
-    _printTimer?.cancel();
-    _printTimer = Timer.periodic(const Duration(milliseconds: 250), (_) {
-      final segment = 1 / queries.length;
-      final base = (printProgress / segment).floor() * segment;
-      final within = (printProgress - base) / segment;
-      if (within < 0.60)
-        setProgress(base + segment * (within + (0.60 - within) * climb));
-    });
+    // Real progress only. While the server generates the PDF no
+    // bytes arrive, so the spinner stays indeterminate with no
+    // percent. Once bytes flow, the percent is exactly
+    // received/total across the files, and 100% is held briefly
+    // before the preview opens so completion is actually seen.
     try {
       final files = <XFile>[];
       final names = <String>[];
@@ -445,12 +437,11 @@ class _ReportsState extends State<Reports> {
             query: queries[i], onProgress: (received, total) {
           if (total > 0)
             setProgress(
-                (i + 0.60 + 0.35 * (received / total).clamp(0.0, 1.0)) /
-                    queries.length);
+                (i + (received / total).clamp(0.0, 1.0)) / queries.length);
         });
-        setProgress((i + 0.95) / queries.length);
+        setProgress((i + 1) / queries.length);
         if (queries.length == 1) {
-          setProgress(1);
+          await Future<void>.delayed(const Duration(milliseconds: 700));
           if (!mounted) return;
           await Navigator.of(context).push(InteractivePageRoute(
             builder: (_) => _PdfPreview(
@@ -463,7 +454,7 @@ class _ReportsState extends State<Reports> {
         names.add(
             'Beyond-Attendance-${queries[i]['type']}-${dayKey(from)}-${i + 1}.pdf');
       }
-      setProgress(1);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox?;
       await SharePlus.instance.share(ShareParams(
@@ -476,11 +467,10 @@ class _ReportsState extends State<Reports> {
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     } finally {
-      _printTimer?.cancel();
       if (mounted)
         setState(() {
           printing = false;
-          printProgress = 0;
+          printProgress = null;
         });
     }
   }
@@ -579,7 +569,10 @@ class _ReportsState extends State<Reports> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      latinDigits('${(printProgress * 100).round()}%'),
+                      printProgress == null
+                          ? t(context, 'Preparing')
+                          : latinDigits(
+                              '${(printProgress! * 100).round()}%'),
                       style: const TextStyle(
                           color: Colors.white, fontSize: 14),
                     ),

@@ -438,7 +438,7 @@ class _ZoneMapState extends State<ZoneMap> with SingleTickerProviderStateMixin{
         if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
           Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
-          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
+          Positioned(left:userPoint.dx,top:userPoint.dy-66,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
         if(widget.homeStyle&&userPoint!=null)Positioned(left:userPoint.dx-28,top:userPoint.dy-28,width:56,height:56,child:IgnorePointer(child:AnimatedBuilder(animation:_pulse,builder:(context,child){
           final t=_pulse.value;
           return CustomPaint(painter:_PulseRingPainter(_effectiveZoneColor,t));
@@ -603,13 +603,13 @@ class _MapBubble extends StatelessWidget {
     final darkMode = Theme.of(context).brightness==Brightness.dark;
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Container(
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(999),
         ),
         child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: dark ? (darkMode ? const Color(0xffe8eef7) : Colors.white) : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700, shadows: const [])),
+            style: TextStyle(color: dark ? (darkMode ? const Color(0xffe8eef7) : Colors.white) : const Color(0xff12233d), fontSize: 15, fontWeight: FontWeight.w700, shadows: const [])),
       ),
       CustomPaint(size: const Size(12, 6), painter: _BubbleArrowPainter(bg)),
     ]);
