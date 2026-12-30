@@ -211,7 +211,7 @@ class ZoneMap extends StatefulWidget {
 /// widgets projected with the same Web-Mercator math MapLibre renders with,
 /// so they track pan/zoom frame by frame. Positron in light theme, Fiord
 /// in dark theme.
-class _ZoneMapState extends State<ZoneMap>{
+class _ZoneMapState extends State<ZoneMap> with SingleTickerProviderStateMixin{
   MapLibreMapController? _controller;
   CameraPosition? _camera;
   Size? _size;
@@ -219,6 +219,12 @@ class _ZoneMapState extends State<ZoneMap>{
   Position? _liveFix;
   Color? _liveZoneColor;
   bool _framed=false;
+  // Pulsing ring around the pin, coloured like the pin itself
+  // (blue inside the zone, red outside).
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  )..repeat();
 
   Position? get _effectiveFix => _liveFix ?? widget.fix;
   Color get _effectiveZoneColor => _liveZoneColor ?? widget.zoneColor;
@@ -235,6 +241,7 @@ class _ZoneMapState extends State<ZoneMap>{
 
   @override
   void dispose(){
+    _pulse.dispose();
     widget.fixListenable?.removeListener(_onLiveFix);
     widget.zoneColorListenable?.removeListener(_onLiveZoneColor);
     super.dispose();
@@ -428,6 +435,10 @@ class _ZoneMapState extends State<ZoneMap>{
           Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
           Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
+        if(widget.homeStyle&&userPoint!=null)Positioned(left:userPoint.dx-28,top:userPoint.dy-28,width:56,height:56,child:IgnorePointer(child:AnimatedBuilder(animation:_pulse,builder:(context,child){
+          final t=_pulse.value;
+          return CustomPaint(painter:_PulseRingPainter(_effectiveZoneColor,t));
+        }))),
         if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
           child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(_effectiveZoneColor)):Container(
             width:30,height:30,alignment:Alignment.center,
@@ -492,6 +503,31 @@ class _MapLabel extends StatelessWidget {
 
 
 /// Geofence circle: 18% fill with a 3px dashed stroke (8 on, 7 off).
+
+class _PulseRingPainter extends CustomPainter {
+  const _PulseRingPainter(this.color, this.t);
+  final Color color;
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = 12 + 14 * t;
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = color.withValues(alpha: 0.55 * (1 - t))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PulseRingPainter old) =>
+      old.color != color || old.t != t;
+}
+
 class _DashedCirclePainter extends CustomPainter {
   const _DashedCirclePainter(this.color);
   final Color color;
