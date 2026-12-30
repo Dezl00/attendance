@@ -424,10 +424,6 @@ class _ZoneMapState extends State<ZoneMap>{
         )),
         if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
           child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(_effectiveZoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
-        // Dashed line from the person to the project centre. Both
-        // endpoints are projected from the live fix and camera, so it
-        // moves and recolours with the person (blue inside, red out).
-        if(widget.homeStyle&&sitePoint!=null&&userPoint!=null)Positioned.fill(child:IgnorePointer(child:CustomPaint(painter:_PersonProjectLinePainter(userPoint,sitePoint,_effectiveZoneColor)))),
         if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
           Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
@@ -496,44 +492,6 @@ class _MapLabel extends StatelessWidget {
 
 
 /// Geofence circle: 18% fill with a 3px dashed stroke (8 on, 7 off).
-
-class _PersonProjectLinePainter extends CustomPainter {
-  const _PersonProjectLinePainter(this.from, this.to, this.color);
-  final Offset from;
-  final Offset to;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final delta = to - from;
-    final length = delta.distance;
-    if (length < 8) return;
-    final direction = delta / length;
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2.5
-      ..strokeCap = StrokeCap.round;
-    const dash = 7.0, gap = 5.0;
-    var travelled = 0.0;
-    while (travelled < length) {
-      final end = math.min(travelled + dash, length);
-      canvas.drawLine(
-        from + direction * travelled,
-        from + direction * end,
-        paint,
-      );
-      travelled = end + gap;
-    }
-    // Endpoint dot at the project centre, ringed white like the pin.
-    canvas.drawCircle(to, 5, Paint()..color = Colors.white);
-    canvas.drawCircle(to, 3.5, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_PersonProjectLinePainter old) =>
-      old.from != from || old.to != to || old.color != color;
-}
-
 class _DashedCirclePainter extends CustomPainter {
   const _DashedCirclePainter(this.color);
   final Color color;
