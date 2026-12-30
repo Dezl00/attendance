@@ -193,7 +193,6 @@ class _ZoneMapState extends State<ZoneMap>{
   CameraPosition? _camera;
   Size? _size;
   bool _interacted=false;
-  bool _programmatic=false;
 
   Offset _world(double lat,double lon){
     final radians=lat.clamp(-85.05,85.05).toDouble()*math.pi/180;
@@ -231,10 +230,23 @@ class _ZoneMapState extends State<ZoneMap>{
     final spanY=math.max(maxY-minY,radiusWorld*2).clamp(.00001,1.0).toDouble();
     // MapLibre zoom counts a 512px world at zoom 0.
     final width=(size.width*.56)/(512*spanX),height=(size.height*.46)/(512*spanY);
-    final zoom=(math.log(math.min(width,height))/math.ln2).clamp(2.0,18.0).toDouble();
+    final fitZoom=(math.log(math.min(width,height))/math.ln2).clamp(2.0,18.0).toDouble();
+    // Opening scene is the person's location, moderately zoomed out so
+    // the pin and name bubble are visible. When the project is close,
+    // frame person + whole circle; when it is far, stay on the person
+    // instead of shrinking both into a wide shot.
+    if(fix!=null){
+      if(fitZoom<14.5){
+        return CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:14.8);
+      }
+      return CameraPosition(
+        target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
+        zoom:math.min(fitZoom,15.2),
+      );
+    }
     return CameraPosition(
       target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
-      zoom:zoom,
+      zoom:fitZoom,
     );
   }
   void _refit(){
@@ -244,9 +256,7 @@ class _ZoneMapState extends State<ZoneMap>{
     _camera=target;
     final controller=_controller;
     if(controller!=null){
-      _programmatic=true;
-      controller.moveCamera(CameraUpdate.newCameraPosition(target))
-          .whenComplete(()=>_programmatic=false);
+      controller.moveCamera(CameraUpdate.newCameraPosition(target));
     }
   }
   @override
@@ -301,8 +311,10 @@ class _ZoneMapState extends State<ZoneMap>{
           dragEnabled:interactive,
           minMaxZoomPreference:const MinMaxZoomPreference(2,18),
           onMapCreated:(controller)=>_controller=controller,
+          onCameraMoveStarted:(reason){
+            if(reason==CameraMoveReason.gesture)_interacted=true;
+          },
           onCameraMove:(position){
-            if(!_programmatic)_interacted=true;
             if(mounted)setState(()=>_camera=position);
           },
           onMapClick:widget.onPick==null?null:(_,latLng)=>
@@ -313,7 +325,7 @@ class _ZoneMapState extends State<ZoneMap>{
         if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
           Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
-          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,blue:true)))),
+          Positioned(left:userPoint.dx,top:userPoint.dy-58,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
         if(userPoint!=null)Positioned(left:userPoint.dx-(widget.homeStyle?21:15),top:userPoint.dy-(widget.homeStyle?50:15),
           child:IgnorePointer(child:Semantics(label:ar?'موقعك':'Your location',child:widget.homeStyle?CustomPaint(size:const Size(42,50),painter:_PinPainter(widget.zoneColor)):Container(
             width:30,height:30,alignment:Alignment.center,
@@ -336,13 +348,13 @@ class _ZoneMapState extends State<ZoneMap>{
           color:Colors.white,borderRadius:BorderRadius.circular(12),
           child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
             final controller=_controller;if(controller==null)return;
-            _interacted=true;_programmatic=true;
+            _interacted=true;
             // Gentle zoom: only up to 15.5, never a big jump, and never
             // zoom back out if the user is already closer than that.
             final zoom=camera.zoom<15.5?15.5:camera.zoom;
             controller.animateCamera(CameraUpdate.newCameraPosition(
               CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:zoom),
-            )).whenComplete(()=>_programmatic=false);
+            ));
           },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(22,22),painter:_LocateIconPainter())))),
         )),
       ]);
@@ -434,14 +446,14 @@ class _PinPainter extends CustomPainter {
 
 /// Simple modern text bubble with a small downward arrow, no shadow.
 class _MapBubble extends StatelessWidget {
-  const _MapBubble({required this.text, this.dark = false, this.blue = false});
+  const _MapBubble({required this.text, this.dark = false});
   final String text;
   final bool dark;
-  final bool blue;
   @override
   Widget build(BuildContext context) {
-    // Person bubble: solid header blue in both light and dark mode.
-    final bg = blue ? const Color(0xff0759ea) : (dark ? const Color(0xff12233d) : Colors.white);
+    // Person and project bubbles share the same dark fill in both modes.
+    final bg = dark ? const Color(0xff12233d) : Colors.white;
+    final darkMode = Theme.of(context).brightness==Brightness.dark;
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
@@ -450,7 +462,7 @@ class _MapBubble extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
         ),
         child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: (dark||blue) ? Colors.white : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700)),
+            style: TextStyle(color: dark ? (darkMode ? const Color(0xffe8eef7) : Colors.white) : const Color(0xff12233d), fontSize: 12, fontWeight: FontWeight.w700, shadows: const [])),
       ),
       CustomPaint(size: const Size(12, 6), painter: _BubbleArrowPainter(bg)),
     ]);
