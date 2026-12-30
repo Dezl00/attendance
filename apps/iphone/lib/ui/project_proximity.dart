@@ -203,6 +203,20 @@ class _ZoneMapState extends State<ZoneMap>{
     final n=math.pi*(1-2*worldY.clamp(0,1));
     return math.atan((math.exp(n)-math.exp(-n))/2)*180/math.pi;
   }
+  // On the home screen the map widget extends under the header and the
+  // bottom card, so its geometric centre sits low in the visible strip.
+  // Shift the camera target south by 11% of the widget height (about
+  // 88pt on a 796pt-tall home map) so the pin centres in the visible
+  // strip between header and card. Fullscreen is untouched.
+  CameraPosition _shifted(CameraPosition camera,Size size){
+    if(!widget.homeStyle||widget.fullScreen)return camera;
+    final dyWorld=(size.height*.11)/(512*math.pow(2,camera.zoom));
+    final world=_world(camera.target.latitude,camera.target.longitude);
+    return CameraPosition(
+      target:LatLng(_latOf(world.dy+dyWorld),camera.target.longitude),
+      zoom:camera.zoom,
+    );
+  }
   CameraPosition _fit(Size size){
     final site=widget.site;
     final fix=widget.fix;
@@ -213,7 +227,7 @@ class _ZoneMapState extends State<ZoneMap>{
       if(fix!=null)_world(fix.latitude,fix.longitude),
     ];
     if(points.isEmpty){
-      return const CameraPosition(target:LatLng(24.7136,46.6753),zoom:12);
+      return _shifted(const CameraPosition(target:LatLng(24.7136,46.6753),zoom:12),size);
     }
     final latitude=siteLat??fix?.latitude??24.7136;
     final radius=(site?['radius'] as num?)?.toDouble()??0;
@@ -237,17 +251,17 @@ class _ZoneMapState extends State<ZoneMap>{
     // instead of shrinking both into a wide shot.
     if(fix!=null){
       if(fitZoom<14.5){
-        return CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:14.8);
+        return _shifted(CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:14.8),size);
       }
-      return CameraPosition(
+      return _shifted(CameraPosition(
         target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
         zoom:math.min(fitZoom,15.2),
-      );
+      ),size);
     }
-    return CameraPosition(
+    return _shifted(CameraPosition(
       target:LatLng(_latOf((minY+maxY)/2),(minX+maxX)/2*360-180),
       zoom:fitZoom,
-    );
+    ),size);
   }
   void _refit(){
     final size=_size;
@@ -353,7 +367,7 @@ class _ZoneMapState extends State<ZoneMap>{
             // zoom back out if the user is already closer than that.
             final zoom=camera.zoom<15.5?15.5:camera.zoom;
             controller.animateCamera(CameraUpdate.newCameraPosition(
-              CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:zoom),
+              _shifted(CameraPosition(target:LatLng(fix.latitude,fix.longitude),zoom:zoom),_size??size),
             ));
           },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(22,22),painter:_LocateIconPainter())))),
         )),
