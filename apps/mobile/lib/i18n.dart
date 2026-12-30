@@ -782,6 +782,22 @@ const failures = <String, List<String>>{
     'Attendance tracking is disabled for this account.',
     'تسجيل الحضور متوقف لهذا الحساب.',
   ],
+  'mileage_jump_too_large': [
+    'The odometer reading is more than 10000 km above the last recorded reading.',
+    'قراءة العداد أكبر من آخر قراءة مسجلة بأكثر من 10000 كم.',
+  ],
+  'invalid_mileage': [
+    'The odometer reading cannot be less than the last recorded reading.',
+    'قراءة العداد لا يمكن أن تكون أقل من آخر قراءة مسجلة.',
+  ],
+  'meter_photo_required': [
+    'Attach one photo of the odometer.',
+    'أرفق صورة واحدة للعداد.',
+  ],
+  'oil_details_required': [
+    'Complete the oil change details and attach the invoice photo.',
+    'أكمل بيانات تغيير الزيت وأرفق صورة الفاتورة.',
+  ],
   'service_unavailable': [
     'Service unavailable. Please try again.',
     'الخدمة غير متاحة. أعد المحاولة.',
