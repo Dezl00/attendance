@@ -2,10 +2,13 @@
 import { SearchSelect } from "./search-select";
 import { useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter,useSearchParams } from "next/navigation";
 import { api,useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
-import { ActionForm,AdminPage,Choices,EmployeePicker,Field,Grid,Pager,QueryState,formatStamp,useLabels } from "./admin-ui";
+import { ActionForm,AdminPage,Choices,EmployeePicker,Field,Grid,Pager,QueryState,formatStamp,useDebounced,useLabels } from "./admin-ui";
+import { dateOf,format } from "../lib/schedule";
+import { useReviewDecision } from "./review-decision";
+import "./admin-reviews.css";
 
 function ReviewForm({section,id,after}:{section:string;id:string;after:()=>void}) {
   const t=useLabels(),[approve,setApprove]=useState("approve"),[reason,setReason]=useState("");
@@ -13,17 +16,69 @@ function ReviewForm({section,id,after}:{section:string;id:string;after:()=>void}
     <div className="admin-fields"><Field label={t("decision")}><Choices value={approve} onChange={setApprove} values={["approve","reject"]}/></Field>
       <Field label={t("reason_decision")}><input required maxLength={800} value={reason} onChange={e=>setReason(e.target.value)}/></Field></div></ActionForm>;
 }
+type Status="review"|"approved"|"rejected"|"all";
+type Correction={
+  id:string;user_id:string;name:string;work_day:string;reason:string;status:Exclude<Status,"all">;response:string|null;
+  requested_in:string|null;requested_out:string|null;old_in:string|null;old_out:string|null;
+  created_at:string;reviewed_at:string|null;reviewer_name:string|null;
+};
+type Corrections={rows:Correction[];counts:Record<Exclude<Status,"all">,number>;more:boolean};
+const tones={review:"warn",approved:"good",rejected:"bad"};
+const statusNames:Record<Status,[string,string]>={review:["قيد المراجعة","Pending"],approved:["مقبولة","Approved"],rejected:["مرفوضة","Rejected"],all:["الكل","All"]};
+
 export function ReviewsPage() {
-  const t=useLabels(),{locale}=useWorkspace(),params=useSearchParams(),employee=params.get("employee");
-  const [correctionPage,setCorrectionPage]=useState(1),[showAll,setShowAll]=useState(false);
-  const corrections=useData<Row[]>("corrections?all=1&page="+correctionPage);
-  const list=(corrections.data??[]).filter(c=>(!employee||c.user_id===employee)&&(showAll||c.status==="review"));
-  return <AdminPage title={t("reviews")}>
-    <section className="admin-card"><div className="admin-section-head"><h2>{t("approval_queue")}</h2><label className="admin-checkbox"><input type="checkbox" checked={showAll} onChange={e=>setShowAll(e.target.checked)}/>{t("history_all")}</label></div>
-    <QueryState query={corrections}><Grid headers={["name","work_day","requested_in","requested_out","reason","status","decision"].map(t)} rows={list.map(c=>[
-      <Link key={c.id} href={"/admin/employees/"+c.user_id}>{c.name}</Link>,c.work_day,formatStamp(c.requested_in,locale),formatStamp(c.requested_out,locale),c.reason,t(c.status),
-      c.status==="review"?<ReviewForm key={c.id} section="corrections" id={c.id} after={corrections.reload}/>:c.response,
-    ])}/><Pager page={correctionPage} setPage={setCorrectionPage} more={corrections.data?.length===80}/></QueryState></section>
+  const {locale}=useWorkspace(),ar=locale==="ar",params=useSearchParams(),router=useRouter(),employee=params.get("employee");
+  const [status,setStatus]=useState<Status>("review"),[search,setSearch]=useState(""),[page,setPage]=useState(1);
+  const q=useDebounced(search.trim());
+  const query=useData<Corrections>("corrections?"+new URLSearchParams({all:"1",view:"page",status,q,page:String(page),...(employee?{employee}:{})}));
+  const review=useReviewDecision(query.reload);
+  const counts=query.data?.counts;
+  const time=(value:string,day:string)=>{
+    const at=new Date(value),zone={timeZone:"Asia/Riyadh"} as const;
+    const clock=new Intl.DateTimeFormat(ar?"ar-SA-u-nu-latn":"en-GB",{...zone,hour:"numeric",minute:"2-digit",hour12:true}).format(at);
+    // Night shifts can end on the next day.
+    const date=new Intl.DateTimeFormat("en-CA",zone).format(at);
+    return date===day?clock:clock+" ("+date.slice(5)+")";
+  };
+  const Time=({title,before,after,day}:{title:string;before:string|null;after:string|null;day:string})=><div>
+    <dt>{title}</dt>
+    <dd>{after?<>{before&&<s aria-label={(ar?"المسجل ":"Recorded ")+time(before,day)}>{time(before,day)}</s>}<span>{time(after,day)}</span></>
+      :<><span>{before?time(before,day):"—"}</span><em>{ar?"بدون تغيير":"No change"}</em></>}</dd>
+  </div>;
+  return <AdminPage title={ar?"طلبات التصحيح":"Correction requests"}>
+    <div className="corrections">
+      <div className="corrections-bar">
+        <div className="corrections-tabs" role="group" aria-label={ar?"حالة الطلب":"Request status"}>{(["review","approved","rejected","all"] as Status[]).map(key=>
+          <button type="button" key={key} aria-pressed={status===key} onClick={()=>{setStatus(key);setPage(1);}}>
+            {statusNames[key][ar?0:1]}{counts&&<b>{key==="all"?counts.review+counts.approved+counts.rejected:counts[key]}</b>}
+          </button>)}</div>
+        <input type="search" value={search} maxLength={80} onChange={e=>{setSearch(e.target.value);setPage(1);}} aria-label={ar?"بحث باسم الموظف":"Search by employee name"} placeholder={ar?"بحث باسم الموظف":"Search by employee name"}/>
+      </div>
+      {employee&&<div><button type="button" onClick={()=>router.replace("/admin/reviews")}>{ar?"طلبات موظف واحد · عرض الكل ✕":"One employee · show all ✕"}</button></div>}
+      <QueryState query={query}>{query.data&&<>
+        {!query.data.rows.length?<p className="dash-panel corrections-empty">{status==="review"&&!q?(ar?"لا توجد طلبات بانتظار المراجعة":"Nothing waiting for review"):(ar?"لا توجد طلبات مطابقة":"No matching requests")}</p>:
+        <div className="corrections-grid">{query.data.rows.map(r=><article className="dash-panel correction" key={r.id}>
+          <div className="correction-head">
+            <span className="correction-avatar" aria-hidden="true">{r.name.trim().slice(0,1)}</span>
+            <div><Link href={"/admin/employees/"+r.user_id}>{r.name}</Link><small>{format(dateOf(r.work_day),locale,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</small></div>
+            <span className={"home-badge tone-"+tones[r.status]}>{statusNames[r.status][ar?0:1]}</span>
+          </div>
+          <dl className="correction-times">
+            <Time title={ar?"الحضور":"Check in"} before={r.old_in} after={r.requested_in} day={r.work_day}/>
+            <Time title={ar?"الانصراف":"Check out"} before={r.old_out} after={r.requested_out} day={r.work_day}/>
+          </dl>
+          <p>{r.reason}</p>
+          <span className="correction-meta">{ar?"أُرسل ":"Sent "}{formatStamp(r.created_at,locale)}</span>
+          {r.status!=="review"&&<span className="correction-meta">{[r.reviewer_name,r.reviewed_at&&formatStamp(r.reviewed_at,locale),r.response].filter(Boolean).join(" · ")}</span>}
+          {r.status==="review"&&<div className="correction-actions">
+            <button type="button" className="home-button primary" disabled={review.busy} onClick={()=>review.approve({id:r.id,name:r.name,type:"corrections"})}>{ar?"موافقة":"Approve"}</button>
+            <button type="button" className="home-button" disabled={review.busy} onClick={()=>review.reject({id:r.id,name:r.name,type:"corrections"})}>{ar?"رفض":"Reject"}</button>
+          </div>}
+        </article>)}</div>}
+        <Pager page={page} setPage={setPage} more={query.data.more}/>
+      </>}</QueryState>
+      {review.dialog}
+    </div>
   </AdminPage>;
 }
 export function AdjustmentsPage() {

@@ -11,6 +11,7 @@ import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, sav
 import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
 import { homeOverview } from "./home";
+import { correctionsPage } from "./corrections-page";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
@@ -524,6 +525,9 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     try{await sendAdminNotification(db,{destination:"corrections",title:"طلب تصحيح جديد",body:`يوجد طلب تصحيح حضور ليوم ${c.work_day} بانتظار المراجعة.`});}
     catch(error){console.error("[correction-notification]",error instanceof Error?error.message:"send_failed");}
     await audit(db,a.id,"correction_requested",row.id);return ok(row);
+  }
+  if(route==="corrections" && get && url.searchParams.get("view")==="page"){
+    requireScope(a,"reviews");return ok(await correctionsPage(db,url));
   }
   if(route==="corrections" && get) {
     const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";

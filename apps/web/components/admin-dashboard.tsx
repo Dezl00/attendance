@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChartSpline, Send } from "lucide-react";
-import { api, ApiError, useData, type Row } from "../lib/client";
+import { useData, type Row } from "../lib/client";
 import { dateOf, format } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
+import { useReviewDecision, type Decidable } from "./review-decision";
 import { AdminPage, QueryState, formatStamp, useLabels } from "./admin-ui";
 
 type Split={on_time:number;late:number;missing:number};
@@ -111,30 +112,9 @@ function UrgentList({rows,total}:{rows:Urgent[];total:number}){
   </section>;
 }
 
-const faults:Record<string,[string,string]>={
-  already_reviewed:["تمت مراجعة الطلب من قبل","Already reviewed"],
-  self_review_forbidden:["لا يمكنك مراجعة طلبك بنفسك","You cannot review your own request"],
-  payroll_closed:["الفترة مقفلة، يلزم فتحها أولًا","Reopen the locked period first"],
-  overlap:["تتداخل المدة مع سجل موجود","The dates overlap an existing entry"],
-  already_open:["يتداخل الوقت مع سجل حضور آخر","Overlaps another attendance record"],
-  invalid_time:["وقت التصحيح غير صالح","The requested time is not valid"],
-};
-
 function Requests({data,reload}:{data:NonNullable<Home["requests"]>;reload:()=>void}){
   const {locale}=useWorkspace(),ar=locale==="ar";
-  const [busy,setBusy]=useState(""),[fault,setFault]=useState(""),[target,setTarget]=useState<Row|null>(null),[reason,setReason]=useState("");
-  const dialog=useRef<HTMLDialogElement>(null);
-  async function decide(row:Row,approve:boolean,note:string){
-    if(busy)return;setBusy(row.id);setFault("");
-    const text=note.trim()||(ar?"تمت الموافقة":"Approved");
-    try{
-      await api(row.type+"/"+row.id+"/review","POST",row.type==="leaves"?{approve,response:text}:{approve,reason:text});
-      dialog.current?.close();reload();
-    }catch(error){
-      const code=error instanceof ApiError?error.code:"";
-      setFault(faults[code]?.[ar?0:1]??(ar?"تعذر حفظ القرار":"Could not save the decision"));
-    }finally{setBusy("");}
-  }
+  const review=useReviewDecision(reload);
   const detail=(r:Row)=>r.type==="leaves"
     ?<>{r.kind==="sick"?(ar?"إجازة مرضية":"Sick leave"):(ar?"إجازة عادية":"Ordinary leave")} · <bdi dir="ltr">{r.start_day}</bdi> {ar?"إلى":"to"} <bdi dir="ltr">{r.end_day}</bdi></>
     :[r.start_day,r.requested_in&&(ar?"حضور ":"In ")+formatStamp(r.requested_in,locale),r.requested_out&&(ar?"انصراف ":"Out ")+formatStamp(r.requested_out,locale)].filter(Boolean).join(" · ");
@@ -145,20 +125,11 @@ function Requests({data,reload}:{data:NonNullable<Home["requests"]>;reload:()=>v
         <div><strong>{r.name}</strong><span>{detail(r)}</span>{r.reason&&<span>{r.reason}</span>}
           {r.attachment&&<a href={`/api/v1/leaves/${r.id}/file`} target="_blank" rel="noopener">{ar?"عرض المرفق":"View attachment"}</a>}</div>
         <Badge tone="plain">{r.type==="leaves"?(ar?"إجازة":"Leave"):(ar?"تصحيح":"Correction")}</Badge>
-        <button type="button" className="home-button primary" disabled={!!busy} onClick={()=>void decide(r,true,"")}>{ar?"موافقة":"Approve"}</button>
-        <button type="button" className="home-button" disabled={!!busy} onClick={()=>{setFault("");setReason("");setTarget(r);dialog.current?.showModal();}}>{ar?"رفض":"Reject"}</button>
+        <button type="button" className="home-button primary" disabled={review.busy} onClick={()=>review.approve(r as Decidable)}>{ar?"موافقة":"Approve"}</button>
+        <button type="button" className="home-button" disabled={review.busy} onClick={()=>review.reject(r as Decidable)}>{ar?"رفض":"Reject"}</button>
       </li>)}</ul>}
-    {fault&&!target&&<p role="alert" className="home-fault">{fault}</p>}
     <footer><Link className="home-button" href="/admin/reviews">{ar?"كل طلبات التصحيح":"All corrections"}</Link><Link className="home-button" href="/admin/leaves">{ar?"كل الإجازات":"All leaves"}</Link></footer>
-    <dialog ref={dialog} className="home-dialog" aria-labelledby="home-reject-title" onClose={()=>{setTarget(null);setFault("");}}>
-      <form onSubmit={e=>{e.preventDefault();if(target&&reason.trim())void decide(target,false,reason);}}>
-        <h2 id="home-reject-title">{ar?"رفض الطلب":"Reject request"}</h2>
-        <p>{target?.name}</p>
-        <textarea required maxLength={800} rows={3} value={reason} onChange={e=>setReason(e.target.value)} aria-label={ar?"سبب الرفض":"Reason"} placeholder={ar?"سبب الرفض":"Reason"}/>
-        {fault&&<p role="alert" className="home-fault">{fault}</p>}
-        <div><button type="submit" className="home-button primary" disabled={!!busy}>{ar?"تأكيد الرفض":"Reject"}</button><button type="button" className="home-button" onClick={()=>dialog.current?.close()}>{ar?"إلغاء":"Cancel"}</button></div>
-      </form>
-    </dialog>
+    {review.dialog}
   </section>;
 }
 

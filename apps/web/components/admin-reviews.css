@@ -1,0 +1,22 @@
+.corrections{display:grid;gap:16px}
+.corrections-bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.corrections-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.admin-page .corrections-tabs button{display:inline-flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border:var(--rule);border-radius:999px;background:var(--surface);color:var(--text);font-size:13px;font-weight:600}
+.admin-page .corrections-tabs button[aria-pressed=true],.admin-page .corrections-tabs button[aria-pressed=true]:hover{background:var(--text);border-color:var(--text);color:var(--surface)}
+.corrections-tabs b{min-width:24px;padding:0 6px;border-radius:999px;background:var(--soft);color:var(--text);font-size:12px;text-align:center;font-variant-numeric:tabular-nums}
+.admin-page .corrections-bar input{min-width:0;width:min(280px,100%);min-height:40px}
+.corrections-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(380px,100%),1fr));gap:16px;align-items:start}
+.dash-panel.correction{display:grid;gap:12px}
+.correction-head{display:flex;align-items:center;gap:12px}
+.correction-avatar{display:grid;place-items:center;flex:none;width:40px;height:40px;border-radius:50%;background:var(--soft);border:var(--rule);font-weight:700}
+.correction-head>div{display:grid;gap:2px;min-width:0;margin-inline-end:auto;overflow-wrap:anywhere}
+.correction-head a{color:var(--text);font-weight:700;text-decoration:none}
+.correction-head small,.correction-times dt,.correction-meta{color:var(--subtle);font-size:12.5px}
+.correction-times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.correction-times>div{padding:10px 12px;border-radius:10px;background:var(--soft);border:var(--rule)}
+.correction-times dd{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:4px 0 0;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.correction-times s{color:var(--muted);font-weight:500;font-size:13px}
+.correction-times em{color:var(--muted);font-style:normal;font-weight:500;font-size:13px}
+.correction p{margin:0;font-size:14px;overflow-wrap:anywhere}
+.correction-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.corrections-empty{text-align:center;color:var(--muted);padding:40px 16px}

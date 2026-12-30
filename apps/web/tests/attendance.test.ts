@@ -117,6 +117,8 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.equal(current.on_time+current.late,home.stats.checked_in);
     assert.equal(home.projects.reduce((n:number,p:any)=>n+p.on_time+p.late,0),home.stats.checked_in);
     assert.ok(home.requests&&home.contracts&&home.vehicles&&Array.isArray(home.urgent));
+    const queue=await get("corrections?all=1&view=page&status=all&q=");
+    assert.equal(queue.rows.length,Math.min(30,queue.counts.review+queue.counts.approved+queue.counts.rejected));
     const filters=await get("planning?view=filters");
     assert.deepEqual(Object.keys(filters).sort(),["employees","sites"]);
     assert.equal(filters.employees.find((u:any)=>u.id===alice.id).department,alice.department);
