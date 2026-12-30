@@ -2092,6 +2092,7 @@ class _DirectoryState extends State<Directory> {
                     filter('Login', loginFilter, [
                       ('has', t(c, 'Has login account')),
                       ('without', t(c, 'No login')),
+                      ('mobile', t(c, 'Attendance from anywhere')),
                     ]),
                   ],
                 ),
@@ -2114,9 +2115,12 @@ class _DirectoryState extends State<Directory> {
                           row['employee_type'] == null ||
                           jobFilter.contains('${row['employee_type']}')) &&
                       (loginFilter.isEmpty ||
-                          loginFilter.contains(
-                            row['account_ready'] == true ? 'has' : 'without',
-                          )) &&
+                          (loginFilter.contains('has') &&
+                              row['account_ready'] == true) ||
+                          (loginFilter.contains('without') &&
+                              row['account_ready'] != true) ||
+                          (loginFilter.contains('mobile') &&
+                              row['mobile_attendance'] == true)) &&
                       matchesEmployee(row, search),
                   query: {'role': widget.administrators ? 'admin' : 'employee'},
                   builder: (c, row, reload) => _ManagementCard(
