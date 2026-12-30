@@ -417,7 +417,7 @@ class Session extends ChangeNotifier with WidgetsBindingObserver {
     yield* Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: 5,
+        distanceFilter: 2,
       ),
     );
   }
