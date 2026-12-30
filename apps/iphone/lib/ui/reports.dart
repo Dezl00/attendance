@@ -895,7 +895,7 @@ class _EmployeeMultiSheetState extends State<_EmployeeMultiSheet> {
 
 class PdfPreview extends _PdfPreview {
   const PdfPreview(
-      {super.key, required Uint8List bytes, required String name})
+      {required Uint8List bytes, required String name})
       : super(bytes: bytes, name: name);
 }
 
