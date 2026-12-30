@@ -25,7 +25,18 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
   final _fixNotifier = ValueNotifier<Position?>(null);
   final _zoneColorNotifier = ValueNotifier<Color>(HomeColors.primaryBright);
   bool _foreground = true;
-  bool get _visible => widget.active && _foreground;
+  // True while the fullscreen map route is open. Pushing that route
+  // makes the shell route non-current, so widget.active goes false;
+  // without this flag _syncTimers cancelled the GPS stream and the
+  // fullscreen pin froze at the opening fix.
+  bool _fullscreenMapOpen = false;
+  bool get _visible => (widget.active || _fullscreenMapOpen) && _foreground;
+
+  void _setFullscreenMapOpen(bool open) {
+    if (_fullscreenMapOpen == open) return;
+    _fullscreenMapOpen = open;
+    _syncTimers();
+  }
 
   @override
   void initState() {
@@ -440,6 +451,7 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
               zoneColor: zoneColor,
               personName: widget.session.user?['name']?.toString(),
               expandable: true,
+              onFullscreenChanged: _setFullscreenMapOpen,
             ),
           ),
         ),

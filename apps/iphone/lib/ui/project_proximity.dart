@@ -186,7 +186,7 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.fixListenable,this.zoneColorListenable,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false});
+  const ZoneMap({super.key, this.site, this.fix,this.fixListenable,this.zoneColorListenable,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false,this.onFullscreenChanged});
   final Json? site;
   final Position? fix;
   // When given, the pin follows these live fixes (home + fullscreen)
@@ -199,6 +199,9 @@ class ZoneMap extends StatefulWidget {
   final String? personName;
   final bool expandable;
   final bool fullScreen;
+  // Lets Home keep its live GPS stream running while the fullscreen
+  // route covers it, so the fullscreen pin keeps moving.
+  final void Function(bool open)? onFullscreenChanged;
   final void Function(double latitude,double longitude)? onPick;
   @override State<ZoneMap> createState()=>_ZoneMapState();
 }
@@ -438,9 +441,14 @@ class _ZoneMapState extends State<ZoneMap>{
         ],
         if(widget.expandable||widget.fullScreen)PositionedDirectional(start:12,top:widget.fullScreen?46:114,child:Material(
           color:Colors.white,borderRadius:BorderRadius.circular(12),
-          child:InkWell(borderRadius:BorderRadius.circular(12),onTap:(){
+          child:InkWell(borderRadius:BorderRadius.circular(12),onTap:()async{
             if(widget.fullScreen){Navigator.of(context).pop();}
-            else{Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:_effectiveFix,fixListenable:widget.fixListenable,zoneColorListenable:widget.zoneColorListenable,homeStyle:true,zoneColor:_effectiveZoneColor,personName:widget.personName,fullScreen:true))));}
+            else{
+              final notify=widget.onFullscreenChanged;
+              notify?.call(true);
+              await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:_effectiveFix,fixListenable:widget.fixListenable,zoneColorListenable:widget.zoneColorListenable,homeStyle:true,zoneColor:_effectiveZoneColor,personName:widget.personName,fullScreen:true))));
+              notify?.call(false);
+            }
           },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),
         )),
         if((widget.expandable||widget.fullScreen)&&fix!=null)PositionedDirectional(start:12,top:widget.fullScreen?96:164,child:Material(
