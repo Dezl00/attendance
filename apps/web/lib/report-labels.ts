@@ -25,7 +25,7 @@ const names:Record<string,[string,string]>={
   late_count:["مرات التأخير","Late arrivals"],absences:["أيام الغياب","Absent days"],streak:["أطول غياب متتالٍ","Longest absence streak"],people:["الموظفون","Employees"],
   ordinary:["إجازة عادية","Ordinary leave"],sick:["إجازة مرضية","Sick leave"],manual_leave:["إجازة استثنائية","Manual leave"],leave_type:["نوع الإجازة","Leave type"],holiday:["العطلة","Holiday"],
   source:["المصدر","Source"],auto:["تلقائي","Automatic"],corrected:["تصحيح","Corrected"],offline:["دون اتصال","Offline"],online:["مباشر","Online"],outside:["خارج المشاريع","Off site"],
-  approved_ot:["إضافي معتمد","Approved OT"],pending:["إضافي معلّق","Pending OT"],rejected_ot:["إضافي مرفوض","Rejected OT"],
+  overtime_total:["إجمالي الإضافي المسجل","Total recorded OT"],approved_ot:["إضافي معتمد","Approved OT"],pending:["إضافي معلّق","Pending OT"],rejected_ot:["إضافي مرفوض","Rejected OT"],
   missing:["انصراف ناقص","Missing exit"],auto_closed:["انصراف تلقائي","Auto check-out"],open:["بالموقع","On site"],waiting:["لم يحضر بعد","Not arrived"],
   shift_start:["بداية الدوام","Shift start"],shift_end:["نهاية الدوام","Shift end"],before_in:["الحضور السابق","Previous in"],before_out:["الانصراف السابق","Previous out"],
   after_in:["الحضور الجديد","New in"],after_out:["الانصراف الجديد","New out"],requested_in:["الحضور المطلوب","Requested in"],requested_out:["الانصراف المطلوب","Requested out"],

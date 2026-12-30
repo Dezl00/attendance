@@ -67,6 +67,13 @@ export function printContext(f:ReportFilter, locale:Locale, issuer:string, selec
         body.unshift(...allowed.filter(k=>/^\d{4}-/.test(k)));
       }
       visible.push(...body,"total");
+      // Grand total for the employee summary: attendance days and
+      // recorded overtime across every employee in scope.
+      if(["monthly","weekly","hours"].includes(kind)&&list.length){
+        const worked=new Set(input.filter(r=>r.in_at).map(r=>r.user_id+"|"+r.day));
+        subtotals.push({after:list.length,days:worked.size,
+          overtime:input.reduce((sum,r)=>sum+Number(r.extra??0),0)});
+      }
     } else {
       visible.push("weekday","day",...body);
       const buckets=new Map<string,Fact[]>();
@@ -81,7 +88,8 @@ export function printContext(f:ReportFilter, locale:Locale, issuer:string, selec
         if(!f.sort)items.sort((a,b)=>a.day.localeCompare(b.day));
         const total=days.get(id)?.size??0;
         for(const row of items)ordered.push(row);
-        if(!oneDay)subtotals.push({after:ordered.length,days:total,name:single?undefined:items[0].name});
+        if(!oneDay)subtotals.push({after:ordered.length,days:total,name:single?undefined:items[0].name,
+          overtime:items.reduce((sum,r)=>sum+Number(r.extra??0),0)});
       }
       list=ordered;
     }

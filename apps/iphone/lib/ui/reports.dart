@@ -386,13 +386,21 @@ class _ReportsState extends State<Reports> {
         ]);
         final rows = <dynamic>[];
         var total = 0;
+        var overtime = 0;
         for (final data in datas) {
           final json = data as Json;
           rows.addAll(json['rows'] as List);
           total += (json['total'] as num).toInt();
+          overtime +=
+              ((json['stats'] as Json?)?['extra'] as num?)?.toInt() ?? 0;
         }
         final first = datas.first as Json;
-        sections.add({...first, 'rows': rows, 'total': total});
+        sections.add({
+          ...first,
+          'rows': rows,
+          'total': total,
+          'overtime_total_minutes': overtime,
+        });
         titles.add(type);
       }
       if (mounted && id == requestId)
@@ -641,6 +649,22 @@ class _ReportsState extends State<Reports> {
                   ],
                 ),
               ),
+            if (const {'employee', 'hours', 'attendance'}
+                    .contains(reportTitles[section]) &&
+                (reports[section]['rows'] as List).isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  '${t(context, 'Total recorded overtime')}: '
+                  '${latinDigits(_overtimeText(reports[section]['overtime_total_minutes']))}',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
             if (reports.length > 1) const SizedBox(height: 20),
           ],
           if (hasRows)
@@ -669,6 +693,13 @@ class _ReportsState extends State<Reports> {
         ],
       ),
     );
+  }
+
+  String _overtimeText(Object? minutes) {
+    final total = (minutes as num?)?.toInt() ?? 0;
+    final hours = total ~/ 60;
+    final rest = (total % 60).toString().padLeft(2, '0');
+    return '$hours:$rest';
   }
 
   bool _visibleColumn(Json report, int i) {

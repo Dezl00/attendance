@@ -280,6 +280,7 @@ const arabic = <String, String>{
   'Report employees': 'الموظفين',
   'Print': 'طباعة',
   'Preparing': 'جارٍ التجهيز',
+  'Total recorded overtime': 'إجمالي الإضافي المسجل',
   'Attendance and absence': 'الحضور والغياب',
   'Duration': 'المدة',
   'Choose additional report filters.': 'اختر فلاتر التقرير الإضافية.',

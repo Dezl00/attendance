@@ -2,12 +2,12 @@ import path from "node:path";
 import PDFDocument from "pdfkit";
 import ExcelJS from "exceljs";
 import createBidi from "bidi-js";
-import { reportLabel } from "../lib/report-labels";
+import { duration,reportLabel } from "../lib/report-labels";
 
 export interface ReportDocument {
   details?: [string, string][];
   issuer?: string;
-  subtotals?: { after: number; days: number; name?: string }[];
+  subtotals?: { after: number; days: number; name?: string; overtime?: number }[];
   signature?: boolean;
   sheets?: ReportDocument[];
   title: string;
@@ -48,8 +48,10 @@ function reportHeading(report:ReportDocument) {
   return { title:labels.title, time:issuedAt(report), issuer:issuer?labels.issued+": "+issuer:"", details };
 }
 
-function subtotalText(report:ReportDocument, name?:string) {
-  return [reportLabel("attendance_total",report.locale),name].filter(Boolean).join("  ·  ");
+function subtotalText(report:ReportDocument, name?:string, overtime?:number) {
+  return [reportLabel("attendance_total",report.locale),name,
+    overtime==null?undefined:reportLabel("overtime_total",report.locale)+"  "+duration(overtime),
+  ].filter(Boolean).join("  ·  ");
 }
 
 // Unicode bidi determines run order. FontKit shapes each logical Arabic run, retaining ligatures.
@@ -333,10 +335,10 @@ async function toPdf(report: ReportDocument) {
     pdf.addPage();
     beginPage();
   }
-  function subtotal(days:number,name?:string){
+  function subtotal(days:number,name?:string,overtime?:number){
     pdf.moveTo(margin,y).lineTo(margin+width,y).lineWidth(0.75).stroke(ink);
     pdf.font("heading").fontSize(11).fillColor(ink);
-    const text=subtotalText(report,name);
+    const text=subtotalText(report,name,overtime);
     pdf.fontSize(11*Math.min(1,(width-80)/lineWidth(pdf,text)));
     lineAt(pdf,text,margin+6,y+5,width-12,rtl);
     pdf.fontSize(12);
@@ -376,7 +378,7 @@ async function toPdf(report: ReportDocument) {
     }
     if(total){
       if(y+totalHeight>bottom)pageBreak();
-      subtotal(total.days,total.name);
+      subtotal(total.days,total.name,total.overtime);
     }
   });
 
@@ -511,7 +513,7 @@ async function toXlsx(root: ReportDocument) {
         if(!total)return;
         summaryRows.add(++row);
         const caption=merge(row,1,count-1);
-        caption.value=subtotalText(report,total.name);
+        caption.value=subtotalText(report,total.name,total.overtime);
         caption.font=font(11,true);
         caption.alignment={horizontal:direction,vertical:"middle",shrinkToFit:true};
         const number=sheet.getCell(row,count);
