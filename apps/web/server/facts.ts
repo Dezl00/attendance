@@ -36,8 +36,11 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[],
   LEFT JOIN events ei ON ei.id=r.in_event LEFT JOIN events eo ON eo.id=r.out_event LEFT JOIN ot ON ot.record_id=r.id
   WHERE ($3::uuid[] IS NULL OR u.id=ANY($3)) AND (r.id IS NOT NULL OR (
     d.day>=coalesce(u.hired_on,(u.created_at AT TIME ZONE 'Asia/Riyadh')::date) AND (u.left_on IS NULL OR d.day<=u.left_on)
-    AND (SELECT eligible FROM employee_eligibility v WHERE v.user_id=u.id AND v.since<=d.day ORDER BY since DESC LIMIT 1)))
-    AND u.role='employee'
+    AND ((SELECT eligible FROM employee_eligibility v WHERE v.user_id=u.id AND v.since<=d.day ORDER BY since DESC LIMIT 1)
+      -- Managers/owner with attendance enabled appear in the daily log
+      -- like employees; absent rows only from today on, never retroactive.
+      OR (u.attendance_enabled AND d.day>=(now() AT TIME ZONE 'Asia/Riyadh')::date))))
+    AND (u.role='employee' OR u.attendance_enabled)
   LIMIT 60001`,values);
   const snapshots=await db.query(`SELECT payload FROM payroll_facts f JOIN payroll_periods p ON p.id=f.period_id
     WHERE p.state='closed' AND f.work_day BETWEEN $1 AND $2 AND ($3::uuid[] IS NULL OR f.user_id=ANY($3)) LIMIT 60001`,values);
