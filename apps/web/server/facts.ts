@@ -65,7 +65,10 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[],
   const now=Date.now();
   const facts=rows.rows.map(r=>{
     const first=stamp(r.day,r.shift_start),last=stamp(r.day,r.shift_end);
-    const due=now>=last+r.delay_minutes*60000;
+    // Absent once 3 hours pass after shift start without a check-in,
+    // not at shift end. Check-in itself closes at the same moment
+    // (recordProblem in attendance.ts).
+    const due=now>=first+3*3600000;
     const status=r.id?r.charged?"late":"present":r.leave_type?"leave":r.rest?"off":r.reviewing?"review":due?"absent":"scheduled";
     const planned=!r.rest&&!r.leave_type?hours(new Date(first),new Date(last),r.day,r.shift_start,r.shift_end,{...r,...r.overrides}).net:0;
     const raw=r.raw_late_minutes;

@@ -313,8 +313,23 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
       ),
     };
 
-    final slideEnabled =
-        canRegister && sites.isNotEmpty && s.today != null && zone.slideEnabled;
+    // Check-in closes 3 hours after shift start (server enforces the
+    // same rule); past that the day is absent and the slide shuts.
+    final shiftStartText = s.today?['shift_start']?.toString() ?? '';
+    final shiftStartParts = shiftStartText.split(':');
+    final nowRiyadh = riyadh();
+    final checkinClosed = kind == 'in' &&
+        start == null &&
+        shiftStartParts.length >= 2 &&
+        nowRiyadh.hour * 60 + nowRiyadh.minute >
+            (int.tryParse(shiftStartParts[0]) ?? 6) * 60 +
+                (int.tryParse(shiftStartParts[1]) ?? 0) +
+                180;
+    final slideEnabled = canRegister &&
+        sites.isNotEmpty &&
+        s.today != null &&
+        zone.slideEnabled &&
+        !checkinClosed;
     final (
       slideLabel,
       trackColor,
@@ -323,9 +338,17 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
       lockedCheck,
     ) = switch (zone.slide) {
       ZoneSlide.checkIn => (
-        ar ? 'اسحب لتسجيل الحضور' : 'Slide to check in',
-        HomeColors.primary,
-        Colors.white,
+        checkinClosed
+            ? (ar
+                ? 'انتهى وقت تسجيل الحضور'
+                : 'Check-in time has ended')
+            : (ar ? 'اسحب لتسجيل الحضور' : 'Slide to check in'),
+        checkinClosed
+            ? (dark
+                ? colors.surfaceContainerHighest
+                : HomeColors.disabledBg)
+            : HomeColors.primary,
+        checkinClosed ? HomeColors.textMuted : Colors.white,
         Colors.white,
         false,
       ),

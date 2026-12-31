@@ -751,6 +751,10 @@ const failures = <String, List<String>>{
     'Attendance already exists for this day.',
     'يوجد سجل لهذا اليوم.',
   ],
+  'checkin_closed': [
+    'Check-in closed 3 hours after shift start. The day counts as absent.',
+    'انتهى وقت تسجيل الحضور بعد 3 ساعات من بداية الدوام، ويُحسب اليوم غيابًا.',
+  ],
   'already_open': [
     'You already have an open attendance record.',
     'لديك سجل حضور مفتوح.',

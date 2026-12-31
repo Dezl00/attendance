@@ -1,4 +1,4 @@
-import { assertOpen,hours,lateness,planFor } from "./work-rules";
+import { assertOpen,hours,lateness,planFor,stamp } from "./work-rules";
 export {hours,lateness};
 import { z } from "zod";
 import { audit, digest, one, requireThat, store, type DB } from "./db";
@@ -49,6 +49,9 @@ export async function recordProblem(db:DB,user:string,kind:string,at:Date,site:s
   if(open) return "already_open";
   if(await one(db,"SELECT id FROM attendance WHERE user_id=$1 AND work_day=$2",[user,day])) return "duplicate_day";
   const plan=await planFor(db,user,day,site,policy??await currentPolicy(db));
+  // Check-in closes 3 hours after shift start; past that the day
+  // counts as absent (see dailyFacts) and the button stays shut.
+  if(+at>stamp(day,plan.shift_start)+3*3600000)return "checkin_closed";
   if(plan.leave_type)return "on_leave";
   if(plan.rest)return "friday_closed";
   if(await one(db,"SELECT id FROM users WHERE id=$1 AND (hired_on>$2 OR left_on<$2)",[user,day]))return "invalid_time";
