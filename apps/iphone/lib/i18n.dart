@@ -407,6 +407,8 @@ const arabic = <String, String>{
   'Mute microphone': 'كتم المايك',
   'New conversation': 'محادثة جديدة',
   'No previous conversations yet': 'لسه مفيش محادثات قديمة',
+  'Search by name or mobile number': 'ابحث بالاسم أو رقم الجوال',
+  'No results': 'لا توجد نتائج',
   'No results for your search': 'مفيش نتائج لبحثك',
   'Open PDF': 'عرض الـPDF',
   'Pending correction requests': 'طلبات التصحيح المعلقة',

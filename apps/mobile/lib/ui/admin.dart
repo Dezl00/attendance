@@ -2827,63 +2827,172 @@ class DeviceDirectory extends StatefulWidget implements OwnPageHeader {
 }
 
 class _DeviceDirectoryState extends State<DeviceDirectory> {
-  Json? person;
-  Future<void> pick() async {
-    final row = await pickRow(
+  final search = TextEditingController();
+  String query = '';
+  bool busy = false;
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> act(Json row, String action) async {
+    if (busy) return;
+    final reason = await reviewReason(
       context,
-      widget.session,
-      'employees',
-      'Employee',
-      (r) => "${r['name']}",
-      query: const {'role': 'employee'},
+      action == 'revoke' ? 'Revoke session' : 'Replace device',
     );
-    if (mounted && row != null) setState(() => person = row);
+    if (reason == null || !mounted) return;
+    setState(() => busy = true);
+    try {
+      await widget.session.api.json(
+        'employees/${row['id']}/$action',
+        method: 'POST',
+        body: {'reason': reason},
+      );
+      if (mounted) notify(context, t(context, 'Updated'), error: false);
+    } catch (e) {
+      if (mounted) notify(context, issue(context, e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
-  Widget build(BuildContext c) => person != null
-      ? Devices(
-          key: ValueKey(person!['id']),
-          session: widget.session,
-          employee: person!['id'],
-          name: person!['name'],
-          pick: pick,
-        )
-      : Scaffold(
-          appBar: pageHeader(
-            c,
-            'Devices and sessions',
-            actions: [
-              IconButton(
-                tooltip: t(c, 'Select employee'),
-                onPressed: pick,
-                icon: const Icon(Icons.filter_list),
-              ),
-            ],
-          ),
-          body: RemoteList(
-            api: widget.session.api,
-            path: 'employees',
-            loadAllPages: true,
-            loadingPlaceholder: const Skeleton(rows: 4),
-            responsiveCards: true,
-            query: const {'role': 'employee'},
-            builder: (ctx, row, _) => Panel(
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const CircleAvatar(
-                    child: Icon(Icons.person_outline),
+  Widget build(BuildContext c) {
+    final dark = Theme.of(c).brightness == Brightness.dark;
+    final border = dark ? Theme.of(c).dividerColor : const Color(0xffeaecf0);
+    final muted = dark
+        ? Theme.of(c).colorScheme.onSurfaceVariant
+        : const Color(0xff667085);
+    final iconColor = dark
+        ? Theme.of(c).colorScheme.onSurfaceVariant
+        : const Color(0xff475467);
+    Widget actionButton(
+      String tooltip,
+      IconData icon,
+      VoidCallback onPressed, {
+      double width = 40,
+    }) => SizedBox(
+      width: width,
+      height: 44,
+      child: IconButton(
+        tooltip: t(c, tooltip),
+        padding: EdgeInsets.zero,
+        iconSize: 20,
+        color: iconColor,
+        icon: Icon(icon),
+        onPressed: onPressed,
+      ),
+    );
+    return Scaffold(
+      appBar: pageHeader(c, 'Devices and sessions'),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: SizedBox(
+              height: 46,
+              child: TextField(
+                controller: search,
+                onChanged: (value) =>
+                    setState(() => query = value.trim().toLowerCase()),
+                style: const TextStyle(fontSize: 14),
+                decoration: InputDecoration(
+                  hintText: t(c, 'Search by name or mobile number'),
+                  prefixIcon: Icon(Icons.search, size: 20, color: muted),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: border),
                   ),
-                  title: Text(row['name']),
-                  subtitle: Text(row['phone'] ?? ''),
-                  trailing: const Icon(Icons.devices_outlined),
-                  onTap: () => setState(() => person = row),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: BorderSide(color: border),
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
-        );
+          Expanded(
+            child: RemoteList(
+              api: widget.session.api,
+              path: 'employees',
+              loadAllPages: true,
+              loadingPlaceholder: const Skeleton(rows: 4),
+              query: const {'role': 'employee'},
+              listPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              emptyTitle: 'No results',
+              matches: (row) =>
+                  query.isEmpty ||
+                  '${row['name']} ${row['phone'] ?? ''}'
+                      .toLowerCase()
+                      .contains(query),
+              builder: (ctx, row, _) => Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: border)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${row['name']}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            Text(
+                              '${row['phone'] ?? ''}',
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(fontSize: 12, color: muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    actionButton(
+                      'Devices and sessions',
+                      Icons.devices_outlined,
+                      () => showPage(
+                        c,
+                        'Devices and sessions',
+                        Devices(
+                          session: widget.session,
+                          employee: row['id'],
+                          name: row['name'],
+                        ),
+                      ),
+                      width: 46,
+                    ),
+                    actionButton(
+                      'Revoke session',
+                      Icons.logout,
+                      () => act(row, 'revoke'),
+                    ),
+                    actionButton(
+                      'Replace device',
+                      Icons.swap_horiz,
+                      () => act(row, 'unbind'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class PolicyEditor extends StatefulWidget implements OwnPageHeader {
