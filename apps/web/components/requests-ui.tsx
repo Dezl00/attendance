@@ -34,6 +34,23 @@ export function useDetails(review:Review){
   return {open,dialog};
 }
 
+// The recorded time struck through, then the time the employee asks for.
+export function TimeChange({before,after,day}:{before:string|null;after:string|null;day:string}){
+  const {locale}=useWorkspace(),ar=locale==="ar",zone={timeZone:"Asia/Riyadh"} as const;
+  const time=(value:string)=>{
+    const at=new Date(value),clock=new Intl.DateTimeFormat(ar?"ar-SA-u-nu-latn":"en-GB",{...zone,hour:"numeric",minute:"2-digit",hour12:true}).format(at);
+    // Night shifts can end on the next day.
+    const date=new Intl.DateTimeFormat("en-CA",zone).format(at);
+    return date===day?clock:clock+" ("+date.slice(5)+")";
+  };
+  const actual=before?time(before):null,wanted=after?time(after):null;
+  if(!wanted||wanted===actual)return <span className="time-change">{actual??"—"} <em>{ar?"بدون تغيير":"unchanged"}</em></span>;
+  return <span className="time-change">
+    {actual?<s aria-label={(ar?"المسجل ":"Recorded ")+actual}>{actual}</s>:<em>{ar?"لا يوجد":"none"}</em>}
+    <strong aria-label={(ar?"المطلوب ":"Requested ")+wanted}>{wanted}</strong>
+  </span>;
+}
+
 export function RowActions({details,review,open}:{details:Details;review:Review;open:(d:Details)=>void}){
   const {locale}=useWorkspace(),ar=locale==="ar",row=details.pending;
   const name=(action:string)=>action+" · "+details.title;

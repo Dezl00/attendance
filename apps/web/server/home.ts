@@ -36,14 +36,14 @@ export async function homeOverview(db:DB,a:Auth){
     .sort((x,y)=>(y.on_time+y.late)-(x.on_time+x.late)||(y.missing-x.missing)||x.name.localeCompare(y.name));
 
   const urgent:Urgent[]=[];
-  let urgentTotal=0;
   let contracts:{active:number;soon:number;expired:number}|null=null;
   if(hasScope(a,"people")){
     for(const status of ["expired","soon"]){
-      const found=await contractOverview(db,{query:"",profession:"",status,offset:0,today});
-      contracts=found.counts;
-      urgentTotal+=found.counts[status as "expired"|"soon"];
-      for(const person of found.rows)urgent.push({kind:"contract",id:person.id,title:person.name,days:person.days_remaining,overdue:status==="expired"});
+      for(let offset=0,more=true;more;offset+=80){
+        const found=await contractOverview(db,{query:"",profession:"",status,offset,today});
+        contracts=found.counts;more=found.more;
+        for(const person of found.rows)urgent.push({kind:"contract",id:person.id,title:person.name,days:person.days_remaining,overdue:status==="expired"});
+      }
     }
   }
   let vehicles:{ok:number;near:number;late:number;unknown:number}|null=null;
@@ -54,10 +54,10 @@ export async function homeOverview(db:DB,a:Auth){
       if(car.state in vehicles)vehicles[car.state as keyof typeof vehicles]++;
       const title=[car.make,car.model,car.plate].join(" ");
       const left=Math.round((Date.parse(car.insurance_end)-Date.parse(today))/86_400_000);
-      if(left<=car.insurance_notice){urgent.push({kind:"insurance",id:car.id,title,days:left,overdue:left<0});urgentTotal++;}
+      if(left<=car.insurance_notice){urgent.push({kind:"insurance",id:car.id,title,days:left,overdue:left<0});}
       if(car.oil_km!=null){
         const remaining=car.oil_km+car.oil_interval-car.km;
-        if(remaining<=car.oil_notice){urgent.push({kind:"oil",id:car.id,title,days:null,overdue:remaining<=0});urgentTotal++;}
+        if(remaining<=car.oil_notice){urgent.push({kind:"oil",id:car.id,title,days:null,overdue:remaining<=0});}
       }
     }
   }
@@ -67,15 +67,16 @@ export async function homeOverview(db:DB,a:Auth){
   let requests:{total:number;rows:Record<string,any>[]}|null=null;
   if(hasScope(a,"reviews")){
     const rows=(await db.query<Record<string,any>>(`SELECT * FROM (
-        SELECT 'corrections' AS type,c.id,c.user_id,u.name,c.work_day::text AS start_day,NULL::text AS end_day,c.requested_in,c.requested_out,c.reason,NULL::text AS kind,false AS attachment,c.created_at
-          FROM corrections c JOIN users u ON u.id=c.user_id WHERE c.status='review'
+        SELECT 'corrections' AS type,c.id,c.user_id,u.name,c.work_day::text AS start_day,NULL::text AS end_day,c.requested_in,c.requested_out,r.in_at AS old_in,r.out_at AS old_out,c.reason,NULL::text AS kind,false AS attachment,c.created_at
+          FROM corrections c JOIN users u ON u.id=c.user_id
+          LEFT JOIN attendance r ON r.user_id=c.user_id AND r.work_day=c.work_day WHERE c.status='review'
         UNION ALL
-        SELECT 'leaves',l.id,l.user_id,u.name,l.start_day::text,l.end_day::text,NULL,NULL,l.reason,l.kind,l.attachment_name IS NOT NULL,l.created_at
+        SELECT 'leaves',l.id,l.user_id,u.name,l.start_day::text,l.end_day::text,NULL,NULL,NULL,NULL,l.reason,l.kind,l.attachment_name IS NOT NULL,l.created_at
           FROM leave_requests l JOIN users u ON u.id=l.user_id WHERE l.status='review'
       ) pending ORDER BY created_at,id LIMIT 5`)).rows;
     const count=(await db.query<{n:number}>("SELECT ((SELECT count(*) FROM corrections WHERE status='review')+(SELECT count(*) FROM leave_requests WHERE status='review'))::int n")).rows[0];
     requests={total:count.n,rows};
   }
-  return {stats:base.stats,days,projects,urgent:urgent.slice(0,5),urgent_total:urgentTotal,contracts,vehicles,requests,
+  return {stats:base.stats,days,projects,urgent,contracts,vehicles,requests,
     can_notify:hasScope(a,"notifications")};
 }

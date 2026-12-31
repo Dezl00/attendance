@@ -20,11 +20,11 @@ async function result(db:DB,rows:unknown[],scope:string,values:unknown[]){
 const order="ORDER BY CASE WHEN $3='review' THEN c.created_at END ASC,c.created_at DESC,c.id";
 export async function correctionsPage(db:DB,url:URL){
   const {status,page,values,scope}=filters(url,"corrections");
-  // An approved request keeps the times it replaced; a pending one is
+  // An approved request keeps the times it replaced; the others are
   // compared with the record as it is now.
   const rows=(await db.query(`SELECT c.id,c.user_id,u.name,c.work_day::text,c.reason,c.status,c.response,c.requested_in,c.requested_out,
-      CASE c.status WHEN 'approved' THEN c.before_in WHEN 'review' THEN r.in_at END old_in,
-      CASE c.status WHEN 'approved' THEN c.before_out WHEN 'review' THEN r.out_at END old_out,
+      CASE c.status WHEN 'approved' THEN c.before_in ELSE r.in_at END old_in,
+      CASE c.status WHEN 'approved' THEN c.before_out ELSE r.out_at END old_out,
       c.created_at,c.reviewed_at,(SELECT name FROM users WHERE id=c.reviewer) reviewer_name
     ${scope.replace(" WHERE "," LEFT JOIN attendance r ON r.user_id=c.user_id AND r.work_day=c.work_day WHERE ")}
       AND ($3='all' OR c.status=$3)

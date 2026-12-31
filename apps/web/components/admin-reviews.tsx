@@ -8,7 +8,7 @@ import { useWorkspace } from "./workspace";
 import { ActionForm,AdminPage,Choices,EmployeePicker,Field,Grid,Pager,QueryState,formatStamp,useLabels } from "./admin-ui";
 import { dateOf,format } from "../lib/schedule";
 import { useReviewDecision } from "./review-decision";
-import { RequestsPage,RowActions,statusNames,tones,useDetails,type Column,type Details } from "./requests-ui";
+import { RequestsPage,RowActions,TimeChange,statusNames,tones,useDetails,type Column,type Details } from "./requests-ui";
 
 function ReviewForm({section,id,after}:{section:string;id:string;after:()=>void}) {
   const t=useLabels(),[approve,setApprove]=useState("approve"),[reason,setReason]=useState("");
@@ -26,16 +26,7 @@ export function ReviewsPage() {
   const {locale}=useWorkspace(),ar=locale==="ar",params=useSearchParams(),router=useRouter(),employee=params.get("employee");
   const reload=useRef(()=>{});
   const review=useReviewDecision(()=>reload.current()),details=useDetails(review);
-  const time=(value:string,day:string)=>{
-    const at=new Date(value),zone={timeZone:"Asia/Riyadh"} as const;
-    const clock=new Intl.DateTimeFormat(ar?"ar-SA-u-nu-latn":"en-GB",{...zone,hour:"numeric",minute:"2-digit",hour12:true}).format(at);
-    // Night shifts can end on the next day.
-    const date=new Intl.DateTimeFormat("en-CA",zone).format(at);
-    return date===day?clock:clock+" ("+date.slice(5)+")";
-  };
-  const change=(before:string|null,after:string|null,day:string)=>after
-    ?<>{before&&<s aria-label={(ar?"المسجل ":"Recorded ")+time(before,day)}>{time(before,day)}</s>}<span>{time(after,day)}</span></>
-    :<><span>{before?time(before,day):"—"}</span> <em>{ar?"بدون تغيير":"unchanged"}</em></>;
+  const change=(before:string|null,after:string|null,day:string)=><TimeChange before={before} after={after} day={day}/>;
   const state=(r:Correction)=><span className={"home-badge tone-"+tones[r.status]}>{statusNames[r.status][ar?0:1]}</span>;
   const date=(r:Correction)=>format(dateOf(r.work_day),locale,{weekday:"short",day:"numeric",month:"short"});
   const about=(r:Correction):Details=>({
@@ -57,8 +48,8 @@ export function ReviewsPage() {
   const columns:Column<Correction>[]=[
     {title:ar?"الموظف":"Employee",width:"auto",cell:r=><><Link className="cell-line" href={"/admin/employees/"+r.user_id}>{r.name}</Link><span className="cell-sub">{date(r)}</span></>},
     {title:ar?"اليوم":"Day",width:"130px",wide:true,cell:date},
-    {title:ar?"الحضور":"Check in",width:"150px",wide:true,cell:r=>change(r.old_in,r.requested_in,r.work_day)},
-    {title:ar?"الانصراف":"Check out",width:"150px",wide:true,cell:r=>change(r.old_out,r.requested_out,r.work_day)},
+    {title:ar?"الحضور":"Check in",width:"165px",wide:true,cell:r=>change(r.old_in,r.requested_in,r.work_day)},
+    {title:ar?"الانصراف":"Check out",width:"165px",wide:true,cell:r=>change(r.old_out,r.requested_out,r.work_day)},
     {title:ar?"السبب":"Reason",width:"22%",wide:true,cell:r=><span className="cell-line">{r.reason}</span>},
     {title:ar?"الحالة":"Status",width:"120px",wide:true,cell:state},
   ];

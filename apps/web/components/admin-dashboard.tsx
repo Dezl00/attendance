@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
-import { ChartSpline, Send } from "lucide-react";
+import { ChartSpline, ChevronLeft, ChevronRight, Send } from "lucide-react";
 import { useData, type Row } from "../lib/client";
 import { dateOf, format } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
 import { useReviewDecision } from "./review-decision";
-import { RowActions, useDetails, type Details } from "./requests-ui";
+import { RowActions, TimeChange, useDetails, type Details } from "./requests-ui";
 import { AdminPage, QueryState, formatStamp, useLabels } from "./admin-ui";
 
 type Split={on_time:number;late:number;missing:number};
@@ -14,13 +14,13 @@ type Urgent={kind:"contract"|"insurance"|"oil";id:string;title:string;days:numbe
 type Home={
   stats:{employees:number;active:number;checked_in:number;absent:number;open:number;late:number};
   days:(Split&{day:string})[]; projects:(Split&{name:string})[];
-  urgent:Urgent[]; urgent_total:number;
+  urgent:Urgent[];
   contracts:{active:number;soon:number;expired:number}|null;
   vehicles:{ok:number;near:number;late:number;unknown:number}|null;
   requests:{total:number;rows:Row[]}|null;
   can_notify:boolean;
 };
-type Tone="good"|"warn"|"bad"|"plain";
+type Tone="good"|"warn"|"bad"|"plain"|"muted";
 const percent=(part:number,all:number)=>all?Math.round(100*part/all):0;
 const Badge=({tone,children}:{tone:Tone;children:ReactNode})=><span className={"home-badge tone-"+tone}>{children}</span>;
 
@@ -83,8 +83,12 @@ function Chart({days}:{days:Home["days"]}){
   </section>;
 }
 
-function UrgentList({rows,total}:{rows:Urgent[];total:number}){
+function UrgentList({rows}:{rows:Urgent[]}){
   const {locale}=useWorkspace(),ar=locale==="ar";
+  const [at,setAt]=useState(0),pages=Math.max(1,Math.ceil(rows.length/5)),page=Math.min(at,pages-1);
+  const shown=rows.slice(page*5,page*5+5);
+  // Hidden rows keep a short last page as tall as the others.
+  const filler=pages>1?rows.slice(0,5-shown.length):[];
   const name=(r:Urgent)=>r.kind==="contract"?(r.overdue?(ar?"عقد موظف منتهٍ":"Contract expired"):(ar?"عقد يقترب من الانتهاء":"Contract expiring"))
     :r.kind==="insurance"?(r.overdue?(ar?"تأمين سيارة منتهٍ":"Car insurance expired"):(ar?"تأمين سيارة يقترب من الانتهاء":"Car insurance expiring"))
     :(r.overdue?(ar?"تغيير زيت متأخر":"Oil change overdue"):(ar?"اقترب تغيير الزيت":"Oil change due soon"));
@@ -96,13 +100,18 @@ function UrgentList({rows,total}:{rows:Urgent[];total:number}){
     return ar?"باقي "+span:`${n} days left`;
   };
   return <section className="dash-panel">
-    <header><h2>{ar?"إجراءات عاجلة":"Urgent actions"}</h2><Badge tone={total?"bad":"good"}>{total}</Badge></header>
-    {!rows.length?<p className="home-empty">{ar?"لا توجد إجراءات عاجلة":"Nothing urgent"}</p>:<ul className="home-list">{rows.map(r=>
-      <li key={r.kind+r.id}>
+    <header><h2>{ar?"إجراءات عاجلة":"Urgent actions"}</h2><Badge tone="muted">{rows.length}</Badge></header>
+    {!rows.length?<p className="home-empty">{ar?"لا توجد إجراءات عاجلة":"Nothing urgent"}</p>:<ul className="home-list">{[...shown,...filler].map((r,i)=>
+      <li key={i} className={i<shown.length?undefined:"home-filler"} aria-hidden={i<shown.length?undefined:true}>
         <div><strong>{name(r)}</strong><span>{r.title}</span></div>
         <Badge tone={r.overdue?"bad":"warn"}>{when(r)}</Badge>
         <Link className="home-button" href={r.kind==="contract"?"/admin/employees/"+r.id:"/admin/vehicles"}>{ar?"فتح":"Open"}</Link>
       </li>)}</ul>}
+    {pages>1&&<nav className="home-pager" aria-label={ar?"تنقل الإجراءات العاجلة":"Urgent actions pages"}>
+      <button type="button" aria-label={ar?"السابق":"Previous"} disabled={!page} onClick={()=>setAt(page-1)}>{ar?<ChevronRight size={16}/>:<ChevronLeft size={16}/>}</button>
+      <bdi dir="ltr">{page+1} / {pages}</bdi>
+      <button type="button" aria-label={ar?"التالي":"Next"} disabled={page===pages-1} onClick={()=>setAt(page+1)}>{ar?<ChevronLeft size={16}/>:<ChevronRight size={16}/>}</button>
+    </nav>}
   </section>;
 }
 
@@ -116,8 +125,8 @@ function Requests({data,reload}:{data:NonNullable<Home["requests"]>;reload:()=>v
       [ar?"الطلب":"Request",leave?(r.kind==="sick"?(ar?"إجازة مرضية":"Sick leave"):(ar?"إجازة عادية":"Ordinary leave")):(ar?"تصحيح حضور":"Correction")],
       ...(leave?[[ar?"الفترة":"Dates",period]]:[
         [ar?"اليوم":"Day",r.start_day],
-        [ar?"الحضور المطلوب":"Check in",r.requested_in?formatStamp(r.requested_in,locale):(ar?"بدون تغيير":"Unchanged")],
-        [ar?"الانصراف المطلوب":"Check out",r.requested_out?formatStamp(r.requested_out,locale):(ar?"بدون تغيير":"Unchanged")],
+        [ar?"الحضور":"Check in",<TimeChange key="in" before={r.old_in} after={r.requested_in} day={r.start_day}/>],
+        [ar?"الانصراف":"Check out",<TimeChange key="out" before={r.old_out} after={r.requested_out} day={r.start_day}/>],
       ]) as Details["fields"],
       [ar?"السبب":"Reason",r.reason],
       ...(r.attachment?[[ar?"المرفق":"Attachment",<a key="file" href={`/api/v1/leaves/${r.id}/file`} target="_blank" rel="noopener">{ar?"عرض المرفق":"View"}</a>] as Details["fields"][number]]:[]),
@@ -145,7 +154,7 @@ function Projects({rows}:{rows:Home["projects"]}){
       return <li key={p.name}>
         <span>{name}</span>
         <div className="home-track" role="img" aria-label={text} title={text}><i style={{width:(all?100*present/all:0)+"%"}}/></div>
-        <bdi dir="ltr">{present}/{all}</bdi>
+        <span className="home-count"><bdi dir="ltr">{present}/{all}</bdi><b>{percent(present,all)}%</b></span>
       </li>;
     })}</ul>}
   </section>;
@@ -175,7 +184,7 @@ export function Dashboard(){
       <section className="dash-metrics" aria-label={t("metrics")}>{metrics.map(m=>
         <Link href={"/admin/"+m.href} key={m.href}><div><span>{m.name}</span><strong>{m.value}</strong><small>{m.note}</small></div><Badge tone={m.tone}>{m.badge}</Badge></Link>)}</section>
       <div className="dash-grid">
-        <UrgentList rows={data.urgent} total={data.urgent_total}/>
+        <UrgentList rows={data.urgent}/>
         <Chart days={data.days}/>
       </div>
       <div className={"dash-grid"+(data.requests?" home-wide":" home-single")}>

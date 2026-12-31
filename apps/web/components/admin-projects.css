@@ -1,0 +1,32 @@
+.admin-page .project-add{display:inline-flex;align-items:center;gap:6px}
+.admin-page .row-actions a.icon-action{display:grid;place-items:center;flex:none;width:34px;height:34px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text)}
+.admin-page .row-actions a.icon-action:hover{border-color:var(--text);background:var(--soft)}
+.project-list .col-code{width:110px}
+.project-list .col-radius{width:150px}
+.project-list .col-hours{width:130px}
+.project-list .col-state{width:110px}
+.requests-table.project-list .actions-col{width:136px}
+.request-dialog.project-dialog{width:min(640px,calc(100vw - 24px))}
+.project-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.dash-panel .project-dialog-head h2{margin:0}
+.project-dialog button.project-close{display:grid;place-items:center;flex:none;width:34px;height:34px;min-height:34px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text)}
+.project-dialog .admin-form{display:grid;gap:0;margin-top:8px}
+.project-part{display:grid;gap:12px;padding:14px 0;border-bottom:var(--rule)}
+.project-part h3{margin:0;font-size:14px}
+.project-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.project-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.project-part input:not([type=checkbox]),.project-part textarea{width:100%;min-width:0}
+.project-find{display:flex;flex-wrap:wrap;gap:8px}
+.project-find input{flex:1 1 180px}
+.project-find button{display:inline-flex;align-items:center;gap:6px}
+.project-matches{display:grid;gap:4px}
+.project-matches button{height:auto;text-align:start;white-space:normal}
+.project-dialog .admin-map{height:260px;min-height:260px;margin:0;border-radius:12px}
+.project-hint{margin:0;color:var(--muted);font-size:12.5px}
+.project-dialog .admin-form>.admin-actions{position:sticky;bottom:-20px;z-index:500;margin:0 0 -20px;padding:12px 0 20px;background:var(--surface)}
+@media(max-width:860px){
+  .project-list .col-state{width:92px}
+  .requests-table.project-list .actions-col{width:124px}
+  .project-list .row-actions :is(button,a).icon-action{width:32px;height:32px;min-height:32px}
+}
+@media(max-width:520px){.project-grid,.project-grid.three{grid-template-columns:minmax(0,1fr)}}

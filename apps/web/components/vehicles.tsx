@@ -3,10 +3,11 @@ import { SearchSelect } from "./search-select";
 import {useWorkspace} from "./workspace";
 import {AdminLayout, Busy, useDebounced} from "./admin-ui";
 import { Breadcrumb } from "./common";
-import {Fragment,useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
-import {api,ApiError,useData,type Row} from "../lib/client";
+import {useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
+import {api,ApiError,useData,usePrefetch,type Row} from "../lib/client";
 import {useSession} from "./session";
-import {Archive,Car,ChevronDown,FileText,Gauge,Pencil,Plus,RotateCcw,Search,MoreHorizontal,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
+import {Archive,Car,Eye,FileText,Gauge,Pencil,Plus,RotateCcw,Search,MoreHorizontal,Settings,Trash2,TriangleAlert,Upload,UserRound,Wrench,X} from "lucide-react";
+import "./requests-ui.css";
 import "./vehicles.css";
 
 function vehicleLabels(ar:boolean){
@@ -121,8 +122,19 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const [menuOpen,setMenuOpen]=useState(false);
  const [term,setTerm]=useState(""),q=useDebounced(term);
  const dialogRef=useRef<HTMLFormElement>(null);
- const list=useData("vehicles?state="+state+"&page="+page+"&archived="+(archived?"archived":"active")+"&q="+encodeURIComponent(q)),history=useData<Row[]>(id?"vehicles/"+id+"/events?page="+historyPage:null);
- const car=list.data?.rows.find((x:Row)=>x.id===id);
+ const listPath=(tab:string,at:number)=>"vehicles?state="+(tab==="archived"?"all":tab)+"&page="+at+"&archived="+(tab==="archived"?"archived":"active")+"&q="+encodeURIComponent(q);
+ const prefetch=usePrefetch(),tab=archived?"archived":state;
+ const list=useData(listPath(tab,page)),history=useData<Row[]>(id?"vehicles/"+id+"/events?page="+historyPage:null);
+ // The last answer stays on screen while the next one loads, so nothing jumps.
+ const lastList=useRef<any>(null),lastCar=useRef<Row|undefined>(undefined);
+ if(list.data)lastList.current=list.data;
+ const shown:any=list.data??lastList.current;
+ const found:Row|undefined=list.data?.rows.find((x:Row)=>x.id===id);
+ if(found)lastCar.current=found;
+ const car:any=found??(!list.data&&lastCar.current?.id===id?lastCar.current:undefined);
+ useEffect(()=>{
+  if(manager&&list.data)for(const other of ["all","ok","near","late","unknown","archived"])if(other!==tab)prefetch(listPath(other,1));
+ },[list.data]);
  const [phone,setPhone]=useState(false);
  useEffect(()=>{
   const mq=window.matchMedia("(max-width:640px)"),update=()=>setPhone(mq.matches);
@@ -136,12 +148,21 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   if(singleVehicle&&list.data?.rows[0]&&id!==list.data.rows[0].id)select(list.data.rows[0].id);
  },[singleVehicle,list.data,id]);
  useEffect(()=>{
-  if(!mode)return;
+  if(mode)dialogRef.current?.querySelector<HTMLElement>('input:not([type="hidden"],.picker-value),.picker-trigger,textarea')?.focus();
+ },[mode]);
+ const viewing=!!car&&!singleVehicle;
+ useEffect(()=>{
+  if(!mode&&!viewing)return;
   const previousOverflow=document.body.style.overflow;
   document.body.style.overflow="hidden";
-  dialogRef.current?.querySelector<HTMLElement>('input:not([type="hidden"],.picker-value),.picker-trigger,textarea')?.focus();
-   return()=>{document.body.style.overflow=previousOverflow};
- },[mode]);
+  return()=>{document.body.style.overflow=previousOverflow};
+ },[mode,viewing]);
+ useEffect(()=>{
+  if(mode||menuOpen||!viewing)return;
+  const closeOnEscape=(event:KeyboardEvent)=>{if(event.key==="Escape")select("");};
+  window.addEventListener("keydown",closeOnEscape);
+  return()=>window.removeEventListener("keydown",closeOnEscape);
+ },[mode,menuOpen,viewing]);
  useEffect(()=>{
   if(!mode)return;
   const closeOnEscape=(event:KeyboardEvent)=>{if(event.key==="Escape"&&!busy){setMode("");error("")}};
@@ -178,7 +199,17 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
   }catch(e){error(describeError(e))}finally{saving(false)}
  }
  const reset=(s:string)=>{setMode(s);error("");choose("tires");setMenuOpen(false)};
- const pick=(v:Row)=>{select(v.id===id?"":v.id);setHistoryPage(1);reset("")};
+ const open=(v:Row)=>{select(v.id);setHistoryPage(1);reset("")};
+ const pill=(v:Row)=><span className="fleet-pill" data-state={v.archived_at?"archived":v.state}>{v.archived_at?t("مؤرشفة","Archived"):states[v.state]}</span>;
+ const nextOil=(v:Row)=>{
+  if(v.oil_km==null)return "—";
+  const left=v.oil_km+v.oil_interval-v.km;
+  return <span className={"fleet-due"+(left<=0?" is-late":left<=v.oil_notice?" is-near":"")}>{left<=0?t("متأخر ","Overdue ")+fmt(-left):t("باقي ","In ")+fmt(left)} {t("كم","km")}</span>;
+ };
+ const insurance=(v:Row)=>v.insurance_end&&v.insurance_end!=="2099-12-31"?<bdi dir="ltr">{v.insurance_end}</bdi>:"—";
+ const tabs=["all","ok","near","late","unknown","archived"];
+ const count=(k:string)=>!shown?"":k==="archived"?shown.archived_count:k==="all"?Object.values(shown.counts||{}).reduce((sum:number,n:any)=>sum+(Number(n)||0),0):shown.counts[k]??0;
+ const showTab=(k:string)=>{setArchived(k==="archived");filter(k==="archived"?"all":k);setPage(1);select("")};
  const fmt=(n:unknown)=>typeof n==="number"?n.toLocaleString("en-US"):String(n??"—");
  const when=(v:unknown)=>v?new Intl.DateTimeFormat(locale==="ar"?"ar-EG-u-nu-latn":"en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"long",year:"numeric",hour:"numeric",minute:"2-digit"}).format(new Date(String(v))):"";
  const eventLines=(r:Row):string[]=>{
@@ -233,7 +264,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
       <span className="fleet-detail-sub"><PlateBoxes plate={car.plate} small/>
        <span className="fleet-pill" data-state={car.archived_at?"archived":car.state}>{car.archived_at?t("مؤرشفة","Archived"):states[car.state]}</span></span></div>
     </div>
-    {manager&&<div className="fleet-icon-actions">
+    <div className="fleet-icon-actions">{manager&&<>
      <button type="button" className="fleet-icon-btn" title={kinds.edit} aria-label={kinds.edit} onClick={()=>reset("edit")}><Pencil size={18} aria-hidden="true"/></button>
      <button type="button" className="fleet-icon-btn is-delete" title={kinds.delete} aria-label={kinds.delete} onClick={()=>reset("delete")}><Trash2 size={18} aria-hidden="true"/></button>
      <span className="fleet-menu-wrap">
@@ -242,8 +273,9 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
        <button type="button" role="menuitem" onClick={()=>reset("mileage")}><Gauge size={16} aria-hidden="true"/>{kinds.mileage}</button>
        <button type="button" role="menuitem" onClick={()=>reset("archive")}>{car.archived_at?<RotateCcw size={16} aria-hidden="true"/>:<Archive size={16} aria-hidden="true"/>}{car.archived_at?kinds.restore:kinds.archive}</button>
       </span>}
-     </span>
-    </div>}
+     </span></>}
+     {!singleVehicle&&<button type="button" className="fleet-icon-btn" title={t("إغلاق","Close")} aria-label={t("إغلاق","Close")} onClick={()=>select("")}><X size={18} aria-hidden="true"/></button>}
+    </div>
    </div>
    <dl className="fleet-info">
     {manager&&<><div><dt>{t("المسند إليه","Assigned to")}</dt><dd>{car.assignee_name||"—"}</dd></div>
@@ -284,37 +316,48 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
    {!singleVehicle&&<p>{t("الأسطول، التأمين، الزيت وقراءات العداد في مكان واحد","Fleet, insurance, oil and odometer readings in one place")}</p>}</div>
    {manager&&<button className="fleet-primary" onClick={()=>reset("new")}><Plus size={18} aria-hidden="true"/>{t("إضافة سيارة","Add vehicle")}</button>}
   </header>
-  {manager&&<div className="fleet-stats" role="group" aria-label={t("تصفية حسب الحالة","Filter by status")}>
-   {["ok","near","late"].map(k=><button key={k} data-state={k} aria-pressed={!archived&&state===k} onClick={()=>{setArchived(false);filter(state===k?"all":k);setPage(1);select("")}}>
-    <span>{states[k]}</span><b>{list.data?(list.data.counts[k]??0):"—"}</b></button>)}
-   <button data-state="archived" aria-pressed={archived} onClick={()=>{setArchived(!archived);setPage(1);select("")}}>
-    <Archive size={16} aria-hidden="true"/><span>{t("المؤرشفة","Archived")}</span></button>
-  </div>}
   {singleVehicle?detail:decidingSingle?<Busy/>:<>
-  <label className="fleet-search"><Search size={18} aria-hidden="true"/>
-   <input value={term} onChange={e=>{setTerm(e.target.value);setPage(1);}} placeholder={t("ابحث باللوحة أو السيارة أو الموظف…","Search plate, vehicle or employee…")} aria-label={t("بحث السيارات","Search vehicles")}/>
-   {term&&<button type="button" aria-label={t("مسح البحث","Clear search")} onClick={()=>setTerm("")}><X size={16} aria-hidden="true"/></button>}
-  </label>
+  <div className="requests-bar">
+   {manager?<div className="requests-tabs" role="group" aria-label={t("تصفية حسب الحالة","Filter by status")}>
+    {tabs.map(k=><button type="button" key={k} aria-pressed={tab===k} onPointerEnter={()=>prefetch(listPath(k,1))} onClick={()=>showTab(k)}>
+     <span>{k==="archived"?t("المؤرشفة","Archived"):states[k]}</span><b>{count(k)}</b></button>)}
+   </div>:<span/>}
+   <label className="fleet-search"><Search size={17} aria-hidden="true"/>
+    <input value={term} onChange={e=>{setTerm(e.target.value);setPage(1);}} placeholder={t("ابحث باللوحة أو السيارة أو الموظف…","Search plate, vehicle or employee…")} aria-label={t("بحث السيارات","Search vehicles")}/>
+    {term&&<button type="button" aria-label={t("مسح البحث","Clear search")} onClick={()=>setTerm("")}><X size={15} aria-hidden="true"/></button>}
+   </label>
+  </div>
   {list.error&&<p className="fleet-alert" role="alert">{list.error}</p>}
-  {!list.data&&!list.error?<Busy/>:
-   list.data?.rows.length===0?<div className="fleet-empty"><Car size={34} aria-hidden="true"/><b>{archived?t("لا توجد سيارات مؤرشفة","No archived vehicles"):t("لا توجد سيارات مطابقة","No matching vehicles")}</b><p>{q?t("جرّب كلمة بحث مختلفة","Try a different search"):t("أضف أول سيارة لبدء المتابعة","Add the first vehicle to start tracking")}</p></div>:
-   <div className="fleet-table-wrap"><table className="fleet-table">
-    <thead><tr><th aria-label={t("فتح التفاصيل","Expand details")}></th><th>{t("السيارة","Vehicle")}</th><th>{t("اللوحة","Plate")}</th><th>{t("المسند إليه","Assigned to")}</th><th>{t("العداد","Mileage")}</th><th>{t("انتهاء التأمين","Insurance expiry")}</th><th>{t("موعد القراءة","Next reading")}</th><th>{t("الحالة","Status")}</th></tr></thead>
-    <tbody>{list.data?.rows.map((v:Row)=><Fragment key={v.id}>
-     <tr key={v.id} className={"fleet-row"+(v.id===id?" is-open":"")} onClick={()=>pick(v)}>
-      <td><button type="button" className="fleet-expand" aria-expanded={v.id===id} aria-label={(v.id===id?t("إغلاق تفاصيل ","Close details for "):t("فتح تفاصيل ","Open details for "))+v.make+" "+v.model} onClick={e=>{e.stopPropagation();pick(v);}}><ChevronDown size={19} aria-hidden="true"/></button></td>
-      <td><span className="fleet-row-vehicle"><b>{v.make} {v.model}</b></span></td>
-      <td><PlateBoxes plate={v.plate} small/></td>
-      <td>{v.assignee_name||t("بدون إسناد","Unassigned")}</td>
-      <td>{fmt(v.km)} {t("كم","km")}</td>
-      <td>{manager?v.insurance_end:"—"}</td>
-      <td>{v.reading_due}</td>
-      <td><span className="fleet-pill" data-state={v.archived_at?"archived":v.state}>{v.archived_at?t("مؤرشفة","Archived"):states[v.state]}</span></td>
-     </tr>
-     {v.id===id&&detail&&<tr key={v.id+"-detail"} className="fleet-detail-row"><td colSpan={8}>{detail}</td></tr>}
-    </Fragment>)}</tbody>
+  {!shown?(!list.error&&<Busy/>):
+   <div className="requests-table-box" aria-busy={!list.data}><table className="requests-table fleet-list">
+    <thead><tr>
+     <th scope="col">{t("السيارة","Vehicle")}</th>
+     <th scope="col" className="wide-only col-plate">{t("اللوحة","Plate")}</th>
+     <th scope="col" className="wide-only">{t("المسند إليه","Assigned to")}</th>
+     <th scope="col" className="wide-only extra col-km">{t("العداد","Mileage")}</th>
+     <th scope="col" className="wide-only col-oil">{t("تغيير الزيت","Oil change")}</th>
+     {manager&&<th scope="col" className="wide-only extra col-date">{t("انتهاء التأمين","Insurance")}</th>}
+     <th scope="col" className="col-state">{t("الحالة","Status")}</th>
+     <th scope="col" className="actions-col">{t("الإجراءات","Actions")}</th>
+    </tr></thead>
+    <tbody>{shown.rows.length?shown.rows.map((v:Row)=>{const name=v.make+" "+v.model;return <tr key={v.id}>
+     <td><b className="cell-line">{name}</b><span className="cell-sub"><bdi>{v.plate}</bdi></span></td>
+     <td className="wide-only"><PlateBoxes plate={v.plate} small/></td>
+     <td className="wide-only">{v.assignee_name||<span className="fleet-muted">{t("بدون إسناد","Unassigned")}</span>}</td>
+     <td className="wide-only extra">{fmt(v.km)} {t("كم","km")}</td>
+     <td className="wide-only">{nextOil(v)}</td>
+     {manager&&<td className="wide-only extra">{insurance(v)}</td>}
+     <td>{pill(v)}</td>
+     <td><div className="row-actions">
+      <button type="button" className="icon-action" title={t("عرض التفاصيل","View details")} aria-label={t("عرض التفاصيل","View details")+" · "+name} onClick={()=>open(v)}><Eye size={16} aria-hidden="true"/></button>
+      {manager&&<button type="button" className="icon-action" title={kinds.edit} aria-label={kinds.edit+" · "+name} onClick={()=>{open(v);reset("edit")}}><Pencil size={16} aria-hidden="true"/></button>}
+     </div></td>
+    </tr>}):<tr><td className="requests-empty" colSpan={manager?8:7}>{!list.data?"":q?t("لا توجد نتائج — جرّب كلمة بحث مختلفة","No results — try another search"):archived?t("لا توجد سيارات مؤرشفة","No archived vehicles"):t("لا توجد سيارات","No vehicles")}</td></tr>}</tbody>
    </table></div>}
-  {(page>1||list.data?.more)&&<div className="fleet-pager"><button disabled={page===1} onClick={()=>setPage(page-1)}>{t("السابق","Previous")}</button><span>{page}</span><button disabled={!list.data?.more} onClick={()=>setPage(page+1)}>{t("التالي","Next")}</button></div>}
+  {(page>1||shown?.more)&&<div className="fleet-pager"><button disabled={page===1} onClick={()=>setPage(page-1)}>{t("السابق","Previous")}</button><span>{page}</span><button disabled={!list.data?.more} onClick={()=>setPage(page+1)}>{t("التالي","Next")}</button></div>}
+  {viewing&&<div className="fleet-modal-backdrop fleet-view" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)select("")}}>
+   <div className="fleet-modal is-wide" role="dialog" aria-modal="true" aria-label={car.make+" "+car.model}><div className="fleet-modal-body">{detail}</div></div>
+  </div>}
   </>}
   {mode&&(mode==="new"||car)&&<div className="fleet-modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&!busy)reset("")}}>
    <form ref={dialogRef} key={mode+id} className={"fleet-modal"+(mode==="new"?" is-wide":"")} role="dialog" aria-modal="true" aria-labelledby="fleet-form-title" tabIndex={-1} onSubmit={submit}>

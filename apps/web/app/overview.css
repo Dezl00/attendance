@@ -51,10 +51,12 @@
 .home-dates{display:flex;justify-content:space-between;margin:10px 8px 0 30px;color:var(--muted);font-size:11.5px}
 [dir=rtl] .home-dates{margin-inline:8px 30px}
 [dir=ltr] .home-dates{margin-inline:30px 8px}
-.home-projects li{display:grid;grid-template-columns:minmax(80px,1fr) 2fr minmax(44px,auto);align-items:center;gap:10px;padding:13px 0;border-bottom:var(--rule);font-size:13.5px}
+.home-projects li{display:grid;grid-template-columns:minmax(70px,1fr) 2fr 92px;align-items:center;gap:10px;padding:13px 0;border-bottom:var(--rule);font-size:13.5px}
 .home-projects span{overflow-wrap:anywhere}
-.home-projects bdi{font-weight:600;text-align:end;font-variant-numeric:tabular-nums}
-.home-track{display:flex;height:10px;border-radius:999px;overflow:hidden;background:var(--soft)}
+.home-count{display:flex;justify-content:flex-end;gap:8px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.home-count bdi{font-weight:600}
+.home-count b{min-width:38px;font-weight:600;color:var(--muted);text-align:end}
+.home-track{display:flex;height:10px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--text) 10%,transparent)}
 .home-track i{background:#2563eb;border-radius:999px}
 .home-summary li{display:flex;align-items:center;justify-content:space-between;min-height:42px;border-bottom:var(--rule);font-size:14px}
 .home-dialog{margin:auto;width:min(420px,calc(100vw - 32px));padding:20px;border:var(--rule);border-radius:14px;background:var(--surface);color:var(--text)}
@@ -106,3 +108,9 @@
 .dash-panel .home-button:hover:not(:disabled){border-color:var(--text);color:var(--text);background:var(--soft)}
 .dash-panel .home-button.primary:hover:not(:disabled){border-color:var(--text);color:var(--surface);background:var(--text);opacity:.88}
 .home-list.home-requests li>div.row-actions{display:flex;grid-column:auto;gap:4px}
+.dash-metrics>a>.home-badge{align-self:flex-end}
+.tone-muted{background:color-mix(in srgb,var(--text) 8%,transparent);color:var(--text)}
+.home-list li.home-filler{visibility:hidden}
+.home-pager{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:10px;font-size:13px;color:var(--muted)}
+.dash-panel .home-pager button{display:grid;place-items:center;width:34px;height:34px;min-height:34px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text);cursor:pointer}
+.dash-panel .home-pager button:disabled{opacity:.4;cursor:default}

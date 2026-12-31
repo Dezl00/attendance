@@ -85,7 +85,7 @@ const warm:Record<string,string>={
   administrators:"employees?q=&type=&active=&without_login=&page=1&role=admin&view=list",
   contracts:"contracts?q=&profession=&status=&page=1",projects:"projects?all=1",devices:"employees?q=&page=1&view=devices",leaves:"leaves?all=1&view=page&status=review&q=&page=1",
   policy:"policy",reviews:"corrections?all=1&view=page&status=review&q=&page=1",exceptions:"exceptions?page=1",
-  adjustments:"adjustments?page=1",audit:"audit?employee=&page=1",vehicles:"vehicles?state=all&page=1",
+  adjustments:"adjustments?page=1",audit:"audit?employee=&page=1",vehicles:"vehicles?state=all&page=1&archived=active&q=",
   complaints:"complaints?all=1",salaries:"salaries?all=1",notifications:"notifications/sent?page=1",
 };
 export function AdminLayout({children}:{children:ReactNode}) {
