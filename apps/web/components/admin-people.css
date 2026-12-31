@@ -27,3 +27,8 @@
 .admin-page .people-filters label.people-tracked{display:inline-flex;flex-direction:row}
 .admin-page .people-filters .people-tracked input{flex:none;width:16px;height:16px;min-height:0;margin:0;padding:0}
 .admin-page .people-list .people-toggle{display:block}
+
+.admin-modal .person-section{border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin:0 0 12px}
+.admin-modal .person-section legend{padding:0 6px;font-size:13px;font-weight:700;color:var(--blue,#0759ea)}
+.admin-modal .person-section .admin-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:640px){.admin-modal .person-section .admin-fields{grid-template-columns:1fr}}

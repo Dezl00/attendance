@@ -30,20 +30,20 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
       if(isOwner&&values.role==="admin")payload.admin_permissions=Array.isArray(values.admin_permissions)?values.admin_permissions:adminScopes.map(([scope])=>scope);
       onSaved(await api("employees"+(person?"/"+person.id:""),person?"PATCH":"POST",payload));}}
     after={<button type="button" onClick={onCancel}>{t("cancel")}</button>}>
-    <fieldset><legend>{ar?"البيانات الأساسية":"Basic information"}</legend><div className="admin-fields">
+    <fieldset className="person-section"><legend>{ar?"البيانات الأساسية والعمل":"Basic information and work"}</legend><div className="admin-fields">
       <Field label={t("name")}><input autoFocus required maxLength={160} value={values.name??""} onChange={e=>set("name",e.target.value)}/></Field>
       <Field label={t("phone")}><input type="tel" inputMode="tel" placeholder="05XXXXXXXX / +9665XXXXXXXX" dir="ltr" required={!person||!!person.account_ready} maxLength={34} disabled={!!person&&person.role!=="employee"} value={values.phone??""} onChange={e=>set("phone",e.target.value)}/>{person&&!person.account_ready&&<small>{t("phone_required_to_create_account")}</small>}</Field>
+      <Field label={t("employee_type")}><Choices value={values.employee_type} values={types} onChange={v=>set("employee_type",v)}/></Field>
+      {["department","job_title","email","personal_email"].map(key=><Field key={key} label={t(key)}><input type={key.includes("email")?"email":"text"} dir="auto" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
     </div></fieldset>
     {[
-      {title:ar?"التواصل والعمل":"Contact and employment",fields:hrFields.slice(0,5)},
-      {title:ar?"البيانات الشخصية":"Personal information",fields:hrFields.slice(5,14)},
-      {title:ar?"العنوان":"Address",fields:hrFields.slice(14,19)},
-      {title:ar?"العقد والتأمين":"Contract and insurance",fields:hrFields.slice(19)}
-    ].map(({title,fields})=><fieldset key={fields[0]}><legend>{title}</legend><div className="admin-fields">
-      {fields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":key.includes("email")?"email":"text"} dir="auto" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
+      {title:ar?"الهوية والإقامة":"Identity and residence",fields:["nationality","national_id","residence_expiry","residency_status","passport_number","passport_expiry"]},
+      {title:ar?"البيانات الشخصية والعنوان":"Personal information and address",fields:["gender","birth_date","marital_status","bank_account","address_street","address_city","address_country","address_state","address_postal_code"]},
+      {title:ar?"العقد والتأمين":"Contract and insurance",fields:["contract_reference","contract_type","contract_start","contract_end","insurance_document_no","insurance_expiry"]}
+    ].map(({title,fields})=><fieldset className="person-section" key={fields[0]}><legend>{title}</legend><div className="admin-fields">
+      {fields.map(key=><Field key={key} label={t(key)}><input type={dateFields.has(key)&&(!values[key]||/^\d{4}-\d{2}-\d{2}$/.test(String(values[key])))?"date":"text"} dir="auto" maxLength={500} value={values[key]??""} onChange={e=>set(key,e.target.value)}/></Field>)}
     </div></fieldset>)}
-    <fieldset><legend>{ar?"الوصول والدوام":"Access and attendance"}</legend><div className="admin-fields">
-      <Field label={t("employee_type")}><Choices value={values.employee_type} values={types} onChange={v=>set("employee_type",v)}/></Field>
+    <fieldset className="person-section"><legend>{ar?"الحساب والوصول":"Account and access"}</legend><div className="admin-fields">
       {values.role==="employee"&&<div><label className="admin-checkbox"><input type="checkbox" checked={values.mobile_attendance===true} onChange={e=>set("mobile_attendance",e.target.checked)}/>{t("mobile_attendance")}</label><small>{t("mobile_attendance_hint")}</small></div>}
       {person?.role!=="owner"&&<><Field label={t("role")}><Choices value={values.role} values={["employee","admin"]} disabled={!!person&&!person.account_ready} onChange={v=>set("role",v)}/></Field>
         <label className="admin-checkbox"><input type="checkbox" checked={values.active} disabled={!!person&&!person.account_ready} onChange={e=>set("active",e.target.checked)}/>{t("active")}</label></>}

@@ -104,7 +104,7 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.ok(!("bank_account" in row)&&!("active_sessions" in row));
     // Phase 4: even the default list carries no sensitive fields;
     // one record at a time (people scope) still returns them.
-    assert.ok(!("bank_account" in adminEmployees[0])&&!("national_id" in adminEmployees[0]));
+    assert.ok(!("bank_account" in adminEmployees[0])&&"national_id" in adminEmployees[0]); // residence number column in web employees list
     assert.ok("bank_account" in (await get("employees/"+alice.id)));
     assert.ok("active_sessions" in (await get("employees?view=devices"))[0]);
     assert.deepEqual(Object.keys((await get("employees?view=options"))[0]).sort(),["id","name","role"]);

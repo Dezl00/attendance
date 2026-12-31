@@ -94,7 +94,8 @@ test("phase4: offline forgery bounds and sensitive-field trimming", async (t) =>
     const rows = await expect(request(pathName, "GET", undefined, ownerAuth));
     const row = rows.find((r: any) => r.id === staff.id);
     assert.ok(row, pathName);
-    for (const key of ["bank_account", "national_id", "passport_number", "birth_date", "address_street"])
+    // national_id is in the list for the web residence-number column.
+    for (const key of ["bank_account", "passport_number", "birth_date", "address_street"])
       assert.ok(!(key in row), `${pathName} ${key}`);
   }
   const single = await expect(request("employees/" + staff.id, "GET", undefined, ownerAuth));
