@@ -2981,7 +2981,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
                     ),
                     actionButton(
                       'Replace device',
-                      Icons.swap_horiz,
+                      Icons.devices_other_outlined,
                       () => act(row, 'unbind'),
                     ),
                   ],
