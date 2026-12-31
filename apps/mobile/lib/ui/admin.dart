@@ -2143,7 +2143,7 @@ class _DirectoryState extends State<Directory> {
                         : Icons.person_outline,
                     protected:
                         row['role'] == 'owner' || row['id'] == session.owner,
-                    trackAttendance: !widget.administrators,
+                    trackAttendance: true,
                     directoryRow: true,
                     editable:
                         row['role'] != 'owner' || row['id'] == session.owner,
