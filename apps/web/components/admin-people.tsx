@@ -3,11 +3,13 @@ import { SearchSelect } from "./search-select";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Search, SlidersHorizontal, ChevronDown, X, UserRound, Pencil, MoreVertical, Trash2, CalendarCheck, Check } from "lucide-react";
-import { api,useData,localDateTime,type Row } from "../lib/client";
+import { Eye, Plus, UserRound, Pencil, Trash2 } from "lucide-react";
+import { api,useData,usePrefetch,localDateTime,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { useSession,useViewState } from "./session";
 import { ActionForm,AdminPage,AuditList,Choices,Field,Grid,Pager,QueryState,types,useDebounced,useLabels,formatStamp } from "./admin-ui";
+import { Modal } from "./requests-ui";
+import "./admin-people.css";
 
 const adminScopes:[string,string,string][]=[
   ["dashboard","لوحة المعلومات","Dashboard"],["people","الموظفون والعقود","Employees and contracts"],
@@ -52,26 +54,53 @@ function PersonEditor({person,onSaved,onCancel,administrator=false}:{person?:Row
     </div></fieldset>
   </ActionForm></section>;
 }
+type Tab="all"|"active"|"inactive"|"nologin";
+type PeoplePage={rows:Row[];counts:Record<Tab,number>;more:boolean};
+function PersonSummary({id,onClose,onEdit,tracking}:{id:string;onClose:()=>void;onEdit?:()=>void;tracking?:{on:boolean;toggle:()=>void}}){
+  const t=useLabels(),{locale}=useWorkspace(),ar=locale==="ar",query=useData<Row>("employees/"+id),person=query.data;
+  const show=(key:string)=>key==="mobile_attendance"||key==="active"?t(person![key]?"yes":"no"):key==="role"||key==="employee_type"?t(person![key]==="admin"?"admin_role":person![key]):<bdi>{String(person![key])}</bdi>;
+  return <Modal label={person?.name??t("details")} onClose={onClose}>
+    <QueryState query={query}>{person&&<>
+      <dl>{profileFields.filter(key=>key!=="name"&&person[key]!=null&&person[key]!=="").map(key=><div key={key}><dt>{t(key)}</dt><dd>{show(key)}</dd></div>)}
+        <div><dt>{t("last_login")}</dt><dd>{formatStamp(person.last_login,locale)}</dd></div></dl>
+      <div className="request-dialog-actions">
+        <Link className="home-button primary" href={"/admin/employees/"+id}>{ar?"فتح الملف الكامل":"Open full profile"}</Link>
+        {onEdit&&<button type="button" className="home-button" onClick={onEdit}>{t("edit")}</button>}
+        {tracking&&<button type="button" className="home-button" onClick={tracking.toggle}>{tracking.on?(ar?"إيقاف تسجيل الحضور":"Stop attendance tracking"):(ar?"تفعيل تسجيل الحضور":"Start attendance tracking")}</button>}
+      </div>
+    </>}</QueryState>
+  </Modal>;
+}
 export function People({administrators=false}:{administrators?:boolean}) {
-  const t=useLabels(),router=useRouter(),{user}=useSession();
+  const t=useLabels(),{locale}=useWorkspace(),ar=locale==="ar",router=useRouter(),{user}=useSession(),prefetch=usePrefetch();
   const [removing,setRemoving]=useState<Row|null>(null),[deleting,setDeleting]=useState(false);
   const scope=useSearchParams().get("scope")==="attendance"&&!administrators;
   const view=administrators?"admins.":scope?"activeEmployees.":"employees.";
   const [search,setSearch]=useViewState(view+"search",""),[type,setType]=useViewState(view+"type","");
   const [active,setActive]=useViewState(view+"active",scope?"true":""),[onlyTracked,track]=useViewState(view+"tracked",scope);
   const [withoutLogin,setWithoutLogin]=useViewState(view+"withoutLogin",false),[page,setPage]=useViewState(view+"page",1);
-  const [adding,setAdding]=useState(false);
-  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,type,active,without_login:withoutLogin?"true":"",page:String(page),role:administrators?"admin":"employee",view:"list",...(onlyTracked?{tracked:"true"}:{})}));
+  const [adding,setAdding]=useState(false),[viewing,setViewing]=useState<string>();
+  const term=useDebounced(search);
+  const tabs:Tab[]=administrators?["all","active","inactive"]:["all","active","inactive","nologin"];
+  const current:Tab=withoutLogin?"nologin":active==="true"?"active":active==="false"?"inactive":"all";
+  const names:Record<Tab,string>={all:t("all"),active:t("active"),inactive:t("inactive"),nologin:t("without_login")};
+  const path=(tab:Tab,at:number)=>"employees?"+new URLSearchParams({q:term,type,active:tab==="active"?"true":tab==="inactive"?"false":"",without_login:tab==="nologin"?"true":"",page:String(at),role:administrators?"admin":"employee",view:"page",...(onlyTracked?{tracked:"true"}:{})});
+  const query=useData<PeoplePage>(path(current,page));
+  // The last answer stays on screen while the next one loads, so nothing jumps.
+  const last=useRef<PeoplePage|null>(null);
+  if(query.data)last.current=query.data;
+  const shown=query.data??last.current;
+  useEffect(()=>{if(query.data)for(const tab of tabs)if(tab!==current)prefetch(path(tab,1));},[query.data]);
+  const showTab=(tab:Tab)=>{setActive(tab==="active"?"true":tab==="inactive"?"false":"");setWithoutLogin(tab==="nologin");setPage(1);};
   const [toggleError,setToggleError]=useState("");
   const [optimistic,setOptimistic]=useState<Record<string,boolean>>({}),[pendingToggles,setPendingToggles]=useState<string[]>([]);
   const mutations=useRef<Record<string,Promise<unknown>>>({});
-  const [filtersOpen,setFiltersOpen]=useState(false),[menu,setMenu]=useState<string|undefined>(),[editing,setEditing]=useState<Row|undefined>();
+  const [editing,setEditing]=useState<Row|undefined>();
   const detail=useData<Row>(editing?"employees/"+editing.id:null);
-  const filterRef=useRef<HTMLDivElement>(null),menuRef=useRef<HTMLDivElement>(null);
-  useEffect(()=>{function outside(e:PointerEvent){if(!filterRef.current?.contains(e.target as Node))setFiltersOpen(false);if(!menuRef.current?.contains(e.target as Node))setMenu(undefined)};document.addEventListener("pointerdown",outside);return()=>document.removeEventListener("pointerdown",outside)},[]);
   async function toggle(row:Row,key:"active"|"attendance_enabled") {const field=row.id+":"+key,current=optimistic[field]??(key==="attendance_enabled"?row[key]!==false:row[key]===true),next=!current;setToggleError("");setOptimistic(old=>({...old,[field]:next}));setPendingToggles(old=>old.includes(field)?old:[...old,field]);const prior=mutations.current[field]??Promise.resolve();const request=prior.catch(()=>undefined).then(()=>api("employees/"+row.id,"PATCH",{[key]:next}));mutations.current[field]=request;try{await request;if(mutations.current[field]===request)query.reload();}catch(e){if(mutations.current[field]===request){setOptimistic(old=>({...old,[field]:current}));setToggleError((e as Error).message);}}finally{if(mutations.current[field]===request){delete mutations.current[field];setPendingToggles(old=>old.filter(x=>x!==field));}}}
-  return <AdminPage title={t(administrators?"administrators":"employees")} actions={<button className="admin-primary" type="button" onClick={()=>setAdding(true)}>{t(administrators?"add_admin":"add_employee")}</button>}>
-    <div className="people-screen" onKeyDown={e=>{if(e.key==="Escape"){setMenu(undefined);setFiltersOpen(false);}}}>
+  const locked=(row:Row)=>row.role==="owner"&&row.id!==user.id;
+  return <AdminPage title={t(administrators?"administrators":"employees")} actions={<button className="admin-primary people-add" type="button" onClick={()=>setAdding(true)}><Plus size={17} aria-hidden="true"/>{t(administrators?"add_admin":"add_employee")}</button>}>
+    <div className="requests">
     {removing&&<div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="remove-person"
       onKeyDown={e=>{if(e.key==="Escape"&&!deleting)setRemoving(null);}}>
       <section className="admin-card"><h2 id="remove-person">{t("delete_employee")} · {removing.name}</h2><p>{t("delete_employee_confirm")}</p>
@@ -88,14 +117,46 @@ export function People({administrators=false}:{administrators?:boolean}) {
     </div>}
     {adding&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t(administrators?"add_admin":"add_employee")} onKeyDown={e=>{if(e.key==="Escape")setAdding(false)}}><PersonEditor administrator={administrators} onCancel={()=>setAdding(false)} onSaved={row=>router.push("/admin/employees/"+row.id)}/></div>}
     {editing&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t("edit_employee")} onKeyDown={e=>{if(e.key==="Escape")setEditing(undefined)}}><QueryState query={detail}>{detail.data&&<PersonEditor key={editing.id} person={detail.data} onCancel={()=>setEditing(undefined)} onSaved={()=>{setEditing(undefined);query.reload()}}/>}</QueryState>{!detail.data&&<button type="button" onClick={()=>setEditing(undefined)}>{t("cancel")}</button>}</div>}
-    <div className="people-toolbar"><label className="people-search"><Search size={19} aria-hidden="true"/><input type="search" aria-label={t("employee_search")} placeholder={t("employee_search")} value={search} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>{search&&<button type="button" aria-label={t("clear_filters")} onClick={()=>setSearch("")}><X size={17}/></button>}</label>
-      <div className="people-popover-anchor" ref={filterRef}><button type="button" className="people-filter-button" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}><SlidersHorizontal size={18}/><span>{t("filter")}</span><ChevronDown size={15}/>{(type||active||withoutLogin||onlyTracked)&&<i/>}</button>
-      {filtersOpen&&<div className="people-popover people-filter-popover"><Field label={t("employee_type")}><SearchSelect value={type} onChange={e=>{setType(e.target.value);setPage(1)}}><option value="">{t("all")}</option>{types.map(v=><option key={v} value={v}>{t(v)}</option>)}</SearchSelect></Field><Field label={t("status")}><SearchSelect value={active} onChange={e=>{setActive(e.target.value);setPage(1)}}><option value="">{t("all")}</option><option value="true">{t("active")}</option><option value="false">{t("inactive")}</option></SearchSelect></Field>{!administrators&&<button className="people-menu-action" type="button" aria-pressed={withoutLogin} onClick={()=>{setWithoutLogin(v=>!v);setPage(1)}}><span>{t("without_login")}</span>{withoutLogin&&<Check size={16}/>}</button>}
-        {!administrators&&<button type="button" className="people-menu-action" aria-pressed={onlyTracked} onClick={()=>{track(v=>!v);setPage(1)}}>{t("attendance_tracking")}{onlyTracked&&<Check size={16}/>}</button>}
-        {(type||active||withoutLogin||onlyTracked)&&<button type="button" onClick={()=>{setType("");setActive("");setWithoutLogin(false);track(false);setPage(1);}}>{t("clear_filters")}</button>}
-      </div>}</div></div>
+    <div className="requests-bar">
+      <div className="requests-tabs" role="group" aria-label={t("status")}>{tabs.map(tab=>
+        <button type="button" key={tab} aria-pressed={current===tab} onPointerEnter={()=>prefetch(path(tab,1))} onClick={()=>showTab(tab)}><span>{names[tab]}</span><b>{shown?shown.counts[tab]:""}</b></button>)}</div>
+      <div className="people-filters">
+        <SearchSelect value={type} onChange={e=>{setType(e.target.value);setPage(1)}}><option value="">{t("all_types")}</option>{types.map(v=><option key={v} value={v}>{t(v)}</option>)}</SearchSelect>
+        {!administrators&&<label className="people-tracked"><input type="checkbox" checked={onlyTracked} onChange={e=>{track(e.target.checked);setPage(1)}}/>{t("attendance_tracking")}</label>}
+        <input type="search" value={search} aria-label={t("employee_search")} placeholder={t("employee_search")} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>
+      </div>
+    </div>
     {toggleError&&<p role="alert">{t(toggleError)}</p>}
-    <QueryState query={query}><div className="people-table-wrap"><table className="people-table"><thead><tr><th>{t("name")}</th><th>{t("status")}</th><th>{t("procedure")}</th></tr></thead><tbody>{query.data?.length===0?<tr><td className="people-empty" colSpan={3}>{search?<>{t("employees_no_results")} <button type="button" onClick={()=>setSearch("")}>{t("clear_filters")}</button></>:t("employees_empty")}</td></tr>:(query.data??[]).map(row=><tr key={row.id}><td><div className="people-identity"><span className="people-avatar"><UserRound size={19}/></span><span className="people-details"><Link prefetch={false} className="people-name" scroll={false} dir="auto" title={row.name} href={"/admin/employees/"+row.id}>{row.name}</Link><span className="people-meta">{t(row.employee_type)} <span aria-hidden="true">·</span> <bdi dir="ltr">{row.phone||t("no_phone")}</bdi></span></span></div></td><td><button type="button" role="switch" aria-checked={optimistic[row.id+":active"]??(row.active===true)} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":active")} disabled={!row.account_ready||row.role==="owner"||row.id===user.id} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button></td><td><div className="people-actions"><button type="button" className="people-icon-button" aria-label={t("edit_employee")} title={t("edit_employee")} disabled={row.role==="owner"&&row.id!==user.id} onClick={()=>setEditing(row)}><Pencil size={17}/></button><div className="people-popover-anchor" ref={menu===row.id?menuRef:null}><button type="button" className="people-icon-button" aria-label={t("procedure")} aria-expanded={menu===row.id} onClick={()=>setMenu(menu===row.id?undefined:row.id)}><MoreVertical size={19}/></button>{menu===row.id&&<div className="people-popover people-row-menu"><button className="people-menu-action" disabled={row.role!=="employee"} type="button" role="switch" aria-checked={optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false)} onClick={()=>{setMenu(undefined);void toggle(row,"attendance_enabled")}}><CalendarCheck size={17}/><span>{t("attendance_tracking")}</span><span className="people-menu-state">{t((optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false))?"disable_account":"enable_account")}</span></button><button className="people-menu-action" type="button" disabled={row.role==="owner"||row.id===user.id} onClick={()=>{setMenu(undefined);setRemoving(row)}}><Trash2 size={17}/><span>{t("delete_employee")}</span></button></div>}</div></div></td></tr>)}</tbody></table></div><Pager page={page} setPage={setPage} more={query.data?.length===80}/></QueryState>
+    {!shown||query.error?<QueryState query={query}>{null}</QueryState>:<>
+      <div className="requests-table-box" aria-busy={!query.data}><table className={"requests-table people-list"+(administrators?" is-admins":"")}>
+        <thead><tr><th scope="col">{t("name")}</th><th scope="col" className="wide-only col-phone">{t("phone")}</th><th scope="col" className="wide-only col-type">{t("employee_type")}</th><th scope="col" className="wide-only extra">{t("job_title")}</th><th scope="col" className="col-switch">{ar?"الحساب":"Account"}</th>{!administrators&&<th scope="col" className="wide-only col-switch">{ar?"الحضور":"Attendance"}</th>}<th scope="col" className="actions-col">{ar?"الإجراءات":"Actions"}</th></tr></thead>
+        <tbody>{shown.rows.length?shown.rows.map(row=>{
+          const on=optimistic[row.id+":active"]??(row.active===true),tracked=optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false);
+          return <tr key={row.id}>
+            <td><div className="people-identity"><span className="people-avatar"><UserRound size={18} aria-hidden="true"/></span><span className="people-details">
+              <Link prefetch={false} className="cell-line" scroll={false} dir="auto" title={row.name} href={"/admin/employees/"+row.id}>{row.name}</Link>
+              <span className="cell-sub"><bdi dir="ltr">{row.phone||t("no_phone")}</bdi></span></span></div></td>
+            <td className="wide-only">{row.phone?<bdi dir="ltr">{row.phone}</bdi>:<span className="people-none">{t("no_phone")}</span>}</td>
+            <td className="wide-only">{t(row.employee_type)}</td>
+            <td className="wide-only extra"><span className="cell-line">{row.job_title||row.department||"—"}</span></td>
+            <td><button type="button" role="switch" aria-checked={on} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":active")} disabled={!row.account_ready||row.role==="owner"||row.id===user.id} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button></td>
+            {!administrators&&<td className="wide-only"><button type="button" role="switch" aria-checked={tracked} aria-label={t("attendance_tracking")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":attendance_enabled")} disabled={row.role!=="employee"} onClick={()=>void toggle(row,"attendance_enabled")}><span/></button></td>}
+            <td><div className="row-actions">
+              <button type="button" className="icon-action" title={t("view_details")} aria-label={t("view_details")+" · "+row.name} onClick={()=>setViewing(row.id)}><Eye size={16} aria-hidden="true"/></button>
+              <button type="button" className="icon-action" title={t("edit_employee")} aria-label={t("edit_employee")+" · "+row.name} disabled={locked(row)} onClick={()=>setEditing(row)}><Pencil size={16} aria-hidden="true"/></button>
+              <button type="button" className="icon-action reject" title={t("delete_employee")} aria-label={t("delete_employee")+" · "+row.name} disabled={row.role==="owner"||row.id===user.id} onClick={()=>setRemoving(row)}><Trash2 size={16} aria-hidden="true"/></button>
+            </div></td>
+          </tr>;}):<tr><td className="requests-empty" colSpan={administrators?6:7}>{!query.data?"":search?t("employees_no_results"):t("employees_empty")}</td></tr>}</tbody>
+      </table></div>
+      <Pager page={page} setPage={setPage} more={shown.more}/>
+    </>}
+    {viewing&&(()=>{
+      const row=shown?.rows.find(r=>r.id===viewing);
+      const tracked=row&&(optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false));
+      return <PersonSummary key={viewing} id={viewing} onClose={()=>setViewing(undefined)}
+        onEdit={row&&!locked(row)?()=>{setViewing(undefined);setEditing(row);}:undefined}
+        tracking={row&&row.role==="employee"?{on:!!tracked,toggle:()=>{setViewing(undefined);void toggle(row,"attendance_enabled");}}:undefined}/>;
+    })()}
     </div>
   </AdminPage>;
 }

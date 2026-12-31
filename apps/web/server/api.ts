@@ -418,15 +418,24 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       // filters read every field and whose sensitive gate strips
       // them before anything reaches the model or the admin.
       const botInternal=req.headers.get("x-beyond-bot-internal")===botInternalToken;
-      const fields=view==="options"?"id,name,role":view==="list"?list:
+      const fields=view==="options"?"id,name,role":view==="list"||view==="page"?list:
         view==="devices"?list+","+sessions:botInternal
           ?employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions
           :list+",allow_multiple_devices";
-      return ok((await db.query(`SELECT ${fields}
+      const tracked=url.searchParams.get("tracked")==="true";
+      const rows=(await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
         AND (NOT $5::boolean OR account_ready=false) AND (NOT $7::boolean OR attendance_enabled)
-        ORDER BY name,id LIMIT 80 OFFSET $6`,[likePattern(search),type,active,role,withoutLogin,listing(url),url.searchParams.get("tracked")==="true"])).rows);
+        ORDER BY name,id LIMIT 81 OFFSET $6`,[likePattern(search),type,active,role,withoutLogin,listing(url),tracked])).rows;
+      if(view!=="page")return ok(rows.slice(0,80));
+      // The admin table also shows how many people each tab holds.
+      const counts=await one(db,`SELECT count(*)::int AS all,count(*) FILTER(WHERE active)::int AS active,
+        count(*) FILTER(WHERE NOT active)::int AS inactive,count(*) FILTER(WHERE NOT account_ready)::int AS nologin
+        FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')
+        AND ($2='' OR employee_type=$2) AND ($3='' OR role=$3 OR ($3='admin' AND role='owner')) AND (NOT $4::boolean OR attendance_enabled)`,
+        [likePattern(search),type,role,tracked]);
+      return ok({rows:rows.slice(0,80),counts,more:rows.length>80});
     }
     if(id && !action && del){
       const target=await protectTarget(db,a,idCheck(id));requireThat(target.role!=="owner" && id!==a.id && (target.role==="employee"||a.role==="owner"),403,"forbidden");

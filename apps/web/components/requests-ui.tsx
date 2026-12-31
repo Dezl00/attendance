@@ -14,6 +14,15 @@ export const tones={review:"warn",approved:"good",rejected:"bad"} as const;
 type Review=ReturnType<typeof useReviewDecision>;
 export type Details={title:string;fields:[string,ReactNode][];pending?:Decidable};
 
+// A native dialog traps focus and closes on Escape.
+export function Modal({label,onClose,className="",children}:{label:string;onClose:()=>void;className?:string;children:ReactNode}){
+  const ref=useRef<HTMLDialogElement>(null),ar=useWorkspace().locale==="ar";
+  useEffect(()=>{if(!ref.current?.open)ref.current?.showModal();},[]);
+  return <dialog ref={ref} className={"home-dialog request-dialog dash-panel "+className} aria-label={label} onClose={onClose}>
+    <div className="dialog-head"><h2>{label}</h2><button type="button" className="dialog-close" aria-label={ar?"إغلاق":"Close"} onClick={onClose}><X size={18} aria-hidden="true"/></button></div>
+    {children}
+  </dialog>;
+}
 export function useDetails(review:Review){
   const {locale}=useWorkspace(),ar=locale==="ar";
   const [info,setInfo]=useState<Details|null>(null);

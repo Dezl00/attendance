@@ -1,0 +1,28 @@
+.admin-page .people-add{display:inline-flex;align-items:center;gap:6px}
+.people-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.people-filters .picker{width:150px}
+.people-filters .picker-trigger{width:100%;min-height:40px}
+.people-tracked{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font-size:13px;white-space:nowrap}
+.admin-page .requests-bar .people-filters input[type=search]{width:240px}
+.people-list .col-phone{width:160px}
+.people-list .col-type{width:110px}
+.people-list .col-switch{width:92px}
+.requests-table.people-list .actions-col{width:140px}
+.people-list .people-identity{min-width:0}
+.people-list .people-details{min-width:0}
+.people-list .people-avatar{width:34px;height:34px;color:var(--muted)}
+.people-none{color:var(--muted)}
+@media(max-width:1280px){.people-list .extra{display:none}}
+@media(max-width:860px){
+  .people-list .people-avatar{display:none}
+  .people-list .col-switch{width:64px}
+  .requests-table.people-list .actions-col{width:118px}
+  .people-list .row-actions{gap:3px}
+  .admin-page .people-list .row-actions button.icon-action{width:32px;height:32px;min-height:32px}
+  .people-filters{width:100%}
+  .people-filters .picker{flex:1}
+  .admin-page .requests-bar .people-filters input[type=search]{width:100%}
+}
+.admin-page .people-filters label.people-tracked{display:inline-flex;flex-direction:row}
+.admin-page .people-filters .people-tracked input{flex:none;width:16px;height:16px;min-height:0;margin:0;padding:0}
+.admin-page .people-list .people-toggle{display:block}

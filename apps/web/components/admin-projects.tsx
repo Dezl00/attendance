@@ -1,13 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useCallback,useEffect,useRef,useState,type ReactNode } from "react";
-import { ChartSpline,Eye,LocateFixed,Pencil,Plus,Search,X } from "lucide-react";
+import { ChartSpline,Eye,LocateFixed,Pencil,Plus,Search } from "lucide-react";
 import type { CircleMarker, Circle, Map as LeafletMap } from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { api,useData,type Row } from "../lib/client";
 import { useWorkspace } from "./workspace";
 import { ActionForm,AdminPage,Field,Notice,QueryState,useLabels } from "./admin-ui";
-import "./requests-ui.css";
+import { Modal } from "./requests-ui";
 import "./admin-projects.css";
 
 function ProjectMap({latitude,longitude,radius,onChange}:{latitude:number;longitude:number;radius:number;onChange:(lat:number,lng:number)=>void}) {
@@ -74,15 +74,6 @@ function ProjectEditor({project,onSaved,onCancel}:{project?:Row;onSaved:()=>void
     </section>
   </ActionForm>;
 }
-// A native dialog traps focus and closes on Escape.
-function Modal({label,onClose,children}:{label:string;onClose:()=>void;children:ReactNode}){
-  const ref=useRef<HTMLDialogElement>(null),ar=useWorkspace().locale==="ar";
-  useEffect(()=>{if(!ref.current?.open)ref.current?.showModal();},[]);
-  return <dialog ref={ref} className="home-dialog request-dialog project-dialog dash-panel" aria-label={label} onClose={onClose}>
-    <div className="project-dialog-head"><h2>{label}</h2><button type="button" className="project-close" aria-label={ar?"إغلاق":"Close"} onClick={onClose}><X size={18} aria-hidden="true"/></button></div>
-    {children}
-  </dialog>;
-}
 const hours=(p:Row)=>`${String(p.start_time??"06:00").slice(0,5)}–${String(p.end_time??"15:00").slice(0,5)}`;
 export function Projects() {
   const t=useLabels(),ar=useWorkspace().locale==="ar",query=useData<Row[]>("projects?all=1");
@@ -117,7 +108,7 @@ export function Projects() {
         </tr>):<tr><td className="requests-empty" colSpan={7}>{t("empty")}</td></tr>}</tbody>
       </table></div></QueryState>
     </div>
-    {viewing&&<Modal label={viewing.name} onClose={()=>setViewing(null)}>
+    {viewing&&<Modal className="project-dialog" label={viewing.name} onClose={()=>setViewing(null)}>
       <dl>{([[t("status"),state(viewing)],[t("code"),viewing.code],[t("region"),viewing.region],[t("address"),viewing.address||"—"],[t("schedule"),<bdi key="h" dir="ltr">{hours(viewing)}</bdi>],[t("radius"),meters(viewing)],
         [t("project_location"),<a key="map" href={`https://www.openstreetmap.org/?mlat=${viewing.latitude}&mlon=${viewing.longitude}#map=17/${viewing.latitude}/${viewing.longitude}`} target="_blank" rel="noopener">{ar?"فتح الخريطة":"Open map"}</a>],
         [t("description"),viewing.description||"—"]] as [string,ReactNode][]).map(([name,value])=><div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
@@ -126,7 +117,7 @@ export function Projects() {
         <Link className="home-button" href={"/admin/reports?type=project&project="+viewing.id}>{t("reports")}</Link>
       </div>
     </Modal>}
-    {editor!==undefined&&<Modal key={editor?.id??"new"} label={t(editor?"edit_project":"add_project")} onClose={()=>setEditor(undefined)}>
+    {editor!==undefined&&<Modal className="project-dialog" key={editor?.id??"new"} label={t(editor?"edit_project":"add_project")} onClose={()=>setEditor(undefined)}>
       <ProjectEditor project={editor??undefined} onCancel={()=>setEditor(undefined)} onSaved={()=>{setEditor(undefined);query.reload();}}/>
     </Modal>}
   </AdminPage>;

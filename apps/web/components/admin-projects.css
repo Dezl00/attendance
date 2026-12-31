@@ -7,9 +7,6 @@
 .project-list .col-state{width:110px}
 .requests-table.project-list .actions-col{width:136px}
 .request-dialog.project-dialog{width:min(640px,calc(100vw - 24px))}
-.project-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.dash-panel .project-dialog-head h2{margin:0}
-.project-dialog button.project-close{display:grid;place-items:center;flex:none;width:34px;height:34px;min-height:34px;padding:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text)}
 .project-dialog .admin-form{display:grid;gap:0;margin-top:8px}
 .project-part{display:grid;gap:12px;padding:14px 0;border-bottom:var(--rule)}
 .project-part h3{margin:0;font-size:14px}
