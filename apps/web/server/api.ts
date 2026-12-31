@@ -11,7 +11,7 @@ import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, sav
 import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
 import { homeOverview } from "./home";
-import { correctionsPage,leavesPage } from "./request-pages";
+import { complaintsPage,correctionsPage,leavesPage } from "./request-pages";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
@@ -297,6 +297,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       requireThat(!await one(db,"SELECT id FROM leave_requests WHERE user_id=$1 AND status='approved' AND start_day<=$3 AND end_day>=$2",[leave.user_id,leave.start_day,leave.end_day]),409,"overlap");
     }
     await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{destination:"leaves",title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
+  if(route==="complaints"&&get&&url.searchParams.get("view")==="page"){requireScope(a,"reviews");return ok(await complaintsPage(db,url));}
   if(route==="complaints"&&get){
     const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.attachment_name,c.attachment_type,c.status,c.response,c.created_at,c.reviewed_at
@@ -422,6 +423,25 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
         view==="devices"?list+","+sessions:botInternal
           ?employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions
           :list+",allow_multiple_devices";
+      if(view==="device-page"){
+        const device=url.searchParams.get("device")||"";
+        const cond="deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')";
+        const signed="EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL)";
+        const linked="EXISTS(SELECT 1 FROM devices d WHERE d.user_id=users.id AND d.unbound_at IS NULL)";
+        const filter=device==="signed"?signed:device==="linked"?linked:device==="none"?"NOT "+linked:"TRUE";
+        const rows=(await db.query(`SELECT id,name,role,active,account_ready,${sessions},
+          (SELECT label FROM devices d WHERE d.user_id=users.id ORDER BY d.last_seen DESC NULLS LAST,d.linked_at DESC LIMIT 1) device_label,
+          (SELECT platform FROM devices d WHERE d.user_id=users.id ORDER BY d.last_seen DESC NULLS LAST,d.linked_at DESC LIMIT 1) device_platform,
+          (SELECT unbound_at FROM devices d WHERE d.user_id=users.id ORDER BY d.last_seen DESC NULLS LAST,d.linked_at DESC LIMIT 1) device_unbound_at,
+          (SELECT last_seen FROM devices d WHERE d.user_id=users.id ORDER BY d.last_seen DESC NULLS LAST,d.linked_at DESC LIMIT 1) device_last_seen
+          FROM users WHERE ${cond} AND ${filter} ORDER BY name,id LIMIT 31 OFFSET $2`,[likePattern(search),(Math.max(1,Number(url.searchParams.get("page"))||1)-1)*30])).rows;
+        const counts=await one(db,`SELECT count(*)::int AS all,
+          count(*) FILTER(WHERE ${signed})::int AS signed,
+          count(*) FILTER(WHERE ${linked})::int AS linked,
+          count(*) FILTER(WHERE NOT ${linked})::int AS none
+          FROM users WHERE ${cond}`,[likePattern(search)]);
+        return ok({rows:rows.slice(0,30),counts,more:rows.length>30});
+      }
       const tracked=url.searchParams.get("tracked")==="true";
       const rows=(await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')
