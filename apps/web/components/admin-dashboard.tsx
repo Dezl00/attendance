@@ -10,7 +10,7 @@ import { RowActions, TimeChange, useDetails, type Details } from "./requests-ui"
 import { AdminPage, QueryState, formatStamp, useLabels } from "./admin-ui";
 
 type Split={on_time:number;late:number;missing:number};
-type Urgent={kind:"contract"|"insurance"|"oil";id:string;title:string;days:number|null;overdue:boolean};
+type Urgent={kind:"contract"|"residence"|"insurance"|"oil";id:string;title:string;days:number|null;overdue:boolean};
 type Home={
   stats:{employees:number;active:number;checked_in:number;absent:number;open:number;late:number};
   days:(Split&{day:string})[]; projects:(Split&{name:string})[];
@@ -90,6 +90,7 @@ function UrgentList({rows}:{rows:Urgent[]}){
   // Hidden rows keep a short last page as tall as the others.
   const filler=pages>1?rows.slice(0,5-shown.length):[];
   const name=(r:Urgent)=>r.kind==="contract"?(r.overdue?(ar?"عقد موظف منتهٍ":"Contract expired"):(ar?"عقد يقترب من الانتهاء":"Contract expiring"))
+    :r.kind==="residence"?(r.overdue?(ar?"إقامة منتهية":"Residence permit expired"):(ar?"إقامة تقترب من الانتهاء":"Residence permit expiring"))
     :r.kind==="insurance"?(r.overdue?(ar?"تأمين سيارة منتهٍ":"Car insurance expired"):(ar?"تأمين سيارة يقترب من الانتهاء":"Car insurance expiring"))
     :(r.overdue?(ar?"تغيير زيت متأخر":"Oil change overdue"):(ar?"اقترب تغيير الزيت":"Oil change due soon"));
   const when=(r:Urgent)=>{
@@ -105,7 +106,7 @@ function UrgentList({rows}:{rows:Urgent[]}){
       <li key={i} className={i<shown.length?undefined:"home-filler"} aria-hidden={i<shown.length?undefined:true}>
         <div><strong>{name(r)}</strong><span>{r.title}</span></div>
         <Badge tone={r.overdue?"bad":"warn"}>{when(r)}</Badge>
-        <Link className="home-button" href={r.kind==="contract"?"/admin/employees/"+r.id:"/admin/vehicles"}>{ar?"فتح":"Open"}</Link>
+        <Link className="home-button" href={r.kind==="contract"||r.kind==="residence"?"/admin/employees/"+r.id:"/admin/vehicles"}>{ar?"فتح":"Open"}</Link>
       </li>)}</ul>}
     {pages>1&&<nav className="home-pager" aria-label={ar?"تنقل الإجراءات العاجلة":"Urgent actions pages"}>
       <button type="button" aria-label={ar?"السابق":"Previous"} disabled={!page} onClick={()=>setAt(page-1)}>{ar?<ChevronRight size={16}/>:<ChevronLeft size={16}/>}</button>

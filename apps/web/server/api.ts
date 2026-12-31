@@ -11,7 +11,7 @@ import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, sav
 import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
 import { homeOverview } from "./home";
-import { correctionsPage,leavesPage, complaintsPage } from "./request-pages";
+import { correctionsPage,leavesPage } from "./request-pages";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
@@ -297,7 +297,6 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       requireThat(!await one(db,"SELECT id FROM leave_requests WHERE user_id=$1 AND status='approved' AND start_day<=$3 AND end_day>=$2",[leave.user_id,leave.start_day,leave.end_day]),409,"overlap");
     }
     await db.query("UPDATE leave_requests SET status=$2,response=$3,reviewer=$4,reviewed_at=now() WHERE id=$1",[id,v.approve?"approved":"rejected",v.response,a.id]);try{await sendUserNotification(db,String(leave.user_id),{destination:"leaves",title:v.approve?"تمت الموافقة على الإجازة":"تم رفض طلب الإجازة",body:v.response});}catch(error){console.error("[leave-notification]",error instanceof Error?error.message:"send_failed");}await audit(db,a.id,"leave_reviewed",id,v);return ok();}
-  if(route==="complaints"&&get&&url.searchParams.get("view")==="page"){requireScope(a,"reviews");return ok(await complaintsPage(db,url));}
   if(route==="complaints"&&get){
     const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";
     return ok((await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.attachment_name,c.attachment_type,c.status,c.response,c.created_at,c.reviewed_at
@@ -410,7 +409,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       const view=url.searchParams.get("view");
       const sessions="(SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions";
-      const list="id,employee_no,name,role,phone,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions";
+      const list="id,employee_no,name,role,phone,national_id,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions";
       // A list of up to 80 people never carries bank/identity/
       // passport/address/birth fields: the single-record endpoint
       // (people scope) is where an admin edits one employee. The
@@ -418,29 +417,17 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       // header, unguessable and never exposed), whose deterministic
       // filters read every field and whose sensitive gate strips
       // them before anything reaches the model or the admin.
-      // The device each account used last, linked or not.
-      const lastDevice=["label","platform","version","last_seen","unbound_at"].map(column=>`(SELECT d.${column} FROM devices d WHERE d.user_id=users.id ORDER BY d.last_seen DESC NULLS LAST,d.linked_at DESC,d.id LIMIT 1) device_${column}`).join(",");
       const botInternal=req.headers.get("x-beyond-bot-internal")===botInternalToken;
       const fields=view==="options"?"id,name,role":view==="list"||view==="page"?list:
-        view==="devices"||view==="device-page"?list+","+sessions+","+lastDevice:botInternal
+        view==="devices"?list+","+sessions:botInternal
           ?employeeFields+",allow_multiple_devices,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions,"+sessions
           :list+",allow_multiple_devices";
       const tracked=url.searchParams.get("tracked")==="true";
-      const linked="EXISTS(SELECT 1 FROM devices d WHERE d.user_id=users.id AND d.unbound_at IS NULL)";
-      const signedIn="EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL)";
-      const device=url.searchParams.get("device")||"";
-      const deviceFilter=view!=="device-page"?"":device==="signed"?" AND "+signedIn:device==="linked"?" AND "+linked:device==="none"?" AND NOT "+linked:"";
       const rows=(await db.query(`SELECT ${fields}
         FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')
         AND ($2='' OR employee_type=$2) AND ($3='' OR active::text=$3) AND ($4='' OR role=$4 OR ($4='admin' AND role='owner'))
-        AND (NOT $5::boolean OR account_ready=false) AND (NOT $7::boolean OR attendance_enabled)${deviceFilter}
+        AND (NOT $5::boolean OR account_ready=false) AND (NOT $7::boolean OR attendance_enabled)
         ORDER BY name,id LIMIT 81 OFFSET $6`,[likePattern(search),type,active,role,withoutLogin,listing(url),tracked])).rows;
-      if(view==="device-page"){
-        const counts=await one(db,`SELECT count(*)::int AS all,count(*) FILTER(WHERE ${signedIn})::int AS signed,
-          count(*) FILTER(WHERE ${linked})::int AS linked,count(*) FILTER(WHERE NOT ${linked})::int AS none
-          FROM users WHERE deleted_at IS NULL AND (name ILIKE $1 ESCAPE '\\' OR phone ILIKE $1 ESCAPE '\\')`,[likePattern(search)]);
-        return ok({rows:rows.slice(0,80),counts,more:rows.length>80});
-      }
       if(view!=="page")return ok(rows.slice(0,80));
       // The admin table also shows how many people each tab holds.
       const counts=await one(db,`SELECT count(*)::int AS all,count(*) FILTER(WHERE active)::int AS active,

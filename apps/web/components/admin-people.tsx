@@ -1,5 +1,4 @@
 "use client";
-import { DeviceDetails } from "./admin-devices";
 import { SearchSelect } from "./search-select";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -130,14 +129,14 @@ export function People({administrators=false}:{administrators?:boolean}) {
     {toggleError&&<p role="alert">{t(toggleError)}</p>}
     {!shown||query.error?<QueryState query={query}>{null}</QueryState>:<>
       <div className="requests-table-box" aria-busy={!query.data}><table className={"requests-table people-list"+(administrators?" is-admins":"")}>
-        <thead><tr><th scope="col">{t("name")}</th><th scope="col" className="wide-only col-phone">{t("phone")}</th><th scope="col" className="wide-only col-type">{t("employee_type")}</th><th scope="col" className="wide-only extra">{t("job_title")}</th><th scope="col" className="col-switch">{ar?"الحساب":"Account"}</th>{<th scope="col" className="wide-only col-switch">{ar?"الحضور":"Attendance"}</th>}<th scope="col" className="actions-col">{ar?"الإجراءات":"Actions"}</th></tr></thead>
+        <thead><tr><th scope="col">{t("name")}</th><th scope="col" className="wide-only col-phone">{t("phone")}</th>{!administrators&&<th scope="col" className="wide-only col-iqama">{ar?"رقم الإقامة":"Residence no."}</th>}<th scope="col" className="wide-only col-type">{t("employee_type")}</th><th scope="col" className="wide-only extra">{t("job_title")}</th><th scope="col" className="col-switch">{ar?"الحساب":"Account"}</th>{<th scope="col" className="wide-only col-switch">{ar?"الحضور":"Attendance"}</th>}<th scope="col" className="actions-col">{ar?"الإجراءات":"Actions"}</th></tr></thead>
         <tbody>{shown.rows.length?shown.rows.map(row=>{
           const on=optimistic[row.id+":active"]??(row.active===true),tracked=optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false);
           return <tr key={row.id}>
             <td><div className="people-identity"><span className="people-avatar"><UserRound size={18} aria-hidden="true"/></span><span className="people-details">
               <Link prefetch={false} className="cell-line" scroll={false} dir="auto" title={row.name} href={"/admin/employees/"+row.id}>{row.name}</Link>
               <span className="cell-sub"><bdi dir="ltr">{row.phone||t("no_phone")}</bdi></span></span></div></td>
-            <td className="wide-only">{row.phone?<bdi dir="ltr">{row.phone}</bdi>:<span className="people-none">{t("no_phone")}</span>}</td>
+            <td className="wide-only">{row.phone?<bdi dir="ltr">{row.phone}</bdi>:<span className="people-none">{t("no_phone")}</span>}</td>{!administrators&&<td className="wide-only">{row.national_id?<bdi dir="ltr">{row.national_id}</bdi>:<span className="people-none">—</span>}</td>}
             <td className="wide-only">{t(row.employee_type)}</td>
             <td className="wide-only extra"><span className="cell-line">{row.job_title||row.department||"—"}</span></td>
             <td><button type="button" role="switch" aria-checked={on} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":active")} disabled={!row.account_ready||row.role==="owner"||row.id===user.id} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button></td>
@@ -147,7 +146,7 @@ export function People({administrators=false}:{administrators?:boolean}) {
               <button type="button" className="icon-action" title={t("edit_employee")} aria-label={t("edit_employee")+" · "+row.name} disabled={locked(row)} onClick={()=>setEditing(row)}><Pencil size={16} aria-hidden="true"/></button>
               <button type="button" className="icon-action reject" title={t("delete_employee")} aria-label={t("delete_employee")+" · "+row.name} disabled={row.role==="owner"||row.id===user.id} onClick={()=>setRemoving(row)}><Trash2 size={16} aria-hidden="true"/></button>
             </div></td>
-          </tr>;}):<tr><td className="requests-empty" colSpan={7}>{!query.data?"":search?t("employees_no_results"):t("employees_empty")}</td></tr>}</tbody>
+          </tr>;}):<tr><td className="requests-empty" colSpan={administrators?7:8}>{!query.data?"":search?t("employees_no_results"):t("employees_empty")}</td></tr>}</tbody>
       </table></div>
       <Pager page={page} setPage={setPage} more={shown.more}/>
     </>}
@@ -160,6 +159,23 @@ export function People({administrators=false}:{administrators?:boolean}) {
     })()}
     </div>
   </AdminPage>;
+}
+export function DeviceDetails({employee,protectedOwner=false}:{employee:string;protectedOwner?:boolean}) {
+  const t=useLabels(),{locale}=useWorkspace(),query=useData<{devices:Row[];sessions:Row[];role:string;allow_multiple_devices:boolean}>("employees/"+employee+"/devices");
+  const [action,setAction]=useState(""),[deviceError,setDeviceError]=useState("");
+  return <section className="admin-card"><div className="admin-section-head"><h2>{t("devices")}</h2>{!protectedOwner&&<div className="admin-actions">
+    <button type="button" onClick={()=>setAction("revoke")}>{t("revoke")}</button><button type="button" onClick={()=>setAction("unbind")}>{t("unbind")}</button></div>}</div>
+    {action&&<ActionForm button="confirm" onSave={async()=>{await api("employees/"+employee+"/"+action,"POST");setAction("");query.reload();}} after={<button type="button" onClick={()=>setAction("")}>{t("cancel")}</button>}>
+      <p>{t(action)} · {t("confirm_device")}</p></ActionForm>}
+    {deviceError&&<p role="alert">{t(deviceError)}</p>}
+    <QueryState query={query}><p>{t("active_sessions")} · {query.data?.sessions.filter(s=>s.active).length??0}</p>
+      {!protectedOwner&&query.data?.role==="employee"&&<label className="admin-checkbox"><input type="checkbox" checked={query.data.allow_multiple_devices} onChange={event=>void api("employees/"+employee+"/devices","PATCH",{allow:event.target.checked}).then(()=>{setDeviceError("");query.reload()}).catch(e=>setDeviceError(e.message))}/><span>{locale==="ar"?"السماح بتسجيل الدخول من أجهزة متعددة":"Allow sign-in from multiple devices"}</span></label>}
+      <Grid headers={["label","platform","version","linked_at","last_seen","ip","status"].map(t)} rows={(query.data?.devices??[]).map(d=>[
+        d.label,d.platform,d.version||"—",formatStamp(d.linked_at,locale),formatStamp(d.last_seen,locale),<bdi key={d.id}>{d.ip||"—"}</bdi>,t(d.unbound_at?"unlinked":"linked"),
+      ])}/><h3>{t("sessions")}</h3><Grid headers={["created_at","revoked_at","status"].map(t)} rows={(query.data?.sessions??[]).map(s=>[
+        formatStamp(s.created_at,locale),formatStamp(s.revoked_at,locale),t(s.active?"active":"inactive"),
+      ])}/>
+    </QueryState></section>;
 }
 function AttendanceHistory({employee}:{employee:string}) {
   const t=useLabels(),{locale}=useWorkspace(),[page,setPage]=useState(1);
@@ -209,4 +225,52 @@ function ContractFile({person,onSaved}:{person:Row;onSaved:()=>void}){
   return <section className="admin-card"><h2>{t("contract_file")}</h2>{person.contract_file_name&&<p>{person.contract_file_name}</p>}
     <div className="admin-actions">{person.contract_file_name&&<button type="button" disabled={busy} onClick={download}>{t("download")}</button>}
       <label className="admin-link-button">{busy?t("loading"):t(person.contract_file_name?"replace_contract":"upload_contract")}<input hidden type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={e=>void upload(e.currentTarget.files?.[0])}/></label></div>{error&&<p role="alert">{error}</p>}</section>;
+}
+export function DevicesPage() {
+  const t=useLabels(),ar=useWorkspace().locale==="ar",{user}=useSession(),params=useSearchParams();
+  const [page,setPage]=useViewState("devices.page",Number(params.get("page")||1)),[search,setSearch]=useViewState("devices.search",""),[selected,setSelected]=useState<string[]>([]);
+  const [details,setDetails]=useState<Row|null>(null),[confirm,setConfirm]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+  const term=useDebounced(search),query=useData<Row[]>("employees?"+new URLSearchParams({q:term,page:String(page),view:"devices"}));
+  const rows=query.data??[],eligible=rows.filter(row=>row.role!=="owner"&&row.id!==user.id);
+  const actions:Record<string,string>=ar?
+    {enable:"تفعيل الحسابات",disable:"تعطيل الحسابات",alternate_device:"السماح بجهاز بديل",revoke:"إنهاء الجلسات الحالية",delete:"حذف الحسابات"}:
+    {enable:"Enable accounts",disable:"Disable accounts",alternate_device:"Allow replacement device",revoke:"End active sessions",delete:"Delete accounts"};
+  function changePage(value:number){setPage(value);setSelected([]);}
+  async function run(action:string) {
+    setBusy(true);setError("");
+    try {
+      const result=await api<{updated:number;skipped:number}>("employees/bulk","POST",{action,ids:selected});
+      if(result.skipped)setError((ar?"عدد الحسابات المحمية التي تم تجاوزها ":"Protected accounts skipped ")+result.skipped);
+    }catch(e){setError(t((e as Error).message));}
+    setConfirm("");setBusy(false);setSelected([]);query.reload();
+  }
+  const all=eligible.length>0&&eligible.every(row=>selected.includes(row.id));
+  return <AdminPage title={t("devices")}><section className="admin-card">
+    <div className="admin-section-head"><h2>{ar?"الأجهزة والجلسات لكل الحسابات":"Devices and sessions across accounts"}</h2>
+      <input type="search" aria-label={t("employee_search")} placeholder={t("employee_search")} value={search} onChange={event=>{setSearch(event.target.value);changePage(1);}}/></div>
+    {error&&<p role="alert">{error}</p>}
+    <div className="admin-actions batch-actions" data-selected={selected.length>0}>
+      <button type="button" disabled={!eligible.length||busy} onClick={()=>setSelected(all?[]:eligible.map(row=>row.id))}>
+        {all?(ar?"إلغاء تحديد الكل":"Clear selection"):(ar?"تحديد الحسابات الظاهرة":"Select visible accounts")}
+      </button>
+      {selected.length>0&&<><strong>{selected.length}</strong>{Object.entries(actions).map(([key,label])=>
+        <button key={key} className={key==="delete"?"danger-button":undefined} type="button" disabled={busy} onClick={()=>["delete","revoke","alternate_device"].includes(key)?setConfirm(key):void run(key)}>{label}</button>)}</>}
+    </div>
+    {confirm&&<div className="admin-modal" role="dialog" aria-modal="true" aria-labelledby="device-action-confirm" onKeyDown={e=>{if(e.key==="Escape"&&!busy)setConfirm("")}}>
+      <section className="admin-card"><h2 id="device-action-confirm">{actions[confirm]}</h2>
+        {confirm==="alternate_device"&&<p>{ar?"سيتم إنهاء الجلسات الحالية وإلغاء ربط الأجهزة القديمة، ثم يُسمح لكل حساب بجهاز واحد بديل.":"Active sessions will end and old devices will be unlinked. Each account can then link one replacement device."}</p>}
+        <p>{ar?"عدد الحسابات المحددة":"Selected accounts"} · {selected.length}</p>
+        <div className="admin-actions"><button type="button" className="admin-primary" disabled={busy} onClick={()=>void run(confirm)}>{t("confirm")}</button>
+          <button type="button" autoFocus disabled={busy} onClick={()=>setConfirm("")}>{t("cancel")}</button></div>
+      </section></div>}
+    <QueryState query={query}><Grid variant="devices" headers={["select","name","phone","status","sessions"].map(t)} rows={rows.map(row=>[
+      <input key={"select-"+row.id} type="checkbox" aria-label={t("select")+" "+row.name} disabled={busy||row.role==="owner"||row.id===user.id} checked={selected.includes(row.id)} onChange={event=>setSelected(current=>event.target.checked?[...current,row.id]:current.filter(id=>id!==row.id))}/>,
+      <Link prefetch={false} key={"name-"+row.id} href={"/admin/employees/"+row.id}>{row.name}</Link>,<bdi dir="ltr" key="phone">{row.phone||"—"}</bdi>,
+      <label key={"active-"+row.id} className="admin-checkbox"><input type="checkbox" aria-label={t(row.active?"disable_account":"enable_account")+" "+row.name} checked={!!row.active} disabled={!row.account_ready||busy||row.role==="owner"||row.id===user.id} onChange={()=>void api("employees/"+row.id,"PATCH",{active:!row.active}).then(()=>query.reload()).catch(e=>setError(t(e.message)))}/><span className="device-status-label">{t(row.active?"active":"inactive")}</span></label>,
+      <button key={"sessions-"+row.id} type="button" onClick={()=>setDetails(row)}>{t("sessions")} · {row.active_sessions??0}</button>,
+    ])}/><Pager page={page} setPage={changePage} more={rows.length===80}/></QueryState>
+  </section>
+  {details&&<div className="admin-modal" role="dialog" aria-modal="true" aria-label={t("sessions")+" "+details.name} onKeyDown={e=>{if(e.key==="Escape")setDetails(null)}}>
+    <section className="admin-card"><div className="admin-section-head"><h2>{t("sessions")} · {details.name}</h2><button type="button" autoFocus onClick={()=>setDetails(null)}>{t("close")}</button></div>
+    <DeviceDetails key={details.id} employee={details.id} protectedOwner={details.role==="owner"&&details.id!==user.id}/></section></div>}</AdminPage>;
 }

@@ -5,6 +5,7 @@
 .people-tracked{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font-size:13px;white-space:nowrap}
 .admin-page .requests-bar .people-filters input[type=search]{width:240px}
 .people-list .col-phone{width:160px}
+.people-list .col-iqama{width:150px}
 .people-list .col-type{width:110px}
 .people-list .col-switch{width:92px}
 .requests-table.people-list .actions-col{width:140px}

@@ -14,7 +14,7 @@ function add(split:Split,status:string){
   // Days off are not counted; everything else is a person without a check-in.
   else if(status!=="off")split.missing++;
 }
-type Urgent={kind:"contract"|"insurance"|"oil";id:string;title:string;days:number|null;overdue:boolean};
+type Urgent={kind:"contract"|"residence"|"insurance"|"oil";id:string;title:string;days:number|null;overdue:boolean};
 
 // Everything the admin home page shows. Each block is returned only to
 // an admin who holds the scope of the page it summarises.
@@ -44,6 +44,19 @@ export async function homeOverview(db:DB,a:Auth){
         contracts=found.counts;more=found.more;
         for(const person of found.rows)urgent.push({kind:"contract",id:person.id,title:person.name,days:person.days_remaining,overdue:status==="expired"});
       }
+    }
+  }
+  if(hasScope(a,"people")){
+    // Residence permits expired or expiring within the contract window.
+    const permits=(await db.query<Record<string,any>>(
+      `SELECT id,name,residence_expiry FROM users
+       WHERE deleted_at IS NULL AND role='employee' AND active
+         AND residence_expiry ~ '^\d{4}-\d{2}-\d{2}$'
+         AND residence_expiry::date <= $1::date + 65
+       ORDER BY residence_expiry::date`,[today])).rows;
+    for(const person of permits){
+      const left=Math.round((Date.parse(person.residence_expiry)-Date.parse(today))/86_400_000);
+      urgent.push({kind:"residence",id:person.id,title:person.name,days:left,overdue:left<0});
     }
   }
   let vehicles:{ok:number;near:number;late:number;unknown:number}|null=null;
