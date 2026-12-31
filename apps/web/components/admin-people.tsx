@@ -122,14 +122,14 @@ export function People({administrators=false}:{administrators?:boolean}) {
         <button type="button" key={tab} aria-pressed={current===tab} onPointerEnter={()=>prefetch(path(tab,1))} onClick={()=>showTab(tab)}><span>{names[tab]}</span><b>{shown?shown.counts[tab]:""}</b></button>)}</div>
       <div className="people-filters">
         <SearchSelect value={type} onChange={e=>{setType(e.target.value);setPage(1)}}><option value="">{t("all_types")}</option>{types.map(v=><option key={v} value={v}>{t(v)}</option>)}</SearchSelect>
-        {!administrators&&<label className="people-tracked"><input type="checkbox" checked={onlyTracked} onChange={e=>{track(e.target.checked);setPage(1)}}/>{t("attendance_tracking")}</label>}
+        {<label className="people-tracked"><input type="checkbox" checked={onlyTracked} onChange={e=>{track(e.target.checked);setPage(1)}}/>{t("attendance_tracking")}</label>}
         <input type="search" value={search} aria-label={t("employee_search")} placeholder={t("employee_search")} onChange={e=>{setSearch(e.target.value);setPage(1);}}/>
       </div>
     </div>
     {toggleError&&<p role="alert">{t(toggleError)}</p>}
     {!shown||query.error?<QueryState query={query}>{null}</QueryState>:<>
       <div className="requests-table-box" aria-busy={!query.data}><table className={"requests-table people-list"+(administrators?" is-admins":"")}>
-        <thead><tr><th scope="col">{t("name")}</th><th scope="col" className="wide-only col-phone">{t("phone")}</th><th scope="col" className="wide-only col-type">{t("employee_type")}</th><th scope="col" className="wide-only extra">{t("job_title")}</th><th scope="col" className="col-switch">{ar?"الحساب":"Account"}</th>{!administrators&&<th scope="col" className="wide-only col-switch">{ar?"الحضور":"Attendance"}</th>}<th scope="col" className="actions-col">{ar?"الإجراءات":"Actions"}</th></tr></thead>
+        <thead><tr><th scope="col">{t("name")}</th><th scope="col" className="wide-only col-phone">{t("phone")}</th><th scope="col" className="wide-only col-type">{t("employee_type")}</th><th scope="col" className="wide-only extra">{t("job_title")}</th><th scope="col" className="col-switch">{ar?"الحساب":"Account"}</th>{<th scope="col" className="wide-only col-switch">{ar?"الحضور":"Attendance"}</th>}<th scope="col" className="actions-col">{ar?"الإجراءات":"Actions"}</th></tr></thead>
         <tbody>{shown.rows.length?shown.rows.map(row=>{
           const on=optimistic[row.id+":active"]??(row.active===true),tracked=optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false);
           return <tr key={row.id}>
@@ -140,13 +140,13 @@ export function People({administrators=false}:{administrators?:boolean}) {
             <td className="wide-only">{t(row.employee_type)}</td>
             <td className="wide-only extra"><span className="cell-line">{row.job_title||row.department||"—"}</span></td>
             <td><button type="button" role="switch" aria-checked={on} aria-label={t("account_toggle")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":active")} disabled={!row.account_ready||row.role==="owner"||row.id===user.id} title={!row.account_ready?t("no_login_account"):undefined} onClick={()=>void toggle(row,"active")}><span/></button></td>
-            {!administrators&&<td className="wide-only"><button type="button" role="switch" aria-checked={tracked} aria-label={t("attendance_tracking")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":attendance_enabled")} disabled={row.role!=="employee"} onClick={()=>void toggle(row,"attendance_enabled")}><span/></button></td>}
+            {<td className="wide-only"><button type="button" role="switch" aria-checked={tracked} aria-label={t("attendance_tracking")+" · "+row.name} className="people-toggle" aria-busy={pendingToggles.includes(row.id+":attendance_enabled")} onClick={()=>void toggle(row,"attendance_enabled")}><span/></button></td>}
             <td><div className="row-actions">
               <button type="button" className="icon-action" title={t("view_details")} aria-label={t("view_details")+" · "+row.name} onClick={()=>setViewing(row.id)}><Eye size={16} aria-hidden="true"/></button>
               <button type="button" className="icon-action" title={t("edit_employee")} aria-label={t("edit_employee")+" · "+row.name} disabled={locked(row)} onClick={()=>setEditing(row)}><Pencil size={16} aria-hidden="true"/></button>
               <button type="button" className="icon-action reject" title={t("delete_employee")} aria-label={t("delete_employee")+" · "+row.name} disabled={row.role==="owner"||row.id===user.id} onClick={()=>setRemoving(row)}><Trash2 size={16} aria-hidden="true"/></button>
             </div></td>
-          </tr>;}):<tr><td className="requests-empty" colSpan={administrators?6:7}>{!query.data?"":search?t("employees_no_results"):t("employees_empty")}</td></tr>}</tbody>
+          </tr>;}):<tr><td className="requests-empty" colSpan={7}>{!query.data?"":search?t("employees_no_results"):t("employees_empty")}</td></tr>}</tbody>
       </table></div>
       <Pager page={page} setPage={setPage} more={shown.more}/>
     </>}
@@ -155,7 +155,7 @@ export function People({administrators=false}:{administrators?:boolean}) {
       const tracked=row&&(optimistic[row.id+":attendance_enabled"]??(row.attendance_enabled!==false));
       return <PersonSummary key={viewing} id={viewing} onClose={()=>setViewing(undefined)}
         onEdit={row&&!locked(row)?()=>{setViewing(undefined);setEditing(row);}:undefined}
-        tracking={row&&row.role==="employee"?{on:!!tracked,toggle:()=>{setViewing(undefined);void toggle(row,"attendance_enabled");}}:undefined}/>;
+        tracking={row?{on:!!tracked,toggle:()=>{setViewing(undefined);void toggle(row,"attendance_enabled");}}:undefined}/>;
     })()}
     </div>
   </AdminPage>;
