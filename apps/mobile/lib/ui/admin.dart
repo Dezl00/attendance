@@ -2819,6 +2819,38 @@ class _ProjectEditorState extends State<ProjectEditor> {
   );
 }
 
+class _SwapIconPainter extends CustomPainter {
+  _SwapIconPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final s = size.width / 24;
+    canvas.drawPath(
+      Path()
+        ..moveTo(4 * s, 8 * s)
+        ..lineTo(18 * s, 8 * s)
+        ..moveTo(15 * s, 4 * s)
+        ..lineTo(19 * s, 8 * s)
+        ..lineTo(15 * s, 12 * s)
+        ..moveTo(20 * s, 16 * s)
+        ..lineTo(6 * s, 16 * s)
+        ..moveTo(9 * s, 12 * s)
+        ..lineTo(5 * s, 16 * s)
+        ..lineTo(9 * s, 20 * s),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_SwapIconPainter old) => old.color != color;
+}
+
 class DeviceDirectory extends StatefulWidget implements OwnPageHeader {
   const DeviceDirectory({super.key, required this.session});
   final Session session;
@@ -2871,7 +2903,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
         : const Color(0xff475467);
     Widget actionButton(
       String tooltip,
-      IconData icon,
+      Widget icon,
       VoidCallback onPressed, {
       double width = 40,
     }) => SizedBox(
@@ -2882,7 +2914,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
         padding: EdgeInsets.zero,
         iconSize: 20,
         color: iconColor,
-        icon: Icon(icon),
+        icon: icon,
         onPressed: onPressed,
       ),
     );
@@ -2962,7 +2994,7 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
                     ),
                     actionButton(
                       'Devices and sessions',
-                      Icons.devices_outlined,
+                      const Icon(Icons.devices_outlined),
                       () => showPage(
                         c,
                         'Devices and sessions',
@@ -2976,12 +3008,12 @@ class _DeviceDirectoryState extends State<DeviceDirectory> {
                     ),
                     actionButton(
                       'Revoke session',
-                      Icons.logout,
+                      const Icon(Icons.logout),
                       () => act(row, 'revoke'),
                     ),
                     actionButton(
                       'Replace device',
-                      Icons.devices_other_outlined,
+                      CustomPaint(size: const Size(20, 20), painter: _SwapIconPainter(iconColor)),
                       () => act(row, 'unbind'),
                     ),
                   ],
