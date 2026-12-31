@@ -212,4 +212,4 @@ workflows:
           test -n "$RELEASE_VERSION" || { echo "RELEASE_VERSION is not set"; exit 1; }
           echo "Patching release $RELEASE_VERSION"
           export PATH="$HOME/.shorebird/bin:$PATH"
-          shorebird patch ios --release-version="$RELEASE_VERSION" --no-confirm
+          shorebird patch ios --release-version="$RELEASE_VERSION" --no-confirm --allow-asset-diffs
