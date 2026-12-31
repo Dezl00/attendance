@@ -606,10 +606,6 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
                     ],
                   ],
                 ),
-                if (s.error != null) ...[
-                  const SizedBox(height: 12),
-                  Hint(s.error!, retry: s.resume),
-                ],
               ],
             ),
           ),

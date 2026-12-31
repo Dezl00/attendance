@@ -361,8 +361,7 @@ class AttendanceApp extends StatelessWidget {
                   left: 16,
                   right: 16,
                   child: SafeArea(
-                    child: IgnorePointer(
-                      child: Center(
+                    child: Center(
                         child: Material(
                           color: Theme.of(context).brightness == Brightness.dark
                                 ? const Color(0xe64a1f1f)
@@ -389,13 +388,32 @@ class AttendanceApp extends StatelessWidget {
                                     fontSize: 12,
                                   ),
                                 ),
+                                const SizedBox(width: 6),
+                                // Manual refresh while offline: retries
+                                // the connection and syncs pending events.
+                                InkWell(
+                                  onTap: () => session.resume(),
+                                  borderRadius: BorderRadius.circular(999),
+                                  child: Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: const BoxDecoration(
+                                      color: Colors.white,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: const Icon(
+                                      Icons.refresh_rounded,
+                                      size: 16,
+                                      color: Color(0xffad3030),
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
                 ),
             ],
           ),
