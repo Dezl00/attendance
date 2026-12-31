@@ -51,7 +51,7 @@ export async function homeOverview(db:DB,a:Auth){
     const permits=(await db.query<Record<string,any>>(
       `SELECT id,name,residence_expiry FROM users
        WHERE deleted_at IS NULL AND role='employee' AND active
-         AND residence_expiry ~ '^\d{4}-\d{2}-\d{2}$'
+         AND residence_expiry ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
          AND residence_expiry::date <= $1::date + 65
        ORDER BY residence_expiry::date`,[today])).rows;
     for(const person of permits){
