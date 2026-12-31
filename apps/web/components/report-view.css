@@ -42,3 +42,83 @@
 
 @media(min-width:661px){.rp-metrics.rp-live{grid-template-columns:repeat(4,minmax(0,1fr))}}
 .rp-line .admin-actions input{width:200px}
+
+.rp-page{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0}
+.rp-kinds{align-items:center}
+.admin-page .rp-kinds button{min-width:104px;justify-content:center}
+.rp-kinds .admin-field{position:relative;margin:0;width:180px}
+.rp-kinds .admin-field>span:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.rp-days{display:flex;align-items:center;gap:6px}
+.admin-page .rp-days button{display:grid;place-items:center;min-width:40px;height:40px;min-height:40px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text)}
+.admin-page .rp-days button:disabled{opacity:.4}
+.admin-page .rp-days input{width:170px;min-width:0;min-height:40px}
+.rp-bar{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px}
+.rp-bar>.admin-field,.rp-bar>.rp-multi{width:180px;margin:0}
+.admin-page .rp-bar .picker-trigger,.admin-page .rp-bar input{width:100%;min-height:40px}
+.admin-page .rp-bar button.rp-more,.admin-page .rp-bar button.rp-clear{display:inline-flex;align-items:center;gap:6px;min-height:40px}
+.rp-more b{min-width:20px;border-radius:999px;background:var(--text);color:var(--surface);font-size:12px}
+.rp-saved{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:40px}
+.admin-page button.rp-toggle{display:none}
+.admin-page .rp-saved>button{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--text);font-size:13px}
+.admin-page .rp-saved>button.rp-save{border-style:dashed;color:var(--muted)}
+.rp-saved-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:var(--rule)}
+.rp-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.admin-page .rp-cards button{display:grid;justify-content:stretch;gap:6px;min-width:0;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);text-align:start}
+.rp-cards span{color:var(--muted);font-size:13px}
+.rp-cards strong{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.rp-cards [data-tone=good] strong{color:#0f8a50}
+.rp-cards [data-tone=warn] strong{color:#b7791f}
+.rp-cards [data-tone=bad] strong{color:#c8303c}
+.admin-page .rp-cards button[aria-pressed=true]{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text)}
+.rp-views{display:flex;gap:6px}
+.admin-page .rp-views button{min-height:36px;padding:0 16px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--text);font-size:13px}
+.admin-page .rp-views button[aria-pressed=true]{background:var(--text);border-color:var(--text);color:var(--surface)}
+.rp-records{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.rp-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.rp-toolbar h2{display:grid;margin:0;margin-inline-end:auto;font-size:16px}
+.rp-toolbar h2 small{color:var(--muted);font-size:12.5px;font-weight:400}
+.admin-page .rp-toolbar input{width:240px;min-width:0;min-height:40px}
+.admin-page .rp-toolbar button{display:inline-flex;align-items:center;gap:6px;min-height:40px}
+.rp-table-box{max-height:68vh;overflow:auto;border:var(--rule);border-radius:14px}
+.rp-table{width:100%;border-collapse:separate;border-spacing:0;font-size:14px;white-space:nowrap}
+.rp-table th{position:sticky;top:0;z-index:1;height:44px;vertical-align:middle;padding:0 12px;background:var(--soft);color:var(--muted);font-size:12.5px;font-weight:600;text-align:start}
+.admin-page .rp-table th button{min-height:0;padding:0;border:0;background:none;color:inherit;font:inherit}
+.rp-table th,.rp-table td{border-bottom:0}
+.rp-table td{height:56px;padding:0 12px;border-top:var(--rule);text-align:start;vertical-align:middle}
+.rp-table tbody tr:hover{background:var(--soft)}
+.rp-table tbody tr:first-child td{border-top:0}
+.rp-table tfoot td{position:sticky;bottom:0;background:var(--surface);font-weight:700}
+.rp-table .rp-eye{width:58px}
+.admin-page .rp-table .rp-name{min-height:0;padding:0;border:0;background:none;color:var(--text);font-weight:700;text-align:start}
+.rp-table th{position:sticky}
+.rp-table .rp-eye .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.rp-export{display:grid;gap:8px;margin-top:12px}
+.rp-export label{display:flex;flex-direction:row;align-items:center;gap:8px}
+.rp-export input{width:16px;height:16px;min-height:0;margin:0}
+.rp-payroll{display:grid;gap:10px;margin-top:12px}
+@media(max-width:860px){
+  .rp-table:not(.rp-full) .wide-only{display:none}
+  .rp-table:not(.rp-full){table-layout:fixed;white-space:normal}
+  .rp-table th,.rp-table td{padding:0 8px}
+  .rp-table td{overflow:hidden;text-overflow:ellipsis}
+}
+@media(max-width:660px){
+  .rp-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .admin-page .rp-cards button{padding:10px 12px}
+  .admin-page .rp-kinds.requests-tabs button{min-width:0}
+  .rp-kinds .admin-field,.rp-kinds .admin-field .picker{width:100%}
+  .rp-kinds .admin-field{grid-column:1/-1}
+  .rp-bar>.admin-field,.rp-bar>.rp-multi{width:calc(50% - 5px)}
+  .admin-page .rp-toolbar input{flex:1;width:auto}
+  .rp-toolbar h2{width:100%}
+}
+@media(max-width:660px){
+  .admin-page button.rp-toggle{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text)}
+  .rp-toggle small{margin-inline-start:auto;color:var(--muted)}
+  .rp-bar[data-open=false]{display:none}
+  .admin-page .rp-kinds.requests-tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  .admin-page .rp-kinds.requests-tabs button{flex:none}
+  .rp-kinds .admin-field,.rp-kinds .admin-field .picker{flex:none;width:160px}
+}
+.rp-table td bdi{white-space:nowrap}
+@media(max-width:860px){.rp-table:not(.rp-full) th:first-child{width:36%}}
