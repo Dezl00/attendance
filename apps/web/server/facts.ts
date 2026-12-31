@@ -35,6 +35,9 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[],
   LEFT JOIN projects pi ON pi.id=r.in_project LEFT JOIN projects po ON po.id=r.out_project LEFT JOIN projects pa ON pa.id=w.assigned
   LEFT JOIN events ei ON ei.id=r.in_event LEFT JOIN events eo ON eo.id=r.out_event LEFT JOIN ot ON ot.record_id=r.id
   WHERE ($3::uuid[] IS NULL OR u.id=ANY($3)) AND (r.id IS NOT NULL OR (
+    -- Absent/scheduled rows only for active, attendance-tracked accounts;
+    -- inactive or untracked accounts never inflate absence counts.
+    u.active AND u.attendance_enabled AND
     d.day>=coalesce(u.hired_on,(u.created_at AT TIME ZONE 'Asia/Riyadh')::date) AND (u.left_on IS NULL OR d.day<=u.left_on)
     AND ((SELECT eligible FROM employee_eligibility v WHERE v.user_id=u.id AND v.since<=d.day ORDER BY since DESC LIMIT 1)
       -- Managers/owner with attendance enabled appear in the daily log
