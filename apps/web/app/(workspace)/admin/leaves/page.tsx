@@ -1,1 +1,1 @@
-export { LeaveReviews as default } from "../../../../components/leave-views";
+export { LeaveReviews as default } from "../../../../components/admin-leaves";

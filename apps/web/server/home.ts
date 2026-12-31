@@ -21,8 +21,8 @@ type Urgent={kind:"contract"|"insurance"|"oil";id:string;title:string;days:numbe
 export async function homeOverview(db:DB,a:Auth){
   const base=await dashboard(db,a,true),today=riyadhDay();
   const counted=new Set((await db.query<{id:string}>("SELECT id FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active")).rows.map(r=>r.id));
-  const facts=(await dailyFacts(db,shiftDay(today,-13),today,[],false)).filter(f=>counted.has(f.user_id));
-  const days=Array.from({length:14},(_,i)=>({day:shiftDay(today,i-13),...empty()}));
+  const facts=(await dailyFacts(db,shiftDay(today,-29),today,[],false)).filter(f=>counted.has(f.user_id));
+  const days=Array.from({length:30},(_,i)=>({day:shiftDay(today,i-29),...empty()}));
   const byDay=new Map(days.map(d=>[d.day,d]));
   const byProject=new Map<string,Split>(base.projects.map((p:any)=>[String(p.name),empty()]));
   for(const f of facts){
@@ -76,6 +76,6 @@ export async function homeOverview(db:DB,a:Auth){
     const count=(await db.query<{n:number}>("SELECT ((SELECT count(*) FROM corrections WHERE status='review')+(SELECT count(*) FROM leave_requests WHERE status='review'))::int n")).rows[0];
     requests={total:count.n,rows};
   }
-  return {stats:base.stats,days,projects,urgent:urgent.slice(0,6),urgent_total:urgentTotal,contracts,vehicles,requests,
+  return {stats:base.stats,days,projects,urgent:urgent.slice(0,5),urgent_total:urgentTotal,contracts,vehicles,requests,
     can_notify:hasScope(a,"notifications")};
 }

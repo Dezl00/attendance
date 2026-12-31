@@ -5,7 +5,8 @@ import { ChartSpline, Send } from "lucide-react";
 import { useData, type Row } from "../lib/client";
 import { dateOf, format } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
-import { useReviewDecision, type Decidable } from "./review-decision";
+import { useReviewDecision } from "./review-decision";
+import { RowActions, useDetails, type Details } from "./requests-ui";
 import { AdminPage, QueryState, formatStamp, useLabels } from "./admin-ui";
 
 type Split={on_time:number;late:number;missing:number};
@@ -23,15 +24,6 @@ type Tone="good"|"warn"|"bad"|"plain";
 const percent=(part:number,all:number)=>all?Math.round(100*part/all):0;
 const Badge=({tone,children}:{tone:Tone;children:ReactNode})=><span className={"home-badge tone-"+tone}>{children}</span>;
 
-function Legend({ar}:{ar:boolean}){
-  return <ul className="home-legend">
-    <li><i className="seg-on"/>{ar?"في الموعد":"On time"}</li>
-    <li><i className="seg-late"/>{ar?"متأخر":"Late"}</li>
-    <li><i className="seg-missing"/>{ar?"لم يسجل / إجازة":"Not registered / leave"}</li>
-  </ul>;
-}
-
-const series=[["on_time","on"],["late","late"],["missing","missing"]] as const;
 // Horizontal tangents keep the curve from overshooting the real values.
 const curve=(points:[number,number][])=>points.map(([x,y],i)=>{
   if(!i)return `M${x},${y}`;
@@ -41,51 +33,53 @@ const curve=(points:[number,number][])=>points.map(([x,y],i)=>{
 
 function Chart({days}:{days:Home["days"]}){
   const {locale}=useWorkspace(),ar=locale==="ar";
-  const [focus,setFocus]=useState<number|null>(null);
-  // Days off are left out so the lines do not drop to zero on them.
-  const data=days.filter(d=>d.on_time+d.late+d.missing>0);
-  const average=data.length?Math.round(data.reduce((n,d)=>n+d.on_time+d.late,0)/data.length):0;
+  const [range,setRange]=useState<7|30>(7),[focus,setFocus]=useState<number|null>(null);
+  // Days off are left out so the line does not drop to zero on them.
+  const data=days.slice(-range).filter(d=>d.on_time+d.late+d.missing>0).map(d=>({day:d.day,value:d.on_time+d.late}));
+  const average=data.length?Math.round(data.reduce((n,d)=>n+d.value,0)/data.length):0;
   const today=days[days.length-1];
-  const max=Math.max(4,Math.ceil(Math.max(0,...data.flatMap(d=>[d.on_time,d.late,d.missing]))/4)*4);
-  const index=Math.min(focus??data.length-1,data.length-1),item=data[index];
+  const max=Math.max(4,Math.ceil(Math.max(0,...data.map(d=>d.value))/4)*4);
+  const index=focus==null?null:Math.min(focus,data.length-1),item=index==null?null:data[index];
   // Position in percent. The oldest day is on the reading-start side.
   const x=(i:number)=>{const at=data.length>1?100*i/(data.length-1):50;return ar?100-at:at;};
   const y=(value:number)=>100-100*value/max;
-  const points=(key:keyof Split)=>{
-    const list=data.map((d,i):[number,number]=>[x(i)*6,y(d[key])*1.8]);
-    return ar?list.reverse():list;
-  };
+  const points=data.map((d,i):[number,number]=>[x(i)*6,y(d.value)*1.8]);
+  if(ar)points.reverse();
   const date=(day:string)=>format(dateOf(day),locale,{day:"numeric",month:"short"});
-  const describe=(d:Home["days"][number])=>ar?`${date(d.day)}: في الموعد ${d.on_time}، متأخر ${d.late}، لم يسجل أو إجازة ${d.missing}`:`${date(d.day)}: ${d.on_time} on time, ${d.late} late, ${d.missing} not registered or on leave`;
-  const move=(step:number)=>setFocus(Math.max(0,Math.min(data.length-1,index+step)));
+  const describe=(d:{day:string;value:number})=>date(d.day)+": "+d.value;
+  const current=index??data.length-1;
   return <section className="dash-panel home-trend">
-    <header><h2>{ar?"حركة الحضور · آخر 14 يومًا":"Attendance · last 14 days"}</h2></header>
-    <div className="home-average"><strong>{average}</strong><span>{ar?"متوسط الحضور اليومي":"Daily average"}</span>{today&&<Badge tone="good">{(ar?"اليوم ":"Today ")+(today.on_time+today.late)}</Badge>}</div>
-    {!item?<p className="home-empty">{ar?"لا توجد بيانات":"No data"}</p>:<>
-      <p className="home-readout"><strong>{date(item.day)}</strong>
-        <span><i className="seg-on"/>{item.on_time}</span><span><i className="seg-late"/>{item.late}</span><span><i className="seg-missing"/>{item.missing}</span></p>
-      <div className="home-plot" dir="ltr" role="slider" tabIndex={0} aria-label={ar?"اختيار اليوم":"Select day"} aria-valuemin={1} aria-valuemax={data.length} aria-valuenow={index+1} aria-valuetext={describe(item)}
+    <header><h2>{ar?"حركة الحضور":"Attendance"}</h2>
+      <div className="home-range" role="group" aria-label={ar?"الفترة":"Period"}>{([[7,ar?"آخر أسبوع":"Week"],[30,ar?"آخر شهر":"Month"]] as const).map(([key,name])=>
+        <button type="button" key={key} aria-pressed={range===key} onClick={()=>{setRange(key);setFocus(null);}}>{name}</button>)}</div>
+    </header>
+    <div className="home-average"><strong>{average}</strong><span>{ar?"متوسط الحضور اليومي":"Daily average"}</span>{today&&<Badge tone="plain">{(ar?"اليوم ":"Today ")+(today.on_time+today.late)}</Badge>}</div>
+    {!data.length?<p className="home-empty">{ar?"لا توجد بيانات":"No data"}</p>:<>
+      <div className="home-plot" dir="ltr" role="slider" tabIndex={0} aria-label={ar?"عدد الحضور لكل يوم":"Attendance per day"} aria-valuemin={1} aria-valuemax={data.length} aria-valuenow={current+1} aria-valuetext={describe(data[current])}
         onKeyDown={e=>{
           const newer=ar?"ArrowLeft":"ArrowRight",older=ar?"ArrowRight":"ArrowLeft";
           if(![newer,older,"Home","End"].includes(e.key))return;
           e.preventDefault();
-          if(e.key==="Home")setFocus(0);else if(e.key==="End")setFocus(data.length-1);else move(e.key===newer?1:-1);
+          setFocus(e.key==="Home"?0:e.key==="End"?data.length-1:Math.max(0,Math.min(data.length-1,current+(e.key===newer?1:-1))));
         }}
-        onPointerDown={e=>e.currentTarget.focus()}
+        onFocus={e=>{if(e.currentTarget.matches(":focus-visible"))setFocus(data.length-1);}}
+        onBlur={()=>setFocus(null)}
+        onPointerDown={e=>{const r=e.currentTarget.getBoundingClientRect(),at=(e.clientX-r.left)/r.width;setFocus(Math.max(0,Math.min(data.length-1,Math.round((ar?1-at:at)*(data.length-1)))));}}
         onPointerMove={e=>{const r=e.currentTarget.getBoundingClientRect(),at=(e.clientX-r.left)/r.width;setFocus(Math.max(0,Math.min(data.length-1,Math.round((ar?1-at:at)*(data.length-1)))));}}
         onPointerLeave={e=>{if(e.pointerType==="mouse")setFocus(null);}}>
         {[0,1,2,3,4].map(i=><span className="home-rule" key={i} style={{bottom:i*25+"%"}}><span>{max*i/4}</span></span>)}
-        <span className="home-cursor" style={{left:x(index)+"%"}}/>
         <svg viewBox="0 0 600 180" preserveAspectRatio="none" aria-hidden="true">
-          <defs><linearGradient id="home-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#22c55e" stopOpacity=".22"/><stop offset="1" stopColor="#22c55e" stopOpacity="0"/></linearGradient></defs>
-          {data.length>1&&<path d={`${curve(points("on_time"))} L600,180 L0,180 Z`} fill="url(#home-fill)"/>}
-          {series.map(([key,tone])=><path key={key} className={"line-"+tone} d={curve(points(key))}/>)}
+          <defs><linearGradient id="home-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#2563eb" stopOpacity=".2"/><stop offset="1" stopColor="#2563eb" stopOpacity="0"/></linearGradient></defs>
+          {data.length>1&&<path d={`${curve(points)} L600,180 L0,180 Z`} fill="url(#home-fill)"/>}
+          <path className="home-line" d={curve(points)}/>
         </svg>
-        {series.map(([key,tone])=><i key={key} className={"home-dot seg-"+tone} style={{left:x(index)+"%",top:y(item[key])+"%"}}/>)}
+        {item&&index!=null&&<>
+          <i className="home-dot" style={{left:x(index)+"%",top:y(item.value)+"%"}}/>
+          <span className="home-tip" style={{left:x(index)+"%",top:y(item.value)+"%"}}>{item.value}</span>
+        </>}
       </div>
       <div className="home-dates"><span>{date(data[0].day)}</span>{data.length>2&&<span>{date(data[Math.floor((data.length-1)/2)].day)}</span>}<span>{date(data[data.length-1].day)}</span></div>
     </>}
-    <Legend ar={ar}/>
   </section>;
 }
 
@@ -114,22 +108,30 @@ function UrgentList({rows,total}:{rows:Urgent[];total:number}){
 
 function Requests({data,reload}:{data:NonNullable<Home["requests"]>;reload:()=>void}){
   const {locale}=useWorkspace(),ar=locale==="ar";
-  const review=useReviewDecision(reload);
-  const detail=(r:Row)=>r.type==="leaves"
-    ?<>{r.kind==="sick"?(ar?"إجازة مرضية":"Sick leave"):(ar?"إجازة عادية":"Ordinary leave")} · <bdi dir="ltr">{r.start_day}</bdi> {ar?"إلى":"to"} <bdi dir="ltr">{r.end_day}</bdi></>
-    :[r.start_day,r.requested_in&&(ar?"حضور ":"In ")+formatStamp(r.requested_in,locale),r.requested_out&&(ar?"انصراف ":"Out ")+formatStamp(r.requested_out,locale)].filter(Boolean).join(" · ");
+  const review=useReviewDecision(reload),details=useDetails(review);
+  const about=(r:Row):Details=>{
+    const leave=r.type==="leaves";
+    const period=<><bdi dir="ltr">{r.start_day}</bdi> {ar?"إلى":"to"} <bdi dir="ltr">{r.end_day}</bdi></>;
+    return {title:r.name,pending:{id:r.id,name:r.name,type:r.type},fields:[
+      [ar?"الطلب":"Request",leave?(r.kind==="sick"?(ar?"إجازة مرضية":"Sick leave"):(ar?"إجازة عادية":"Ordinary leave")):(ar?"تصحيح حضور":"Correction")],
+      ...(leave?[[ar?"الفترة":"Dates",period]]:[
+        [ar?"اليوم":"Day",r.start_day],
+        [ar?"الحضور المطلوب":"Check in",r.requested_in?formatStamp(r.requested_in,locale):(ar?"بدون تغيير":"Unchanged")],
+        [ar?"الانصراف المطلوب":"Check out",r.requested_out?formatStamp(r.requested_out,locale):(ar?"بدون تغيير":"Unchanged")],
+      ]) as Details["fields"],
+      [ar?"السبب":"Reason",r.reason],
+      ...(r.attachment?[[ar?"المرفق":"Attachment",<a key="file" href={`/api/v1/leaves/${r.id}/file`} target="_blank" rel="noopener">{ar?"عرض المرفق":"View"}</a>] as Details["fields"][number]]:[]),
+    ]};
+  };
   return <section className="dash-panel">
     <header><h2>{ar?"طلبات التصحيح والإجازة":"Correction and leave requests"}</h2><Badge tone="plain">{data.total}</Badge></header>
     {!data.rows.length?<p className="home-empty">{ar?"لا توجد طلبات معلقة":"No pending requests"}</p>:<ul className="home-list home-requests">{data.rows.map(r=>
       <li key={r.id}>
-        <div><strong>{r.name}</strong><span>{detail(r)}</span>{r.reason&&<span>{r.reason}</span>}
-          {r.attachment&&<a href={`/api/v1/leaves/${r.id}/file`} target="_blank" rel="noopener">{ar?"عرض المرفق":"View attachment"}</a>}</div>
-        <Badge tone="plain">{r.type==="leaves"?(ar?"إجازة":"Leave"):(ar?"تصحيح":"Correction")}</Badge>
-        <button type="button" className="home-button primary" disabled={review.busy} onClick={()=>review.approve(r as Decidable)}>{ar?"موافقة":"Approve"}</button>
-        <button type="button" className="home-button" disabled={review.busy} onClick={()=>review.reject(r as Decidable)}>{ar?"رفض":"Reject"}</button>
+        <div><strong>{r.name}</strong><span>{r.type==="leaves"?(ar?"إجازة":"Leave"):(ar?"تصحيح":"Correction")} · <bdi dir="ltr">{r.start_day}</bdi></span></div>
+        <RowActions details={about(r)} review={review} open={details.open}/>
       </li>)}</ul>}
+    {details.dialog}{review.dialog}
     <footer><Link className="home-button" href="/admin/reviews">{ar?"كل طلبات التصحيح":"All corrections"}</Link><Link className="home-button" href="/admin/leaves">{ar?"كل الإجازات":"All leaves"}</Link></footer>
-    {review.dialog}
   </section>;
 }
 
@@ -137,16 +139,13 @@ function Projects({rows}:{rows:Home["projects"]}){
   const {locale}=useWorkspace(),t=useLabels(),ar=locale==="ar";
   return <section className="dash-panel">
     <header><h2>{t("project_summary")}</h2><Link href="/admin/projects">{t("projects")}</Link></header>
-    <Legend ar={ar}/>
     {!rows.length?<p className="home-empty">{t("empty")}</p>:<ul className="home-projects">{rows.map(p=>{
-      const all=p.on_time+p.late+p.missing,name=p.name||(ar?"بدون مشروع":"No project");
-      const text=ar?`${name}: في الموعد ${p.on_time}، متأخر ${p.late}، لم يسجل أو إجازة ${p.missing}`:`${name}: ${p.on_time} on time, ${p.late} late, ${p.missing} not registered or on leave`;
+      const present=p.on_time+p.late,all=present+p.missing,name=p.name||(ar?"بدون مشروع":"No project");
+      const text=ar?`${name}: الحضور ${present} من ${all}`:`${name}: ${present} of ${all} present`;
       return <li key={p.name}>
         <span>{name}</span>
-        <div className="home-track" role="img" aria-label={text} title={text}>{all>0&&<>
-          <i className="seg-on" style={{flexGrow:p.on_time}}/><i className="seg-late" style={{flexGrow:p.late}}/><i className="seg-missing" style={{flexGrow:p.missing}}/>
-        </>}</div>
-        <bdi dir="ltr">{p.on_time+p.late}/{all}</bdi>
+        <div className="home-track" role="img" aria-label={text} title={text}><i style={{width:(all?100*present/all:0)+"%"}}/></div>
+        <bdi dir="ltr">{present}/{all}</bdi>
       </li>;
     })}</ul>}
   </section>;

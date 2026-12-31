@@ -11,7 +11,7 @@ import { adjustmentInput, dashboard, devices, exceptionInput, policy, prefs, sav
 import { reportFilter, reporting } from "./reports";
 import { contractOverview } from "./contracts";
 import { homeOverview } from "./home";
-import { correctionsPage } from "./corrections-page";
+import { correctionsPage,leavesPage } from "./request-pages";
 import { riyadhDay } from "../lib/schedule";
 import { ensureNotificationSchema, registerPushToken, removePushToken, sendAnnouncement, sendAdminNotification, sendUserNotification, pushRegistration, pushIdentifier } from "./notifications";
 import { beyondBot } from "./beyond-bot";
@@ -266,6 +266,7 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
     return ok();
   }
   if(route==="leave-rules"&&get)return ok(await one(db,"SELECT ordinary_enabled,sick_enabled,sick_proof FROM policies ORDER BY id DESC LIMIT 1"));
+  if(route==="leaves" && get && url.searchParams.get("view")==="page"){requireScope(a,"reviews");return ok(await leavesPage(db,url));}
   if(route==="leaves" && get){const all=hasScope(a,"reviews")&&url.searchParams.get("all")==="1";return ok((await db.query(`SELECT l.id,l.user_id,u.name,l.kind,l.start_day::text,l.end_day::text,l.reason,l.attachment_name,l.attachment_type,l.status,l.response,l.created_at,l.reviewed_at FROM leave_requests l JOIN users u ON u.id=l.user_id ${all?"":"WHERE l.user_id=$1"} ORDER BY l.created_at DESC LIMIT 80 OFFSET ${all?"$1":"$2"}`,all?[listing(url)]:[a.id,listing(url)])).rows);}
   if((section==="leaves" || section==="complaints") && id && get && (!action || action==="file")){
     if(section==="leaves"&&!action)requireScope(a,"reviews");
