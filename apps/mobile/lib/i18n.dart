@@ -279,7 +279,6 @@ const arabic = <String, String>{
   'Category': 'الفئة',
   'Report employees': 'الموظفين',
   'Print': 'طباعة',
-  'Preparing': 'جارٍ التجهيز',
   'Total recorded overtime': 'إجمالي الإضافي المسجل',
   'Print PDF': 'طباعة PDF',
   'Attendance and absence': 'الحضور والغياب',

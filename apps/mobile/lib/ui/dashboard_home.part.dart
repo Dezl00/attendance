@@ -467,6 +467,12 @@ class _HomeStateState extends State<Home> with WidgetsBindingObserver {
             color: HomeColors.mapBg,
             child: ZoneMap(
               site: site,
+              // Admins with attendance tracking see every active
+              // site at once; everyone else keeps the nearest site.
+              sites: s.admin &&
+                      s.user?['attendance_enabled'] == true
+                  ? sites
+                  : null,
               fix: _fix,
               fixListenable: _fixNotifier,
               zoneColorListenable: _zoneColorNotifier,

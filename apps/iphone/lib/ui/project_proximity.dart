@@ -186,8 +186,13 @@ class _ProximityState extends State<ProjectProximity> {
 }
 
 class ZoneMap extends StatefulWidget {
-  const ZoneMap({super.key, this.site, this.fix,this.fixListenable,this.zoneColorListenable,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false,this.onFullscreenChanged});
+  const ZoneMap({super.key, this.site, this.sites, this.fix,this.fixListenable,this.zoneColorListenable,this.onPick,this.showSiteLabel=false,this.homeStyle=false,this.zoneColor=const Color(0xff0759ea),this.personName,this.expandable=false,this.fullScreen=false,this.onFullscreenChanged});
   final Json? site;
+  // All active sites, shown together (admins with attendance
+  // tracking). Null keeps the single-site behaviour for everyone
+  // else. Each circle is blue when the person is inside its zone
+  // and red when outside, exactly the current colours.
+  final List<Json>? sites;
   final Position? fix;
   // When given, the pin follows these live fixes (home + fullscreen)
   // and the pin/circle colour follows the live zone colour.
@@ -379,6 +384,28 @@ class _ZoneMapState extends State<ZoneMap> with SingleTickerProviderStateMixin{
       _followOrFrame();
     }
   }
+  // Every active site projected to screen space with its own
+  // inside/outside state against the live fix.
+  List<({Offset point,double radiusPixels,bool inside,String name})>
+      _siteEntries(Offset Function(double,double) pixel){
+    final fix=_effectiveFix;
+    final entries=<({Offset point,double radiusPixels,bool inside,String name})>[];
+    for(final entry in widget.sites??const <Json>[]){
+      final lat=(entry['latitude'] as num?)?.toDouble();
+      final lon=(entry['longitude'] as num?)?.toDouble();
+      final radius=(entry['radius'] as num?)?.toDouble()??0;
+      if(lat==null||lon==null||radius<=0)continue;
+      final scale=512*math.pow(2,(_camera?.zoom??12)).toDouble();
+      final radiusPixels=radius*scale/(40075016.686*math.cos(lat*math.pi/180));
+      final inside=fix!=null&&Geolocator.distanceBetween(
+              fix.latitude,fix.longitude,lat,lon)<=radius;
+      entries.add((point:pixel(lat,lon),radiusPixels:radiusPixels,
+          inside:inside,name:entry['name']?.toString().trim()??''));
+    }
+    // Outside zones first so the inside (blue) zone draws on top.
+    entries.sort((a,b)=>(a.inside?1:0).compareTo(b.inside?1:0));
+    return entries;
+  }
   @override
   Widget build(BuildContext context) {
     if(widget.site==null&&_effectiveFix==null&&!widget.homeStyle){
@@ -429,10 +456,19 @@ class _ZoneMapState extends State<ZoneMap> with SingleTickerProviderStateMixin{
           onMapClick:widget.onPick==null?null:(_,latLng)=>
               widget.onPick!(latLng.latitude,latLng.longitude),
         )),
-        if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
-          child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(_effectiveZoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
-        if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
-          Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
+        if(widget.sites!=null)
+          for(final entry in _siteEntries(pixel)) ...[
+            Positioned(left:entry.point.dx-entry.radiusPixels,top:entry.point.dy-entry.radiusPixels,width:entry.radiusPixels*2,height:entry.radiusPixels*2,
+              child:IgnorePointer(child:CustomPaint(painter:_DashedCirclePainter(entry.inside?const Color(0xff0759ea):const Color(0xffdc2626))))),
+            if(widget.homeStyle&&entry.name.isNotEmpty)
+              Positioned(left:entry.point.dx,top:entry.point.dy-entry.radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:entry.name,dark:true)))),
+          ]
+        else ...[
+          if(sitePoint!=null&&radiusPixels>0)Positioned(left:sitePoint.dx-radiusPixels,top:sitePoint.dy-radiusPixels,width:radiusPixels*2,height:radiusPixels*2,
+            child:IgnorePointer(child:widget.homeStyle?CustomPaint(painter:_DashedCirclePainter(_effectiveZoneColor)):const DecoratedBox(decoration:BoxDecoration(shape:BoxShape.circle,color:Color(0x40219c73))))),
+          if(widget.homeStyle&&sitePoint!=null&&(site?['name']?.toString().trim().isNotEmpty??false))
+            Positioned(left:sitePoint.dx,top:sitePoint.dy-radiusPixels-8,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:site!['name'].toString().trim(),dark:true)))),
+        ],
         if(widget.homeStyle&&userPoint!=null&&(widget.personName?.trim().isNotEmpty??false))
           Positioned(left:userPoint.dx,top:userPoint.dy-66,child:IgnorePointer(child:FractionalTranslation(translation:const Offset(-.5,-1),child:_MapBubble(text:widget.personName!.trim().split(RegExp(r'\s+')).first,dark:true)))),
         if(widget.homeStyle&&userPoint!=null)Positioned(left:userPoint.dx-28,top:userPoint.dy-28,width:56,height:56,child:IgnorePointer(child:AnimatedBuilder(animation:_pulse,builder:(context,child){
@@ -457,7 +493,7 @@ class _ZoneMapState extends State<ZoneMap> with SingleTickerProviderStateMixin{
             else{
               final notify=widget.onFullscreenChanged;
               notify?.call(true);
-              await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,fix:_effectiveFix,fixListenable:widget.fixListenable,zoneColorListenable:widget.zoneColorListenable,homeStyle:true,zoneColor:_effectiveZoneColor,personName:widget.personName,fullScreen:true))));
+              await Navigator.of(context).push(MaterialPageRoute<void>(fullscreenDialog:true,builder:(c)=>Scaffold(body:ZoneMap(site:widget.site,sites:widget.sites,fix:_effectiveFix,fixListenable:widget.fixListenable,zoneColorListenable:widget.zoneColorListenable,homeStyle:true,zoneColor:_effectiveZoneColor,personName:widget.personName,fullScreen:true))));
               notify?.call(false);
             }
           },child:SizedBox(width:42,height:42,child:Center(child:CustomPaint(size:const Size(20,20),painter:_ExpandIconPainter(close:widget.fullScreen))))),

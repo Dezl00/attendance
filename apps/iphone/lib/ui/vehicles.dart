@@ -425,6 +425,31 @@ class _VehiclesState extends State<Vehicles> {
   late Future<dynamic> list;
   bool _refreshing = false;
   bool _printing = false;
+  // Real staged print progress (same stages as reports): request
+  // sent 10%, headers/server done 40%, bytes 40%->100%. The shown
+  // number animates up to the real target, never past it.
+  double _printTarget = 0;
+  double _printShown = 0;
+  Timer? _printTimer;
+  void _setPrintTarget(double value) {
+    final target = value.clamp(0.0, 1.0);
+    if (target <= _printTarget) return;
+    _printTarget = target;
+    _printTimer ??= Timer.periodic(const Duration(milliseconds: 40), (_) {
+      if (!mounted) return;
+      if (_printShown >= _printTarget) {
+        if (_printTarget >= 1) {
+          _printTimer?.cancel();
+          _printTimer = null;
+        }
+        return;
+      }
+      final step = (_printTarget - _printShown) * 0.22;
+      setState(() => _printShown =
+          (_printShown + (step < 0.004 ? 0.004 : step))
+              .clamp(0.0, _printTarget));
+    });
+  }
   Map<String, String> get _query => {
     'page': '$page',
     'state': state,
@@ -479,6 +504,7 @@ class _VehiclesState extends State<Vehicles> {
   }
   @override
   void dispose() {
+    _printTimer?.cancel();
     searchTimer?.cancel();
     searchController.dispose();
     super.dispose();
@@ -486,7 +512,12 @@ class _VehiclesState extends State<Vehicles> {
   final Set<String> expandedCards = {};
   Future<void> printPdf() async {
     if (_printing) return;
-    setState(() => _printing = true);
+    setState(() {
+      _printing = true;
+      _printTarget = 0;
+      _printShown = 0;
+    });
+    _setPrintTarget(0.1);
     try {
       final bytes = await widget.session.api.requestWithProgress('vehicles',
           query: {
@@ -494,7 +525,17 @@ class _VehiclesState extends State<Vehicles> {
             'format': 'pdf',
             'locale': widget.session.locale,
           }..remove('page'),
-          onProgress: (_, __) {});
+          onStage: () => _setPrintTarget(0.4),
+          onProgress: (received, total) {
+            if (total > 0)
+              _setPrintTarget(
+                  0.4 + 0.6 * (received / total).clamp(0.0, 1.0));
+          });
+      _setPrintTarget(1);
+      while (mounted && _printShown < 0.999) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
       if (!mounted) return;
       await Navigator.of(context).push(InteractivePageRoute(
         builder: (_) => PdfPreview(
@@ -503,7 +544,14 @@ class _VehiclesState extends State<Vehicles> {
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     } finally {
-      if (mounted) setState(() => _printing = false);
+      _printTimer?.cancel();
+      _printTimer = null;
+      if (mounted)
+        setState(() {
+          _printing = false;
+          _printTarget = 0;
+          _printShown = 0;
+        });
     }
   }
 
@@ -511,31 +559,38 @@ class _VehiclesState extends State<Vehicles> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: pageHeader(context, 'Vehicles', actions: [
-        if (_printing)
-          const Padding(
-            padding: EdgeInsetsDirectional.only(end: 20),
-            child: Center(
-              child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2)),
-            ),
-          )
-        else
-          Padding(
+        Padding(
             padding: const EdgeInsetsDirectional.only(end: 12),
             child: Center(
               child: TextButton.icon(
                 style: TextButton.styleFrom(
                   backgroundColor: const Color(0xffe7f1ff),
                   foregroundColor: const Color(0xff124984),
+                  // Same colours while printing: the button stays
+                  // visible with its percent, never faded out.
+                  disabledBackgroundColor: const Color(0xffe7f1ff),
+                  disabledForegroundColor: const Color(0xff124984),
                   minimumSize: const Size(0, 34),
                   padding: const EdgeInsets.symmetric(horizontal: 11),
                   shape: const StadiumBorder(),
                 ),
-                onPressed: printPdf,
-                icon: const Icon(Icons.print_outlined, size: 17),
-                label: Text(t(context, 'Print PDF'),
+                onPressed: _printing ? null : printPdf,
+                icon: _printing
+                    ? SizedBox(
+                        width: 17,
+                        height: 17,
+                        child: CircularProgressIndicator(
+                          value: _printShown,
+                          strokeWidth: 2,
+                          color: const Color(0xff124984),
+                          backgroundColor: const Color(0x33124984),
+                        ),
+                      )
+                    : const Icon(Icons.print_outlined, size: 17),
+                label: Text(
+                    _printing
+                        ? latinDigits('${(_printShown * 100).round()}%')
+                        : t(context, 'Print PDF'),
                     style: const TextStyle(
                         fontSize: 13, fontWeight: FontWeight.w600)),
               ),

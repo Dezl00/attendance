@@ -48,9 +48,13 @@ class _ReportsState extends State<Reports> {
   Object? error;
   bool loading = false;
   bool printing = false;
-  // Null while the server is still generating (no bytes yet):
-  // the spinner is indeterminate and no fake percent is shown.
-  double? printProgress;
+  // Real staged progress: request sent 10%, response headers (server
+  // finished generating) 40%, then downloaded bytes 40%->100%.
+  // The displayed number animates up to the real stage target and
+  // never past it, so it rises through the numbers without faking.
+  double printProgress = 0;
+  double _printShown = 0;
+  Timer? _printTimer;
   int page = 1;
   int requestId = 0;
   @override
@@ -64,7 +68,28 @@ class _ReportsState extends State<Reports> {
 
   @override
   void dispose() {
+    _printTimer?.cancel();
     super.dispose();
+  }
+
+  void _setPrintTarget(double value) {
+    final target = value.clamp(0.0, 1.0);
+    if (target <= printProgress) return;
+    printProgress = target;
+    _printTimer ??= Timer.periodic(const Duration(milliseconds: 40), (_) {
+      if (!mounted) return;
+      if (_printShown >= printProgress) {
+        if (printProgress >= 1) {
+          _printTimer?.cancel();
+          _printTimer = null;
+        }
+        return;
+      }
+      final step = (printProgress - _printShown) * 0.22;
+      setState(() => _printShown =
+          (_printShown + (step < 0.004 ? 0.004 : step))
+              .clamp(0.0, printProgress));
+    });
   }
 
   List<String> get _effectiveTypes => !widget.session.admin ||
@@ -423,33 +448,34 @@ class _ReportsState extends State<Reports> {
     final queries = _queries(format: 'pdf');
     setState(() {
       printing = true;
-      printProgress = null;
+      printProgress = 0;
+      _printShown = 0;
     });
-    void setProgress(double? value) {
-      if (!mounted) return;
-      final next = value?.clamp(0.0, 1.0);
-      if (next == null || printProgress == null || next > printProgress!)
-        setState(() => printProgress = next);
-    }
-
-    // Real progress only. While the server generates the PDF no
-    // bytes arrive, so the spinner stays indeterminate with no
-    // percent. Once bytes flow, the percent is exactly
-    // received/total across the files, and 100% is held briefly
-    // before the preview opens so completion is actually seen.
+    // Real staged progress per file: 10% request sent, 40% when the
+    // response headers arrive (server finished generating), then
+    // 40%->100% by downloaded bytes received/total. 100% is held
+    // briefly before the preview opens so completion is seen.
     try {
       final files = <XFile>[];
       final names = <String>[];
       for (var i = 0; i < queries.length; i++) {
+        _setPrintTarget((i + 0.1) / queries.length);
         final bytes = await widget.session.api.requestWithProgress('reports',
-            query: queries[i], onProgress: (received, total) {
+            query: queries[i],
+            onStage: () => _setPrintTarget((i + 0.4) / queries.length),
+            onProgress: (received, total) {
           if (total > 0)
-            setProgress(
-                (i + (received / total).clamp(0.0, 1.0)) / queries.length);
+            _setPrintTarget((i +
+                    0.4 +
+                    0.6 * (received / total).clamp(0.0, 1.0)) /
+                queries.length);
         });
-        setProgress((i + 1) / queries.length);
+        _setPrintTarget((i + 1) / queries.length);
         if (queries.length == 1) {
-          await Future<void>.delayed(const Duration(milliseconds: 700));
+          while (mounted && _printShown < 0.999) {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 400));
           if (!mounted) return;
           await Navigator.of(context).push(InteractivePageRoute(
             builder: (_) => _PdfPreview(
@@ -462,7 +488,10 @@ class _ReportsState extends State<Reports> {
         names.add(
             'Beyond-Attendance-${queries[i]['type']}-${dayKey(from)}-${i + 1}.pdf');
       }
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      while (mounted && _printShown < 0.999) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
       if (!mounted) return;
       final box = context.findRenderObject() as RenderBox?;
       await SharePlus.instance.share(ShareParams(
@@ -475,10 +504,13 @@ class _ReportsState extends State<Reports> {
     } catch (e) {
       if (mounted) notify(context, issue(context, e));
     } finally {
+      _printTimer?.cancel();
+      _printTimer = null;
       if (mounted)
         setState(() {
           printing = false;
-          printProgress = null;
+          printProgress = 0;
+          _printShown = 0;
         });
     }
   }
@@ -569,7 +601,7 @@ class _ReportsState extends State<Reports> {
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
-                        value: printProgress,
+                        value: _printShown,
                         strokeWidth: 2,
                         color: Colors.white,
                         backgroundColor: Colors.white38,
@@ -577,10 +609,7 @@ class _ReportsState extends State<Reports> {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      printProgress == null
-                          ? t(context, 'Preparing')
-                          : latinDigits(
-                              '${(printProgress! * 100).round()}%'),
+                      latinDigits('${(_printShown * 100).round()}%'),
                       style: const TextStyle(
                           color: Colors.white, fontSize: 14),
                     ),

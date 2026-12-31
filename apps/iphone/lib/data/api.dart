@@ -338,7 +338,7 @@ class Api {
   }
   /// Like [request] but reports downloaded bytes / total (total is
   /// -1 when the server sends no Content-Length), for print progress.
-  Future<Uint8List> requestWithProgress(String path,{Map<String,String>? query,void Function(int received,int total)? onProgress}) async {
+  Future<Uint8List> requestWithProgress(String path,{Map<String,String>? query,void Function(int received,int total)? onProgress,void Function()? onStage}) async {
     if(!hasNetworkLink)throw const Failure('offline');
     final suppliedToken=token;
     HttpClientRequest? opened;
@@ -350,6 +350,9 @@ class Api {
       if(suppliedToken!=null)request.headers.set('authorization','Bearer $suppliedToken');
       final response=await request.close().timeout(const Duration(seconds:45));
       final total=response.contentLength;
+      // Headers arrived: the server finished generating the file
+      // and the download itself is starting (real progress stage).
+      onStage?.call();
       final chunks=<int>[];
       await for(final chunk in response.timeout(const Duration(seconds:60))){
         chunks.addAll(chunk);
