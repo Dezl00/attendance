@@ -28,8 +28,8 @@ test("phase6: CI and signing configuration stays pinned and fail-closed", () => 
   assert.ok((codemagic.match(/flutter analyze --no-pub/g) ?? []).length >= 2);
   assert.ok((codemagic.match(/flutter test --no-pub/g) ?? []).length >= 2);
   assert.match(codemagic, /flutter pub get --enforce-lockfile/);
-  // iPhone build number is untouched by this phase.
-  assert.match(read("apps/iphone/pubspec.yaml"), /version: 1\.0\.2\+71/);
+  // Current iPhone release (MapLibre build on TestFlight).
+  assert.match(read("apps/iphone/pubspec.yaml"), /version: 1\.0\.3\+88/);
 
   const gradle = read("apps/mobile/android/app/build.gradle.kts");
   assert.match(gradle, /isMinifyEnabled = true/);
@@ -54,6 +54,16 @@ test("phase6: CI and signing configuration stays pinned and fail-closed", () => 
     "@tailwindcss/postcss", "@types/pg", "@types/leaflet", "@types/pdfkit"]) {
     assert.ok(pkg.devDependencies[devOnly], `${devOnly} must be a devDependency`);
     assert.equal(pkg.dependencies[devOnly], undefined, devOnly);
+  }
+
+  // Android workflows pin Java 21: MapLibre requires it, so a silent
+  // downgrade to 17 would break the Android build.
+  for (const rel of [".github/workflows/android-aab.yml",
+    ".github/workflows/android-preview.yml",
+    ".github/workflows/shorebird-android.yml"]) {
+    const wf = read(rel);
+    assert.match(wf, /java-version: '21'/, `${rel} must pin Java 21`);
+    assert.doesNotMatch(wf, /java-version: '?17'?/, `${rel} must not use Java 17`);
   }
 
   // Workflow files: when present (they need the workflows permission to
@@ -97,7 +107,8 @@ test("phase6: OTP full flow and bot negative permissions", async (t) => {
         ? Response.json({ verified: true, status: "verified" })
         : Response.json({ verified: false, status: "invalid" });
     }
-    return realFetch(url, init);
+    // Fail closed: nothing in this test may reach the real network.
+    return Response.json({ error: "unexpected_fetch" }, { status: 503 });
   }) as typeof fetch;
   process.env.TAWKED_OTP_ENABLED = "1";
   t.after(() => {
@@ -166,32 +177,43 @@ test("phase6: OTP full flow and bot negative permissions", async (t) => {
     "can_use=false must block Live tools");
 
   // --- OTP full flow --------------------------------------------------
+  // Password recovery is app-only: a request without the app platform
+  // header (web browser/scanner) is refused before any code is sent.
   const phone = "+966590000605";
-  const sent = await request("auth/password-reset/request", "POST", { phone });
+  const webAttempt = await request("auth/password-reset/request", "POST", { phone });
+  assert.equal(webAttempt.status, 403, JSON.stringify(webAttempt.data));
+  assert.equal(webAttempt.data.error, "app_only");
+
+  const appHeaders = { "x-app-platform": "ios" };
+  const sent = await request("auth/password-reset/request", "POST", { phone },
+    appHeaders);
   assert.equal(sent.status, 200, JSON.stringify(sent.data));
 
   const wrong = await request("auth/password-reset/verify", "POST",
-    { phone, code: "000000" });
+    { phone, code: "000000" }, appHeaders);
   assert.equal(wrong.status, 422);
   assert.equal(wrong.data.error, "invalid_code");
 
   const verified = await request("auth/password-reset/verify", "POST",
-    { phone, code: "123456" });
+    { phone, code: "123456" }, appHeaders);
   assert.equal(verified.status, 200, JSON.stringify(verified.data));
   assert.ok(verified.data.reset_token);
 
   const badToken = await request("auth/password-reset/confirm", "POST",
-    { phone, reset_token: "not-the-token", password: "phase6-password-2" });
+    { phone, reset_token: "not-the-token", password: "phase6-password-2" },
+    appHeaders);
   assert.equal(badToken.status, 422);
 
   const confirmed = await request("auth/password-reset/confirm", "POST",
-    { phone, reset_token: verified.data.reset_token, password: "phase6-password-2" });
+    { phone, reset_token: verified.data.reset_token, password: "phase6-password-2" },
+    appHeaders);
   assert.equal(confirmed.status, 200, JSON.stringify(confirmed.data));
 
   // Token is single-use, old password is dead, new password works, and
   // the pre-reset session was revoked.
   const reuse = await request("auth/password-reset/confirm", "POST",
-    { phone, reset_token: verified.data.reset_token, password: "phase6-password-3" });
+    { phone, reset_token: verified.data.reset_token, password: "phase6-password-3" },
+    appHeaders);
   assert.ok([409, 422].includes(reuse.status), `reuse status ${reuse.status}`);
   assert.equal((await request("me", "GET", undefined, staffAuth)).status, 401);
   assert.equal((await request("auth/mobile", "POST",

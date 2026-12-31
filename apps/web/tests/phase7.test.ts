@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { dispatch } from "../server/api";
 import { migrate, one, store } from "../server/db";
@@ -77,8 +76,9 @@ test("phase7: mobile pins (permissions context, scaler, open_url, glass)", () =>
     assert.doesNotMatch(read(`${app}/lib/ui/vehicles.dart`),
       /_vAr = Localizations/, app);
   }
-  assert.match(read("apps/mobile/lib/i18n.dart"), /'Apply':'تطبيق'/);
-  assert.match(read("apps/mobile/lib/i18n.dart"), /'Export':'تصدير'/);
+  assert.match(read("apps/mobile/lib/i18n.dart"), /'Apply': 'تطبيق'/);
+  assert.match(read("apps/mobile/lib/i18n.dart"), /'Export PDF': 'تصدير PDF'/);
+  assert.match(read("apps/mobile/lib/i18n.dart"), /'Export Excel': 'تصدير Excel'/);
   const swift = read("apps/iphone/ios/Runner/AppDelegate.swift");
   assert.match(swift, /url_not_allowed/);
   assert.match(swift, /apps\.apple\.com/);
@@ -90,9 +90,9 @@ test("phase7: mobile pins (permissions context, scaler, open_url, glass)", () =>
     "apps/iphone/packages/native_glass_navbar/lib/glass_controls.dart");
   assert.doesNotMatch(glass, /EagerGestureRecognizer/);
   assert.match(glass, /TapGestureRecognizer/);
-  // Build numbers untouched.
-  assert.match(read("apps/iphone/pubspec.yaml"), /version: 1\.0\.2\+71/);
-  assert.match(read("apps/mobile/pubspec.yaml"), /version: 1\.0\.2\+45/);
+  // Current release build numbers (iPhone TestFlight / Android Play).
+  assert.match(read("apps/iphone/pubspec.yaml"), /version: 1\.0\.3\+88/);
+  assert.match(read("apps/mobile/pubspec.yaml"), /version: 1\.0\.3\+54/);
   // Arabic mic permission strings exist and are registered.
   assert.match(read("apps/iphone/ios/Runner/ar.lproj/InfoPlist.strings"),
     /NSMicrophoneUsageDescription/);
@@ -102,9 +102,17 @@ test("phase7: mobile pins (permissions context, scaler, open_url, glass)", () =>
 
 test("phase7: server mediums end to end", async (t) => {
   delete process.env.DATABASE_URL;
-  process.env.LOCAL_DATABASE_DIR = mkdtempSync(path.join(tmpdir(), "phase7-"));
+  // PGlite needs ~41MB; os.tmpdir() is a small tmpfs shared by every
+  // parallel test file, which exhausts it (bare WASM ErrnoError).
+  // Keep the throwaway DB on disk under the gitignored .local/ and
+  // remove it after close so runs do not accumulate.
+  const localRoot = path.join(repoRoot, ".local");
+  mkdirSync(localRoot, { recursive: true });
+  const dbDir = mkdtempSync(path.join(localRoot, "phase7-"));
+  process.env.LOCAL_DATABASE_DIR = dbDir;
   await migrate();
-  const db = await store(); t.after(() => db.close());
+  const db = await store();
+  t.after(async () => { await db.close(); rmSync(dbDir, { recursive: true, force: true }); });
   const password = "phase7-password-1";
   const hash = await hashPassword(password);
   const mk = async (no: string, phone: string, role: string) =>

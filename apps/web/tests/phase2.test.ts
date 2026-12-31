@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { dispatch } from "../server/api";
 import { migrate, one, store } from "../server/db";
@@ -62,10 +61,18 @@ test("phase2: iPhone build number is unified", () => {
 
 test("phase2: sessions expire and slide, scopes gate routes, OTP stays honest", async (t) => {
   delete process.env.DATABASE_URL;
-  process.env.LOCAL_DATABASE_DIR = mkdtempSync(path.join(tmpdir(), "phase2-"));
+  // PGlite needs ~41MB; os.tmpdir() is a small tmpfs shared by
+  // every parallel test file, which exhausts it (bare WASM
+  // ErrnoError). Keep the throwaway DB on disk under the
+  // gitignored .local/ and remove it after close.
+  const localRoot = path.resolve(process.cwd(), "..", "..", ".local");
+  mkdirSync(localRoot, { recursive: true });
+  const dbDir = mkdtempSync(path.join(localRoot, "phase2-"));
+  process.env.LOCAL_DATABASE_DIR = dbDir;
   delete process.env.TAWKED_API_KEY;
   await migrate(); await migrate();
-  const db = await store(); t.after(() => db.close());
+  const db = await store();
+  t.after(async () => { await db.close(); rmSync(dbDir, { recursive: true, force: true }); });
   const password = "phase2-password-1";
   const hash = await hashPassword(password);
   const mk = async (no: string, phone: string, role: string) =>
@@ -129,27 +136,37 @@ test("phase2: sessions expire and slide, scopes gate routes, OTP stays honest", 
   const renewed = await one(db, "SELECT expires_at>now()+interval '29 days' AS ok FROM sessions WHERE user_id=$1 AND revoked_at IS NULL", [staff.id]);
   assert.equal(renewed.ok, true);
 
+  // Password recovery is app-only: a web caller (no x-app-platform
+  // header, as the mobile clients send) is refused before the
+  // paused/lookup/SMS steps, whatever the sending switch says.
+  delete process.env.TAWKED_OTP_ENABLED;
+  const web = await request("auth/password-reset/request", "POST", { phone: "+966590000199" });
+  assert.equal(web.status, 403);
+  assert.equal(web.data.error, "app_only");
+  const app = { "x-app-platform": "ios" };
   // OTP emergency stop: sending is paused by default, before any
   // lookup or Tawked call, with a clear Arabic message.
-  delete process.env.TAWKED_OTP_ENABLED;
-  const paused = await request("auth/password-reset/request", "POST", { phone: "+966590000199" });
+  const paused = await request("auth/password-reset/request", "POST", { phone: "+966590000199" }, app);
   assert.equal(paused.status, 503);
   assert.equal(paused.data.error, "otp_sending_paused");
   assert.equal(paused.data.message, "خدمة إرسال رموز التحقق متوقفة مؤقتاً");
   process.env.TAWKED_OTP_ENABLED = "1";
+  const webEnabled = await request("auth/password-reset/request", "POST", { phone: "+966590000103" });
+  assert.equal(webEnabled.status, 403);
+  assert.equal(webEnabled.data.error, "app_only");
   // OTP: unregistered number keeps the owner's explicit answer, a
   // registered one reaches the SMS step (503 here: no Tawked key in tests).
-  const unknown = await request("auth/password-reset/request", "POST", { phone: "+966590000199" });
+  const unknown = await request("auth/password-reset/request", "POST", { phone: "+966590000199" }, app);
   assert.equal(unknown.status, 404);
   assert.equal(unknown.data.error, "user_not_found");
-  const known = await request("auth/password-reset/request", "POST", { phone: "+966590000103" });
+  const known = await request("auth/password-reset/request", "POST", { phone: "+966590000103" }, app);
   assert.equal(known.status, 503);
   // Atomic check-and-consume: five parallel requests for the owner
   // account, only one may pass the 1/minute cooldown and reach the
   // SMS step (503 here: no Tawked key); the rest are rate limited
   // without consuming anything.
   const parallel = await Promise.all(Array.from({ length: 5 }, () =>
-    request("auth/password-reset/request", "POST", { phone: "+966590000101" })));
+    request("auth/password-reset/request", "POST", { phone: "+966590000101" }, app)));
   assert.equal(parallel.filter(r => r.status === 503).length, 1,
     JSON.stringify(parallel.map(r => r.status)));
   assert.equal(parallel.filter(r => r.status === 429).length, 4);

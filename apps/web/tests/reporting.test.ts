@@ -92,7 +92,7 @@ test("site-based schedules, reports and audited payroll snapshots",async t=>{
   const custom=reportFilter(new URLSearchParams({type:"matrix",from:"2025-12-27",to:"2026-01-20"}));
   assert.equal(custom.to,"2026-01-20");
   const printed=await report({type:"employee",format:"pdf",employee:user_id});
-  assert.deepEqual(printed.keys,["weekday","day","status","in_at","out_at","in_project","out_project","extra"]);
+  assert.deepEqual(printed.keys,["weekday","day","status","in_at","out_at","in_project","out_project","extra","work_total"]);
   assert.deepEqual(printed.details?.[1],["Employee","User 2"]);
   assert.deepEqual(printed.rows[0].slice(0,2),["Sunday","2025-02-02"]);
   assert.equal(printed.subtotals?.[0].days,1);

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
 import { dispatch } from "../server/api";
 import { migrate, one, store } from "../server/db";
@@ -13,9 +12,17 @@ import { hashPassword } from "../server/identity";
 // toggle answered 503 service_unavailable.
 test("ramadan settings: single-flag toggles work, owner only", async (t) => {
   delete process.env.DATABASE_URL;
-  process.env.LOCAL_DATABASE_DIR = mkdtempSync(path.join(tmpdir(), "ramadan-"));
+  // PGlite needs ~41MB; os.tmpdir() is a small tmpfs shared by every
+  // parallel test file, which exhausts it (bare WASM ErrnoError).
+  // Keep the throwaway DB on disk under the gitignored .local/ and
+  // remove it after close so runs do not accumulate.
+  const localRoot = path.resolve(process.cwd(), "..", "..", ".local");
+  mkdirSync(localRoot, { recursive: true });
+  const dbDir = mkdtempSync(path.join(localRoot, "ramadan-"));
+  process.env.LOCAL_DATABASE_DIR = dbDir;
   await migrate();
-  const db = await store(); t.after(() => db.close());
+  const db = await store();
+  t.after(async () => { await db.close(); rmSync(dbDir, { recursive: true, force: true }); });
   const password = "ramadan-password-1";
   const hash = await hashPassword(password);
   const mk = async (no: string, phone: string, role: string) =>

@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { dispatch } from "../server/api";
@@ -45,9 +44,17 @@ test("phase4: mobile clients gate mock/reduced location and load details on dema
 
 test("phase4: offline forgery bounds and sensitive-field trimming", async (t) => {
   delete process.env.DATABASE_URL;
-  process.env.LOCAL_DATABASE_DIR = mkdtempSync(path.join(tmpdir(), "phase4-"));
+  // PGlite needs ~41MB; os.tmpdir() is a small tmpfs shared by
+  // every parallel test file, which exhausts it (bare WASM
+  // ErrnoError). Keep the throwaway DB on disk under the
+  // gitignored .local/ and remove it after close.
+  const localRoot = path.resolve(process.cwd(), "..", "..", ".local");
+  mkdirSync(localRoot, { recursive: true });
+  const dbDir = mkdtempSync(path.join(localRoot, "phase4-"));
+  process.env.LOCAL_DATABASE_DIR = dbDir;
   await migrate();
-  const db = await store(); t.after(() => db.close());
+  const db = await store();
+  t.after(async () => { await db.close(); rmSync(dbDir, { recursive: true, force: true }); });
   const password = "phase4-password-1";
   const hash = await hashPassword(password);
   const owner = await one(db,
@@ -107,10 +114,19 @@ test("phase4: offline forgery bounds and sensitive-field trimming", async (t) =>
   // Offline evidence bounds.
   const project = await expect(request("projects", "POST",
     { name: "P4 Site", region: "R", code: "P4", latitude: 24.7, longitude: 46.7, radius: 500 }, ownerAuth));
-  const day = riyadhDay();
-  if (new Date(day + "T12:00:00Z").getUTCDay() === 5)
+  // Check-in closes 3 hours after the 06:00 shift start, so a
+  // punch taken "30 minutes ago" is only legit before 09:30
+  // Riyadh and this test used to pass or fail by time of day.
+  // Anchor the legit offline punch to the most recent 07:00
+  // Riyadh (shift start +1h, inside the window): under 24h old,
+  // so inside the 72h offline bound and after the device link
+  // backdated below.
+  const legitAt = new Date(riyadhDay() + "T07:00:00+03:00");
+  if (+legitAt > Date.now()) legitAt.setUTCDate(legitAt.getUTCDate() - 1);
+  const legitDay = riyadhDay(legitAt);
+  if (new Date(legitDay + "T12:00:00Z").getUTCDay() === 5)
     await expect(request("exceptions", "POST",
-      { user_id: staff.id, work_day: day, kind: "friday_work", reason: "phase4" }, ownerAuth));
+      { user_id: staff.id, work_day: legitDay, kind: "friday_work", reason: "phase4" }, ownerAuth));
   const punch = (over: Record<string, unknown> = {}) => ({
     id: randomUUID(), kind: "in", latitude: 24.7, longitude: 46.7, accuracy: 5,
     client_at: new Date().toISOString(), offline: true, ...over,
@@ -131,9 +147,14 @@ test("phase4: offline forgery bounds and sensitive-field trimming", async (t) =>
   // Null-island coordinates: rejected.
   const nullIsland = await send(punch({ latitude: 0, longitude: 0 }));
   assert.equal(nullIsland.status, "rejected"); assert.equal(nullIsland.reason, "invalid_location");
+  // Past the check-in window (previous day 10:00 Riyadh, 4 hours
+  // after shift start): rejected as checkin_closed, even though
+  // the offline evidence itself is fresh and in-geofence.
+  const late = await send(punch({ client_at: new Date(+legitAt - 21 * 3600_000).toISOString() }));
+  assert.equal(late.status, "rejected"); assert.equal(late.reason, "checkin_closed");
   assert.equal((await one(db, "SELECT count(*)::int n FROM attendance WHERE user_id=$1", [staff.id])).n, 0);
   // A legitimate recent offline punch still syncs and is approved.
-  const legit = await send(punch({ client_at: new Date(Date.now() - 30 * 60_000).toISOString() }));
+  const legit = await send(punch({ client_at: legitAt.toISOString() }));
   assert.equal(legit.status, "approved", JSON.stringify(legit));
   assert.equal(legit.project_id, project.id);
 

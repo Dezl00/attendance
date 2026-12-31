@@ -4,7 +4,7 @@ import { randomBytes,randomUUID,generateKeyPairSync } from "node:crypto";
 import { dispatch } from "../server/api";
 import { audit,migrate,one,store } from "../server/db";
 import { hashPassword, loginSchema, phoneInput } from "../server/identity";
-import { distance,hours,lateness,settlePendingOfflineEvents } from "../server/attendance";
+import { distance,hours,lateness,recordProblem,settlePendingOfflineEvents } from "../server/attendance";
 import { attendanceRemindersOpen,autoCheckoutOpen,riyadhDay } from "../lib/schedule";
 import { sendAttendanceReminders } from "../server/notifications";
 import { autoCheckout } from "../server/auto-checkout";
@@ -39,9 +39,11 @@ test("Riyadh schedule, geofence, grace and overtime remain independent",()=>{
     ["16:29",false],["16:30",true],["17:29",true],["17:30",false],
     ["00:00",false],["12:00",false],["19:00",false],["23:59",false]] as const)
     assert.equal(attendanceRemindersOpen(at(time)),open,"reminders "+time);
-  // Auto-checkout gate: 15:00-22:00 Riyadh only.
-  for(const [time,open] of [["14:59",false],["15:00",true],["21:59",true],["22:00",false],
-    ["00:00",false],["05:30",false],["12:00",false]] as const)
+  // Auto-checkout gate: 21:00-21:30 and 23:00-23:30 Riyadh only
+  // (the 15:00 and 17:00 shift ends plus the 6-hour grace).
+  for(const [time,open] of [["20:59",false],["21:00",true],["21:29",true],["21:30",false],
+    ["22:59",false],["23:00",true],["23:29",true],["23:30",false],
+    ["00:00",false],["05:30",false],["12:00",false],["15:00",false],["17:00",false]] as const)
     assert.equal(autoCheckoutOpen(at(time)),open,"auto-checkout "+time);
 });
 
@@ -185,7 +187,15 @@ test("one database serves native and browser workflows with audited decisions",a
   assert.equal((await expect(request("salaries","GET",undefined,mobile)))[0].amount,"1200.00");
   await expect(request("auth/mobile","POST",{phone:staffPhone,password:password+"b"}),403);
   await expect(request("employees","GET",undefined,mobile),403);
-  const A=await expect(request("projects","POST",{name:"North",region:"R",code:"N",latitude:24.7,longitude:46.7},browser));
+  // Check-in closes 3 hours after shift start, so North's shift
+  // starts an hour before the Riyadh wall-clock time this test
+  // runs at; a fixed 06:00 start would reject the live punch
+  // below as checkin_closed after 09:00. North is restored to
+  // 06:00-15:00 below for the fixed-time reminder fixtures.
+  const riyadhNow=new Date(Date.now()+3*60*60*1000);
+  const startMinute=Math.max(0,riyadhNow.getUTCHours()*60+riyadhNow.getUTCMinutes()-60);
+  const clock=(minute:number)=>String(Math.floor(minute/60)).padStart(2,"0")+":"+String(minute%60).padStart(2,"0");
+  const A=await expect(request("projects","POST",{name:"North",region:"R",code:"N",latitude:24.7,longitude:46.7,start_time:clock(startMinute),end_time:clock(Math.min(startMinute+9*60,23*60+59))},browser));
   const B=await expect(request("projects","POST",{name:"South",region:"R",code:"S",latitude:24.8,longitude:46.8},browser));
   const editable=await expect(request("projects","POST",{name:"Archive",region:"R",code:"QA-archive",address:"Sample address",latitude:24.7,longitude:46.7,radius:360},browser));
   const toggled=await expect(request("projects/"+editable.id,"PATCH",{active:false},browser));
@@ -197,6 +207,10 @@ test("one database serves native and browser workflows with audited decisions",a
   if(new Date(day+"T12:00:00Z").getUTCDay()===5)await expect(request("exceptions","POST",{user_id:alice.id,work_day:day,kind:"friday_work",reason:"approved shift"},browser));
   await expect(request("planning","POST",{action:"assign",user_id:alice.id,project_id:B.id,starts:day,ends:day,days_off:[]},browser),422);
   await expect(request("planning","GET",undefined,mobile),403);
+  // South keeps the canonical 06:00 start: check-in is still open
+  // exactly 3 hours after it and closed one minute later.
+  assert.equal(await db.transaction(tx=>recordProblem(tx,alice.id,"in",new Date(day+"T09:00:00+03:00"),B.id)),"");
+  assert.equal(await db.transaction(tx=>recordProblem(tx,alice.id,"in",new Date(day+"T09:01:00+03:00"),B.id)),"checkin_closed");
   const event=(kind:string,p=A)=>({id:randomUUID(),kind,latitude:p.latitude,longitude:p.longitude,accuracy:5,client_at:new Date().toISOString()});
   const send=(body:any)=>expect(request("attendance/events","POST",body,mobile));
   assert.equal((await send(event("out"))).reason,"no_open_record");
@@ -235,6 +249,8 @@ test("one database serves native and browser workflows with audited decisions",a
   const report=await expect(request("reports?from="+day+"&employee="+alice.id,"GET",undefined,browser));assert.equal(report.total,1);
   await expect(request("reports?employee="+owner.id,"GET",undefined,mobile),403);
   await expect(request("reports?format=xlsx","GET",undefined,mobile),403);
+  // Restore North's canonical shift for the fixed-time fixtures below.
+  await expect(request("projects/"+A.id,"PATCH",{start_time:"06:00",end_time:"15:00"},browser));
   let pol=await expect(request("policy","GET",undefined,browser));
   const policyCount=(await expect(request("policy/history","GET",undefined,browser))).length;
   for(const late_enabled of [false,true]) await expect(request("policy","PATCH",{...pol,late_enabled,reason:"QA policy transition"},browser));
@@ -487,11 +503,11 @@ test("one database serves native and browser workflows with audited decisions",a
       assert.equal((await request("notifications/send","POST",{title:"Test",body:"Test"},browser)).data.error,"push_not_configured");
     }finally{globalThis.fetch=originalFetch;if(originalAccount===undefined)delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;else process.env.FIREBASE_SERVICE_ACCOUNT_JSON=originalAccount;}
   });
-  await t.test("auto-checkout waits five hours after project end even across midnight",async()=>{
+  await t.test("auto-checkout waits six hours after project end even across midnight",async()=>{
     await db.query("UPDATE projects SET end_time='22:00' WHERE id=$1",[B.id]);
     const record=await one(db,`INSERT INTO attendance(user_id,work_day,in_at,in_project,policy_id)
       VALUES($1,'2026-12-06','2026-12-06T14:00:00+03:00',$2,(SELECT max(id) FROM policies)) RETURNING id`,[owner.id,B.id]);
-    const deadline=new Date("2026-12-07T03:00:00+03:00");
+    const deadline=new Date("2026-12-07T04:00:00+03:00");
     assert.equal((await autoCheckout(db,new Date(+deadline-1000))).closed,0);
     assert.equal((await autoCheckout(db,deadline)).closed,1);
     const closed=await one(db,"SELECT out_at,overtime_minutes,auto_closed FROM attendance WHERE id=$1",[record.id]);
