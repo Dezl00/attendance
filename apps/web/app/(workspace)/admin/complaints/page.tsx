@@ -1,2 +1,1 @@
-import { Complaints } from "../../../../components/employee-services";
-export default function Page(){return <Complaints admin/>;}
+export { ComplaintReviews as default } from "../../../../components/admin-complaints";

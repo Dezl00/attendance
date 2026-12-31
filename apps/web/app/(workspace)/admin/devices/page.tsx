@@ -1,1 +1,1 @@
-export { DevicesPage as default } from "../../../../components/admin-people";
+export { DevicesPage as default } from "../../../../components/admin-devices";

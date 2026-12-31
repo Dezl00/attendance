@@ -4,7 +4,7 @@ import { likePattern, type DB } from "./db";
 const size=30;
 // The admin request tables: filtered in the database. Corrections carry
 // the recorded times beside the requested ones.
-function filters(url:URL,table:"corrections"|"leave_requests"){
+function filters(url:URL,table:"corrections"|"leave_requests"|"complaints"){
   const status=z.enum(["review","approved","rejected","all"]).parse(url.searchParams.get("status")||"review");
   const page=z.coerce.number().int().min(1).max(100000).parse(url.searchParams.get("page")||1);
   const employee=url.searchParams.get("employee");
@@ -40,4 +40,18 @@ export async function leavesPage(db:DB,url:URL){
     ${order}
     LIMIT ${size+1} OFFSET $4`,[...values,status,(page-1)*size])).rows;
   return result(db,rows,scope,values);
+}
+// The tabs are shared with the other request pages; a handled complaint
+// is stored as "resolved".
+export async function complaintsPage(db:DB,url:URL){
+  const {status,page,values,scope}=filters(url,"complaints");
+  const stored=status==="approved"?"resolved":status;
+  const rows=(await db.query(`SELECT c.id,c.user_id,u.name,c.subject,c.message,c.status,c.response,c.attachment_name,
+      c.created_at,c.reviewed_at,(SELECT name FROM users WHERE id=c.reviewer) reviewer_name
+    ${scope} AND ($3='all' OR c.status=$3)
+    ${order.replace("$3='review'","$3::text='review'")}
+    LIMIT ${size+1} OFFSET $4`,[...values,stored,(page-1)*size])).rows;
+  const counts={review:0,approved:0,rejected:0};
+  for(const row of (await db.query<{status:"review"|"resolved"|"rejected";n:number}>("SELECT c.status,count(*)::int n "+scope+" GROUP BY c.status",values)).rows)counts[row.status==="resolved"?"approved":row.status]=row.n;
+  return {rows:rows.slice(0,size),counts,more:rows.length>size};
 }

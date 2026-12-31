@@ -77,9 +77,9 @@ type Page<T>={rows:T[];counts:Record<Exclude<Status,"all">,number>;more:boolean}
 
 // One table page for requests awaiting a decision. Counts stay on screen
 // and the other tabs are fetched ahead, so switching does not jump.
-export function RequestsPage<T extends {id:string}>({title,resource,extra,columns,actions,empty,children,dialogs,reloadRef}:{
+export function RequestsPage<T extends {id:string}>({title,resource,extra,columns,actions,empty,children,dialogs,reloadRef,names=statusNames}:{
   title:string;resource:string;extra?:Record<string,string>;columns:Column<T>[];actions:(row:T)=>ReactNode;
-  empty:string;children?:ReactNode;dialogs:ReactNode;reloadRef:{current:()=>void};
+  empty:string;names?:Record<Status,[string,string]>;children?:ReactNode;dialogs:ReactNode;reloadRef:{current:()=>void};
 }){
   const {locale}=useWorkspace(),ar=locale==="ar",prefetch=usePrefetch();
   const [status,setStatus]=useState<Status>("review"),[search,setSearch]=useState(""),[page,setPage]=useState(1);
@@ -99,7 +99,7 @@ export function RequestsPage<T extends {id:string}>({title,resource,extra,column
       <div className="requests-bar">
         <div className="requests-tabs" role="group" aria-label={ar?"حالة الطلب":"Request status"}>{statuses.map(tab=>
           <button type="button" key={tab} aria-pressed={status===tab} onPointerEnter={()=>prefetch(path(tab,1))} onClick={()=>{setStatus(tab);setPage(1);}}>
-            <span>{statusNames[tab][ar?0:1]}</span><b>{count(tab)}</b>
+            <span>{names[tab][ar?0:1]}</span><b>{count(tab)}</b>
           </button>)}</div>
         <input type="search" value={search} maxLength={80} onChange={e=>{setSearch(e.target.value);setPage(1);}} aria-label={ar?"بحث باسم الموظف":"Search by employee name"} placeholder={ar?"بحث باسم الموظف":"Search by employee name"}/>
       </div>

@@ -18,35 +18,23 @@ const words={
 } as const;
 function useWords(){const {locale}=useWorkspace();return (key:keyof typeof words)=>words[key][locale==="ar"?0:1];}
 
-export function Complaints({admin=false}:{admin?:boolean}){
-  const w=useWords(),{online}=useSession(),list=useData<Row[]>(admin?"complaints?all=1":"complaints");
+export function Complaints(){
+  const w=useWords(),{online}=useSession(),list=useData<Row[]>("complaints");
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   async function submit(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget;setBusy(true);setError("");setNotice("");
     try{await api("complaints","POST",Object.fromEntries(new FormData(form)));form.reset();list.reload();setNotice("saved");}
     catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  async function review(id:string,resolve:boolean,response:string){setBusy(true);setError("");
-    try{await api(`complaints/${id}/review`,"POST",{resolve,response});list.reload();}
-    catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  const content=<><Notice code={error}/><Notice code={notice} good/>
-    {!admin&&<section className="card"><form className="form" onSubmit={submit}>
+  return <Pane id="/complaints"><Heading title={w("complaints")}/><Notice code={error}/><Notice code={notice} good/>
+    <section className="card"><form className="form" onSubmit={submit}>
       <label>{w("subject")}<input name="subject" required maxLength={120}/></label>
       <label>{w("message")}<textarea name="message" required maxLength={2000} rows={4}/></label>
       <div><button className="primary" disabled={busy||!online}>{w("send")}</button></div>
-    </form></section>}
+    </form></section>
     {list.error?<Retry code={list.error} onRetry={list.reload}/>:!list.data?<Skeleton/>:!list.data.length?<Empty/>:list.data.map(row=><article className="card" key={row.id}>
       <div className="section-title"><h2>{row.subject}</h2><span className={"badge "+(row.status==="resolved"?"positive":row.status==="rejected"?"negative":"warn")}>{w(row.status as "resolved"|"rejected"|"review")}</span></div>
-      {admin&&<p className="muted">{row.name}</p>}<p>{row.message}</p>
+      <p>{row.message}</p>
       {row.response&&<p><strong>{w("response")}: </strong>{row.response}</p>}
-      {admin&&row.status==="review"&&<ComplaintReview id={row.id} busy={busy} onReview={review}/>}
-    </article>)}</>;
-  return admin?<AdminPage title={w("complaints")}>{content}</AdminPage>:<Pane id="/complaints"><Heading title={w("complaints")}/>{content}</Pane>;
-}
-function ComplaintReview({id,busy,onReview}:{id:string;busy:boolean;onReview:(id:string,resolve:boolean,response:string)=>Promise<void>}){
-  const w=useWords(),[response,setResponse]=useState("");return <div className="form">
-    <label>{w("response")}<textarea value={response} onChange={e=>setResponse(e.target.value)} maxLength={1000} required/></label>
-    <div className="actions"><button className="primary" disabled={busy||!response.trim()} onClick={()=>onReview(id,true,response)}>{w("resolve")}</button>
-      <button disabled={busy||!response.trim()} onClick={()=>onReview(id,false,response)}>{w("reject")}</button></div>
-  </div>;
+    </article>)}</Pane>;
 }
 
 export function Salaries({admin=false}:{admin?:boolean}){
