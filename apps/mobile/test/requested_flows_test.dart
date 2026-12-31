@@ -213,7 +213,7 @@ void main(){
     session.user={'id':'admin','role':'admin','name':'Manager'};
     await render(tester,AdminLayout(enabled:true,child:DeviceDirectory(session:session)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('QA Employee'));await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Devices and sessions').last);await tester.pumpAndSettle();
     expect(find.text('Pixel 9'),findsNWidgets(2));
     await tester.tap(find.byType(GlassSwitch));await tester.pumpAndSettle();
     expect(api.allowDevices,isTrue);
