@@ -802,7 +802,7 @@ class _EmployeeMultiSheetState extends State<_EmployeeMultiSheet> {
               child: RemoteList(
                 api: widget.api,
                 path: 'employees',
-                query: const {'role': 'employee'},
+                query: const {'tracked': 'true'},
                 loadAllPages: true,
                 loadingPlaceholder: const Skeleton(rows: 3),
                 matches: (row) => matchesEmployee(row, search),

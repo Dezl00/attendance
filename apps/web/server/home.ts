@@ -20,7 +20,7 @@ type Urgent={kind:"contract"|"insurance"|"oil";id:string;title:string;days:numbe
 // an admin who holds the scope of the page it summarises.
 export async function homeOverview(db:DB,a:Auth){
   const base=await dashboard(db,a,true),today=riyadhDay();
-  const counted=new Set((await db.query<{id:string}>("SELECT id FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active")).rows.map(r=>r.id));
+  const counted=new Set((await db.query<{id:string}>("SELECT id FROM users WHERE deleted_at IS NULL AND attendance_enabled AND active")).rows.map(r=>r.id));
   const facts=(await dailyFacts(db,shiftDay(today,-29),today,[],false)).filter(f=>counted.has(f.user_id));
   const days=Array.from({length:30},(_,i)=>({day:shiftDay(today,i-29),...empty()}));
   const byDay=new Map(days.map(d=>[d.day,d]));

@@ -115,15 +115,15 @@ export async function devices(db:DB,a:Auth,user:string) {
 }
 export async function dashboard(db:DB,a:Auth,overview=false) {
   requireScope(a,"dashboard"); const today=riyadhDay();
-  const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled) employees,
-    (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled AND active) active,
+  const stats=await one(db,`SELECT (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND attendance_enabled) employees,
+    (SELECT count(*)::int FROM users WHERE deleted_at IS NULL AND attendance_enabled AND active) active,
     count(*)::int checked_in,count(out_at)::int completed,count(*) FILTER(WHERE out_at IS NULL)::int open,
-    count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM corrections c JOIN users eu ON eu.id=c.user_id WHERE c.status='review' AND eu.role='employee' AND eu.attendance_enabled AND eu.active) pending,
-    ${overview?"":"(SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE eu.role='employee' AND eu.attendance_enabled AND eu.active) total_events,"}
+    count(*) FILTER(WHERE late_minutes>0)::int late,(SELECT count(*)::int FROM corrections c JOIN users eu ON eu.id=c.user_id WHERE c.status='review' AND eu.attendance_enabled AND eu.active) pending,
+    ${overview?"":"(SELECT count(*)::int FROM events e JOIN users eu ON eu.id=e.user_id WHERE eu.attendance_enabled AND eu.active) total_events,"}
     0 absent
-    FROM attendance r JOIN users u ON u.id=r.user_id WHERE r.work_day=$1 AND u.role='employee' AND u.attendance_enabled AND u.active`,[today]);
+    FROM attendance r JOIN users u ON u.id=r.user_id WHERE r.work_day=$1 AND u.attendance_enabled AND u.active`,[today]);
   stats.absent=(await dailyFacts(db,today,today)).filter(r=>r.status==="absent").length;
-  return {stats,types:(await db.query("SELECT employee_type,count(*)::int count FROM users WHERE deleted_at IS NULL AND role='employee' AND attendance_enabled GROUP BY employee_type")).rows,
-    projects:(await db.query("SELECT p.name,count(r.id)::int count FROM projects p LEFT JOIN attendance r ON r.in_project=p.id AND r.work_day=$1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.role='employee' AND u.attendance_enabled AND u.active) WHERE p.active GROUP BY p.id ORDER BY count DESC,p.name",[today])).rows,
-    trend:(await db.query("SELECT d.day::date::text AS day,count(r.id)::int count FROM generate_series($1::date-29,$1::date,interval '1 day') d(day) LEFT JOIN attendance r ON r.work_day=d.day::date AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.role='employee' AND u.attendance_enabled AND u.active) GROUP BY d.day ORDER BY d.day",[today])).rows};
+  return {stats,types:(await db.query("SELECT employee_type,count(*)::int count FROM users WHERE deleted_at IS NULL AND attendance_enabled GROUP BY employee_type")).rows,
+    projects:(await db.query("SELECT p.name,count(r.id)::int count FROM projects p LEFT JOIN attendance r ON r.in_project=p.id AND r.work_day=$1 AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.attendance_enabled AND u.active) WHERE p.active GROUP BY p.id ORDER BY count DESC,p.name",[today])).rows,
+    trend:(await db.query("SELECT d.day::date::text AS day,count(r.id)::int count FROM generate_series($1::date-29,$1::date,interval '1 day') d(day) LEFT JOIN attendance r ON r.work_day=d.day::date AND EXISTS(SELECT 1 FROM users u WHERE u.id=r.user_id AND u.attendance_enabled AND u.active) GROUP BY d.day ORDER BY d.day",[today])).rows};
 }
