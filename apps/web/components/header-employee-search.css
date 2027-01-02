@@ -1,0 +1,106 @@
+/* Admin header employee search: centered field, flat result
+   cards under it, status pills beside both expiry dates.
+   Colors come from admin-system.css variables. */
+.admin-layout .admin-top { position: relative; }
+/* True header center on desktop: equal side columns keep the
+   date at the start and the tools at the end, unchanged. */
+@media (min-width: 861px) {
+  .admin-layout .admin-top {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 420px) minmax(0, 1fr);
+  }
+  .admin-layout .admin-date { justify-self: start; }
+  .admin-layout .admin-tools { justify-self: end; margin-inline-start: 0; }
+}
+.hsearch-wrap {
+  flex: 1; min-width: 0; width: 100%;
+  display: flex; justify-content: center;
+}
+.hsearch-field {
+  display: flex; align-items: center; gap: 8px;
+  width: min(100%, 420px); height: 42px; padding: 0 14px;
+  border: 1px solid var(--control); border-radius: 11px;
+  background: var(--surface, #fff); color: var(--subtle);
+}
+.hsearch-field:focus-within { border-color: var(--blue); color: var(--blue); }
+.hsearch-field input {
+  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
+  font: inherit; font-size: 14px; color: var(--text, #17202e);
+}
+.hsearch-field input::placeholder { color: var(--subtle); }
+.hsearch-clear {
+  border: 0; background: transparent; color: var(--subtle);
+  cursor: pointer; padding: 2px; line-height: 1; display: grid; place-items: center;
+}
+.hsearch-drop {
+  position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%);
+  width: min(520px, calc(100vw - 32px)); z-index: 35;
+  background: var(--surface, #fff); color: var(--text, #17202e);
+  border: 1px solid var(--control); border-radius: 14px; overflow: hidden;
+}
+.hsearch-count { font-size: 12.5px; color: var(--subtle); padding: 12px 16px 0; }
+.hsearch-results {
+  max-height: calc(100dvh - 110px); overflow: auto;
+  padding: 10px 16px 16px; display: grid; gap: 12px;
+}
+.hsearch-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.hsearch-cardtop { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.hsearch-ava {
+  width: 44px; height: 44px; flex: none; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--nav-active); color: var(--blue);
+  font-size: 19px; font-weight: 700;
+}
+.hsearch-identity { min-width: 0; }
+.hsearch-name { font-size: 16.5px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; }
+.hsearch-sub { font-size: 13px; color: var(--subtle); overflow-wrap: anywhere; }
+.hsearch-cardtop .hsearch-pill { margin-inline-start: auto; }
+.hsearch-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; margin: 0 0 16px;
+}
+.hsearch-grid dt { font-size: 12px; color: var(--subtle); margin-bottom: 2px; }
+.hsearch-grid dd { margin: 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.hsearch-wide { grid-column: 1 / -1; }
+.hsearch-expiry { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hsearch-days { display: block; margin-top: 2px; font-size: 12px; color: var(--subtle); font-weight: 400; }
+.hsearch-pill {
+  flex: none; display: inline-block; padding: 3px 12px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; line-height: 1.5;
+}
+.hsearch-pill.valid { background: #e7f6ee; color: #0f6b41; }
+.hsearch-pill.soon { background: #fff3dc; color: #8a5300; }
+.hsearch-pill.expired { background: #fdeaec; color: #b4232f; }
+html[data-theme="dark"] .hsearch-pill.valid { background: #123528; color: #5fd6a4; }
+html[data-theme="dark"] .hsearch-pill.soon { background: #3d2c10; color: #f5b851; }
+html[data-theme="dark"] .hsearch-pill.expired { background: #3d1620; color: #fc8192; }
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] .hsearch-pill.valid { background: #123528; color: #5fd6a4; }
+  html[data-theme="system"] .hsearch-pill.soon { background: #3d2c10; color: #f5b851; }
+  html[data-theme="system"] .hsearch-pill.expired { background: #3d1620; color: #fc8192; }
+}
+.hsearch-open {
+  display: grid; place-items: center; width: 100%; height: 44px;
+  border-radius: 10px; background: var(--blue); color: #fff;
+  font-size: 15px; font-weight: 600; text-decoration: none;
+}
+html[data-theme="dark"] .hsearch-open { color: #0e141e; }
+@media (prefers-color-scheme: dark) {
+  html[data-theme="system"] .hsearch-open { color: #0e141e; }
+}
+.hsearch-empty {
+  padding: 26px 16px; text-align: center;
+  color: var(--subtle); font-size: 14px;
+  display: grid; gap: 10px; justify-items: center;
+}
+.hsearch-retry {
+  border: 1px solid var(--control); border-radius: 9px; background: transparent;
+  color: var(--blue); font: inherit; font-size: 13px; font-weight: 600;
+  padding: 7px 16px; cursor: pointer;
+}
+@media (max-width: 860px) {
+  .hsearch-field { height: 40px; padding: 0 10px; }
+  .hsearch-drop { width: calc(100vw - 20px); }
+  .hsearch-results { padding: 10px 12px 12px; }
+  .hsearch-card { padding: 14px; }
+  .hsearch-grid { gap: 10px 14px; }
+}

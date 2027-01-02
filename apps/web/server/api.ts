@@ -407,8 +407,13 @@ async function data(db:DB,a:Auth,req:Request,parts:string[],body:any,prepared:Pr
       return ok(transaction?await transaction(work):await work(db));
     }
     if(!id && get) {
-      const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       const view=url.searchParams.get("view");
+      // Header search index: one small query per admin session,
+      // filtered on the client per keystroke. Only the card
+      // fields, employees only, no joins or subqueries.
+      if(view==="header-search")return ok((await db.query(
+        "SELECT id,name,phone,national_id,residence_expiry,contract_end,job_title,department,employee_type,email,active FROM users WHERE role='employee' AND deleted_at IS NULL ORDER BY name,id LIMIT 2000")).rows);
+      const search=(url.searchParams.get("q")??"").slice(0,140),type=url.searchParams.get("type")||"",active=url.searchParams.get("active")||"",role=url.searchParams.get("role")||"",withoutLogin=url.searchParams.get("without_login")==="true";
       const sessions="(SELECT count(*)::int FROM sessions s WHERE s.user_id=users.id AND s.revoked_at IS NULL) active_sessions";
       const list="id,employee_no,name,role,phone,national_id,employee_type,active,attendance_enabled,mobile_attendance,account_ready,department,job_title,(SELECT scopes FROM admin_permissions WHERE user_id=users.id) AS admin_permissions";
       // A list of up to 80 people never carries bank/identity/

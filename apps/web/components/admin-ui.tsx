@@ -13,6 +13,7 @@ import { useWorkspace } from "./workspace";
 import { useSession,useViewState } from "./session";
 import { HeaderTime, Pane } from "./app-shell";
 import { NotificationMenu } from "./notification-menu";
+import { HeaderEmployeeSearch } from "./header-employee-search";
 import { Logo, Breadcrumb } from "./common";
 
 const extra: Record<string, [string,string]> = {
@@ -154,6 +155,7 @@ export function AdminLayout({children}:{children:ReactNode}) {
         <button ref={trigger} className="drawer-button" aria-label={t("management")} aria-expanded={open} aria-controls="admin-sidebar" onClick={()=>setOpen(true)}><Menu size={21}/></button>
         <Link className="compact-brand" href="/admin"><Logo showName={false}/></Link>
         <div className="admin-date"><CalendarDays size={17}/><time dateTime={today}>{format(dateOf(today),locale,{weekday:"long",day:"numeric",month:"long",year:"numeric"})}</time><HeaderTime/></div>
+        <HeaderEmployeeSearch/>
         <div className="admin-tools">
           {prefError&&<small role="alert">{ar?"تعذر حفظ التفضيل":"Could not save preference"}</small>}
           <button disabled={saving} onClick={()=>preference("locale")} aria-label={ar?"English":"العربية"}><Globe size={17}/>{ar?"EN":"عربي"}</button>

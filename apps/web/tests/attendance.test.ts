@@ -108,6 +108,11 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.ok("bank_account" in (await get("employees/"+alice.id)));
     assert.ok("active_sessions" in (await get("employees?view=devices"))[0]);
     assert.deepEqual(Object.keys((await get("employees?view=options"))[0]).sort(),["id","name","role"]);
+    // Header search index: compact card fields only, employees only.
+    const headerIndex=await get("employees?view=header-search");
+    assert.deepEqual(Object.keys(headerIndex.find((person:any)=>person.id===alice.id)).sort(),
+      ["active","contract_end","department","email","employee_type","id","job_title","name","national_id","phone","residence_expiry"]);
+    assert.ok(headerIndex.every((person:any)=>!("role" in person)&&!("bank_account" in person)));
     const full=await get("dashboard"),overview=await get("dashboard?view=overview");
     assert.ok("total_events" in full.stats);
     delete full.stats.total_events;
@@ -364,6 +369,13 @@ test("one database serves native and browser workflows with audited decisions",a
     assert.notEqual(replacement.id,manager.id);
     await expect(request("employees/"+manager.id,"GET",undefined,browser),404);
     assert.ok(!(await expect(request("employees","GET",undefined,browser))).some((p:any)=>p.id===manager.id));
+    // The header search index stays behind the people scope.
+    const restrictedAdmin=await expect(request("employees","POST",{name:"QA Restricted",employee_type:"administrative",role:"admin",phone:"+966590000019",password,admin_permissions:["dashboard"]},browser));
+    const restrictedLogin=await request("auth/login","POST",{phone:"+966590000019",password});
+    assert.equal(restrictedLogin.status,200);
+    const restrictedHeaders={cookie:restrictedLogin.headers.getSetCookie().map(v=>v.split(";")[0]).join("; ")};
+    await expect(request("employees?view=header-search","GET",undefined,restrictedHeaders),403);
+    await expect(request("employees/"+restrictedAdmin.id,"DELETE",{},browser));
   });
   await t.test("push registration accepts FIDs; reminders retry failed devices without duplicating successful deliveries",async pushTest=>{
     const fid="c"+"a".repeat(21),legacy="legacy:"+"a".repeat(60);
