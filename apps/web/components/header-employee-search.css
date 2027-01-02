@@ -17,21 +17,32 @@
   display: flex; justify-content: center;
 }
 .hsearch-field {
-  display: flex; align-items: center; gap: 8px;
+  /* flex-direction must be explicit: the global label rule in
+     globals.css stacks labels in a column, which displaced
+     the search icon above the input. */
+  display: flex; flex-direction: row; align-items: center; gap: 8px;
   width: min(100%, 420px); height: 42px; padding: 0 14px;
   border: 1px solid var(--control); border-radius: 11px;
   background: var(--surface, #fff); color: var(--subtle);
+  font-weight: 400;
 }
 .hsearch-field:focus-within { border-color: var(--blue); color: var(--blue); }
+.hsearch-field > svg { flex: none; display: block; }
 .hsearch-field input {
-  flex: 1; min-width: 0; border: 0; outline: 0; background: transparent;
-  font: inherit; font-size: 14px; color: var(--text, #17202e);
+  /* Reset the global input box (padding/min-height/width in
+     globals.css and admin.css) so the text sits centered
+     beside the icon inside the 42px field. */
+  flex: 1; min-width: 0; width: auto; height: auto; min-height: 0;
+  margin: 0; padding: 0; border: 0; outline: 0; background: transparent;
+  font: inherit; font-size: 14px; line-height: 1.5; color: var(--text, #17202e);
 }
 .hsearch-field input::placeholder { color: var(--subtle); }
 .hsearch-clear {
+  flex: none; min-width: 0; min-height: 0;
   border: 0; background: transparent; color: var(--subtle);
   cursor: pointer; padding: 2px; line-height: 1; display: grid; place-items: center;
 }
+.hsearch-clear > svg { display: block; }
 .hsearch-drop {
   position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%);
   width: min(520px, calc(100vw - 32px)); z-index: 35;
