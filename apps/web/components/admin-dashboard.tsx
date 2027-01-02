@@ -106,7 +106,7 @@ function UrgentList({rows}:{rows:Urgent[]}){
       <li key={i} className={i<shown.length?undefined:"home-filler"} aria-hidden={i<shown.length?undefined:true}>
         <div><strong>{name(r)}</strong><span>{r.title}</span></div>
         <Badge tone={r.overdue?"bad":"warn"}>{when(r)}</Badge>
-        <Link className="home-button" href={r.kind==="contract"||r.kind==="residence"?"/admin/employees/"+r.id:"/admin/vehicles"}>{ar?"فتح":"Open"}</Link>
+        <Link prefetch={false} className="home-button" href={r.kind==="contract"||r.kind==="residence"?"/admin/employees/"+r.id:"/admin/vehicles"}>{ar?"فتح":"Open"}</Link>
       </li>)}</ul>}
     {pages>1&&<nav className="home-pager" aria-label={ar?"تنقل الإجراءات العاجلة":"Urgent actions pages"}>
       <button type="button" aria-label={ar?"السابق":"Previous"} disabled={!page} onClick={()=>setAt(page-1)}>{ar?<ChevronRight size={16}/>:<ChevronLeft size={16}/>}</button>

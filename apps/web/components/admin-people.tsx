@@ -90,7 +90,6 @@ export function People({administrators=false}:{administrators?:boolean}) {
   const last=useRef<PeoplePage|null>(null);
   if(query.data)last.current=query.data;
   const shown=query.data??last.current;
-  useEffect(()=>{if(query.data)for(const tab of tabs)if(tab!==current)prefetch(path(tab,1));},[query.data]);
   const showTab=(tab:Tab)=>{setActive(tab==="active"?"true":tab==="inactive"?"false":"");setWithoutLogin(tab==="nologin");setPage(1);};
   const [toggleError,setToggleError]=useState("");
   const [optimistic,setOptimistic]=useState<Record<string,boolean>>({}),[pendingToggles,setPendingToggles]=useState<string[]>([]);
@@ -127,7 +126,8 @@ export function People({administrators=false}:{administrators?:boolean}) {
       </div>
     </div>
     {toggleError&&<p role="alert">{t(toggleError)}</p>}
-    {!shown||query.error?<QueryState query={query}>{null}</QueryState>:<>
+    {query.error&&<QueryState query={query}>{null}</QueryState>}
+    {!shown?!query.error&&<QueryState query={query}>{null}</QueryState>:(!query.error||query.data!==undefined)&&<>
       <div className="requests-table-box" aria-busy={!query.data}><table className={"requests-table people-list"+(administrators?" is-admins":"")}>
         <thead><tr><th scope="col">{t("name")}</th><th scope="col" className="wide-only col-phone">{t("phone")}</th>{!administrators&&<th scope="col" className="wide-only col-iqama">{ar?"رقم الإقامة":"Residence no."}</th>}<th scope="col" className="wide-only col-type">{t("employee_type")}</th><th scope="col" className="wide-only extra">{t("job_title")}</th><th scope="col" className="col-switch">{ar?"الحساب":"Account"}</th>{<th scope="col" className="wide-only col-switch">{ar?"الحضور":"Attendance"}</th>}<th scope="col" className="actions-col">{ar?"الإجراءات":"Actions"}</th></tr></thead>
         <tbody>{shown.rows.length?shown.rows.map(row=>{

@@ -103,7 +103,7 @@ export function Projects() {
           <td><div className="row-actions">
             <button type="button" className="icon-action" title={t("view_details")} aria-label={t("view_details")+" · "+p.name} onClick={()=>setViewing(p)}><Eye size={16} aria-hidden="true"/></button>
             <button type="button" className="icon-action" title={t("edit")} aria-label={t("edit")+" · "+p.name} onClick={()=>setEditor(p)}><Pencil size={16} aria-hidden="true"/></button>
-            <Link className="icon-action" title={t("reports")} aria-label={t("reports")+" · "+p.name} href={"/admin/reports?type=project&project="+p.id}><ChartSpline size={16} aria-hidden="true"/></Link>
+            <Link prefetch={false} className="icon-action" title={t("reports")} aria-label={t("reports")+" · "+p.name} href={"/admin/reports?type=project&project="+p.id}><ChartSpline size={16} aria-hidden="true"/></Link>
           </div></td>
         </tr>):<tr><td className="requests-empty" colSpan={7}>{t("empty")}</td></tr>}</tbody>
       </table></div></QueryState>

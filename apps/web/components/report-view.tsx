@@ -45,15 +45,14 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
   const within=Date.parse(to)-Date.parse(from)<=30*86400000&&to>=from;
   const exceptional=["anomalies","corrections"].includes(f.type);
   const filter=new URLSearchParams(clean({...f,month:monthly?calendar.month:"",from,to,locale,size:String(size),page:String(page)}));
-  const q=useData<Row>(usesPolicy&&!policy.data?null:"reports?"+filter);
+  // Today's board changes while it is open.
+  const refresh=live&&to>=today?60_000:0;
+  const q=useData<Row>(usesPolicy&&!policy.data?null:"reports?"+filter,{refresh});
   // Keep the last table on screen while the next one loads.
   const last=useRef<Row|null>(null);
   if(q.data)last.current=q.data;
   const doc=q.data??(q.error?null:last.current);
-  // The day cards count everyone, not only the status being listed.
-  const unfiltered=new URLSearchParams(filter);unfiltered.delete("status");unfiltered.set("page","1");unfiltered.set("size","1");
-  const all=useData<Row>(live&&f.status?"reports?"+unfiltered:null);
-  const stats:Row|undefined=f.status?all.data?.stats:doc?.stats;
+  const stats:Row|undefined=doc?.board??doc?.stats;
   function update(p:Filters){
     if(p.projectName){p.project=sites.find(s=>s.name===p.projectName)?.id??"";delete p.projectName;}
     set(old=>{
@@ -177,6 +176,7 @@ function ReportScreen({initial,admin,live}:{initial:Filters;admin:boolean;live:b
           <span>{name}</span><strong>{stats?.[key]??"—"}</strong></button>)}</div>}
 
       {(fault||planning.error||policy.error)&&<Notice message={fault||planning.error||policy.error} retry={policy.error?policy.reload:planning.error?planning.reload:undefined}/>}
+      {doc&&q.error&&<Notice message={q.error} retry={q.reload}/>}
       {!policy.error&&(!doc?<QueryState query={q}>{null}</QueryState>:<>
         {!live&&!exceptional&&<div className="rp-views" role="group" aria-label={title}>
           <button type="button" aria-pressed={!analysis} onClick={()=>changeMode("list")}>{l("السجل","Records")}</button>

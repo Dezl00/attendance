@@ -41,7 +41,7 @@ export function LeaveReviews(){
     ],
   });
   const columns:Column<Leave>[]=[
-    {title:ar?"الموظف":"Employee",width:"auto",cell:l=><><Link className="cell-line" href={"/admin/employees/"+l.user_id}>{l.name}</Link><span className="cell-sub">{kind(l)} · {day(l.start_day)}</span></>},
+    {title:ar?"الموظف":"Employee",width:"auto",cell:l=><><Link prefetch={false} className="cell-line" href={"/admin/employees/"+l.user_id}>{l.name}</Link><span className="cell-sub">{kind(l)} · {day(l.start_day)}</span></>},
     {title:ar?"النوع":"Type",width:"90px",wide:true,cell:kind},
     {title:ar?"من":"From",width:"110px",wide:true,cell:l=>day(l.start_day)},
     {title:ar?"إلى":"To",width:"110px",wide:true,cell:l=>day(l.end_day)},

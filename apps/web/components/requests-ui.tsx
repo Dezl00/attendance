@@ -76,7 +76,7 @@ export type Column<T>={title:string;cell:(row:T)=>ReactNode;width:string;wide?:b
 type Page<T>={rows:T[];counts:Record<Exclude<Status,"all">,number>;more:boolean};
 
 // One table page for requests awaiting a decision. Counts stay on screen
-// and the other tabs are fetched ahead, so switching does not jump.
+// and another tab is fetched when pointed at.
 export function RequestsPage<T extends {id:string}>({title,resource,extra,columns,actions,empty,children,dialogs,reloadRef,names=statusNames}:{
   title:string;resource:string;extra?:Record<string,string>;columns:Column<T>[];actions:(row:T)=>ReactNode;
   empty:string;names?:Record<Status,[string,string]>;children?:ReactNode;dialogs:ReactNode;reloadRef:{current:()=>void};
@@ -90,9 +90,6 @@ export function RequestsPage<T extends {id:string}>({title,resource,extra,column
   const last=useRef<Page<T>|null>(null);
   if(query.data)last.current=query.data;
   const shown=query.data??last.current,stale=!query.data&&!query.error;
-  useEffect(()=>{
-    if(query.data)for(const tab of statuses)if(tab!==status)prefetch(path(tab,1));
-  },[query.data]);
   const count=(tab:Status)=>!shown?"":tab==="all"?shown.counts.review+shown.counts.approved+shown.counts.rejected:shown.counts[tab];
   return <AdminPage title={title}>
     <div className="requests">
@@ -104,7 +101,8 @@ export function RequestsPage<T extends {id:string}>({title,resource,extra,column
         <input type="search" value={search} maxLength={80} onChange={e=>{setSearch(e.target.value);setPage(1);}} aria-label={ar?"بحث باسم الموظف":"Search by employee name"} placeholder={ar?"بحث باسم الموظف":"Search by employee name"}/>
       </div>
       {children}
-      {!shown||query.error?<QueryState query={query}>{null}</QueryState>:<>
+      {query.error&&<QueryState query={query}>{null}</QueryState>}
+      {!shown?!query.error&&<QueryState query={query}>{null}</QueryState>:(!query.error||query.data!==undefined)&&<>
         <div className="requests-table-box" aria-busy={stale}>
           <table className="requests-table">
             <colgroup>{columns.map(c=><col key={c.title} className={c.wide?"wide-only":undefined} style={{width:c.width}}/>)}<col className="actions-col"/></colgroup>

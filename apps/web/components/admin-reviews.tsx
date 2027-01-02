@@ -46,7 +46,7 @@ export function ReviewsPage() {
     ],
   });
   const columns:Column<Correction>[]=[
-    {title:ar?"الموظف":"Employee",width:"auto",cell:r=><><Link className="cell-line" href={"/admin/employees/"+r.user_id}>{r.name}</Link><span className="cell-sub">{date(r)}</span></>},
+    {title:ar?"الموظف":"Employee",width:"auto",cell:r=><><Link prefetch={false} className="cell-line" href={"/admin/employees/"+r.user_id}>{r.name}</Link><span className="cell-sub">{date(r)}</span></>},
     {title:ar?"اليوم":"Day",width:"130px",wide:true,cell:date},
     {title:ar?"الحضور":"Check in",width:"165px",wide:true,cell:r=>change(r.old_in,r.requested_in,r.work_day)},
     {title:ar?"الانصراف":"Check out",width:"165px",wide:true,cell:r=>change(r.old_out,r.requested_out,r.work_day)},

@@ -6,7 +6,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Bell,PanelLeftClose,PanelLeftOpen,Menu,Search,X,Sun,Moon,Globe, Settings, Activity, Car, BadgeDollarSign, CalendarDays, CalendarX2, ChartNoAxesCombined, ClipboardCheck, ClipboardPenLine, FileText, FolderKanban, LayoutDashboard, MessageSquareWarning, MonitorSmartphone, ScrollText, Settings2, ShieldCheck, Users } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { api, ApiError, usePrefetch, useData, type Row } from "../lib/client";
+import { api, ApiError, usePrefetch, useData, type Row,isTransient} from "../lib/client";
 import { translate } from "../lib/ui-text";
 import { format, dateOf, latinDigits } from "../lib/schedule";
 import { useWorkspace } from "./workspace";
@@ -177,8 +177,9 @@ export function Notice({message,retry}:{message:string;retry?:()=>void}) {
   return <div className="admin-notice" role="alert">{t(message)} {retry&&<button type="button" onClick={retry}>{t("retry")}</button>}</div>;
 }
 export function QueryState({query,children}:{query:{data?:unknown;error:string;reload:()=>void};children:ReactNode}) {
-  if(query.error)return <Notice message={query.error} retry={query.reload}/>;
-  return query.data===undefined?<Busy/>:<>{children}</>;
+  const keep=query.data!==undefined&&isTransient(query.error);
+  if(query.error&&!keep)return <Notice message={query.error} retry={query.reload}/>;
+  return query.data===undefined?<Busy/>:<>{keep&&<Notice message={query.error} retry={query.reload}/>}{children}</>;
 }
 export function Field({label,children}:{label:string;children:ReactNode}) {
   return <label className="admin-field"><span>{label}</span>{children}</label>;

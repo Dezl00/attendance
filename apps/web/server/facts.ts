@@ -62,12 +62,18 @@ export async function dailyFacts(db:DB,from:string,to:string,people:string[]=[],
   }
   // Small batches: parallel enough to not serialize the report,
   // gentle enough for the public Nominatim endpoint.
-  for(let i=0;i<missing.length;i+=3){
-    await Promise.all(missing.slice(i,i+3).map(async item=>{
-      const name=await placeName(item.lat,item.lng).catch(()=>null);
-      if(name){item.row[item.side+"_place"]=name;if(!item.row[item.side+"_project"])item.row[item.side+"_project"]=name;}
-    }));
-  }
+  // The whole lookup gets 1.5 seconds; a late name shows on the next load.
+  let expired=false,timer:ReturnType<typeof setTimeout>|undefined;
+  const lookups=(async()=>{
+    for(let i=0;i<missing.length&&!expired;i+=3){
+      await Promise.all(missing.slice(i,i+3).map(async item=>{
+        const name=await placeName(item.lat,item.lng).catch(()=>null);
+        if(name&&!expired){item.row[item.side+"_place"]=name;if(!item.row[item.side+"_project"])item.row[item.side+"_project"]=name;}
+      }));
+    }
+  })();
+  await Promise.race([lookups,new Promise<void>(done=>{timer=setTimeout(done,1500);})]);
+  expired=true;clearTimeout(timer);
   const now=Date.now();
   const facts=rows.rows.map(r=>{
     const first=stamp(r.day,r.shift_start),last=stamp(r.day,r.shift_end);

@@ -29,7 +29,7 @@ export function ComplaintReviews(){
   const state=(c:Complaint)=>{const key=toneKey[c.status];return <span className={"home-badge tone-"+tones[key]}>{names[key][ar?0:1]}</span>;};
   const day=(value:string)=><bdi dir="ltr">{new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Riyadh"}).format(new Date(value))}</bdi>;
   const columns:Column<Complaint>[]=[
-    {title:ar?"الموظف":"Employee",width:"auto",cell:c=><><Link className="cell-line" href={"/admin/employees/"+c.user_id}>{c.name}</Link><span className="cell-sub">{c.subject}</span></>},
+    {title:ar?"الموظف":"Employee",width:"auto",cell:c=><><Link prefetch={false} className="cell-line" href={"/admin/employees/"+c.user_id}>{c.name}</Link><span className="cell-sub">{c.subject}</span></>},
     {title:ar?"العنوان":"Subject",width:"18%",wide:true,cell:c=><span className="cell-line">{c.subject}</span>},
     {title:ar?"الشكوى":"Complaint",width:"32%",wide:true,cell:c=><span className="cell-line">{c.attachment_name&&<Paperclip size={14} aria-label={ar?"يوجد مرفق":"Has attachment"}/>} {c.message}</span>},
     {title:ar?"التاريخ":"Date",width:"110px",wide:true,cell:c=>day(c.created_at)},

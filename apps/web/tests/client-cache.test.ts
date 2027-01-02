@@ -78,8 +78,14 @@ test("narrow writes keep unrelated results, attendance changes invalidate all de
   cache.invalidate("saved-reports");
   assert.equal(cache.read("saved-reports"),undefined);
   assert.ok(cache.read("reports?locale=ar"));
+  // A save keeps lists on screen but refetches them; forms and today's state are dropped.
+  for(const path of ["employees","employees/1","attendance/today","policy"])await cache.load(path);
   cache.invalidate("attendance/events");
-  assert.equal(cache.read("reports?locale=ar"),undefined);
+  for(const path of ["reports?locale=ar","employees"])assert.ok(cache.read(path));
+  for(const path of ["employees/1","attendance/today","policy"])assert.equal(cache.read(path),undefined);
+  const calls=(globalThis.fetch as unknown as {mock:{callCount():number}}).mock.callCount();
+  await cache.load("employees");
+  assert.equal((globalThis.fetch as unknown as {mock:{callCount():number}}).mock.callCount(),calls+1);
 });
 
 test("failed reads are retryable and never cached as data",async t=>{

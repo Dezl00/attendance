@@ -240,6 +240,8 @@ export async function reporting(db:DB,a:Auth,f:ReportFilter){
     sheets=[executive(filtered,overall),...["monthly","matrix","attendance","absence","late","overtime","missing_checkout"].map(k=>document(k,filtered.filter(r=>restrict(r,k)),false))];
   }
   const brief=f.layout==="brief"&&f.format==="pdf";
-  return {...doc,...(brief?executive(rows,stats):{}),sheets,stats,locked:rows.some(r=>r.locked),
+  // The day cards count everyone, not only the status being listed.
+  const board=f.status&&f.type==="attendance"?totals(base.filter(r=>matches(r,{...f,status:undefined})).filter(r=>restrict(r,f.type))):undefined;
+  return {...doc,...(brief?executive(rows,stats):{}),sheets,stats,board,locked:rows.some(r=>r.locked),
     charts:{days:chart("day").reverse(),projects:chart("project").sort((a,b)=>b.count-a.count).slice(0,12),status:chart("status")}};
 }

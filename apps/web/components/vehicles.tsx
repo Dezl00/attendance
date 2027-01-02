@@ -1,6 +1,7 @@
 "use client";
 import { SearchSelect } from "./search-select";
 import {useWorkspace} from "./workspace";
+import {translate} from "../lib/ui-text";
 import {AdminLayout, Busy, useDebounced} from "./admin-ui";
 import { Breadcrumb } from "./common";
 import {useEffect,useRef,useState,type FormEvent,type KeyboardEvent as ReactKeyboardEvent,type ClipboardEvent as ReactClipboardEvent} from "react";
@@ -132,9 +133,6 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
  const found:Row|undefined=list.data?.rows.find((x:Row)=>x.id===id);
  if(found)lastCar.current=found;
  const car:any=found??(!list.data&&lastCar.current?.id===id?lastCar.current:undefined);
- useEffect(()=>{
-  if(manager&&list.data)for(const other of ["all","ok","near","late","unknown","archived"])if(other!==tab)prefetch(listPath(other,1));
- },[list.data]);
  const [phone,setPhone]=useState(false);
  useEffect(()=>{
   const mq=window.matchMedia("(max-width:640px)"),update=()=>setPhone(mq.matches);
@@ -327,7 +325,7 @@ export function Vehicles({standalone=false}:{standalone?:boolean}){
     {term&&<button type="button" aria-label={t("مسح البحث","Clear search")} onClick={()=>setTerm("")}><X size={15} aria-hidden="true"/></button>}
    </label>
   </div>
-  {list.error&&<p className="fleet-alert" role="alert">{list.error}</p>}
+  {list.error&&<p className="fleet-alert" role="alert">{translate(list.error,locale)}</p>}
   {!shown?(!list.error&&<Busy/>):
    <div className="requests-table-box" aria-busy={!list.data}><table className="requests-table fleet-list">
     <thead><tr>
